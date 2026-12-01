@@ -194,6 +194,8 @@ a PR or comments on an issue just to record a private ruling.
    ~/.claude/bin/state-push
    ```
 
+   If it says the lock is held or `NOT pushed`, run it once more at the
+   end of the sitting; a commit it leaves goes with the next Stop.
    A held edit trips every other session's kanban-gate until Stop.
 5. Discard the subagent. Next item.
 

@@ -147,6 +147,7 @@ r = subprocess.run([sys.executable, SP], capture_output=True, text=True, cwd=S,
                    env=dict(ENV, CLAUDE_STATE_REPO=SR, STATE_PUSH_SECS="6"))
 check(r.returncode == 0 and time.time() - t0 < 5, "held lock: exit 0 within a third of the budget",
       f"{time.time() - t0:.1f}s " + r.stdout + r.stderr)
+check("1 commit(s) left; the push lock is held" in r.stderr, "held lock: says what it left", r.stderr)
 holder.kill()
 holder.wait()
 rc, out = run(SR)

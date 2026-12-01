@@ -49,10 +49,12 @@ def main():
     except ValueError:
         budget = 100
     hook.set_deadline(budget)
-    # A Stop that holds the lock pushes; wait a third of the budget at most.
+    # A Stop that holds the lock may push; wait a third of the budget at most.
+    # Not a failed push, so exit 0, but said: a one-shot caller runs it again.
     with state.push_lock(max(0, budget // 3)) as held:
         if not held:
-            return 0  # a Stop holds it, and pushes
+            print(f"state-push: {ahead()} commit(s) left; the push lock is held", file=sys.stderr)
+            return 0
         n = ahead()
         if not n:
             return 0

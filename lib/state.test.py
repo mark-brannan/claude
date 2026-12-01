@@ -338,20 +338,6 @@ class LockTest(Base):
         self.hold(os.getpid())
         self.assertFalse(self.state.state_lock(self.LOCK))
 
-    def test_wait_gives_up_past_its_budget(self):
-        # state_lock_wait is the portable `flock -w`: it gives up on a live
-        # holder after its budget, and takes a lock freed while it waits.
-        self.hold(os.getpid())
-        self.assertFalse(self.state.state_lock_wait(self.LOCK, 0))
-
-    def test_wait_takes_a_lock_freed_mid_wait(self):
-        self.hold(os.getpid())
-        t = threading.Timer(0.5, shutil.rmtree, (self.LOCK,))
-        t.start()
-        self.assertTrue(self.state.state_lock_wait(self.LOCK, 5))
-        t.join()
-        self.assertIn(f"pid={os.getpid()}\n", Path(self.LOCK, "meta").read_text())
-
     def test_stale_dead_pid_same_host_is_reclaimed(self):
         self.hold(999999999)
         self.assertTrue(self.state.state_lock(self.LOCK))

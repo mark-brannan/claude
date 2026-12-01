@@ -471,17 +471,6 @@ def state_unlock():
     _held = None
 
 
-# state_lock_wait -- state_lock, retried once a second for up to secs.
-def state_lock_wait(d, secs=90):
-    n = secs
-    while not state_lock(d):
-        if n <= 0:
-            return False
-        n -= 1
-        time.sleep(1)
-    return True
-
-
 # The push lock is flock(2) on a file in the clone's git dir (lib/lock.py):
 # the kernel drops it when its holder dies, so a killed or rebooted holder
 # never leaves it stuck and no reclaim can race.
