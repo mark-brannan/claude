@@ -871,3 +871,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t091905z
 - pr-threads-gate: holding a branch means a PR-shaped call ran in that checkout (cwd or git -C dir); no separate holder or liveness check Undo: record payload cwd only, drop -C parsing ([#498](https://github.com/mark-brannan/claude/pull/498))
+
+### 20261201t091909z
+- pr-ownership-context: MCP calls inject the rules text and record nothing; none holds or pushes a branch Undo: record MCP push_files and create_or_update_file by branch ([#498](https://github.com/mark-brannan/claude/pull/498))
