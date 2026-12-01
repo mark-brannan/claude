@@ -1001,3 +1001,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t140633z
 - agora step-4 test lives in bin/ beside state-push, where CI's suite glob reaches Undo: move it under skills/agora/ and widen CI's glob ([#518](https://github.com/mark-brannan/claude/pull/518))
+
+### 20261201t140642z
+- agora step 4 names only NOT pushed after state-push, since main's state-push is silent when the lock is held Undo: take #517's sentence ([#518](https://github.com/mark-brannan/claude/pull/518))
