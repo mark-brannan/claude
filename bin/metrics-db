@@ -352,11 +352,8 @@ def pencil_entry(line):
 
 def clone_roots(home):
     """The directories clones sit in: the parents of the state repo's search places."""
-    try:
-        import config
-        dirs = config.state_repo_dirs(home)
-    except Exception:
-        dirs = [os.path.join(home, "x")]
+    import config
+    dirs = config.state_repo_dirs(home)
     return list(dict.fromkeys(os.path.dirname(d) for d in dirs if os.path.isdir(os.path.dirname(d))))
 
 def pencil_logs(roots, fetch=False):
