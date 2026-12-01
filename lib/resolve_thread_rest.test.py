@@ -168,6 +168,13 @@ class RestRoute(unittest.TestCase):
         self.git("update-ref", "refs/remotes/origin/main", head)
         self.assert_refused("head merged into origin/main", "already on origin/main")
 
+    def test_reply_refused_detached_when_the_base_cannot_be_compared(self):
+        self.detached_fixer()
+        tree = subprocess.run(["git", "-C", str(self.repo), "hash-object", "-t", "tree", "-w", "/dev/null"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+        self.git("update-ref", "refs/remotes/origin/main", tree)
+        self.assert_refused("base ref is not a commit", "cannot compare with origin/main")
+
     def test_reply_refused_detached_on_a_closed_pr(self):
         _, head = self.detached_fixer()
         self.pr(head={"ref": "feat", "sha": head}, state="closed")

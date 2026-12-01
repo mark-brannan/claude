@@ -134,6 +134,8 @@ commit fix >/dev/null
 run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 0 "--reply detached on a fix past the PR's head"
 git -C "$T/repo" update-ref refs/remotes/origin/main "$pr_head"
 refused "once the PR's head is on its base" "already on origin/main"
+git -C "$T/repo" update-ref refs/remotes/origin/main "$(git -C "$T/repo" hash-object -t tree -w /dev/null)"
+refused "with an origin/<base> that cannot be compared" "cannot compare with origin/main"
 git -C "$T/repo" update-ref -d refs/remotes/origin/main
 refused "with no origin/<base> to check against" "origin/main is missing"
 git -C "$T/repo" update-ref refs/remotes/origin/main "$base"

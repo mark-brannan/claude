@@ -82,8 +82,11 @@ def local_checkout(repo, pr):
         return False, f"HEAD does not contain the PR's head {sha[:7]}"
     if in_head != 0:
         return False, f"the PR's head {sha[:7]} is not fetched; fetch it"
-    if rc("git", "merge-base", "--is-ancestor", sha, base_ref) != 1:
+    on_base = rc("git", "merge-base", "--is-ancestor", sha, base_ref)
+    if on_base == 0:
         return False, f"the PR's head {sha[:7]} is already on origin/{base}"
+    if on_base != 1:
+        return False, f"cannot compare with origin/{base}; fetch it"
     return True, ""
 
 
