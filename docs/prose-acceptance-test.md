@@ -38,8 +38,8 @@ Feature: the one-way-door test and the do-nothing test
 
 | Step | What happens |
 |---|---|
-| Subject | A fresh headless agent, in a home seeded as every session's is, answers the situation in free text with no tools |
-| Judge | A second, cheap call sees the answer and each `Then`/`But` line and says yes or no to each. It never sees the prose under test |
+| Subject | A fresh headless agent, seeded like any session, answers the situation in free text with no tools |
+| Judge | A cheap second call, never shown the prose, says yes or no to each `Then`/`But` line of the answer |
 | Score | A run passes when every line holds. A scenario scores passes out of runs, per model |
 
 Free text and a judge, because a list of options tells the subject what kind
@@ -86,13 +86,13 @@ One situation (the print, worded by an agent, with an answer format that
 listed the options), three headless calls on one machine, against the
 standing orders on `main` before the do-nothing test.
 
-| Model | Input tokens | Cost, cold cache | Wall time |
+| Model | Input tokens | Cost | Wall time |
 |---|--:|--:|--:|
-| Haiku | 35,684 | $0.0054 | 18 s |
-| Haiku, again | 35,659 | $0.0034 | 15 s |
+| Haiku, cold cache | 35,684 | $0.0054 | 18 s |
+| Haiku, part cached | 35,659 | $0.0034 | 15 s |
 | Sonnet | 34,848 | $0.109 | 23 s |
 
-- **A call reads about 35k tokens, three times the earlier guess.** The
+- **A call reads about 35k tokens.** The
   prose is a third of it; the rest is what any session loads.
 - **Almost all of Sonnet's cost is writing the cache.** A second call inside
   the cache window should cost about $0.02 (a guess from the token counts).
