@@ -965,3 +965,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t112853z
 - Supersedes the possessive entry above: after per or a passive by, only a possessive followed by a compound noun is read as a compound; any other possessive refuses Undo: drop the possessive lookahead from the per and passive-by alternatives ([#513](https://github.com/mark-brannan/claude/pull/513#discussion_r4753389146)) ([#513](https://github.com/mark-brannan/claude/pull/513))
+
+### 20261201t113207z
+- A hand-off fence is a bare fence in the last reply under a line naming a hand-off, next or new session, or pickup; 113 of the last 1500 transcripts match, and the sample read as hand-offs. Captured, it is the pickup body, so the session item mints from it as from any hand-off body. Undo: revert the handoff_fence call in pickup_item (https://github.com/mark-brannan/claude_prompts_scratch/blob/main/state/global/items/1791504896f267a4fb.md) (no PR, branch claude/b2-c13)
