@@ -887,9 +887,12 @@ class Hook:
         # consumes a crossing. can_inject: where Claude Code accepts
         # additionalContext (Stop says its piece through the block reason).
         # is_prompt gates what the user's own rhythm winds: the sitting clock.
+        # A hand-back arrives as a prompt event but is not the user's rhythm:
+        # it may still inject, like a tool call, and winds nothing.
         ev = self.event
-        is_prompt = ev in ("prompt", "userpromptsubmit")
-        can_inject = is_prompt or ev == "posttooluse"
+        prompt_event = ev in ("prompt", "userpromptsubmit")
+        is_prompt = prompt_event and typed(self.prompt)
+        can_inject = prompt_event or ev == "posttooluse"
         run_engine = can_inject or ev in ("stop", "subagentstop")
         # The hookEventName must match the event Claude Code dispatched, or
         # the injection is discarded silently.
@@ -1423,6 +1426,14 @@ class Hook:
 
 # ------------------------------------------------------------------- helpers
 _PUNCT_SPACE = re.escape(string.punctuation) + r" \t\n\r\f\v"
+
+
+def typed(prompt):
+    """True unless the harness queued the prompt on the user's behalf: a
+    sub-agent hand-back (<task-notification>, <agent-message>) or injected
+    system content (<system-reminder>). UserPromptSubmit fires for those too.
+    The same test as session-metrics.jq's user_prompt; change both together."""
+    return re.match(r"\s*<(task-notification|agent-message|system-reminder)\b", prompt) is None
 
 
 def is_stay(s):

@@ -1133,6 +1133,33 @@ class MetricsLiveTest(unittest.TestCase):
         w.t("a tool call leaves the sitting clock where it found it", before, w.sit_start())
         return self.done(w)
 
+    # --- 12b. a sub-agent hand-back is a prompt event the user never typed ------
+    def section_handback_prompt(self):
+        w = self.world()
+        S = w.scratch
+        tp = w.turn(S / "hb.jsonl", 40000)
+        handbacks = ('<agent-message from="a5c4cef9de807f9f4">\n[Subagent hand-back] done',
+                     "\n<task-notification>\n<task-id>a1</task-id>\n</task-notification>",
+                     "<system-reminder>queued</system-reminder>")
+        w.clock_clear()
+        for hb in handbacks:
+            w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=hb), "prompt")
+        w.t("a hand-back starts no sitting clock", "no", "yes" if w.sitf.exists() else "no")
+        w.sitting("hb", 30, 5)
+        before = w.read(w.sitf)
+        for hb in handbacks:
+            w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=hb), "prompt")
+        w.t("nor winds a running one", before, w.read(w.sitf))
+        w.turn(tp, 152000)
+        o = w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=handbacks[0]), "prompt", show=True)
+        w.has("though it still injects a context rung, as a tool call would", "Context at 152k", w.ctx(o))
+        w.t("under the event Claude Code dispatched", "UserPromptSubmit",
+            w.field(o, "hookSpecificOutput", "hookEventName"))
+        w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt="what did it find?"), "prompt")
+        w.t("a typed prompt still winds the clock", "what did it find?",
+            w.read(w.sitf).get("last_prompt_preview"))
+        return self.done(w)
+
     # --- 13. day decisions: counted machine-wide, never nagged (#301) -----------
     def section_day_decisions(self):
         w = self.world()
