@@ -1576,6 +1576,22 @@ exec {shutil.which("git")} "$@"
         w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
         self.assertEqual(body(G), "The model's own hand-off.", "a fence never replaces a body a model wrote")
 
+        # A hand-off from an earlier turn is not this turn's, and a secret in a fence is redacted and capped.
+        TPS = w.transcript("stale.jsonl", typed("first"), reply(f"Hand-off:\n\n{handoff}\n"), typed("now the lexer"),
+                           json.dumps({"type": "assistant", "uuid": "a-tool", "timestamp": "2026-09-26T12:00:09.000Z",
+                                       "message": {"role": "assistant", "model": "m", "content": [
+                                           {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}}))
+        w.run_hook("af99af99-0000-1111-2222", WORK, tp=TPS)
+        self.assertEqual(body(item("af99af99")), "now the lexer", "a turn that gave no reply does not read an earlier turn's fence")
+        secret = "\n".join(["Do it:", "export " + "_".join(["api", "key"]) + "=" + "".join(["abcdef", "123456789"]),
+                           "curl -H 'Authorization: " + " ".join(["Bearer", "abcdefghijklmnop1234"]) + "'", "x" * 9000])
+        TPK = w.transcript("secret.jsonl", typed("go"), reply(f"Hand-off:\n\n```\n{secret}\n```\n"))
+        w.run_hook("ba11ba11-0000-1111-2222", WORK, tp=TPK)
+        K = body(item("ba11ba11"))
+        self.assertNotIn("abcdef123456789", K, "a fence is redacted like a prompt")
+        self.assertNotIn("abcdefghijklmnop1234", K, "a bearer token in a fence is redacted")
+        self.assertLessEqual(len(K), 8100, "a fence is capped")
+
         # Ended in the state repo, having worked in WORK: the item names WORK.
         _, SR = w.make_state("state")
         TPC = w.transcript("in-state.jsonl", typed("tidy the board"), reply("Board tidied.", cwd=SR))

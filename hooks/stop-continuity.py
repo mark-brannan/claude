@@ -348,9 +348,27 @@ def inside(path, root):
     return p == r or p.startswith(r.rstrip("/") + "/")
 
 
+def _loads(ln):
+    try:
+        return json.loads(ln)
+    except ValueError:
+        return None
+
+
+def _human_turn(e):
+    """True when a user record is something a person sent, not a tool result."""
+    content = (e.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    return isinstance(content, list) and any(
+        isinstance(c, dict) and c.get("type") != "tool_result" for c in content)
+
+
 def last_reply(tp):
-    """The text of the session's last assistant record that has any, read
-    from the transcript's tail; '' when there is none there."""
+    """The text of the last assistant record that has any in the session's
+    last turn, read from the transcript's tail; '' when the turn has none:
+    the scan stops at the last human record rather than reading an earlier
+    turn's reply."""
     try:
         with open(tp, "rb") as fh:
             fh.seek(0, os.SEEK_END)
@@ -363,6 +381,9 @@ def last_reply(tp):
             e = json.loads(ln) if b'"assistant"' in ln else None
         except ValueError:
             e = None
+        if b'"user"' in ln and isinstance(e := _loads(ln), dict) and e.get("type") == "user" \
+                and not e.get("isSidechain") and _human_turn(e):
+            return ""
         if isinstance(e, dict) and e.get("type") == "assistant" and not e.get("isSidechain"):
             content = (e.get("message") or {}).get("content")
             text = "\n".join(c["text"] for c in content if isinstance(c, dict) and c.get("type") == "text"
@@ -370,6 +391,23 @@ def last_reply(tp):
             if text.strip():
                 return text
     return ""
+
+
+FENCE_MAX = 8000
+SECRET_RES = (
+    (re.compile(r"(?i)(?P<k>(api|access|auth|oauth|bearer|client|secret|private|refresh|session)[_-]?(key|token|secret)"
+                r"|_authtoken|passwo?r?d|passphrase|credential)(?P<s>\s*[:=]\s*)[^\s'\"]{6,}"), r"\g<k>\g<s>[redacted]"),
+    (re.compile(r"(?i)\b(?P<b>bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\g<b> [redacted]"),
+    (re.compile(r"npm_[A-Za-z0-9]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}"
+                r"|sk-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|BEGIN [A-Z ]*PRIVATE KEY"), "[redacted]"),
+)
+
+
+def redact(text):
+    """The same secret filter session-metrics.jq's `redact` applies to a prompt."""
+    for rx, rep in SECRET_RES:
+        text = rx.sub(rep, text)
+    return text
 
 
 def handoff_fence(text):
@@ -390,7 +428,7 @@ def handoff_fence(text):
             close, lead = 0, ""
             got = textwrap.dedent("\n".join(block)).strip("\n")
             if keep and got.strip():
-                found = got
+                found = redact(got)[:FENCE_MAX]
         else:
             block.append(ln)
     return found
