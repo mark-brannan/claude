@@ -219,7 +219,7 @@ def find_home(work_root, branch, board):
     if prs is None:
         return "", "", failed
     for p in prs if isinstance(prs, list) else []:
-        if isinstance(p, dict) and stack_head(str(p.get("headRefName") or ""), branch) and p.get("url"):
+        if isinstance(p, dict) and any(stack_head(str(p.get("headRefName") or ""), n) for n in names) and p.get("url"):
             return f"{p['url']} has this head (a mergify stack PR)", f"pr {p['url']}", ""
     iss = gh_json(work_root, "issue", "list", "--state", "open", "--limit", "200",
                   "--json", "number,title,body,url")
