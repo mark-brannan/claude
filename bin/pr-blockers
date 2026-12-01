@@ -30,7 +30,10 @@
 # that counts it as a review round (a batch driver's clean test): a head whose
 # review workflow skipped it prints a `CI review skipped` line carrying the
 # triage job's reason (its `review triage: skip (<why>)` notice), and a head
-# with no triage verdict at all prints a `CI review: no verdict` line. Each is
+# with no triage verdict prints a `CI review: no verdict` line. A check run's
+# name is its workflow's to choose, so a verdict counts only from a GitHub
+# Actions job named triage, with an outcome the triage writes, on a PR from
+# the repo itself, and only when one check name carries it. Each line is
 # a blocker (exit 1) that neither stops --wait nor clears with time. Without
 # the flag neither is read, so a PR the review skipped is not held from its
 # author's hand-over. The triage job is mark-brannan/.github's claude-review.yml.
@@ -227,43 +230,51 @@ def conversations(threads, decision, head=None, fixer=None):
 
 
 RUNS = """query($o:String!,$r:String!,$oid:GitObjectID!){repository(owner:$o,name:$r){object(oid:$oid){
-... on Commit{checkSuites(first:50){nodes{checkRuns(first:50){nodes{
+... on Commit{checkSuites(first:50){nodes{app{slug} checkRuns(first:50){nodes{
 name status conclusion startedAt annotations(first:20){nodes{message}}}}}}}}}}"""
-VERDICT = re.compile(r"review triage: (\S+) \((.*)\)\s*$", re.S)  # claude-review.yml's tier step
+# claude-review.yml's tier step; an outcome word it never writes is no verdict.
+VERDICT = re.compile(r"review triage: (skip|default|deep) \((.*)\)\s*$", re.S)
 
 
-def is_triage(name):
-    return name == "triage" or name.endswith("/ triage")
+def is_triage(r):
+    """A check run that may carry the review's verdict: a job named triage, run by GitHub Actions."""
+    name = r.get("name") or ""
+    return r.get("app") == "github-actions" and (name == "triage" or name.endswith("/ triage"))
 
 
 def head_runs(owner, repo, sha):
-    """The head commit's check runs, each with its annotation messages as `notices`."""
+    """The head commit's check runs, each with its app's slug and its annotation messages as `notices`."""
     try:
         reply = json.loads(gh("api", "graphql", "-f", f"query={RUNS}",
                               "-f", f"o={owner}", "-f", f"r={repo}", "-f", f"oid={sha}"))
         suites = ((reply["data"]["repository"]["object"] or {}).get("checkSuites") or {}).get("nodes") or []
-        return [{**r, "notices": [a["message"] for a in r["annotations"]["nodes"]]}
+        return [{**r, "app": (s.get("app") or {}).get("slug"), "notices": [a["message"] for a in r["annotations"]["nodes"]]}
                 for s in suites for r in s["checkRuns"]["nodes"]]
     except NoGraphQL:
         r = f"repos/{owner}/{repo}"
-        return [{"name": c["name"], "status": c["status"].upper(), "conclusion": (c["conclusion"] or "").upper(),
-                 "startedAt": c.get("started_at") or "",
-                 "notices": [a["message"] for a in ghrest.rest(run_gh, f"{r}/check-runs/{c['id']}/annotations")]
-                 if is_triage(c["name"]) else []}
+        runs = [{"name": c["name"], "status": c["status"].upper(), "conclusion": (c["conclusion"] or "").upper(),
+                 "startedAt": c.get("started_at") or "", "app": (c.get("app") or {}).get("slug"), "id": c["id"]}
                 for c in ghrest.rest_pages(run_gh, f"{r}/commits/{sha}/check-runs", "check_runs")]
+        return [{**c, "notices": [a["message"] for a in ghrest.rest(run_gh, f"{r}/check-runs/{c['id']}/annotations")]
+                 if is_triage(c) else []} for c in runs]
 
 
-def ci_review(runs, sha):
-    """One line when CI's review skipped this head or left no verdict on it; none while triage runs."""
-    triage = [r for r in runs if is_triage(r.get("name") or "")]
+def ci_review(runs, sha, fork=False):
+    """One line when CI's review skipped this head or left no verdict on it; none while triage runs.
+    A fork's workflows are its author's to write, and the review never runs on one, so it has no verdict."""
+    fix = "fix: count no clean review round on this head until a review covers it"
+    if fork:
+        return [f"CI review: no verdict on head {sha[:7]}, a fork's pull request is never reviewed by CI; {fix}"]
+    triage = [r for r in runs if is_triage(r)]
     if any(is_pending(r) for r in triage):
         return []  # its `check pending` line already holds the PR
-    verdicts = [(r.get("startedAt") or "", m) for r in triage
+    verdicts = [(r.get("startedAt") or "", r["name"], m) for r in triage
                 for m in [VERDICT.match(x or "") for x in r.get("notices") or []] if m]
-    fix = "fix: count no clean review round on this head until a review covers it"
+    if len({v[1] for v in verdicts}) > 1:
+        return [f"CI review: no verdict on head {sha[:7]}, more than one check claims to be its triage; {fix}"]
     if not verdicts:
         return [f"CI review: no verdict on head {sha[:7]}, no triage notice found; {fix}"]
-    m = sorted(verdicts, key=lambda v: v[0])[-1][1]  # the latest run's last notice is its final word
+    m = sorted(verdicts, key=lambda v: v[0])[-1][2]  # the latest run's last notice is its final word
     if m[1] != "skip":
         return []
     return [f"CI review skipped head {sha[:7]}: {oneline(m[2], 200)}; {fix}"]
@@ -277,7 +288,8 @@ def must_be_open(state, merged=False):
 
 def graphql_read(owner, repo, n):
     pr = json.loads(gh("pr", "view", n, "--repo", f"{owner}/{repo}", "--json",
-                       "mergeStateStatus,mergeable,statusCheckRollup,headRefName,headRefOid,reviewDecision,state"))
+                       "mergeStateStatus,mergeable,statusCheckRollup,headRefName,headRefOid,reviewDecision,state,"
+                       "isCrossRepository"))
     must_be_open(pr.get("state"))
     replies = values(gh("api", "graphql", "--paginate", "-f", f"query={COMMITS}",
                         "-f", f"owner={owner}", "-f", f"name={repo}", "-F", f"n={n}"))
@@ -312,7 +324,8 @@ def rest_read(owner, repo, n):
     view = {"mergeStateStatus": pr["mergeable_state"].upper(),
             "mergeable": {True: "MERGEABLE", False: "CONFLICTING"}.get(pr["mergeable"], "UNKNOWN"),
             "statusCheckRollup": checks, "headRefName": pr["head"]["ref"], "headRefOid": sha,
-            "reviewDecision": "CHANGES_REQUESTED" if "CHANGES_REQUESTED" in latest.values() else ""}
+            "reviewDecision": "CHANGES_REQUESTED" if "CHANGES_REQUESTED" in latest.values() else "",
+            "isCrossRepository": ((pr["head"].get("repo") or {}).get("full_name") or "").lower() != f"{owner}/{repo}".lower()}
     commits = [{"oid": c["sha"], "author": {"name": c["commit"]["author"]["name"],
                                             "user": {"login": (c.get("author") or {}).get("login")}},
                 "signature": {"isValid": c["commit"]["verification"]["verified"],
@@ -367,7 +380,8 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
     if state == "UNKNOWN" or pr["mergeable"] == "UNKNOWN":
         out.append("GitHub has not yet computed whether the PR can merge; fix: run pr-blockers again in a minute")
     if review:
-        out += ci_review(head_runs(owner, repo, pr["headRefOid"]), pr["headRefOid"])
+        fork = pr.get("isCrossRepository") is not False  # unread is a fork: fail closed
+        out += ci_review([] if fork else head_runs(owner, repo, pr["headRefOid"]), pr["headRefOid"], fork)
     out = talk + conflicts + out
     if state == "BLOCKED" and not out:
         out.append("BLOCKED, cause not named by pr-blockers: likely review approval or a ruleset rule")

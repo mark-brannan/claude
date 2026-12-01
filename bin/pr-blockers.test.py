@@ -78,9 +78,10 @@ def page(*commits):
     return json.dumps({"data": {"repository": {"pullRequest": {"commits": {"nodes": list(commits)}}}}})
 
 
-def view(state="CLEAN", mergeable="MERGEABLE", checks=(), decision="", pr_state="OPEN"):
+def view(state="CLEAN", mergeable="MERGEABLE", checks=(), decision="", pr_state="OPEN", fork=False):
     return {"mergeStateStatus": state, "mergeable": mergeable, "headRefName": "feat", "headRefOid": HEAD,
-            "statusCheckRollup": list(checks), "reviewDecision": decision, "state": pr_state}
+            "statusCheckRollup": list(checks), "reviewDecision": decision, "state": pr_state,
+            "isCrossRepository": fork}
 
 
 HEAD = "h" * 40
@@ -99,18 +100,19 @@ def threads(*nodes):
 
 
 def triage(outcome="skip", why="cap: 3 reviews already on this PR (at most 3)", at="2026-01-01T00:00:01Z",
-           status="COMPLETED", name="review / triage"):
+           status="COMPLETED", name="review / triage", app="github-actions"):
     """claude-review.yml's triage job on the head, its notice the run's verdict (None: no notice)."""
     notes = [] if outcome is None else [f"review triage: {outcome} ({why})"]
-    return {"name": name, "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None,
-            "startedAt": at, "annotations": {"nodes": [{"message": x} for x in notes]}}
+    return {"app": app, "run": {"name": name, "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None,
+                                "startedAt": at, "annotations": {"nodes": [{"message": x} for x in notes]}}}
 
 
 def head_runs(*runs):
-    """The GraphQL reply for the head commit's check runs and their annotations."""
+    """The GraphQL reply for the head commit's check runs and their annotations, a suite per run."""
     other = {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "", "annotations": {"nodes": []}}
-    return json.dumps({"data": {"repository": {"object": {"checkSuites": {"nodes": [
-        {"checkRuns": {"nodes": [other]}}, {"checkRuns": {"nodes": list(runs)}}]}}}}})
+    suites = [{"app": {"slug": "github-actions"}, "checkRuns": {"nodes": [other]}}]
+    suites += [{"app": {"slug": r["app"]}, "checkRuns": {"nodes": [r["run"]]}} for r in runs]
+    return json.dumps({"data": {"repository": {"object": {"checkSuites": {"nodes": suites}}}}})
 
 
 def thread(resolved=False, outdated=False, path="a.py", line=7, login="rev", body="rename this\nplease"):
@@ -492,16 +494,21 @@ class Test(unittest.TestCase):
         self.assertNotIn("\x1b", out)
 
     def test_ci_review_without_graphql_reads_the_same_line(self):
-        code, want = self.run_tool(view(), page(commit("a")), runs=[triage()], flags=["--ci-review"])
+        for fork in (False, True):
+            self.ci_review_over_rest(fork)
+
+    def ci_review_over_rest(self, fork):
+        code, want = self.run_tool(view(fork=fork), page(commit("a")), runs=[triage()], flags=["--ci-review"])
         r, h = "repos/o/r", "h" * 40
+        actions = {"slug": "github-actions"}
         routes = {
             f"{r}/pulls/5": {"mergeable": True, "mergeable_state": "clean", "state": "open", "merged": False,
-                             "head": {"sha": h, "ref": "feat"}},
+                             "head": {"sha": h, "ref": "feat", "repo": {"full_name": "x/r" if fork else "o/r"}}},
             f"{r}/pulls/5/reviews": [],
             f"{r}/commits/{h}/check-runs": {"check_runs": [
                 {"id": 9, "name": "review / triage", "status": "completed", "conclusion": "success",
-                 "started_at": "2026-01-01T00:00:01Z"},
-                {"id": 8, "name": "lint", "status": "completed", "conclusion": "success"}]},
+                 "started_at": "2026-01-01T00:00:01Z", "app": actions},
+                {"id": 8, "name": "lint", "status": "completed", "conclusion": "success", "app": actions}]},
             f"{r}/check-runs/9/annotations": [{"message": "review triage: skip (cap: 3 reviews already on this PR "
                                                           "(at most 3))"}],
             f"{r}/commits/{h}/status": {"state": "success", "statuses": []},
@@ -516,8 +523,28 @@ class Test(unittest.TestCase):
                                capture_output=True, text=True, env=self.env)
         finally:
             (self.T / "nographql").unlink()
-        self.assertEqual((p.returncode, p.stdout), (code, want))
+        self.assertEqual((p.returncode, p.stdout), (code, want), fork)
         self.assertEqual(code, 1)
+        self.assertIn("a fork's pull request" if fork else "CI review skipped", want)
+
+    # A check run's name is anyone's to choose; a verdict counts only from the review's own triage.
+    def test_ci_review_on_a_fork_has_no_verdict_whatever_its_runs_say(self):
+        code, out = self.run_tool(view(fork=True), page(commit("a")), runs=[triage("default", "reviewed")],
+                                  flags=["--ci-review"])
+        self.assertEqual(code, 1)
+        self.assertTrue(out.startswith("CI review: no verdict on head hhhhhhh, a fork's"), out)
+
+    def test_ci_review_ignores_a_triage_from_another_app_or_an_unknown_outcome(self):
+        for runs in ([triage("default", "x", app="spoofer")], [triage("clean", "trust me")]):
+            code, out = self.run_tool(view(), page(commit("a")), runs=runs, flags=["--ci-review"])
+            self.assertEqual(code, 1)
+            self.assertTrue(out.startswith("CI review: no verdict"), out)
+
+    def test_ci_review_fails_closed_when_two_checks_claim_the_triage(self):
+        runs = [triage("default", "x"), triage("default", "x", name="triage", at="2026-01-01T00:00:09Z")]
+        code, out = self.run_tool(view(), page(commit("a")), runs=runs, flags=["--ci-review"])
+        self.assertEqual(code, 1)
+        self.assertIn("more than one check claims", out)
 
     def test_wait_ci_review_waits_for_ci_then_stops_on_the_skip(self):
         code, out, _, reads = self.run_wait([view(checks=[self.SLOW]), view(checks=[self.OK])], "--ci-review",
