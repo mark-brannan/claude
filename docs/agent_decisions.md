@@ -1016,3 +1016,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t221325z
 - Decision flow reads pencil calls from repos' decisions branches only, not the curia copies, so none is counted twice Undo: also glob curia/*/agent_decisions.md in load_decision_flow ([#520](https://github.com/mark-brannan/claude/pull/520))
+
+### 20261201t221333z
+- Decision flow counts no pencil call as seen: none carries a read-from mark Undo: filter on read-from in pencil_entry ([#520](https://github.com/mark-brannan/claude/pull/520))
