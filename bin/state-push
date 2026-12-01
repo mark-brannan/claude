@@ -45,11 +45,12 @@ def main():
     if not ahead():
         return 0
     try:
-        hook.set_deadline(int(os.environ.get("STATE_PUSH_SECS") or 100))
+        budget = int(os.environ.get("STATE_PUSH_SECS") or 100)
     except ValueError:
-        hook.set_deadline(100)
+        budget = 100
+    hook.set_deadline(budget)
     # A Stop that holds the lock pushes; wait a third of the budget at most.
-    with state.push_lock(max(0, hook.left(state.PUSH_LOCK_SECS) // 3)) as held:
+    with state.push_lock(max(0, budget // 3)) as held:
         if not held:
             return 0  # a Stop holds it, and pushes
         n = ahead()
