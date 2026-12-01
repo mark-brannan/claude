@@ -375,18 +375,20 @@ def last_reply(tp):
 
 def handoff_fence(text):
     """The last bare fence in text whose lead-in line names a hand-off, its
-    content dedented; '' when there is none."""
-    found, lead, inside_fence, keep, block = "", "", False, False, []
+    content dedented; '' when there is none. A fence closes on a bare run of
+    backticks at least as long as the one that opened it."""
+    found, lead, close, keep, block = "", "", 0, False, []
     for ln in text.split("\n"):
         s = ln.strip()
-        if not inside_fence:
-            if s.startswith("```"):
-                inside_fence, block = True, []
-                keep = s == "```" and bool(HANDOFF_LEAD.search(lead))
+        if not close:
+            m = re.match(r"(`{3,})(.*)", s)
+            if m:
+                close, block = len(m[1]), []
+                keep = not m[2].strip() and bool(HANDOFF_LEAD.search(lead))
             elif s:
                 lead = s
-        elif s == "```":
-            inside_fence, lead = False, ""
+        elif re.fullmatch(f"`{{{close},}}", s):
+            close, lead = 0, ""
             got = textwrap.dedent("\n".join(block)).strip("\n")
             if keep and got.strip():
                 found = got
@@ -1060,8 +1062,8 @@ class Stop:
             body = prompt
         # A hand-off the last reply gave as a fence is the body, until the
         # session it launched has taken the item.
-        fence = handoff_fence(last_reply(self.tp))
-        if fence and old_status != "taken":
+        fence = handoff_fence(last_reply(self.tp)) if old_status != "taken" else ""
+        if fence:
             body = fence
         status = old_status
         # A new prompt reopens a session's item: the last thing talked about
