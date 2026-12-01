@@ -39,6 +39,14 @@ and report it in the line below. A refused lease means someone
 else pushed, possibly the holder waking up: §6's stop rule applies. A
 cherry-pick that conflicts is a stop: abort it, push nothing, report.
 
+Once the push lands, tell the holder, so its next prompt shows the takeover
+(a dead holder is skipped; the link is the PR, and moves its card claim to
+this session):
+
+```
+python3 ~/.claude/lib/takeover.py tell <holder worktree path> "branch <the branch>" <the PR link>
+```
+
 **Live** — it is working, which narrows the work; it does not end it. Do
 every step that needs no push, from the same local branch. Reply to and
 resolve the threads that need no change, read the failing checks, merge the

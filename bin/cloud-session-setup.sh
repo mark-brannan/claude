@@ -105,6 +105,7 @@ lib/claude_costing/__init__.py
 lib/claude_costing/__main__.py
 lib/claude_costing/prices.json
 lib/sidlive.py
+lib/takeover.py
 lib/ids.py
 lib/lock.py
 lib/gitrun.py

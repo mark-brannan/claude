@@ -50,8 +50,10 @@ class WorkItemTest(unittest.TestCase):
         cls.reg, cls.proc = T / "sessions", T / "proc"  # a fixture registry and /proc
         cls.reg.mkdir()
         cls.proc.mkdir()
+        cls.notices = T / "state" / "claude" / "takeover"  # where a parked holder is told
         os.environ.update(WORK_ITEM_DIR=str(cls.dir), TMPDIR=str(T), WORK_ITEM_CLAIM_STAMP=str(quiet),
-                          CLAUDE_SESSIONS_DIR=str(cls.reg), CLAUDE_PROC_ROOT=str(cls.proc))
+                          CLAUDE_SESSIONS_DIR=str(cls.reg), CLAUDE_PROC_ROOT=str(cls.proc),
+                          XDG_STATE_HOME=str(T / "state"))
         cls.id = ok(A, "create", "--id", "1690000000077c62eb", "--repo", "mark-brannan/dotfiles", "--model", "sonnet",
                     "--effort", "medium", "--points", "3",
                     "--brief", f"Measure growth per day. {LINK}", "Size the store")
@@ -224,10 +226,15 @@ class WorkItemTest(unittest.TestCase):
         self.assertEqual(fact(it, "holder_stale"), "yes", "a dead local holder is free at once")
         ok(A, "claim", it)
         self.assertEqual(fact(it, "holder"), "077c62eb")
+        self.assertFalse(self.notices.exists(), "a dead holder is not told")
         # idle, and the user has since prompted another session: parked, free
         self.session(B + "x", newer=True)
         it = held("12", fresh)
         self.assertEqual(fact(it, "holder_stale"), "yes", "a parked local holder is free")
+        ok(A, "claim", it)
+        rows = [json.loads(l) for l in (self.notices / f"{B}x.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["what"], r["by"]) for r in rows], [(f"work item {it}", A)],
+                         "a parked holder is told the claim took its item")
         # idle, nothing newer: live, however long since its last line
         self.session(B + "x")
         it = held("13", old)

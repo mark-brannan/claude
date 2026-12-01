@@ -415,6 +415,16 @@ def stamp_holder(home, sid):
     return ""
 
 
+def tell_holder(holder, what):
+    """A claim that took the item from a parked holder tells it (lib/takeover.py);
+    a dead or unseen one is not told. The claim has landed, so nothing here fails it."""
+    try:
+        import takeover
+        takeover.tell(holder, what)
+    except Exception:  # noqa: BLE001 -- no lib, an odd registry: nobody told
+        pass
+
+
 def list_items(args):
     """One TSV row per item, oldest id first, done and closed left out unless
     --all: id owner status holder updated repo line. holder is the live
@@ -626,8 +636,11 @@ def main(argv):
             refuse(f"{it.id}: its home {it.facts()['home']} carries a live claim stamp "
                    f"from session {held}")
         it.lock()
+        f = it.facts()
         it.move(sid, "claimed")
         it.append(sid, "status=claimed")
+        if f["holder"] and f["holder"] != sid and f["holder_stale"] == "yes":
+            tell_holder(f["holder"], f"work item {it.id}")
     elif cmd == "release":
         sid = me()
         it.lock()
