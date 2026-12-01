@@ -206,18 +206,26 @@ class Records(Base):
                 self.assertEqual(self.record(f"c{i}"), ["cwd\t/w"])
 
     def test_git_push_records_the_dir_it_pushed_from(self):
+        w = Path(self.tmp.name) / "w"
+        for d in ("wt/b2", "sub", "a/b", "wt/a b", "b"):
+            (w / d).mkdir(parents=True, exist_ok=True)
+        (self.home / "wt").mkdir()
         cases = [
-            ("-C absolute", "git -C /wt/b2 push -u origin HEAD", ["cwd\t/wt/b2"]),
-            ("-C relative to cwd", "git -C sub push", ["cwd\t/w/sub"]),
-            ("-C twice, each relative to the last", "git -C a -C b push", ["cwd\t/w/a/b"]),
-            ("-C quoted with a space", 'git -C "/wt/a b" push', ["cwd\t/wt/a b"]),
-            ("-c is not -C", "git -c push.default=current push", ["cwd\t/w"]),
-            ("two pushes, two dirs", "git -C /a push; git -C /b push", ["cwd\t/a", "cwd\t/b"]),
-            ("a repeat is one line", "git -C /a push; git -C /a push --tags", ["cwd\t/a"]),
+            ("-C absolute", f"git -C {w}/wt/b2 push -u origin HEAD", [f"cwd\t{w}/wt/b2"]),
+            ("-C relative to cwd", "git -C sub push", [f"cwd\t{w}/sub"]),
+            ("-C twice, each relative to the last", "git -C a -C b push", [f"cwd\t{w}/a/b"]),
+            ("-C quoted with a space", f'git -C "{w}/wt/a b" push', [f"cwd\t{w}/wt/a b"]),
+            ("-C ~ is the home dir", "git -C ~/wt push", [f"cwd\t{self.home}/wt"]),
+            ("-c is not -C", "git -c push.default=current push", [f"cwd\t{w}"]),
+            ("two pushes, two dirs", f"git -C {w}/a push; git -C {w}/b push", [f"cwd\t{w}/a", f"cwd\t{w}/b"]),
+            ("a repeat is one line", f"git -C {w}/a push; git -C {w}/a push --tags", [f"cwd\t{w}/a"]),
+            # The scanner sees the word, not the shell's value: over-match on the cwd, never silence.
+            ("-C an unexpanded variable", 'git -C "$wt" push', [f"cwd\t{w}"]),
+            ("-C a dir that is not there", "git -C /nowhere push", [f"cwd\t{w}"]),
         ]
         for i, (desc, cmd, want) in enumerate(cases):
             with self.subTest(desc):
-                self.inject(bash(f"g{i}", cmd, cwd="/w"))
+                self.inject(bash(f"g{i}", cmd, cwd=str(w)))
                 self.assertEqual(self.record(f"g{i}"), want)
 
     def test_git_without_push_is_silent(self):
@@ -264,8 +272,9 @@ class NoScanner(Base):
     def test_no_plugin_file(self):
         self.plugins.unlink()
         self.check("nf1", "echo gh pr view 5")  # over-matches
-        self.inject(bash("nf2", "echo x; git -C /wt push", cwd="/w"))
-        self.assertEqual(self.record("nf2"), ["cwd\t/wt", "cwd\t/w"])  # the pushed dir, and cwd (over-match)
+        wt = Path(self.tmp.name)
+        self.inject(bash("nf2", f"echo x; git -C {wt} push", cwd="/w"))
+        self.assertEqual(self.record("nf2"), [f"cwd\t{wt}", "cwd\t/w"])  # the pushed dir, and cwd (over-match)
 
     def test_gone_install_path(self):
         self.plugin_at(Path(self.tmp.name) / "nowhere")

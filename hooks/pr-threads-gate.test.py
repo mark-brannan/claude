@@ -164,7 +164,7 @@ class Recorder(Base):
 
     def test_lines(self):
         self.assertEqual(self.bash("gh pr view 25 --repo o/r --comments"), ["cwd\t/work/here"])
-        self.assertIn("cwd\t/wt/x", self.bash("git -C /wt/x push"))
+        self.assertIn(f"cwd\t{self.root}", self.bash(f"git -C {self.root} push"))
         self.assertEqual(self.bash("git push", agent_id="a9"), ["cwd\t/work/here"])
         mcp = {"session_id": "r2", "tool_name": "mcp__github__pull_request_read",
                "tool_input": {"owner": "o", "repo": "r", "pullNumber": 8}}

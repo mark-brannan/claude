@@ -151,6 +151,7 @@ def checkout(cwd, dirs):
     """The dir a call worked in: git applies each -C in turn, relative to the last."""
     path = cwd
     for d in dirs:
+        d = os.path.expanduser(d)
         path = os.path.join(path, d) if path else d
     return os.path.normpath(path) if path else ""
 
@@ -214,6 +215,8 @@ def main():
         record = os.path.join(tmp, f"claude-pr-threads.{tag}" + (f".{safe(agent)}" if agent else ""))
         cwd = jq_str(ev.get("cwd"))
         for path in dict.fromkeys(checkout(cwd, dirs) for _, dirs in calls):
+            if path and not os.path.isdir(path):
+                path = cwd  # an unexpanded $VAR in -C: the scanner sees the word, not the shell's value
             if path:
                 append(record, f"cwd\t{path}")
         # The marker lives in tmp on purpose: it dies with the machine (cloud
