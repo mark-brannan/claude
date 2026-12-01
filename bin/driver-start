@@ -7,7 +7,11 @@
 #   driver-start [--cwd <dir>] [--wait <seconds>] [--relay] <parent-id>
 #
 # Refused (exit 1) when the parent cannot be read, or its log already carries
-# `driver_session=`: one driver per yes. Otherwise it runs
+# `driver_session=` for a driver that is not dead: one driver per yes. A dead
+# one, read as /pickup reads a claim's holder (lib/sidlive.py, no grace), gets
+# a successor as a relay would, logged with `relayed_from=` the dead one,
+# unless another session holds the parent live. Parked, waiting, live, or a
+# session this box's registry does not know, is refused. Otherwise it runs
 #
 #   claude --bg --remote-control "Driver <parent-id>" -n "Driver <parent-id>"
 #          [--model <m>] [--effort <e>] "/pickup <parent-id>"
@@ -26,8 +30,8 @@
 # Refused (exit 1), with the numbers, when available RAM plus free swap is
 # under config.json's memory.floor_gb (lib/memfloor.py); a relay too.
 #
-# --relay is the one way past that refusal: a driver at about 100k context
-# hands the batch to a successor. It is allowed only from the session that
+# --relay is the way past that refusal for a live driver: one at about 100k
+# context hands the batch to a successor. It is allowed only from the session that
 # holds the parent (`work-item fold` holder, CLAUDE_CODE_SESSION_ID), so
 # there is still one live driver, however the driver was started. It
 # releases the parent (the successor's /pickup claims it), starts the
@@ -57,6 +61,10 @@ try:
     import memfloor  # noqa: E402
 except ImportError:
     memfloor = None
+try:
+    import sidlive  # noqa: E402
+except ImportError:
+    sidlive = None
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 WORK_ITEM = os.path.join(HERE, "work-item")
@@ -181,24 +189,56 @@ def require_memory():
         die(why)
 
 
+def sid8(sid):
+    return sid.replace("-", "")[:8].lower()
+
+
+def driver_verdict(sid):
+    """dead | live | parked | waiting for the logged driver, or None when this
+    box's registry does not know it. Only dead frees the parent: a driver
+    idles between workflow notifications, so parked is still a driver."""
+    if sidlive is None:
+        return None
+    try:
+        return sidlive.verdict(sid)
+    except Exception:  # an odd registry: unseen
+        return None
+
+
+def check_dead(item, held):
+    """Die unless the logged driver <held> is dead and no other session holds
+    <item> live. Returns the dead driver's short id."""
+    v = driver_verdict(held)
+    if v != "dead":
+        die("%s already has one, session %s, %s: one session per yes"
+            % (item, held, v or "not known on this box"))
+    r = subprocess.run([WORK_ITEM, "fold", item], text=True, capture_output=True)
+    holder = re.search(r"^holder=(\S*)", r.stdout, re.M)
+    stale = re.search(r"^holder_stale=(\S*)", r.stdout, re.M)
+    if holder and holder.group(1) and not (stale and stale.group(1) == "yes"):
+        die("%s: driver %s is dead, but session %s holds the parent" % (item, held, holder.group(1)))
+    return sid8(held)
+
+
 def check_relay(item):
     """Die unless the caller holds <item>: the claim, as the session hook
     reads it, decides who is the driver. Returns the caller's short id."""
     r = subprocess.run([WORK_ITEM, "fold", item], text=True, capture_output=True)
     holder = re.search(r"^holder=(\S*)", r.stdout, re.M)
-    me = os.environ.get("CLAUDE_CODE_SESSION_ID", "").replace("-", "")[:8].lower()
+    me = sid8(os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
     if not me or not holder or holder.group(1) != me:
         die("only the session holding %s may relay, not %s" % (item, me or "no session"))
     return me
 
 
-def start(item, text, name, prompt, key, facts, cwd, wait, relay=False, extra=""):
+def start(item, text, name, prompt, key, facts, cwd, wait, relay=False, extra="", replace=False):
     """Start one background session named <name> running <prompt> in <cwd>,
     log `<key>=<session uuid>` on <item>, and print how to attach. Refused
     when <text> already carries <key>=, unless <relay> and the caller is the
-    session it names. Returns the exit code."""
+    session it names, or <replace> (the session it names is dead). Returns
+    the exit code."""
     held = held_by(text, key)
-    if held and not relay:
+    if held and not (relay or replace):
         die("%s already has one, session %s: one session per yes" % (item, held))
     require_login()
 
@@ -253,15 +293,22 @@ def main():
     check_args(a, a.parent)
     require_memory()
     text, facts = parent_facts(a.parent)
+    held = "" if a.relay else held_by(text, "driver_session")
+    dead = check_dead(a.parent, held) if held else ""
     # The batch's name rides on the log, so a successor keeps it.
     kept = re.findall(r"\bdriver_about=(\S+)", text)
-    about = a.about or (kept[-1] if a.relay and kept else "")
+    about = a.about or (kept[-1] if (a.relay or dead) and kept else "")
     name = session_name(a.parent, text, about)
     kept_slug = slug(about_of(text, about))
     extra = "driver_about=%s" % kept_slug if kept_slug else ""
-    if a.relay:
+    if a.relay or dead:
         name += " relay %d" % (len(re.findall(r"\brelayed_from=", text)) + 1)
     prompt = "/pickup %s" % a.parent
+    if dead:
+        print("driver session %s is dead; starting a successor" % held, flush=True)
+        extra = ("%s relayed_from=%s" % (extra, dead)).strip()
+        return start(a.parent, text, name, prompt, "driver_session", facts, a.cwd, a.wait,
+                     extra=extra, replace=True)
     if not a.relay:
         return start(a.parent, text, name, prompt, "driver_session", facts, a.cwd, a.wait,
                      extra=extra)
