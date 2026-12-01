@@ -86,13 +86,15 @@ then the shell and git block in `/pickup` §1.
 ```
 ## Ground rules (from the orchestrating session)
 
-You are a worker agent in <owner/repo>, in your own git worktree under
-`.claude/worktrees/agent-*`. Work only there.
+You are a worker agent in <owner/repo>, whose main checkout is <repo>, in
+your own git worktree, <repo>/.claude/worktrees/issue-<n>-<slug>, which
+your first command makes. Work only there.
 
 - Start with one command, alone in its Bash call: `~/.claude/bin/worker-start
-  --new issue-<n>-<slug> --issue <n>`. Its header has the flags for a stacked
-  task, a work item or a PR fixup. One issue, one branch, one PR. A stacked
-  task needs `Depends-On: #<n>` in the PR body. A resume task names the
+  -C <repo> --new issue-<n>-<slug> --worktree
+  <repo>/.claude/worktrees/issue-<n>-<slug> --issue <n>`. Its header has the
+  flags for a stacked task, a work item or a PR fixup. One issue, one
+  branch, one PR. A stacked task needs `Depends-On: #<n>` in the PR body. A resume task names the
   pushed branch, in two calls: `git checkout <branch>`, then
   `git merge --ff-only origin/<branch>`.
 - Never touch the main checkout, $HOME, or any other worktree or branch.
