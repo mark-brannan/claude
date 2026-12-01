@@ -39,6 +39,7 @@ chmod +x "$T/bin/gh-agent"; printf 'GITHUB_PERSONAL_ACCESS_TOKEN=ghp_abc123\n' >
 : > "$T/.config/secrets/agent-bot.env"
 ok 'the App secret present: the App token' '{"Authorization":"Bearer ghs_app.tok-1"}' "$(HOME="$T" bash "$A" 2>/dev/null)"
 ok 'AGENT_BOT_OFF=1 keeps the PAT' "$want" "$(HOME="$T" AGENT_BOT_OFF=1 bash "$A" 2>/dev/null)"
+ok 'AGENT_BOT_OFF=0 is the escape unset' '{"Authorization":"Bearer ghs_app.tok-1"}' "$(HOME="$T" AGENT_BOT_OFF=0 bash "$A" 2>/dev/null)"
 : > "$T/mint-fails"; HOME="$T" bash "$A" >"$T/out" 2>"$T/err"; rc=$?
 ok 'a failed mint fails' 1 "$rc"; ok 'a failed mint prints no header, not the PAT' 0 "$(wc -c < "$T/out")"
 ok 'a failed mint says so' 1 "$(grep -c "agent App's token mint failed" "$T/err")"
