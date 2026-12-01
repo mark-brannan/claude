@@ -953,3 +953,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t111040z
 - A broken day-decisions.json is replaced without a trace; the day's other ended sessions' counts are lost (they were unreadable already) Undo: have _day_load trace once before returning {} ([#512](https://github.com/mark-brannan/claude/pull/512))
+
+### 20261201t111046z
+- No merge driver for day-decisions.json in the claude repo: the state repo untracked and gitignored it (aeb0bea91d), so machines no longer conflict on it Undo: re-track the file in the state repo and add a JSON merge driver ([#512](https://github.com/mark-brannan/claude/pull/512))
