@@ -401,6 +401,19 @@ class PerAgent(Base):
         self.lacks("o/r#4[23]")
         self.lacks("git switch")
 
+    def test_sub_agent_reading_in_the_parents_checkout_is_not_gated(self):
+        # Recorder and gate end to end: an Explore sub-agent shares the
+        # parent's cwd, whose branch is the parent's PR.
+        self.pr("pa5", "o/r", "50")
+        parent = self.root / "prs" / "o_r-50"
+        for cmd in ("gh pr diff 50", "gh pr view 50 --comments"):
+            subprocess.run([sys.executable, str(RECORDER)], capture_output=True, text=True, env=self.env,
+                           input=json.dumps({"session_id": "pa5", "cwd": str(parent), "agent_id": "ex1",
+                                             "tool_name": "Bash", "tool_input": {"command": cmd}}))
+        self.assertSilent("pa5", "open", agent="ex1")
+        self.assertBlocks("pa5", "open")  # the parent still answers for its own PR
+        self.says("o/r#50")
+
     def test_sub_agent_with_no_record_is_silent(self):
         self.pr("pa4", "o/r", "41")
         self.assertSilent("pa4", "open", agent="clean")

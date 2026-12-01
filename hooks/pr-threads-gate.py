@@ -86,11 +86,6 @@ DETACHED_NOTE = ("If your worktree's HEAD is now detached (a sub-agent's branch 
                  "`git switch <branch>` there takes it back before you commit.")
 
 
-def safe(s):
-    """s as a file-name part: anything outside [A-Za-z0-9_-] becomes _."""
-    return re.sub(rb"[^A-Za-z0-9_-]", b"_", s.encode("utf-8")).decode()
-
-
 class Blocked(Exception):
     """The gate's answer is a block with this reason; raised to unwind."""
 
@@ -362,8 +357,9 @@ def verdict(ev):
     sid = jq_str(ev.get("session_id"))
     if not sid:
         return None
+    import pr_record  # lib/, on sys.path once lib_state is in
     agent = jq_str(ev.get("agent_id"))  # SubagentStop: the finishing sub-agent's own record
-    record = os.path.join(tmpdir(), f"claude-pr-threads.{safe(sid)}" + (f".{safe(agent)}" if agent else ""))
+    record = pr_record.path(sid, agent)
     try:
         if os.path.getsize(record) == 0:
             return None

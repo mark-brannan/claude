@@ -45,10 +45,12 @@ The record: an agent owns the PR whose branch it holds or pushed; naming a
 PR (a read, a comment, a resolve) is not ownership. So each matching call
 appends "cwd<TAB>dir" -- the dir a `git -C <dir> push` pushed from, else the
 call's cwd -- and the gate asks gh, at the agent's finish, which PR the
-branch there belongs to. One record per agent: the main session's is
-$TMPDIR/claude-pr-threads.<session>, a sub-agent's (its payload carries
-agent_id beside the parent's session_id) is ...<session>.<agent_id>, so a
-parent never gates on a sub-agent's PR. MCP calls inject the text and record
+branch there belongs to. One record per agent (lib/pr_record.py), so a
+parent never gates on a sub-agent's PR. A sub-agent's payload carries the
+parent's cwd unless the Agent tool gave it a worktree of its own, so its
+calls count only when they push, or run in its own agent-<agent_id>
+worktree: a reviewer reading the parent's PR from the parent's checkout
+holds nothing. MCP calls inject the text and record
 nothing: none of them holds or pushes a branch. Design:
 easy-grind/inputs/2026-10-22-confer-sub-agent-stop-gate.md.
 """
@@ -73,6 +75,9 @@ BASH_MATCH = re.compile(
     rf"|(^|{NOT_WORD})gh-resolve-thread({SP}|$)"
     rf"|(^|[;&|(`]){SP}*mergify{SP}+(stack{SP}+(push|checkout|sync)({SP}|$)|(queue|merge)({SP}|$))"
     rf"|(^|[;&|(`]){SP}*(git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push({SP}|$)", re.M)
+# A call that pushes a branch: what a sub-agent sharing its parent's checkout still owns.
+PUSH = re.compile(rf"(^|[;&|(`]){SP}*((git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push|mergify{SP}+stack{SP}+(push|sync))"
+                  rf"({SP}|$)", re.M)
 MCP_TOOL = re.compile(r"^mcp__.*github.*__", re.S)
 MCP_PR = re.compile(r"pull_request|review", re.I)
 # The raw command's `git -C <dir> push`, for the no-scanner fallback.
@@ -166,8 +171,10 @@ def append(record, line):
         pass
 
 
-def safe(s):
-    return re.sub(rb"[^A-Za-z0-9_-]", b"_", s.encode("utf-8")).decode()
+def own_worktree(path, agent):
+    """True when path is in the worktree the Agent tool made for this sub-agent."""
+    parts = os.path.normpath(path).split(os.sep)
+    return any(parts[i:i + 3] == [".claude", "worktrees", f"agent-{agent}"] for i in range(len(parts)))
 
 
 def rules_section(rules):
@@ -209,16 +216,21 @@ def main():
     # The record is what the gate runs on at this agent's finish; the text below fires once.
     sid = jq_str(ev.get("session_id"))
     if sid:
-        tag = safe(sid)
+        import pr_record  # lib/, on sys.path once lib_state is in
+        tag = pr_record.safe(sid)
         tmp = os.environ.get("TMPDIR") or "/tmp"
         agent = jq_str(ev.get("agent_id"))
-        record = os.path.join(tmp, f"claude-pr-threads.{tag}" + (f".{safe(agent)}" if agent else ""))
+        record = pr_record.path(sid, agent)
         cwd = jq_str(ev.get("cwd"))
-        for path in dict.fromkeys(checkout(cwd, dirs) for _, dirs in calls):
+        owned = {}
+        for line, dirs in calls:
+            path = checkout(cwd, dirs)
             if path and not os.path.isdir(path):
                 path = cwd  # an unexpanded $VAR in -C: the scanner sees the word, not the shell's value
-            if path:
-                append(record, f"cwd\t{path}")
+            if path and (not agent or PUSH.search(line) or own_worktree(path, agent)):
+                owned[path] = True
+        for path in owned:
+            append(record, f"cwd\t{path}")
         # The marker lives in tmp on purpose: it dies with the machine (cloud
         # VM) or the reboot, and must never land in a state repo.
         marker = os.path.join(tmp, f"claude-pr-ownership-context.{tag}")

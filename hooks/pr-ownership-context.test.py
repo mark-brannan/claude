@@ -245,21 +245,38 @@ class Records(Base):
 
     def test_one_record_per_agent(self):
         # Real-shaped PreToolUse payloads: a sub-agent's carries agent_id and
-        # agent_type beside the parent's session_id and its own worktree cwd.
+        # agent_type beside the parent's session_id; cwd is its own worktree
+        # when the Agent tool made one, else the parent's checkout.
         sid = "a4ab7805-1111-2222-3333-444455556666"
+        aid = "a5a60ec458a120a81"
         common = {"hook_event_name": "PreToolUse", "permission_mode": "auto",
                   "transcript_path": f"/home/u/.claude/projects/-home-u-claude/{sid}.jsonl"}
-        sub = {**common, "agent_id": "a5a60ec458a120a81", "agent_type": "general-purpose",
-               "tool_use_id": "toolu_sub"}
-        wt = "/home/u/claude/.claude/worktrees/agent-a5a60ec4"
-        for cmd in ("git push -u origin fix/x", "gh pr comment 188 -R mark-brannan/claude -b hi"):
+        sub = {**common, "agent_id": aid, "agent_type": "general-purpose", "tool_use_id": "toolu_sub"}
+        wt = f"/home/u/claude/.claude/worktrees/agent-{aid}"
+        for cmd in ("gh pr view 188 -R mark-brannan/claude", "gh-resolve-thread PRRT_abc"):
             self.run_hook(bash(sid, cmd, cwd=wt, **sub))
         self.run_hook(bash(sid, "git push", cwd="/home/u/claude", tool_use_id="toolu_main", **common))
-        self.assertEqual(set(self.record(sid, "a5a60ec458a120a81")), {f"cwd\t{wt}"})
+        self.assertEqual(self.record(sid, aid), [f"cwd\t{wt}"] * 2)
         self.assertEqual(self.record(sid), ["cwd\t/home/u/claude"])
 
+    def test_sub_agent_in_the_parents_checkout_owns_only_what_it_pushes(self):
+        # An Explore or review sub-agent shares the parent's cwd: reading the
+        # parent's PR from there is not holding it.
+        parent = Path(self.tmp.name) / "parent"
+        own = Path(self.tmp.name) / "wt"
+        own.mkdir()
+        sub = {"agent_id": "b1", "agent_type": "Explore"}
+        for cmd in ("gh pr diff 498", "gh pr view 498 --comments", "gh-resolve-thread PRRT_x",
+                    "mergify queue add", "git -C /nowhere/b2 log"):
+            self.run_hook(bash("sp", cmd, cwd=str(parent), **sub))
+        self.assertEqual(self.record("sp", "b1"), [])
+        self.run_hook(bash("sp", f"git -C {own} push", cwd=str(parent), **sub))
+        self.run_hook(bash("sp", "mergify stack push", cwd=str(parent), **sub))
+        self.assertEqual(self.record("sp", "b1"), [f"cwd\t{own}", f"cwd\t{parent}"])
+        self.assertEqual(self.record("sp"), [])  # and nothing lands on the parent
+
     def test_ids_become_safe_file_names(self):
-        self.inject(bash("a/b c", "gh pr view", cwd="/w", agent_id="x/../y"))
+        self.inject(bash("a/b c", "git push", cwd="/w", agent_id="x/../y"))
         self.assertEqual(self.record("a_b_c", "x____y"), ["cwd\t/w"])
 
 
