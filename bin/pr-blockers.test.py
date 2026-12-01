@@ -90,7 +90,7 @@ BASE = "b" * 40
 def view(state="CLEAN", mergeable="MERGEABLE", checks=(), decision="", pr_state="OPEN", fork=False):
     return {"mergeStateStatus": state, "mergeable": mergeable, "headRefName": "feat", "headRefOid": HEAD,
             "statusCheckRollup": list(checks), "reviewDecision": decision, "state": pr_state,
-            "isCrossRepository": fork, "baseRefName": "main", "baseRefOid": BASE}
+            "isCrossRepository": fork, "baseRefOid": BASE}
 
 
 HEAD = "h" * 40
@@ -576,12 +576,17 @@ class Test(unittest.TestCase):
 
     def test_ci_review_has_no_verdict_when_the_pr_edits_a_workflow_file(self):
         """The run executes the head's copy of a caller, so a PR that edits one can write any verdict."""
-        pad = tuple(f"d/{i}.py" for i in range(100))  # a full page of files may hide a workflow
-        for files in ((REVIEW_YML,), ("bin/x.py", ".github/workflows/other.yml"), pad):
+        for files in ((REVIEW_YML,), ("bin/x.py", ".github/workflows/other.yml")):
             code, out = self.run_tool(view(), page(commit("a")), runs=[triage("default", "reviewed")],
                                       flags=["--ci-review"], files=files)
             self.assertEqual(code, 1, files[:1])
             self.assertTrue(out.startswith("CI review: no verdict on head hhhhhhh, the PR edits a workflow file"), out)
+
+    def test_ci_review_does_not_blame_workflows_for_a_full_page_of_other_files(self):
+        pad = tuple(f"d/{i}.py" for i in range(100))
+        _, out = self.run_tool(view(), page(commit("a")), runs=[triage("default", "reviewed")],
+                               flags=["--ci-review"], files=pad)
+        self.assertNotIn("edits a workflow file", out)
 
     def test_ci_review_reads_the_base_by_oid_not_by_branch_name(self):
         """A tag named like the base branch shadows `main:path`; the base commit's oid cannot be shadowed."""

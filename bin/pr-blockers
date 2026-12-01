@@ -321,10 +321,10 @@ def ci_review(callers, runs, sha, unreadable=None):
 
 def touches_workflows(owner, repo, n):
     """Whether a PR's changed files include a workflow file, read over REST, which GraphQL-less sessions share.
-    A full page of files may hide one, so it counts."""
+    """
     files = ghrest.rest_pages(run_gh, f"repos/{owner}/{repo}/pulls/{n}/files")
     paths = [p for f in files for p in (f["filename"], f.get("previous_filename") or "")]
-    return len(files) >= 100 or any(p.startswith(".github/workflows/") for p in paths)
+    return any(p.startswith(".github/workflows/") for p in paths)
 
 
 def must_be_open(state, merged=False):
@@ -336,7 +336,7 @@ def must_be_open(state, merged=False):
 def graphql_read(owner, repo, n):
     pr = json.loads(gh("pr", "view", n, "--repo", f"{owner}/{repo}", "--json",
                        "mergeStateStatus,mergeable,statusCheckRollup,headRefName,headRefOid,reviewDecision,state,"
-                       "isCrossRepository,baseRefName,baseRefOid"))
+                       "isCrossRepository,baseRefOid"))
     must_be_open(pr.get("state"))
     replies = values(gh("api", "graphql", "--paginate", "-f", f"query={COMMITS}",
                         "-f", f"owner={owner}", "-f", f"name={repo}", "-F", f"n={n}"))
@@ -371,7 +371,7 @@ def rest_read(owner, repo, n):
             "statusCheckRollup": checks, "headRefName": pr["head"]["ref"], "headRefOid": sha,
             "reviewDecision": "CHANGES_REQUESTED" if "CHANGES_REQUESTED" in latest.values() else "",
             "isCrossRepository": ((pr["head"].get("repo") or {}).get("full_name") or "").lower() != f"{owner}/{repo}".lower(),
-            "baseRefName": (pr.get("base") or {}).get("ref"), "baseRefOid": (pr.get("base") or {}).get("sha")}
+            "baseRefOid": (pr.get("base") or {}).get("sha")}
     commits = [{"oid": c["sha"], "author": {"name": c["commit"]["author"]["name"],
                                             "user": {"login": (c.get("author") or {}).get("login")}},
                 "signature": {"isValid": c["commit"]["verification"]["verified"],
