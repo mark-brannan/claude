@@ -925,3 +925,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t101558z
 - driver-start does not replace a dead driver while another session holds the parent live. Undo: drop the fold check in check_dead ([#504](https://github.com/mark-brannan/claude/pull/504))
+
+### 20261201t101609z
+- A dead driver's successor is named and logged as a relay (relay N, relayed_from=), and the dead claim is not released, since work-item reads a dead holder as let go. Undo: name and log the restart apart from a relay ([#504](https://github.com/mark-brannan/claude/pull/504))
