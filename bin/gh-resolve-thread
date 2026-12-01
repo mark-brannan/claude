@@ -117,7 +117,12 @@ detached_on_pr() {
   [ "$state" = OPEN ] && [ -n "$baseref" ] || { why="the PR is ${state:-of unknown state}"; return 1; }
   printf '%s\n' "$headoid" | grep -Eqx '[0-9a-f]{40,64}' || { why="GitHub gave no head commit"; return 1; }
   git rev-parse -q --verify "refs/remotes/origin/$baseref" >/dev/null || { why="origin/$baseref is missing; fetch it"; return 1; }
-  git merge-base --is-ancestor "$headoid" HEAD 2>/dev/null || { why="HEAD does not contain the PR's head $short"; return 1; }
+  git merge-base --is-ancestor "$headoid" HEAD 2>/dev/null
+  case $? in
+    0) ;;
+    1) why="HEAD does not contain the PR's head $short"; return 1 ;;
+    *) why="the PR's head $short is not fetched; fetch it"; return 1 ;;
+  esac
   git merge-base --is-ancestor "$headoid" "refs/remotes/origin/$baseref" 2>/dev/null
   [ $? -eq 1 ] || { why="the PR's head $short is already on origin/$baseref"; return 1; }
 }

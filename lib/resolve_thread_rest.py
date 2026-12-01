@@ -77,8 +77,11 @@ def local_checkout(repo, pr):
         return False, "GitHub gave no head commit"
     if rc("git", "rev-parse", "-q", "--verify", base_ref) != 0:
         return False, f"origin/{base} is missing; fetch it"
-    if rc("git", "merge-base", "--is-ancestor", sha, "HEAD") != 0:
+    in_head = rc("git", "merge-base", "--is-ancestor", sha, "HEAD")
+    if in_head == 1:
         return False, f"HEAD does not contain the PR's head {sha[:7]}"
+    if in_head != 0:
+        return False, f"the PR's head {sha[:7]} is not fetched; fetch it"
     if rc("git", "merge-base", "--is-ancestor", sha, base_ref) != 1:
         return False, f"the PR's head {sha[:7]} is already on origin/{base}"
     return True, ""

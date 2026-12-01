@@ -152,6 +152,11 @@ class RestRoute(unittest.TestCase):
         self.git("checkout", "-q", "--detach", base)
         self.assert_refused("behind the head", "does not contain")
 
+    def test_reply_refused_detached_with_an_unfetched_head(self):
+        self.detached_fixer()
+        self.pr(head={"ref": "feat", "sha": "e" * 40})
+        self.assert_refused("unfetched head", "is not fetched")
+
     def test_reply_refused_detached_without_a_usable_head_sha(self):
         self.detached_fixer()
         for sha in ("", "not-a-sha"):

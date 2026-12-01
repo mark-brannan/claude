@@ -146,6 +146,9 @@ for HEADOID in '' 'not-a-sha'; do
   thread 'Please also handle the empty case.'
   refused "with head commit '$HEADOID'" "no head commit"
 done
+HEADOID=$(printf 'e%.0s' $(seq 40))
+thread 'Please also handle the empty case.'
+refused "with a head commit not fetched" "is not fetched"
 unset HEADOID
 git -C "$T/repo" checkout -q feat
 printf '%s\n' "$RESOLVED" > "$T/gh.out"
