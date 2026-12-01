@@ -29,8 +29,10 @@ What it writes (pencil):
     sees, with one link line: the PR when there is one, else the session's
     checkpoint log in the state repo. Never rewritten. Later Stops log only
     `stop`, with `home=` when the PR changed.
-  - a claimed item keeps its brief; it gets one `stop` line on its first
-    Stop, and `home=` the PR only while it has no home of its own.
+  - a claimed item keeps its brief; it gets a `stop` line on its first
+    Stop and on any later Stop once refresh_due, so a reader on another
+    machine sees the claim live, and `home=` the PR only while it has no
+    home of its own.
 
 Fails open: prints one outcome line for the checkpoint and exits 0, whatever
 happens. A refused mint is never retried under another id. lib/ is found
@@ -41,6 +43,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 import lib_state  # noqa: F401  (puts lib/ on sys.path)
 import gitrun
@@ -149,6 +152,20 @@ def epoch(iso):
         return None
 
 
+def refresh_due(path, sid8):
+    """Whether this session's newest line on the item is a quarter of the
+    claim's lapse old (WORK_ITEM_STALE_SECS, bin/work-item). A reader on
+    another machine sees only these lines, so the claim then lapses 45 to 60
+    minutes after the holder's last Stop, for about four lines an hour."""
+    pat = re.compile(r"^(\S+) " + sid8 + r" ", re.M)
+    try:
+        stamps = [t for t in (epoch(m) for m in pat.findall(open(path).read())) if t is not None]
+    except OSError:
+        return False
+    lapse = int(os.environ.get("WORK_ITEM_STALE_SECS") or 3600)
+    return bool(stamps) and time.time() - max(stamps) >= lapse / 4
+
+
 def short_model(m):
     m = (m or "").lower()
     return next((w for w in ("opus", "sonnet", "haiku", "fable") if w in m), "-")
@@ -221,10 +238,9 @@ def step(a):
         words = [f"home={home}"] if home and home != had else []
     else:
         words = [f"home={home}"] if home and had in ("", "-") else []
-        # One `stop` line per session on a claimed item, not one per Stop
-        # (pencil): a claim that only converses goes stale after
-        # WORK_ITEM_STALE_SECS (an hour). How often to write is open in the spec.
-        first = how == "claimed" and not stop_lines(path, sid8)
+        # A claimed item gets a `stop` line at the first Stop, then again once
+        # refresh_due (pencil); how often to write is open in the spec.
+        first = how == "claimed" and (not stop_lines(path, sid8) or refresh_due(path, sid8))
     if words or first:
         work_item(env, "log", item, "stop", *words)
         done += words or ["stop"]
