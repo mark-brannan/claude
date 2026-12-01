@@ -983,3 +983,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t115448z
 - A hand-off fence needs no link/model/effort/title line: 81 of the 113 found carry none, the card's own example among them. Undo: add the link/model/effort/title check in handoff_fence ([#514](https://github.com/mark-brannan/claude/pull/514#discussion_r4753684677))
+
+### 20261201t121537z
+- The fence the hook took is remembered per session under TMPDIR, not in a pickup header, so a model's rewrite under the same header is never mistaken for it. Undo: drop the claude-pickup-fence TMPDIR file and its check ([#514](https://github.com/mark-brannan/claude/pull/514#discussion_r4753929405))
