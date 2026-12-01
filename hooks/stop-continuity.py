@@ -276,6 +276,22 @@ def quiet(argv, **kw):
 # before the push lock comes off, or a `git push` or `pull --rebase` would
 # outlive the lock and race the next Stop's in the same clone.
 _child = None
+# time.monotonic() past which no bounded() step runs; None, no deadline.
+_deadline = None
+DEADLINE_MARGIN = 15  # seconds a caller keeps after the deadline, to clean up
+
+
+def set_deadline(secs):
+    """One deadline across every bounded step from here on: each gets what is
+    left of secs, never its own full bound, so together they end before the
+    caller's cap kills one mid-pull."""
+    global _deadline
+    _deadline = time.monotonic() + secs
+
+
+def left(secs):
+    """secs, or what is left before the deadline when that is less."""
+    return secs if _deadline is None else min(secs, _deadline - time.monotonic())
 
 
 def stop_group(p, grace=5, collect=True):
@@ -304,6 +320,9 @@ def bounded(argv, secs, capture=False):
     signalled whole on expiry, 124 then. (rc, stdout) -- stdout as $(...)
     keeps it, partial on a timeout, when capture."""
     global _child
+    secs = left(secs)
+    if secs <= 0:
+        return 124, ""
     try:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)
@@ -463,7 +482,7 @@ class Stop:
         # One pusher at a time. Parallel sessions are the norm, and two
         # concurrent rebase-and-push loops in the same worktree corrupt each
         # other's index. main()'s finally releases it.
-        if not state.state_lock_wait(state.state_push_lock(), state.PUSH_LOCK_SECS):
+        if not state.push_lock_take(left(state.PUSH_LOCK_SECS)):
             return
 
         self.sc_salvage()
@@ -1572,7 +1591,7 @@ def pull_and_push(SR, cloud, backoff=3):
                 # sees nothing unpushed; best effort, the push has landed.
                 git_ok("checkout", "-q", "-B", "main", "origin/main")
             return True
-        time.sleep(attempt * backoff)
+        time.sleep(max(0, left(attempt * backoff)))
     return False
 
 
@@ -1599,6 +1618,12 @@ def main():
     tp, sid, cwd = field("transcript_path"), field("session_id"), field("cwd")
     if not (tp and os.path.isfile(tp)) or not sid:
         return
+    # stop-sequence kills this hook at its cap; the git steps end first, with
+    # time left to put set-aside files back and come off the lock.
+    try:
+        set_deadline(int(os.environ.get("STOP_CONTINUITY_SECS") or 290) - DEADLINE_MARGIN)
+    except ValueError:
+        set_deadline(290 - DEADLINE_MARGIN)
     if not cwd:
         cwd = os.environ.get("PWD", "")
         try:
@@ -1630,6 +1655,7 @@ if __name__ == "__main__":
     finally:
         try:
             state.state_unlock()
+            state.push_lock_release()
         except Exception:
             pass
     sys.exit(0)

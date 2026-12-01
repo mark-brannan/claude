@@ -42,7 +42,7 @@ is under Interfaces.
   `GIT_AUTHOR_EMAIL` (the state commit's author), `TMPDIR`,
   `STATE_LOCK_DIR`, `STATE_LOCK_STALE_SECS`, `WORK_ITEM_DIR`,
   `WORK_ITEM_BIN`.
-- The state repo clone's git dir: `claude-state-push.lock.d` (job 5;
+- The state repo clone's git dir: `claude-state-push.lock` (job 5;
   under `${TMPDIR:-/tmp}` when there is no state repo).
 - Files under `${TMPDIR:-/tmp}`: `claude-stop-home.<pid>` (the home line, job 6 to job 9),
   `claude-branch-home.*` (the gate's own), `claude-pickup-pr-miss.*`
@@ -97,7 +97,7 @@ session's item replaces that carry (question 16); the rest of the file stays.
 ## 5. Take the push lock
 
 Waits up to 90 s for the state-push lock, one per state repo clone
-(`claude-state-push.lock.d` in its git dir), shared with every actor that
+(`claude-state-push.lock` in its git dir), shared with every actor that
 runs git in that clone. The 90 s is fixed in the code. Not taken,
 the hook exits: jobs 6 to 13 do not run and the checkpoint keeps its
 placeholder verdict. The exit releases every lock the hook holds.

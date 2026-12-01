@@ -350,7 +350,7 @@ class Freshen(unittest.TestCase):
         self.g("clone", "-q", str(T / "origin.git"), str(T / "sr"))
         self.sr = T / "sr"
         os.environ["CLAUDE_STATE_REPO"] = str(self.sr)
-        self.lock = self.sr / ".git" / "claude-state-push.lock.d"
+        self.lock = self.sr / ".git" / "claude-state-push.lock"
         self.hook = load_hook()
 
     def tearDown(self):
@@ -384,7 +384,18 @@ class Freshen(unittest.TestCase):
         self.assertFalse((gd / "rebase-merge").exists(), "no rebase-merge/ left behind")
         self.assertFalse((gd / "rebase-apply").exists(), "no rebase-apply/ left behind")
         self.assertEqual(self.g("-C", str(self.sr), "stash", "list"), "", "nothing stranded in a stash")
-        self.assertFalse(self.lock.exists(), "the push lock is released")
+        self.assertTrue(self.lock_free(), "the push lock is released")
+
+    def lock_free(self):
+        import fcntl
+        if not self.lock.exists():
+            return True
+        with open(self.lock) as f:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                return False
+        return True
 
     def test_fast_forwards_around_a_dirty_tree(self):
         want = self.upstream_moves()
@@ -436,15 +447,17 @@ class Freshen(unittest.TestCase):
     def test_a_held_lock_skips_the_freshen(self):
         self.upstream_moves()
         before = self.head()
-        self.lock.mkdir()
-        (self.lock / "meta").write_text(f"pid={os.getpid()}\nhostname={os.uname().nodename}\n")
+        import fcntl
+        holder = open(self.lock, "w")  # another open file: flock tells it from the hook's own
+        self.addCleanup(holder.close)
+        fcntl.flock(holder, fcntl.LOCK_EX)
         calls = self.T / "calls"
         self.shim(f'echo "$@" >> {calls}')
         self.hook.LOCK_WAIT = 0
         self.hook.pull(str(self.sr))
         self.assertFalse(calls.exists(), "no git runs while another actor holds the lock")
         self.assertEqual(self.head(), before)
-        self.assertTrue(self.lock.is_dir(), "the other holder's lock is left alone")
+        self.assertFalse(self.lock_free(), "the other holder's lock is left alone")
 
 
 if __name__ == "__main__":

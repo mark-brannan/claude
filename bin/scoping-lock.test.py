@@ -24,6 +24,17 @@ D = "state/global/curia/q"
 # with no state repo of its own would find that one, the real one.
 CLOUD_REPO = any(os.path.isdir(d + "/.git") for d in
                  ("/home/user/claude_prompts_scratch", "/workspace/claude_prompts_scratch"))
+# Exit 0 when another process holds the push lock file's flock, 1 when it is free.
+HELD = ("import fcntl, os, sys\n"
+        "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
+        "try:\n    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept OSError:\n    sys.exit(0)\n"
+        "sys.exit(1)\n")
+# Hold the flock for argv[2] seconds, saying so once held.
+HOLD_FOR = ("import fcntl, os, sys, time\n"
+            "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
+            "fcntl.flock(fd, fcntl.LOCK_EX)\n"
+            "print('held', flush=True)\n"
+            "time.sleep(float(sys.argv[2]))\n")
 
 
 def git(*args, cwd):
@@ -226,30 +237,29 @@ class ScopingLockTest(unittest.TestCase):
         # start, so it takes their push lock, in the clone's git dir, first.
         S = self.S
         git("clone", "-q", "origin.git", "f", cwd=S)
-        lock = S / "f" / ".git" / "claude-state-push.lock.d"
-        lock.mkdir()
-        (lock / "meta").write_text(f"pid={os.getpid()}\nhostname={os.uname().nodename}\n")
-        import threading
-        t = threading.Timer(2, shutil.rmtree, (lock,))
-        t.start()
+        lock = S / "f" / ".git" / "claude-state-push.lock"
+        holder = subprocess.Popen([sys.executable, "-c", HOLD_FOR, str(lock), "2"], stdout=subprocess.PIPE, text=True)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
         t0 = time.time()
         rc, out = self.run_sl("f", "release", D, "nobody")
-        t.join()
+        holder.wait()
         self.assertGreaterEqual(time.time() - t0, 1.5, "it waited for the holder")
         self.assertIn(rc, (0, 1), out)
-        self.assertFalse(lock.exists(), "and released the lock after")
+        self.assertEqual(subprocess.run([sys.executable, "-c", HELD, str(lock)]).returncode, 1,
+                         "and released the lock after")
 
     def test_14_every_git_call_runs_under_one_hold(self):
         # The sync, the commit, the push and a failed push's reset all run in
         # the clone the Stop hook pulls in; none of them may fall between holds.
         S = self.S
         git("clone", "-q", "origin.git", "g", cwd=S)
-        lock = S / "g" / ".git" / "claude-state-push.lock.d"
+        lock = S / "g" / ".git" / "claude-state-push.lock"
         calls, real = S / "g-calls", shutil.which("git")
         shim = S / "g-bin"
         shim.mkdir()
-        (shim / "git").write_text(f'#!/bin/sh\n[ -d "{lock}" ] && echo "held $1" >> {calls} || echo "free $1" >> {calls}\n'
-                                  f'exec {real} "$@"\n')
+        (S / "held.py").write_text(HELD)
+        (shim / "git").write_text(f'#!/bin/sh\n{sys.executable} {S / "held.py"} "{lock}" && echo "held $1" >> {calls} '
+                                  f'|| echo "free $1" >> {calls}\nexec {real} "$@"\n')
         (shim / "git").chmod(0o755)
         path = f"{shim}:{os.environ['PATH']}"
         for args in (("take", "state/global/curia/one-hold", "g-sid", "read"), ("release", "state/global/curia/one-hold", "g-sid")):
@@ -258,7 +268,8 @@ class ScopingLockTest(unittest.TestCase):
         seen = calls.read_text().split("\n")
         self.assertIn("held push", seen, "the shim saw the push")
         self.assertEqual([c for c in seen if c.startswith("free")], [], "no git call ran outside the lock")
-        self.assertFalse(lock.exists(), "and the lock is released after each command")
+        self.assertEqual(subprocess.run([sys.executable, "-c", HELD, str(lock)]).returncode, 1,
+                         "and the lock is released after each command")
 
 
 if __name__ == "__main__":

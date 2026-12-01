@@ -7,9 +7,9 @@ work-item store and the board read from it, work records, ruling readiness
 and branch_brief. Shell tools reach it through the command line at the
 bottom (`python3 lib/state.py <fn> [args]`).
 
-The locks are a mkdir protocol, not lib/lock.py: every hook and skill that
-takes the state locks takes them through this module, so they hold against
-each other.
+The locks are taken through this module, so every hook and skill holds them
+against each other: the push lock is lib/lock.py's flock, the rest a mkdir
+protocol the shell once shared.
 
 The one home for this lookup (dotfiles#517). hooks/lib_state.py re-exports
 it; bin tools put this directory on sys.path and `import state`.
@@ -474,26 +474,6 @@ def state_unlock():
 # state_lock_wait -- state_lock, retried once a second for up to secs: the
 # portable `flock -w`. A bare `flock` here silently exited every Stop hook
 # on macOS before the state-repo push.
-PUSH_LOCK_NAME = "claude-state-push.lock.d"
-
-
-PUSH_LOCK_SECS = 90  # how long an actor waits for the push lock by default
-
-
-def state_push_lock(repo=None):
-    """The push lock every actor that runs git in the state repo's clone
-    shares: the Stop hook, abandon-branch, session start's freshen,
-    scoping-lock and the agora skill. It lives in the clone's own git dir, so
-    one clone has one lock whatever TMPDIR each caller runs under; with no
-    state repo here, it falls back to TMPDIR. A caller that already holds the
-    clone's path passes it, so the lock and the git it guards name one clone."""
-    if repo is None:
-        repo = state_repo()
-    if repo is not None:
-        return f"{repo}/.git/{PUSH_LOCK_NAME}"
-    return f"{os.environ.get('TMPDIR') or '/tmp'}/{PUSH_LOCK_NAME}"
-
-
 def state_lock_wait(d, secs=90):
     n = secs
     while not state_lock(d):
@@ -504,17 +484,76 @@ def state_lock_wait(d, secs=90):
     return True
 
 
+# The push lock is flock(2) on a file in the clone's git dir (lib/lock.py):
+# the kernel drops it when its holder dies, so a killed or rebooted holder
+# never leaves it stuck and no reclaim can race.
+PUSH_LOCK_NAME = "claude-state-push.lock"
+
+
+PUSH_LOCK_SECS = 90  # how long an actor waits for the push lock by default
+_push_fd = None
+
+
+def state_push_lock(repo=None):
+    """The push lock every actor that runs git in the state repo's clone
+    shares: the Stop hook, abandon-branch, session start's freshen,
+    scoping-lock, state-push and the agora skill. It lives in the clone's own
+    git dir, so one clone has one lock whatever TMPDIR each caller runs under;
+    with no state repo here, it falls back to TMPDIR. A caller that already
+    holds the clone's path passes it, so the lock and the git it guards name
+    one clone."""
+    if repo is None:
+        repo = state_repo()
+    if repo is not None:
+        return f"{repo}/.git/{PUSH_LOCK_NAME}"
+    return f"{os.environ.get('TMPDIR') or '/tmp'}/{PUSH_LOCK_NAME}"
+
+
+def push_lock_take(secs=PUSH_LOCK_SECS, repo=None):
+    """Take the push lock within secs; True when held. False when this
+    process holds it already, as when another process does."""
+    global _push_fd
+    if _push_fd is not None:
+        return False
+    try:
+        fd = os.open(state_push_lock(repo), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return False
+    try:
+        import lock  # here, not at the top: what imports this file for anything else never needs it
+        held = lock.acquire(fd, max(0, secs))
+    except (ImportError, OSError):
+        held = False
+    if held:
+        _push_fd = fd
+    else:
+        os.close(fd)
+    return held
+
+
+def push_lock_release():
+    """Release the push lock this process holds; a no-op when it holds none.
+    The file stays: removing it would let a waiter lock an unlinked inode."""
+    global _push_fd
+    if _push_fd is not None:
+        try:
+            os.close(_push_fd)
+        except OSError:
+            pass
+    _push_fd = None
+
+
 @contextlib.contextmanager
 def push_lock(secs=PUSH_LOCK_SECS, repo=None):
     """`with push_lock() as held:` -- the push lock for the block, taken
     within secs; held is False when it was not. Released on the way out,
     an exception or sys.exit included."""
-    held = state_lock_wait(state_push_lock(repo), secs)
+    held = push_lock_take(secs, repo)
     try:
         yield held
     finally:
         if held:
-            state_unlock()
+            push_lock_release()
 
 
 def push_locked(command):

@@ -44,6 +44,20 @@ TP = str(HOOKS / "fixtures" / "friction-calm.jsonl")
 SID = "stopcont-0000-1111-2222"
 PR7 = '[{"url":"https://github.com/o/r/pull/7"}]'
 
+
+def push_lock_free(clone):
+    """No process holds the clone's push lock (a flock on a file that stays)."""
+    import fcntl
+    path = Path(clone) / ".git" / "claude-state-push.lock"
+    if not path.exists():
+        return True
+    with open(path) as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return False
+    return True
+
 # --- a fake gh: GH_PRS is what `gh pr list` answers ---------------------------
 FAKE_GH = r'''#!/bin/sh
 [ "${GH_FAIL:-0}" = 1 ] && { echo "gh: not logged in" >&2; exit 1; }
@@ -957,7 +971,7 @@ class StopContinuityTest(unittest.TestCase):
         # --- no flock: a Stop still commits and pushes the state repo ----------
         # macOS ships no flock, and a bare `flock -w 90 9 || exit 0` silently
         # skipped everything below the checkpoint write on every Mac Stop. The
-        # push lock is state_lock_wait's mkdir now. A flock that fails -- as a
+        # push lock is flock(2) through lib/lock.py now. A flock that fails -- as a
         # missing one does -- shadows the real one on Linux, so this proves
         # the macOS path everywhere.
         self.assertFalse([ln for ln in HOOK.read_text().splitlines() if re.search(r"^[^#]*\bflock\b", ln)],
@@ -970,9 +984,10 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual(subject(SRORIGIN), f"State: work session {SID[:8]}",
                          "no flock: the state repo got the session commit")
         self.assertFalse(flock_called.exists(), "no flock: the fake flock was never called")
-        self.assertFalse((SREPO / ".git" / "claude-state-push.lock.d").exists(),
-                         "no flock: the push lock is released after the Stop")
-        self.assertFalse((w.TMPDIR / "claude-state-push.lock.d").exists(),
+        self.assertTrue(push_lock_free(SREPO), "no flock: the push lock is released after the Stop")
+        self.assertTrue((SREPO / ".git" / "claude-state-push.lock").exists(),
+                        "the push lock lives in the clone")
+        self.assertFalse((w.TMPDIR / "claude-state-push.lock").exists(),
                          "the push lock lives in the clone, not under TMPDIR")
         (w.BIN / "flock").unlink()
 
@@ -1159,7 +1174,7 @@ class StopContinuityTest(unittest.TestCase):
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SREPO)
         self.assertEqual(subprocess.run(["git", "-C", str(SREPO), "cat-file", "-e", f"HEAD:{it}"], env=w.base,
                                         capture_output=True).returncode, 0, "items/: a new item is committed")
-        self.assertFalse((SREPO / ".git" / "claude-state-push.lock.d").exists(), "items/: the push lock is released")
+        self.assertTrue(push_lock_free(SREPO), "items/: the push lock is released")
 
         # --- a detached HEAD is put back on main, nothing stranded ----------
         # A rebase killed past its first checkout, cleared by `rebase --quit`,

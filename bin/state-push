@@ -7,6 +7,10 @@ this (dotfiles' ~/.config/jobs): when the clone is ahead of origin, it takes the
 push lock and runs the Stop hook's own pull-and-push. Silent and offline
 when there is nothing to push. Exit 0 pushed or nothing to do, 1 the push
 failed, 2 no state repo.
+
+STATE_PUSH_SECS (default 100) is the run's whole budget, lock wait and every
+git step together; keep it under the job's cap, so a step ends on its own
+rather than being killed mid-pull.
 """
 import os
 import signal
@@ -40,7 +44,12 @@ def main():
     os.chdir(SR)
     if not ahead():
         return 0
-    with state.push_lock() as held:
+    try:
+        hook.set_deadline(int(os.environ.get("STATE_PUSH_SECS") or 100))
+    except ValueError:
+        hook.set_deadline(100)
+    # A Stop that holds the lock pushes; wait a third of the budget at most.
+    with state.push_lock(max(0, hook.left(state.PUSH_LOCK_SECS) // 3)) as held:
         if not held:
             return 0  # a Stop holds it, and pushes
         n = ahead()
