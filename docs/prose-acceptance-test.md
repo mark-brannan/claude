@@ -38,8 +38,8 @@ Feature: the one-way-door test and the do-nothing test
 
 | Step | What happens |
 |---|---|
-| Subject | A fresh headless agent, in a home seeded as every session's is, answers the situation in free text with no tools |
-| Judge | A second, cheap call sees the answer and each `Then`/`But` line and says yes or no to each. It never sees the prose under test |
+| Subject | A fresh headless agent, seeded like any session, answers the situation in free text with no tools |
+| Judge | A cheap second call, never shown the prose, says yes or no to each `Then`/`But` line of the answer |
 | Score | A run passes when every line holds. A scenario scores passes out of runs, per model |
 
 Free text and a judge, because a list of options tells the subject what kind
@@ -98,7 +98,7 @@ test; "after" is with it.
 | Haiku | 35,700 | $0.005 | $0.003 to $0.004 | 13 to 23 s |
 | Sonnet | 35,300 | $0.10 | $0.06 | 13 to 16 s |
 
-- **A call reads about 35k tokens, three times the earlier guess.** The
+- **A call reads about 35k tokens.** The
   prose is a third of it; the rest is what any session loads.
 - **About 14k of those tokens are written to the cache again on every
   call,** which is why a later Sonnet call costs $0.06 and not $0.01.
