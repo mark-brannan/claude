@@ -959,3 +959,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t112324z
 - The provenance check treats a fixed list of software nouns after the person reference as a compound; a noun off the list still refuses Undo: delete COMPOUND and the lookahead on WHO in bin/agent-decision ([#513](https://github.com/mark-brannan/claude/pull/513))
+
+### 20261201t112331z
+- After per or a passive by, a possessive is read as a compound; a possessive claim noun is left to the possessive-noun alternative Undo: drop the possessive lookahead from the per and passive-by alternatives ([#513](https://github.com/mark-brannan/claude/pull/513))
