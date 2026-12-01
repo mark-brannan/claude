@@ -971,3 +971,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t113210z
 - The work's repo moves off the cwd only when the cwd is the state repo: then it is the newest transcript cwd outside the state repo that is still a git work tree. It changes the pickup item and the session item only; the checkpoint name, the salvage and the verdict keep the cwd. Undo: revert work_home in stop-continuity.py (https://github.com/mark-brannan/claude_prompts_scratch/blob/main/state/global/items/1791504896f267a4fb.md) (no PR, branch claude/b2-c13)
+
+### 20261201t114248z
+- Stop hook: the mint is the item whose create line and a stop line are both this session's; a self-made card the Stop wrote onto reads as minted Undo: revert the find_item change ([#515](https://github.com/mark-brannan/claude/pull/515))
