@@ -674,6 +674,28 @@ def verdict_explain(verdict, root=""):
     return "\n".join(lines)
 
 
+def _day_count(v):
+    return v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))
+
+
+def _day_load(f):
+    """The day store, keeping only what day_decisions can add up; {} when it is
+    missing or not a JSON object."""
+    try:
+        with open(f, encoding="utf-8") as fh:
+            day = json.load(fh)
+    except (FileNotFoundError, ValueError):
+        return {}
+    if not isinstance(day, dict):
+        return {}
+    if not _day_count(day.get("last_prompt")):
+        del day["last_prompt"]
+    sessions = day.get("sessions")
+    day["sessions"] = {k: v for k, v in (sessions.items() if isinstance(sessions, dict) else ())
+                       if isinstance(v, dict) and _day_count(v.get("total")) and _day_count(v.get("junk"))}
+    return day
+
+
 # day_decisions -- fold this session's decision counts into the machine-wide
 # store beside sitting.json and answer the day's totals as (total, junk).
 # Decision load is spent across a day, not per chat (#99); a prompt gap past
@@ -682,20 +704,8 @@ def verdict_explain(verdict, root=""):
 # replayed hook cannot double-count. junk rides beside the total, never
 # subtracted. A lock held elsewhere skips the write and answers the store as
 # it stands. A store that is not a JSON object (a torn write, git conflict
-# markers) reads as an empty day, and the next locked write replaces it.
-def _day_load(f):
-    try:
-        with open(f, encoding="utf-8") as fh:
-            day = json.load(fh)
-    except (FileNotFoundError, ValueError):
-        return {}
-    if not isinstance(day, dict):
-        return {}
-    if not isinstance(day.get("sessions"), dict):
-        day["sessions"] = {}
-    return day
-
-
+# markers) reads as an empty day, and the next locked write replaces it; a
+# wrong-typed value in one is dropped the same way.
 def day_decisions(sid, total, junk, now, gap):
     f = f"{state_dir()}/metrics/day-decisions.json"
     os.makedirs(os.path.dirname(f), exist_ok=True)
@@ -712,7 +722,7 @@ def day_decisions(sid, total, junk, now, gap):
             atomic.write(f, json.dumps(day, indent=2, ensure_ascii=False) + "\n")
         finally:
             state_unlock()
-    sessions = [s for s in _day_load(f).get("sessions", {}).values() if isinstance(s, dict)]
+    sessions = _day_load(f).get("sessions", {}).values()
     return (sum(s.get("total") or 0 for s in sessions),
             sum(s.get("junk") or 0 for s in sessions))
 

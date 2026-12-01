@@ -474,6 +474,8 @@ class DayDecisionsTest(Base):
         "not an object": "[1, 2]",
         "sessions not an object": '{"last_prompt": 41000, "sessions": [6]}',
         "not utf-8": b"\xff\xfe{",
+        "last_prompt a string": '{"last_prompt": "41000", "sessions": {}}',
+        "a session entry with a string total": '{"last_prompt": 41000, "sessions": {"sess-a": {"total": "6"}}}',
     }
 
     def write_broken(self, body):
