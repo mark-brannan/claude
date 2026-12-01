@@ -442,7 +442,12 @@ class PrtTest(unittest.TestCase):
         old = os.environ.get("WORK_ITEM_DIR")
         os.environ["WORK_ITEM_DIR"] = self.env["WORK_ITEM_DIR"]
         try:
-            self.assertEqual(prt.measured_mean(), (2.0, 2))
+            self.assertEqual(prt.measured_means(), {"opus": (0.0, 0), "sonnet": (2.0, 2)})
+            f = {"model": "opus", "conflicting": False, "ci": "green", "bot_threads": 0}
+            means = {"opus": (10.0, 3), "sonnet": (2.0, 5)}
+            self.assertEqual(prt.estimate(f, means, 5.0), 10.0, "an opus mean takes no price factor")
+            self.assertEqual(prt.estimate(dict(f, model="sonnet"), means, 5.0), 2.0)
+            self.assertEqual(prt.estimate(f, {"opus": (10.0, 2), "sonnet": (2.0, 5)}, 5.0), 3.75)
         finally:
             if old is None:
                 os.environ.pop("WORK_ITEM_DIR")
