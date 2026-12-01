@@ -992,3 +992,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t125933z
 - the Stop hook's git steps end 15 s inside STOP_CONTINUITY_SECS, leaving time to restore set-aside files and release the lock Undo: change DEADLINE_MARGIN in hooks/stop-continuity.py ([#517](https://github.com/mark-brannan/claude/pull/517))
+
+### 20261201t125939z
+- lib/state.py imports lib/lock.py only inside push_lock_take, so a tree without lock.py still imports state for everything else Undo: move the lock import to the top of lib/state.py ([#517](https://github.com/mark-brannan/claude/pull/517))
