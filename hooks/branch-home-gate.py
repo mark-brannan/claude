@@ -70,10 +70,10 @@ import sys
 
 sys.dont_write_bytecode = True
 HOOK = "branch-home-gate"
-# Per gh call. Up to three run in a row and settings.json wraps the gate in a 60 s
+# Per gh call. Up to four run in a row and settings.json wraps the gate in a 60 s
 # timeout whose fail-closed fallback only runs if the hook exits first, so the
-# three must fit inside it.
-GH_SECS = 15
+# four must fit inside it.
+GH_SECS = 12
 
 
 class Quiet(Exception):
@@ -166,9 +166,11 @@ def upstream_branch(work_root, branch):
     return "" if name in ("main", "master", default.split("/", 1)[-1]) else name
 
 
-def origin_owner(work_root):
-    """The lowercased owner in origin's URL, or ""."""
-    m = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?/?$", git(work_root, "remote", "get-url", "origin")[1])
+def remote_owner(work_root, remote):
+    """The lowercased owner in a remote's URL, or ""."""
+    if not remote:
+        return ""
+    m = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?/?$", git(work_root, "remote", "get-url", remote)[1])
     return m.group(1).lower() if m else ""
 
 
@@ -187,17 +189,20 @@ def find_home(work_root, branch, board):
     failed = "gh pr list failed (not authenticated here?)"
     # Any PR with this head is a home: an open one is the point, and a
     # merged or closed one is still a durable record naming the branch.
-    owner = origin_owner(work_root)
+    # Owners whose fork PRs are this branch's: origin's, and the remote the
+    # branch tracks (origin may be the upstream and the branch live on a fork).
+    tracked = git(work_root, "config", "--get", f"branch.{branch}.remote")[1]
+    owners = {o for o in (remote_owner(work_root, "origin"), remote_owner(work_root, tracked)) if o}
     for head in names:
         prs = gh_json(work_root, "pr", "list", "--head", head, "--state", "all", "--limit", "5",
                       "--json", "url,isCrossRepository,headRepositoryOwner")
         if prs is None:
             return "", "", failed
         # A PR from a stranger's same-named fork branch is not this branch's;
-        # one from origin's own owner (a fork workflow) is.
+        # one from origin's or the tracked remote's owner (a fork workflow) is.
         own = [p for p in prs if isinstance(p, dict) and (
             not p.get("isCrossRepository")
-            or (owner and ((p.get("headRepositoryOwner") or {}).get("login") or "").lower() == owner))
+            or ((p.get("headRepositoryOwner") or {}).get("login") or "").lower() in owners)
         ] if isinstance(prs, list) else []
         url = own[0].get("url") if own else None
         if url:

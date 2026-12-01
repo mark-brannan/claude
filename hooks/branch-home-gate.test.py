@@ -208,6 +208,14 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.stop("upstream9", GH_PRS=theirs, GH_PRS_HEAD="claude/remote-name")[0], "block",
                          "a stranger's fork PR is not")
 
+    def test_tracked_remote_owner_fork_pr(self):
+        self.repo("claude/feat")
+        gitq(self.WORK, "remote", "add", "me", "git@github.com:Me/repo.git")
+        gitq(self.WORK, "config", "branch.claude/feat.remote", "me")
+        mine = '[{"url":"https://github.com/o/r/pull/8","isCrossRepository":true,"headRepositoryOwner":{"login":"me"}}]'
+        self.assertEqual(self.stop("tracked1", GH_PRS=mine)[0], "silent", "the tracked remote's owner has this PR")
+        self.assertEqual(self.stop("tracked2", GH_PRS=mine.replace('"me"', '"stranger"'))[0], "block")
+
     def test_upstream_default_branch_is_not_a_head(self):
         self.repo("claude/remote-name")
         gitq(self.WORK, "branch", "-m", "pr-399-local")
