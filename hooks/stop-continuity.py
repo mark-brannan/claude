@@ -289,6 +289,9 @@ def set_deadline(secs):
     _deadline = time.monotonic() + secs
 
 
+MIN_STEP_SECS = 5  # a git step started with less is killed mid-write: skip it
+
+
 def left(secs):
     """secs, or what is left before the deadline when that is less."""
     return secs if _deadline is None else min(secs, _deadline - time.monotonic())
@@ -320,8 +323,8 @@ def bounded(argv, secs, capture=False):
     signalled whole on expiry, 124 then. (rc, stdout) -- stdout as $(...)
     keeps it, partial on a timeout, when capture."""
     global _child
-    secs = left(secs)
-    if secs <= 0:
+    want, secs = secs, left(secs)
+    if secs < min(want, MIN_STEP_SECS):
         return 124, ""
     try:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
