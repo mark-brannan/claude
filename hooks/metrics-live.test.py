@@ -1157,8 +1157,12 @@ class MetricsLiveTest(unittest.TestCase):
             w.field(o, "hookSpecificOutput", "hookEventName"))
         typed = "<system-reminder>\nYou are operating in a git worktree.\n</system-reminder>\nwhat did it find?"
         w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=typed), "prompt")
-        w.t("a typed prompt winds the clock, the app's notice before it or not", typed[:80],
+        w.t("a typed prompt winds the clock, the app's notice before it or not", "what did it find?",
             w.read(w.sitf).get("last_prompt_preview"))
+        w.sitting("hb", 30, 5)
+        o = w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=typed.replace("what did it find?", "stay 30")),
+                   "prompt", show=True)
+        w.has("and `stay` behind the notice still quiets the clock", "staying 30", w.msg(o))
         return self.done(w)
 
     # --- 13. day decisions: counted machine-wide, never nagged (#301) -----------

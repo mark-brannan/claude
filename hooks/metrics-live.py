@@ -380,7 +380,7 @@ class Hook:
         self.cwd = text(ev.get("cwd")) or text(obj(ev.get("workspace")).get("current_dir"))
         self.hook_name = text(ev.get("hook_event_name"))
         self.agent_id = text(ev.get("agent_id"))
-        self.prompt = text(ev.get("prompt"))
+        self.prompt = curia_words.strip_harness(text(ev.get("prompt")))
         self.sys_lines, self.model_lines, self.arch_lines = [], [], []
 
     # -- the run, in order -----------------------------------------------------
@@ -1430,10 +1430,10 @@ _PUNCT_SPACE = re.escape(string.punctuation) + r" \t\n\r\f\v"
 
 
 def typed(prompt):
-    """True when the user typed the prompt. UserPromptSubmit fires for
-    sub-agent hand-backs too; curia-roll reads them out of the same prompt
-    with the same filters."""
-    return not curia_words.is_agent_text(curia_words.strip_harness(prompt))
+    """True when the user typed the prompt, the app's notices already
+    stripped. UserPromptSubmit fires for sub-agent hand-backs too; curia-roll
+    reads them out of the same prompt with the same filters."""
+    return not curia_words.is_agent_text(prompt)
 
 
 def is_stay(s):
