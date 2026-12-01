@@ -594,6 +594,10 @@ class StopContinuityTest(unittest.TestCase):
         self.hasnt("no PR: no home line", "home=", NOPR)
         self.assertEqual(brief_of(NOPR).split("\n")[0], "Finish the fixture work.",
                          "14.6: the brief is the hand-off's first line, not the prompt's")
+        n5 = nlog(NOPR)
+        w.run_hook("c9c8c7c6-0000-1111-2222", WORK)
+        self.assertEqual(len(mine("c9c8c7c6")), 1, "14.2: a no-PR mint is found again; no second item")
+        self.assertEqual(nlog(NOPR), n5, "14.2: and nothing is logged")
 
         # 14.14: handoff-start takes the item before the first Stop sees the
         # hand-off; a taken hand-off mints too.
