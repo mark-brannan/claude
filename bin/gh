@@ -40,6 +40,6 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     why = fallback(args)
     if why:
-        print(f"gh: as the human, not the agent App: {why}", file=sys.stderr)
+        print(f"gh: as the human, not the agent App: {why}", file=sys.stderr, flush=True)
     exe = str(Path(__file__).resolve().parent / "gh-agent") if why == "" else real_gh()
     os.execv(exe, [exe, *args])
