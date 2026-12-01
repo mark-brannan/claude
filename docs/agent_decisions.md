@@ -931,3 +931,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t102529z
 - Card 179162964994023db2 counted as reproduced on its cross-repo worker opening (worker-start without -C), though its guard-refusal symptom is gone since #284. Undo: close #507 and log card 179162964994023db2 done on #284 ([#507](https://github.com/mark-brannan/claude/pull/507))
+
+### 20261201t102538z
+- orchestrate worker contract uses worker-start's <repo>/.claude/worktrees/<slug> recipe, not guard-worktrees' scratchpad recipe, matching the child brief and the /pickup shell block. Undo: revert the two contract lines ([#507](https://github.com/mark-brannan/claude/pull/507))
