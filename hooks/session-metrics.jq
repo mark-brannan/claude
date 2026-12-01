@@ -39,7 +39,7 @@ def typed_text:
   | if test("<command-name>") then
       ([ match("<command-name>([^<]*)</command-name>").captures[0].string ] | first // "") as $n
       | ([ match("(?s)<command-args>(.*?)</command-args>").captures[0].string ] | first // "") as $a
-      | "\($n) \($a)"
+      | [$n, $a] | map(select(. != "")) | join(" ")
     else . end;
 
 def unfence: split("\n") | map(select(test("^\\s*```") | not)) | join("\n");
@@ -679,7 +679,7 @@ def tier($prompt):
       # there would be a lie in the record.
       # Candidates only: the hook keeps the ones whose digest exists.
       # A prompt that is all fence or paste (a hand-off) keeps its first line.
-      last_prompt: ([ $E[].value | select(typed_prompt) | typed_text ] | last // ""
+      last_prompt: ([ $E[].value | select(typed_prompt) | typed_text | select(test("\\S")) ] | last // ""
                     | gsub("</pasted_content[^>]*>"; "</pasted_content>")
                     | (clean_human(1e15) | firstline) as $c
                     | if $c != "" then $c
