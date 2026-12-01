@@ -14,10 +14,12 @@
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -44,7 +46,7 @@ def git(*args, cwd=None, env=None):
 
 class AgentDecisionTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         t = Path(self.tmp.name)
         self.origin, self.repo, self.state = t / "origin.git", t / "repo", t / "state"
         self.stub, self.bin = t / "stub", t / "bin"
@@ -59,7 +61,10 @@ class AgentDecisionTest(unittest.TestCase):
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                     "GIT_COMMITTER_EMAIL": "t@t", "PATH": f"{self.bin}:{os.environ['PATH']}",
                     "GH_STUB": str(self.stub), "CLAUDE_STATE_REPO": str(self.state),
-                    "CLAUDE_STUB": str(t / "verdict"), "CLAUDE_SEEN": str(self.seen)}
+                    "CLAUDE_STUB": str(t / "verdict"), "CLAUDE_SEEN": str(self.seen),
+                    # no background gc or maintenance writing into .git while the tempdir is removed
+                    "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "gc.auto", "GIT_CONFIG_VALUE_0": "0",
+                    "GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false"}
         for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
             self.env.pop(k, None)
         git("init", "-q", "--bare", "-b", "main", str(self.origin), env=self.env)
@@ -75,6 +80,13 @@ class AgentDecisionTest(unittest.TestCase):
         (self.curia / "roll.md").write_text("words\n")
 
     def tearDown(self):
+        # A git child can still be writing under .git when the test ends ("Directory not
+        # empty"); retry the removal, then let the TemporaryDirectory sweep what is left.
+        for _ in range(5):
+            shutil.rmtree(self.tmp.name, ignore_errors=True)
+            if not os.path.exists(self.tmp.name):
+                break
+            time.sleep(0.2)
         self.tmp.cleanup()
 
     def clone(self, name):
