@@ -164,6 +164,9 @@ def upstream_branch(work_root, branch):
     if not remote or remote == "." or not ok or not merge.startswith("refs/heads/"):
         return ""
     name = merge[len("refs/heads/"):]
+    # Published under its own name: the upstream is only where it started.
+    if git(work_root, "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{branch}")[0]:
+        return ""
     default = git(work_root, "symbolic-ref", "-q", "--short", f"refs/remotes/{remote}/HEAD")[1]
     return "" if name in ("main", "master", default.split("/", 1)[-1]) else name
 
