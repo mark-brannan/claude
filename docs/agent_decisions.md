@@ -883,3 +883,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t093946z
 - Only a parked holder is told a takeover, never a dead one: its notice would sit undelivered Undo: drop the parked filter in takeover.parked ([#501](https://github.com/mark-brannan/claude/pull/501))
+
+### 20261201t093952z
+- claim-stamp's stale-stamp cleanup is not wired to the takeover notice: pickup's held-branch step already tells, so the holder would see it twice Undo: one takeover.tell call after delete_stamp ([#501](https://github.com/mark-brannan/claude/pull/501))
