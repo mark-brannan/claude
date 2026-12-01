@@ -880,3 +880,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t091918z
 - pr-threads-gate: a sub-agent's block adds a git switch hint, since release-subagent-branch may detach its worktree at the same SubagentStop Undo: drop DETACHED_NOTE ([#498](https://github.com/mark-brannan/claude/pull/498))
+
+### 20261201t093946z
+- Only a parked holder is told a takeover, never a dead one: its notice would sit undelivered Undo: drop the parked filter in takeover.parked ([#501](https://github.com/mark-brannan/claude/pull/501))
