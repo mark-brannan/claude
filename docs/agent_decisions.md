@@ -1004,3 +1004,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t140642z
 - agora step 4 names only NOT pushed after state-push, since main's state-push is silent when the lock is held Undo: take #517's sentence ([#518](https://github.com/mark-brannan/claude/pull/518))
+
+### 20261201t221302z
+- Decision flow: a ruling is answered at an agora when a sitting log within two days of its close names the card Undo: change the 2 in near in bin/metrics-dashboard ([#520](https://github.com/mark-brannan/claude/pull/520))
