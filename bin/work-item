@@ -416,11 +416,11 @@ def stamp_holder(home, sid):
 
 
 def tell_holder(holder, what):
-    """A claim that took the item from a parked holder tells it (lib/takeover.py);
+    """A claim that took the item from a parked holder tells it (lib/sidlive.py tell);
     a dead or unseen one is not told. The claim has landed, so nothing here fails it."""
     try:
-        import takeover
-        takeover.tell(holder, what)
+        import sidlive
+        sidlive.tell(holder, what)
     except Exception as e:  # noqa: BLE001 -- no lib, an odd registry: nobody told
         sys.stderr.write(f"work-item: {holder} not told of the takeover ({type(e).__name__}: {e})\n")
 

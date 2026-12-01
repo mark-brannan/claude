@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# Tests for takeover.py. Run: python3 lib/takeover.test.py
+# Tests for sidlive.py tell. Run: python3 lib/sidlive.test.py
 #
 # Cost per push: about a second, a step in CI's existing Python suites job.
-# Each case runs takeover.py as the picker does, a subprocess, against a
+# Each case runs sidlive.py tell as the picker does, a subprocess, against a
 # fixture registry and /proc, with the real hooks/takeover-notice.py as the
 # writer, XDG_STATE_HOME in a temp dir and the claim stamp a stub.
 import json
@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-TOOL = HERE / "takeover.py"
+TOOL = HERE / "sidlive.py"
 NOTICE = HERE.parent / "hooks" / "takeover-notice.py"
 HOLDER = "aaaaaaaa-1111-2222-3333-444444444444"
 TAKER = "bbbbbbbb-5555-6666-7777-888888888888"

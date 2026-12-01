@@ -44,7 +44,7 @@ Once the push lands, tell the holder, so its next prompt shows the takeover
 this session):
 
 ```
-python3 ~/.claude/lib/takeover.py tell <holder worktree path> "branch <the branch>" <the PR link>
+python3 ~/.claude/lib/sidlive.py tell <holder worktree path> "branch <the branch>" <the PR link>
 ```
 
 **Live** — it is working, which narrows the work; it does not end it. Do
