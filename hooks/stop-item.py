@@ -160,7 +160,7 @@ def short_model(m):
 def made_by(path, sid8):
     """Whether the item's first log line, its create, is this session's."""
     try:
-        log = re.split(r"^## Log$", open(path).read(), maxsplit=1, flags=re.M)
+        log = re.split(r"^## Log[ \t]*$", open(path).read(), maxsplit=1, flags=re.M)
     except OSError:
         return False
     first = next((l.split() for l in log[-1].splitlines() if l.strip()), []) if len(log) == 2 else []
@@ -212,7 +212,7 @@ def step(a):
         if not home and not continues(a.handoff):
             return "no item: no PR, and the session states no work continues"
         item = ids.new_item_id(time.time())
-        first =first_line(a.handoff) or first_line(a.prompt)
+        first = first_line(a.handoff) or first_line(a.prompt)
         brief = brief_for(first, pr, checkpoint_link(a.checkpoint, a.items))
         if len(first) > 72:
             first = first[:71].rstrip() + "…"
