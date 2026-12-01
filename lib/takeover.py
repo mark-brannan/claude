@@ -21,7 +21,7 @@ import os
 import subprocess
 import sys
 
-import state
+import sidlive
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 
@@ -30,18 +30,7 @@ def parked(target):
     """The ids of the sessions on this machine holding target that read
     parked, sorted. A target with a path separator is a worktree, else an id
     prefix; an empty one holds nothing."""
-    if not target:
-        return []
-    reg = os.environ.get("CLAUDE_SESSIONS_DIR") or state.sessions_dir()
-    proc = os.environ.get("CLAUDE_PROC_ROOT") or "/proc"
-    rows = [e for e in state._registry(reg) if isinstance(e.get("sessionId"), str) and e["sessionId"]]
-    if os.sep in target:
-        t = os.path.realpath(target)
-        ids = {e["sessionId"] for e in rows
-               if isinstance(e.get("cwd"), str) and state._worktree_of(e["cwd"], t) == t}
-    else:
-        ids = {e["sessionId"] for e in rows if e["sessionId"].startswith(target)}
-    return sorted(i for i in ids if state.holder_liveness(i, 0, reg, proc) == "parked")
+    return sorted(i for i, v in sidlive.verdicts(target, worktree=os.sep in target).items() if v == "parked")
 
 
 def tell(target, what, link="", taker=None):
