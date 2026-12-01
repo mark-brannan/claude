@@ -279,6 +279,9 @@ Hooks handle the mechanics unprompted.
   answer blocks the task; card the rest for batch review at wrap-up. Work
   unblocked and around obstacles; the one exception is a one-way door — an
   irreversible step halts for conference immediately.
+- **A running process doesn't wait for conference.** When the work moves
+  on without me (a print, a fill, a rollout), a question while I'm away
+  decides to let it run: take the step that limits the damage, then tell me.
 - **A plan of several sessions ends in one driver prompt,** never a list of
   prompts to paste one at a time.
 
