@@ -471,9 +471,7 @@ def state_unlock():
     _held = None
 
 
-# state_lock_wait -- state_lock, retried once a second for up to secs: the
-# portable `flock -w`. A bare `flock` here silently exited every Stop hook
-# on macOS before the state-repo push.
+# state_lock_wait -- state_lock, retried once a second for up to secs.
 def state_lock_wait(d, secs=90):
     n = secs
     while not state_lock(d):
