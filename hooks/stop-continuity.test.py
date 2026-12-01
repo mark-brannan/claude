@@ -1584,12 +1584,14 @@ exec {shutil.which("git")} "$@"
         w.run_hook("af99af99-0000-1111-2222", WORK, tp=TPS)
         self.assertEqual(body(item("af99af99")), "now the lexer", "a turn that gave no reply does not read an earlier turn's fence")
         secret = "\n".join(["Do it:", "export " + "_".join(["api", "key"]) + "=" + "".join(["abcdef", "123456789"]),
-                           "curl -H 'Authorization: " + " ".join(["Bearer", "abcdefghijklmnop1234"]) + "'", "x" * 9000])
+                           "curl -H 'Authorization: " + " ".join(["Bearer", "abcdefghijklmnop1234"]) + "'",
+                           "-----BEGIN " + "RSA PRIVATE KEY-----", "MIIEpAIBAAKCAQEAkeybodyline1", "-----END " + "RSA PRIVATE KEY-----", "x" * 9000])
         TPK = w.transcript("secret.jsonl", typed("go"), reply(f"Hand-off:\n\n```\n{secret}\n```\n"))
         w.run_hook("ba11ba11-0000-1111-2222", WORK, tp=TPK)
         K = body(item("ba11ba11"))
         self.assertNotIn("abcdef123456789", K, "a fence is redacted like a prompt")
         self.assertNotIn("abcdefghijklmnop1234", K, "a bearer token in a fence is redacted")
+        self.assertNotIn("keybodyline1", K, "a whole private-key block in a fence is redacted")
         self.assertLessEqual(len(K), 8100, "a fence is capped")
 
         # Ended in the state repo, having worked in WORK: the item names WORK.

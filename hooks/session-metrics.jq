@@ -34,7 +34,7 @@ def typed_prompt:
 # Its text: the reminders the harness prepends dropped, a slash command as typed.
 def typed_text:
   (if .type == "queue-operation" then .content
-   else [ .message.content | strings, (arrays | .[] | select(.type == "text") | .text) ] | join("\n") end)
+   else [ .message.content | strings, (arrays | .[] | objects | select(.type == "text") | .text) ] | join("\n") end)
   | gsub("(?s)<system-reminder>.*?</system-reminder>"; "")
   | if test("<command-name>") then
       ([ match("<command-name>([^<]*)</command-name>").captures[0].string ] | first // "") as $n
