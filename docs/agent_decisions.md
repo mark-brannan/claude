@@ -937,3 +937,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t103815z
 - stop-item: a claimed item gets another stop line once the session's newest line on it is a quarter of WORK_ITEM_STALE_SECS old, not one per session Undo: change lapse / 4 in refresh_due, or drop the refresh_due clause ([#508](https://github.com/mark-brannan/claude/pull/508))
+
+### 20261201t104532z
+- gh-resolve-thread: fix the tool side (detached HEAD at or past the PR head counts as the PR), not the prt fixer prompt, on both GraphQL and REST routes Undo: revert PR 509 ([#509](https://github.com/mark-brannan/claude/pull/509))
