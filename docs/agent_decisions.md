@@ -859,3 +859,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t081843z
 - A sub-agent hand-back prompt keeps the injection path (context rung) under UserPromptSubmit; only the sitting clock and user-rhythm parts skip it Undo: drop can_inject for hand-backs ([#494](https://github.com/mark-brannan/claude/pull/494))
+
+### 20261201t081932z
+- metrics-live's typed-prompt test is session-metrics.jq's leading-tag set, no wider Undo: widen typed() and user_prompt together ([#494](https://github.com/mark-brannan/claude/pull/494))
