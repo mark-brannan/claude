@@ -47,6 +47,7 @@ HOOK_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HOOK_DIR)
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import curia_words  # noqa: E402
 import lib_state  # noqa: E402
 import metrics_format  # noqa: E402
 
@@ -1428,16 +1429,11 @@ class Hook:
 _PUNCT_SPACE = re.escape(string.punctuation) + r" \t\n\r\f\v"
 
 
-# session-metrics.jq's user_prompt carries the same alternation; the test
-# suite fails when the two differ.
-HANDBACK_TAGS = "(task-notification|agent-message|system-reminder)"
-
-
 def typed(prompt):
-    """True unless the harness queued the prompt on the user's behalf: a
-    sub-agent hand-back (<task-notification>, <agent-message>) or injected
-    system content (<system-reminder>). UserPromptSubmit fires for those too."""
-    return re.match(r"\s*<" + HANDBACK_TAGS + r"\b", prompt) is None
+    """True when the user typed the prompt. UserPromptSubmit fires for
+    sub-agent hand-backs too; curia-roll reads them out of the same prompt
+    with the same filters."""
+    return not curia_words.is_agent_text(curia_words.strip_harness(prompt))
 
 
 def is_stay(s):

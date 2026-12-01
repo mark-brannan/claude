@@ -1140,7 +1140,7 @@ class MetricsLiveTest(unittest.TestCase):
         tp = w.turn(S / "hb.jsonl", 40000)
         handbacks = ('<agent-message from="a5c4cef9de807f9f4">\n[Subagent hand-back] done',
                      "\n<task-notification>\n<task-id>a1</task-id>\n</task-notification>",
-                     "<system-reminder>queued</system-reminder>")
+                     'Another Claude session sent a message:\n<agent-message from="a1">\ndone')
         w.clock_clear()
         for hb in handbacks:
             w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=hb), "prompt")
@@ -1155,8 +1155,9 @@ class MetricsLiveTest(unittest.TestCase):
         w.has("though it still injects a context rung, as a tool call would", "Context at 152k", w.ctx(o))
         w.t("under the event Claude Code dispatched", "UserPromptSubmit",
             w.field(o, "hookSpecificOutput", "hookEventName"))
-        w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt="what did it find?"), "prompt")
-        w.t("a typed prompt still winds the clock", "what did it find?",
+        typed = "<system-reminder>\nYou are operating in a git worktree.\n</system-reminder>\nwhat did it find?"
+        w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=typed), "prompt")
+        w.t("a typed prompt winds the clock, the app's notice before it or not", typed[:80],
             w.read(w.sitf).get("last_prompt_preview"))
         return self.done(w)
 
@@ -1669,16 +1670,6 @@ class MetricsLiveTest(unittest.TestCase):
         self.addCleanup(setattr, mod.time, "sleep", real)
         with self.assertRaises(mod.Failed):
             h.compute()
-
-    def test_typed_prompt_tags_match_session_metrics_jq(self):
-        """The sitting clock and the friction count read one meaning of "the
-        user typed this": the hook's tag set is the jq's user_prompt set."""
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("metrics_live_under_test", HOOK)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        jq = (HOOKS / "session-metrics.jq").read_text()
-        self.assertIn('test("^\\\\s*<' + mod.HANDBACK_TAGS + '\\\\b")', jq)
 
     def test_guard_denials_read_languette_record_from_its_state_dir(self):
         """claude#363: call id -> denying guards, from the record under
