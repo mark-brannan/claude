@@ -198,7 +198,7 @@ def find_home(work_root, branch, board):
     tracked = git(work_root, "config", "--get", f"branch.{branch}.remote")[1]
     owners = {o for o in (remote_owner(work_root, "origin"), remote_owner(work_root, tracked)) if o}
     for head in names:
-        prs = gh_json(work_root, "pr", "list", "--head", head, "--state", "all", "--limit", "5",
+        prs = gh_json(work_root, "pr", "list", "--head", head, "--state", "all", "--limit", "30",
                       "--json", "url,isCrossRepository,headRepositoryOwner")
         if prs is None:
             return "", "", failed
