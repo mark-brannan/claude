@@ -439,20 +439,24 @@ def last_cwd_outside(tp, root):
     """The toplevel of the newest record cwd outside root that is still a
     git work tree; '' when there is none. Git runs in it, so only a folder at
     or under the one the session started in is taken."""
-    cwds = []
+    def cwd_of(ln):
+        try:
+            e = json.loads(ln) if b'"cwd"' in ln else None
+        except ValueError:
+            return None
+        d = e.get("cwd") if isinstance(e, dict) and not e.get("isSidechain") else None
+        return d if isinstance(d, str) else None
+
     try:
         with open(tp, "rb") as fh:
-            for ln in fh:
-                try:
-                    d = json.loads(ln).get("cwd") if b'"cwd"' in ln else None
-                except (ValueError, AttributeError):
-                    d = None
-                if isinstance(d, str):
-                    cwds.append(d)
+            start = next((d for d in map(cwd_of, fh) if d), "")
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - REPLY_TAIL_BYTES))
+            cwds = [d for d in map(cwd_of, fh.read().split(b"\n")) if d]
     except OSError:
         return ""
     for d in dict.fromkeys(reversed(cwds)):
-        if not os.path.isdir(d) or inside(d, root) or not inside(d, cwds[0]):
+        if not os.path.isdir(d) or inside(d, root) or not inside(d, start):
             continue
         rc, top = git("-C", d, "rev-parse", "--show-toplevel")
         if rc == 0 and top and not inside(top, root):

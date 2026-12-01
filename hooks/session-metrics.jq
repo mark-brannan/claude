@@ -688,8 +688,7 @@ def tier($prompt):
                       else gsub("</?pasted_content[^>]*>"; "") | unfence | clean_human(1e15) | firstline end
                     | redact | .[0:200]),
       curia_refs:  ([ $E[].value
-                      | select(.type == "queue-operation" and .operation == "enqueue")
-                      | .content // "" ]
+                      | select(typed_prompt) | typed_text ]
                     | map([ match("(?:state/global/curia/|[Cc]uria[/ ]+|[Cc]onfer +)([a-z0-9][a-z0-9-]*)"; "g")
                             | .captures[0].string ])
                     | add // []
