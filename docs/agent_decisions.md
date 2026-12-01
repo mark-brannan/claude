@@ -995,3 +995,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t125939z
 - lib/state.py imports lib/lock.py only inside push_lock_take, so a tree without lock.py still imports state for everything else Undo: move the lock import to the top of lib/state.py ([#517](https://github.com/mark-brannan/claude/pull/517))
+
+### 20261201t125943z
+- a second push-lock take in a process that already holds it is refused, as the mkdir lock refused it Undo: return True early in push_lock_take when _push_fd is set ([#517](https://github.com/mark-brannan/claude/pull/517))
