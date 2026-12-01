@@ -192,6 +192,32 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.stop("upstream5", GH_PRS=pr, GH_PRS_HEAD="main")[0], "block",
                          "tracking the default branch is not a PR head")
 
+    def test_upstream_name_finds_card_issue_and_own_fork_pr(self):
+        self.repo("claude/remote-name")
+        gitq(self.WORK, "branch", "-m", "pr-399-local")
+        self.item("1790000006aaaaaaaa", "Design lives on `claude/remote-name`.")
+        self.assertEqual(self.stop("upstream6", GH_FAIL="1")[0], "silent", "a card names the upstream")
+        self.item("1790000006aaaaaaaa", "Something else.")
+        self.assertEqual(self.stop("upstream7", GH_ISSUES='[{"number":4,"title":"t","body":"on claude/remote-name"}]')[0],
+                         "silent", "an issue names the upstream")
+        gitq(self.WORK, "remote", "set-url", "origin", "https://github.com/Me/repo.git")
+        mine = '[{"url":"https://github.com/o/r/pull/8","isCrossRepository":true,"headRepositoryOwner":{"login":"me"}}]'
+        self.assertEqual(self.stop("upstream8", GH_PRS=mine, GH_PRS_HEAD="claude/remote-name")[0], "silent",
+                         "a PR from origin's own fork is a home")
+        theirs = mine.replace('"me"', '"stranger"')
+        self.assertEqual(self.stop("upstream9", GH_PRS=theirs, GH_PRS_HEAD="claude/remote-name")[0], "block",
+                         "a stranger's fork PR is not")
+
+    def test_upstream_default_branch_is_not_a_head(self):
+        self.repo("claude/remote-name")
+        gitq(self.WORK, "branch", "-m", "pr-399-local")
+        gitq(self.WORK, "update-ref", "refs/remotes/origin/develop", "origin/main")
+        gitq(self.WORK, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        gitq(self.WORK, "config", "branch.pr-399-local.merge", "refs/heads/develop")
+        pr = '[{"url":"https://github.com/o/r/pull/3"}]'
+        self.assertEqual(self.stop("upstream10", GH_PRS=pr, GH_PRS_HEAD="develop")[0], "block",
+                         "tracking origin's default branch, whatever its name")
+
     def test_longer_branch_is_not_a_home(self):
         self.repo("claude/homed")
         self.item("1790000004aaaaaaaa", "Design lives on `claude/homed-extra`.")

@@ -162,7 +162,14 @@ def upstream_branch(work_root, branch):
         return ""
     ok, merge = git(work_root, "config", "--get", f"branch.{branch}.merge")
     name = merge[len("refs/heads/"):] if ok and merge.startswith("refs/heads/") else ""
-    return "" if name in ("main", "master") else name
+    default = git(work_root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")[1]
+    return "" if name in ("main", "master", default.split("/", 1)[-1]) else name
+
+
+def origin_owner(work_root):
+    """The lowercased owner in origin's URL, or ""."""
+    m = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?/?$", git(work_root, "remote", "get-url", "origin")[1])
+    return m.group(1).lower() if m else ""
 
 
 def find_home(work_root, branch, board):
@@ -170,23 +177,28 @@ def find_home(work_root, branch, board):
     card as `pr <url>` / `issue <url>`, and why it could not be looked for;
     each "" when not. board: read the local item store first."""
     import state
-    if board and state.names_branch(state.board_union(), branch):
+    # A local name that differs from the one it tracks (`pr-399-x` tracking
+    # `claude/y`) is looked up by both, for the PR, the card and the issue.
+    names = list(dict.fromkeys(h for h in (branch, upstream_branch(work_root, branch)) if h))
+    if board and any(state.names_branch(state.board_union(), n) for n in names):
         return f"a work item in {state.items_dir()} names it", "", ""
     if not shutil.which("gh"):
         return "", "", "gh is not installed here"
     failed = "gh pr list failed (not authenticated here?)"
     # Any PR with this head is a home: an open one is the point, and a
     # merged or closed one is still a durable record naming the branch.
-    # A local name that differs from the one it tracks (`pr-399-x` tracking
-    # `claude/y`) is looked up by both.
-    up = upstream_branch(work_root, branch)
-    for head in dict.fromkeys(h for h in (branch, up) if h):
+    owner = origin_owner(work_root)
+    for head in names:
         prs = gh_json(work_root, "pr", "list", "--head", head, "--state", "all", "--limit", "5",
-                       "--json", "url,isCrossRepository")
+                      "--json", "url,isCrossRepository,headRepositoryOwner")
         if prs is None:
             return "", "", failed
-        # A PR from a fork's same-named branch is not this branch's.
-        own = [p for p in prs if isinstance(p, dict) and not p.get("isCrossRepository")] if isinstance(prs, list) else []
+        # A PR from a stranger's same-named fork branch is not this branch's;
+        # one from origin's own owner (a fork workflow) is.
+        own = [p for p in prs if isinstance(p, dict) and (
+            not p.get("isCrossRepository")
+            or (owner and ((p.get("headRepositoryOwner") or {}).get("login") or "").lower() == owner))
+        ] if isinstance(prs, list) else []
         url = own[0].get("url") if own else None
         if url:
             return f"{url} has this head", f"pr {url}", ""
@@ -207,7 +219,7 @@ def find_home(work_root, branch, board):
         if not isinstance(i, dict):
             continue
         text = f"{i.get('title') or ''} {i.get('body') or ''}".replace("\n", " ")
-        if state.names_branch(text, branch):
+        if any(state.names_branch(text, n) for n in names):
             iurl = i.get("url") or ""
             return f"open issue #{i.get('number')} names it", (f"issue {iurl}" if iurl else ""), ""
     return "", "", ""
