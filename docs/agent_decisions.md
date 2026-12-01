@@ -865,3 +865,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t081954z
 - Friction card 17910117682e4cdfd8 closed as no-repro, fixed by #90 Undo: reopen 17910117682e4cdfd8 ([#494](https://github.com/mark-brannan/claude/pull/494))
+
+### 20261201t084002z
+- metrics-live's typed-prompt test reuses curia_words (strip_harness then is_agent_text), not session-metrics.jq's enqueue tag set; supersedes the earlier tag-set call Undo: switch typed() back to a tag set ([#494](https://github.com/mark-brannan/claude/pull/494))
