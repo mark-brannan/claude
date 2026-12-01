@@ -421,8 +421,8 @@ def tell_holder(holder, what):
     try:
         import takeover
         takeover.tell(holder, what)
-    except Exception:  # noqa: BLE001 -- no lib, an odd registry: nobody told
-        pass
+    except Exception as e:  # noqa: BLE001 -- no lib, an odd registry: nobody told
+        sys.stderr.write(f"work-item: {holder} not told of the takeover ({type(e).__name__}: {e})\n")
 
 
 def list_items(args):
