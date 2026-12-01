@@ -653,9 +653,10 @@ def plan(args):
     total = round(sum(f["est_usd"] for f in work), 2)
     used = {f["model"] for f in work}
     counts = ", ".join(f"{m} {means[m][1]}" for m in sorted(used) if means[m][1] >= 3)
-    source = (f"measured: per-model mean of logged prt spends ({counts})"
-              if used and all(means[m][1] >= 3 for m in used)
-              else f"guess: ${REVIEW_USD:.2f} a review, ${FIX_USD:.2f} a fix, opus x{factor:g}")
+    guessed = sorted(m for m in used if means[m][1] < 3)
+    source = (f"measured: per-model mean of logged prt spends ({counts})" if used and not guessed
+              else f"guess: ${REVIEW_USD:.2f} a review, ${FIX_USD:.2f} a fix, opus x{factor:g}"
+              + (f"; measured for {counts}" if counts else ""))
     order = {id(f): k for k, f in enumerate(work)}
     groups = []
     for r in repos:
