@@ -922,3 +922,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t101546z
 - driver-start refuses a logged driver this box's registry does not know, rather than timing it out: no new liveness window. Undo: fall back to an age test ([#504](https://github.com/mark-brannan/claude/pull/504))
+
+### 20261201t101558z
+- driver-start does not replace a dead driver while another session holds the parent live. Undo: drop the fold check in check_dead ([#504](https://github.com/mark-brannan/claude/pull/504))
