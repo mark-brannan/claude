@@ -910,3 +910,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t101149z
 - gh shim: a GH_TOKEN starting ghs_ (App installation token) is gh-agent's own exec back through the shim, not a fallback to the human, so no stderr line Undo: drop the ghs_ prefix test in bin/gh ([#503](https://github.com/mark-brannan/claude/pull/503))
+
+### 20261201t101154z
+- gh-agent: the AGENT_BOT_OFF hint sits on main's token step, so every token failure names the escape Undo: move the hint into the access_tokens die ([#503](https://github.com/mark-brannan/claude/pull/503))
