@@ -1013,3 +1013,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t221316z
 - Decision flow's ratio counts session questions (dec_total) as decisions of the user's Undo: drop dec_w from human_w ([#520](https://github.com/mark-brannan/claude/pull/520))
+
+### 20261201t221325z
+- Decision flow reads pencil calls from repos' decisions branches only, not the curia copies, so none is counted twice Undo: also glob curia/*/agent_decisions.md in load_decision_flow ([#520](https://github.com/mark-brannan/claude/pull/520))
