@@ -51,7 +51,7 @@ HEADING = re.compile(rf"^\s{{0,3}}(?:#{{1,6}}\s*)?(?:\*\*\s*({_NAMES})\s*:?\s*\*
 COUNT = re.compile(r"^\s{0,3}(fixed|look[ _]at|reversed|pencil|decide)\s*:\s*(\d+)\s*$", re.I)
 ITEM = re.compile(r"^\s?(?:[-*+]|\d+[.)])\s+(.*\S)")
 # `- None.`, `- None new; the PR's defaults stand.`: an empty list said in words.
-NONE = re.compile(r"^[\W_]*(none|nothing|n/a)\b", re.I)
+NONE = re.compile(r"^[\W_]*(none|nothing|n/a)\b(?!\s+(?:of|stops|prevents)\b)", re.I)
 USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
