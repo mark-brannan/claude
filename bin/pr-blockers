@@ -76,7 +76,7 @@ def is_pending(r):
 
 
 def superseded(checks):
-    """Drop a cancelled check run when a later run of the same check exists: a rerun cancelled it."""
+    """Drop a check run when a later run of the same (workflow, name) exists: a rerun replaced it, whatever it concluded."""
     def key(r):
         return (r.get("workflowName"), r.get("name"))
     last = {}
@@ -84,8 +84,7 @@ def superseded(checks):
         if r.get("name") and (r.get("startedAt") or "") > last.get(key(r), ""):
             last[key(r)] = r["startedAt"]
     return [r for r in checks if not (
-        r.get("name") and (r.get("conclusion") or "") == "CANCELLED"
-        and (r.get("startedAt") or "") < last.get(key(r), ""))]
+        r.get("name") and (r.get("startedAt") or "") < last.get(key(r), ""))]
 
 
 COMMITS = """query($owner:String!,$name:String!,$n:Int!,$endCursor:String){
