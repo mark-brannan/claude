@@ -325,7 +325,7 @@ def check(prs):
                 else:
                     # Unconfirmed failure proves nothing -- failed-closed, not dropped.
                     failed += (f"\n- {repo}#{num}: repository NOT_FOUND over GraphQL, and `gh repo view` failed "
-                               f"without confirming it is gone ({view_out.split(chr(10))[0]}) -- unverified, not dropped")
+                               f"without confirming it is gone ({view_out.split(chr(10))[-1]}) -- unverified, not dropped")
                 continue
             if rc != 0:
                 failed += f"\n- {repo}#{num}: {first_lines(out, 3)}"

@@ -328,6 +328,9 @@ class NotFoundRepo(Base):
         self.assertBlocks("dn4", "fail")
         self.says("unverified, not dropped")
         self.lacks("never a PR this session worked")
+        self.record("dn5", "repo", "o/flaky", "1")
+        self.assertBlocks("dn5", "fail", GH_STDERR_FIRST="1")
+        self.says(r"\(gh: HTTP 403: rate limit exceeded\) -- unverified")
 
     @unittest.skipUnless(shutil.which("timeout"), "the shell hook bounds a fetch only with timeout(1)")
     def test_confirmations_run_concurrently(self):
