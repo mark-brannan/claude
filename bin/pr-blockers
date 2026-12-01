@@ -262,7 +262,8 @@ def rest_run(c):
 
 
 def head_runs(owner, repo, sha, base):
-    """(the base branch's review callers, by path; the head's check runs, each with its app, workflow and notices)."""
+    """(the base commit's review callers, by path; the head's check runs, each with its app, workflow and notices).
+    The base is read by oid, never by branch name, which a tag of the same name shadows."""
     try:
         reply = json.loads(gh("api", "graphql", "-f", f"query={RUNS}", "-f", f"o={owner}", "-f", f"r={repo}",
                               "-f", f"oid={sha}", "-f", f"tree={base}:.github/workflows"))["data"]["repository"]
@@ -279,7 +280,7 @@ def head_runs(owner, repo, sha, base):
 
 def rest_head_runs(r, sha, base):
     """head_runs over REST: a run's workflow is read through its job only for a run named triage."""
-    ref = urllib.parse.quote(base, safe="")
+    ref = base  # an oid
     listed = json.loads(gh("api", f"{r}/contents/.github/workflows?ref={ref}", missing="[]") or "[]")
     callers = {e["path"] for e in listed if e.get("type") == "file" and CALLER.search(base64.b64decode(
         ghrest.rest(run_gh, f"{r}/contents/{urllib.parse.quote(e['path'])}?ref={ref}")["content"]).decode("utf-8", "replace"))}
@@ -294,12 +295,13 @@ def rest_head_runs(r, sha, base):
     return callers, runs
 
 
-def ci_review(callers, runs, sha, fork=False):
+def ci_review(callers, runs, sha, unreadable=None):
     """One line when CI's review skipped this head or left no verdict on it; none while triage runs.
-    A fork's workflows are its author's to write, and the review never runs on one, so it has no verdict."""
+    unreadable names why no run on this head can be trusted: a fork's workflows are its author's to write,
+    and a PR that edits a workflow file runs its own copy of it."""
     fix = "fix: count no clean review round on this head until a review covers it"
-    if fork:
-        return [f"CI review: no verdict on head {sha[:7]}, a fork's pull request is never reviewed by CI; {fix}"]
+    if unreadable:
+        return [f"CI review: no verdict on head {sha[:7]}, {unreadable}; {fix}"]
     if not callers:
         return [f"CI review: no verdict on head {sha[:7]}, no workflow on the base branch calls the review; {fix}"]
     triage = [r for r in runs if is_triage(r, callers)]
@@ -317,6 +319,14 @@ def ci_review(callers, runs, sha, fork=False):
     return [f"CI review skipped head {sha[:7]}: {oneline(m[2], 200)}; {fix}"]
 
 
+def touches_workflows(owner, repo, n):
+    """Whether a PR's changed files include a workflow file, read over REST, which GraphQL-less sessions share.
+    A full page of files may hide one, so it counts."""
+    files = ghrest.rest_pages(run_gh, f"repos/{owner}/{repo}/pulls/{n}/files")
+    paths = [p for f in files for p in (f["filename"], f.get("previous_filename") or "")]
+    return len(files) >= 100 or any(p.startswith(".github/workflows/") for p in paths)
+
+
 def must_be_open(state, merged=False):
     """state as GitHub spells it, any case; a read without one is open, the old contract."""
     if merged or (state or "OPEN").upper() != "OPEN":
@@ -326,7 +336,7 @@ def must_be_open(state, merged=False):
 def graphql_read(owner, repo, n):
     pr = json.loads(gh("pr", "view", n, "--repo", f"{owner}/{repo}", "--json",
                        "mergeStateStatus,mergeable,statusCheckRollup,headRefName,headRefOid,reviewDecision,state,"
-                       "isCrossRepository,baseRefName"))
+                       "isCrossRepository,baseRefName,baseRefOid"))
     must_be_open(pr.get("state"))
     replies = values(gh("api", "graphql", "--paginate", "-f", f"query={COMMITS}",
                         "-f", f"owner={owner}", "-f", f"name={repo}", "-F", f"n={n}"))
@@ -361,7 +371,7 @@ def rest_read(owner, repo, n):
             "statusCheckRollup": checks, "headRefName": pr["head"]["ref"], "headRefOid": sha,
             "reviewDecision": "CHANGES_REQUESTED" if "CHANGES_REQUESTED" in latest.values() else "",
             "isCrossRepository": ((pr["head"].get("repo") or {}).get("full_name") or "").lower() != f"{owner}/{repo}".lower(),
-            "baseRefName": (pr.get("base") or {}).get("ref")}
+            "baseRefName": (pr.get("base") or {}).get("ref"), "baseRefOid": (pr.get("base") or {}).get("sha")}
     commits = [{"oid": c["sha"], "author": {"name": c["commit"]["author"]["name"],
                                             "user": {"login": (c.get("author") or {}).get("login")}},
                 "signature": {"isValid": c["commit"]["verification"]["verified"],
@@ -416,9 +426,13 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
     if state == "UNKNOWN" or pr["mergeable"] == "UNKNOWN":
         out.append("GitHub has not yet computed whether the PR can merge; fix: run pr-blockers again in a minute")
     if review:
-        fork = pr.get("isCrossRepository") is not False or not pr.get("baseRefName")  # unread: fail closed
-        callers, runs = (set(), []) if fork else head_runs(owner, repo, pr["headRefOid"], pr["baseRefName"])
-        out += ci_review(callers, runs, pr["headRefOid"], fork)
+        unreadable = None
+        if pr.get("isCrossRepository") is not False or not pr.get("baseRefOid"):  # unread: fail closed
+            unreadable = "a fork's pull request is never reviewed by CI"
+        elif touches_workflows(owner, repo, n):
+            unreadable = "the PR edits a workflow file, so the run that wrote a verdict may be its own copy"
+        callers, runs = (set(), []) if unreadable else head_runs(owner, repo, pr["headRefOid"], pr["baseRefOid"])
+        out += ci_review(callers, runs, pr["headRefOid"], unreadable)
     out = talk + conflicts + out
     if state == "BLOCKED" and not out:
         out.append("BLOCKED, cause not named by pr-blockers: likely review approval or a ruleset rule")

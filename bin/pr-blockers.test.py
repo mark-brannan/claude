@@ -15,8 +15,9 @@
 # --ci-review names a head CI's review skipped, with the triage reason, or one
 # it left no verdict on, as a blocker; without the flag neither blocks. A
 # verdict from a fork, another app, a workflow the base branch does not use
-# to call the review, or an unknown outcome is no verdict; two workflows
-# claiming one fail closed.
+# to call the review, or an unknown outcome is no verdict; so is any verdict
+# on a PR that edits a workflow file; two workflows claiming one fail closed.
+# The base is read by its oid, never its branch name.
 # `gh` is a stub serving fixtures.
 import base64
 import json
@@ -59,6 +60,7 @@ elif a[:2] == ["pr", "view"]:
     else:
         print(open(d + "/view.json").read())
 elif a[:2] == ["api", "graphql"]:
+    open(d + "/gh.log", "a").write(" ".join(a) + "\n")
     if os.path.exists(d + "/ratelimit"):
         sys.stderr.write("gh: API rate limit exceeded for user ID 1 (HTTP 403)\n")
         sys.exit(1)
@@ -82,10 +84,13 @@ def page(*commits):
     return json.dumps({"data": {"repository": {"pullRequest": {"commits": {"nodes": list(commits)}}}}})
 
 
+BASE = "b" * 40
+
+
 def view(state="CLEAN", mergeable="MERGEABLE", checks=(), decision="", pr_state="OPEN", fork=False):
     return {"mergeStateStatus": state, "mergeable": mergeable, "headRefName": "feat", "headRefOid": HEAD,
             "statusCheckRollup": list(checks), "reviewDecision": decision, "state": pr_state,
-            "isCrossRepository": fork, "baseRefName": "main"}
+            "isCrossRepository": fork, "baseRefName": "main", "baseRefOid": BASE}
 
 
 HEAD = "h" * 40
@@ -145,7 +150,8 @@ class Test(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_tool(self, v, commits_text, ref="o/r#5", th=None, err=None, flags=(), runs=(), runs_reply=None):
+    def run_tool(self, v, commits_text, ref="o/r#5", th=None, err=None, flags=(), runs=(), runs_reply=None, files=("bin/x.py",)):
+        (self.T / "rest.json").write_text(json.dumps({"repos/o/r/pulls/5/files": [{"filename": p} for p in files]}))
         (self.T / "view.json").write_text(json.dumps(v))
         (self.T / "threads.json").write_text(th or threads())
         (self.T / "runs.json").write_text(runs_reply or head_runs(*runs))
@@ -516,7 +522,8 @@ class Test(unittest.TestCase):
         routes = {
             f"{r}/pulls/5": {"mergeable": True, "mergeable_state": "clean", "state": "open", "merged": False,
                              "head": {"sha": h, "ref": "feat", "repo": {"full_name": "x/r" if fork else "o/r"}},
-                             "base": {"ref": "main"}},
+                             "base": {"ref": "main", "sha": BASE}},
+            f"{r}/pulls/5/files": [{"filename": "bin/x.py"}],
             f"{r}/pulls/5/reviews": [],
             f"{r}/contents/.github/workflows": [{"type": "file", "path": REVIEW_YML},
                                                 {"type": "file", "path": ".github/workflows/ci.yml"}],
@@ -566,6 +573,22 @@ class Test(unittest.TestCase):
                                   runs_reply=head_runs(triage("default", "x"), callers=()))
         self.assertEqual(code, 1)
         self.assertIn("no workflow on the base branch calls the review", out)
+
+    def test_ci_review_has_no_verdict_when_the_pr_edits_a_workflow_file(self):
+        """The run executes the head's copy of a caller, so a PR that edits one can write any verdict."""
+        pad = tuple(f"d/{i}.py" for i in range(100))  # a full page of files may hide a workflow
+        for files in ((REVIEW_YML,), ("bin/x.py", ".github/workflows/other.yml"), pad):
+            code, out = self.run_tool(view(), page(commit("a")), runs=[triage("default", "reviewed")],
+                                      flags=["--ci-review"], files=files)
+            self.assertEqual(code, 1, files[:1])
+            self.assertTrue(out.startswith("CI review: no verdict on head hhhhhhh, the PR edits a workflow file"), out)
+
+    def test_ci_review_reads_the_base_by_oid_not_by_branch_name(self):
+        """A tag named like the base branch shadows `main:path`; the base commit's oid cannot be shadowed."""
+        log = self.T / "gh.log"
+        log.write_text("")
+        self.run_tool(view(), page(commit("a")), runs=[triage("default", "x")], flags=["--ci-review"])
+        self.assertIn(f"tree={BASE}:.github/workflows", log.read_text())
 
     def test_ci_review_fails_closed_when_two_workflows_claim_the_triage(self):
         other = ".github/workflows/copy.yml"
