@@ -974,3 +974,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t114248z
 - Stop hook: the mint is the item whose create line and a stop line are both this session's; a self-made card the Stop wrote onto reads as minted Undo: revert the find_item change ([#515](https://github.com/mark-brannan/claude/pull/515))
+
+### 20261201t114254z
+- Stop hook imports lib/ids.py for the mint id rather than shelling out to bin/card-id Undo: shell out to bin/card-id new instead ([#515](https://github.com/mark-brannan/claude/pull/515))
