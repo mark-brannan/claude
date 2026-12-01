@@ -947,3 +947,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t104548z
 - pr-blockers --ci-review's remedy names no reviewer, since the pickup skill and a batch brief differ on who reviews Undo: name a reviewer in the remedy ([#510](https://github.com/mark-brannan/claude/pull/510))
+
+### 20261201t105928z
+- pr-blockers --ci-review counts one verdict source by workflow path, not run id, since a reopen starts a second run of the same workflow on one head Undo: count distinct run ids ([#510](https://github.com/mark-brannan/claude/pull/510#discussion_r4752911171)) ([#510](https://github.com/mark-brannan/claude/pull/510))
