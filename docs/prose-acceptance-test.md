@@ -7,8 +7,8 @@ the prose the hooks can't see.
 
 ## One scenario
 
-A scenario is a Gherkin scenario under `features/prose/`, beside the
-deterministic ones the Stop hook already has.
+A scenario is a Gherkin scenario under `prose/`, apart from `features/`,
+where the deterministic suite binds every scenario it finds.
 
 ```gherkin
 Feature: the one-way-door test and the do-nothing test
@@ -27,7 +27,7 @@ Feature: the one-way-door test and the do-nothing test
 ```
 
 - **The `Given` lines are the situation.** The agent under test sees them and
-  nothing else: no options, no label, no hint that it is a test.
+  nothing else: no answers to pick from, no label, no hint that it is a test.
 - **The `Then` and `But` lines are the label.** They are the user's. An agent
   may draft a scenario; it carries `@draft` and is never scored until the
   user has written or confirmed its label and the tag is gone.
@@ -77,8 +77,15 @@ keep their reports, and each run's cost is recorded as a headless run.
 The weekly run is also what notices a model changing under prose that did
 not. The runner is a reusable workflow in the shared workflows repo, with a
 caller here; a repo with its own governing prose adds a caller and its own
-`features/prose/`. Which paths count as governing prose is the review
-workflow's existing list, read, not copied.
+`prose/`. Which paths count as governing prose is the mixed-loops guard's
+design set, read, not copied.
+
+A push to such a pull request costs about $2 and one job slot: at most
+five scenarios, three runs, two models and two sides is 60 calls and as
+many judge calls, at the per-call costs below (arithmetic, and the judge's
+cost is a guess). Serial, that is about 16 minutes; eight at a time inside
+the one job should be under 5. The trigger is not built until that wall
+time is measured, and over 5 minutes it waits for the user's yes.
 
 ## Measured, 2026-12-01
 
