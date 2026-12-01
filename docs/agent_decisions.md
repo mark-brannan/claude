@@ -886,3 +886,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t093952z
 - claim-stamp's stale-stamp cleanup is not wired to the takeover notice: pickup's held-branch step already tells, so the holder would see it twice Undo: one takeover.tell call after delete_stamp ([#501](https://github.com/mark-brannan/claude/pull/501))
+
+### 20261201t093958z
+- work-item claim tells a parked holder with no link: a link would move a board-card claim the work-item claim does not take Undo: pass the item's home as the link ([#501](https://github.com/mark-brannan/claude/pull/501))
