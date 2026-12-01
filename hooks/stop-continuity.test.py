@@ -628,10 +628,14 @@ class StopContinuityTest(unittest.TestCase):
         cardf = ITEMS / f"{CARD}.md"
         past = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 20 * 60))
         cardf.write_text(re.sub(r"^\S+(?= b5b6b7b8 )", past, read(cardf), flags=re.M))
+        def remote():  # a ten-minute lapse, so the twenty-minute-old lines read lapsed
+            return sh(sys.executable, str(WI), "fold", CARD,
+                      env=w.env(CLAUDE_CODE_SESSION_ID="99990000-aaaa", WORK_ITEM_DIR=ITEMS,
+                                WORK_ITEM_STALE_SECS=600)).split("holder_stale=")[1].split("\n")[0]
+        self.assertEqual(remote(), "yes", "14.3: before the refresh, the reader sees the claim lapsed")
         w.run_hook("b5b6b7b8-0000-1111-2222", WORK, GH_PRS=PR7)
         self.assertEqual(nlog(cardf), n1 + 1, "14.3: twenty minutes quiet, the next Stop refreshes the claim")
-        self.assertEqual(wi("99990000-aaaa", "fold", CARD).split("holder_stale=")[1].split("\n")[0], "no",
-                         "14.3: a reader whose registry does not know the holder reads it held")
+        self.assertEqual(remote(), "no", "14.3: after it, the same reader reads it held")
         w.run_hook("b5b6b7b8-0000-1111-2222", WORK, GH_PRS=PR7)
         self.assertEqual(nlog(cardf), n1 + 1, "14.3: and not again at once")
 

@@ -233,15 +233,15 @@ def step(a):
     path = os.path.join(a.items, f"{item}.md")
     facts = dict(l.split("=", 1) for l in work_item(env, "fold", item).splitlines() if "=" in l)
     had = facts.get("home", "")
-    done, first = [], False
+    done, due = [], False
     if how == "minted":
         words = [f"home={home}"] if home and home != had else []
     else:
         words = [f"home={home}"] if home and had in ("", "-") else []
         # A claimed item gets a `stop` line at the first Stop, then again once
         # refresh_due (pencil); how often to write is open in the spec.
-        first = how == "claimed" and (not stop_lines(path, sid8) or refresh_due(path, sid8))
-    if words or first:
+        due = how == "claimed" and (not stop_lines(path, sid8) or refresh_due(path, sid8))
+    if words or due:
         work_item(env, "log", item, "stop", *words)
         done += words or ["stop"]
     return f"{item} ({how}): " + (", ".join(done) if done else "unchanged")
