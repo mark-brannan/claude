@@ -113,11 +113,11 @@ VERB = (r"(?:chose|chosen|ruled|ordered|decided|asked|requested|directed|instruc
 NOUN = r"(?:order|orders|ruling|request|instruction|instructions|direction|choice|decision)"
 CLAIM = re.compile(
     rf"\b{WHO}(?:{APOS}s)?\s+(?:(?:has|had|have|also|then|already|just|\w+ly)\s+){{0,2}}{VERB}\b"
-    rf"|\bper\s+{WHO}\b(?!{APOS}s)"
+    rf"|\bper\s+{WHO}\b(?!{APOS}s\s+{COMPOUND}\b)"
     rf"|\b{WHO}{APOS}s\s+{NOUN}\b"
     rf"|\b(?:on|at|by)\s+{WHO}\s+{NOUN}\b"
     r"|\bas\s+(?:ordered|ruled|instructed|directed|requested)\b(?!\s+by\b)"
-    rf"|\b(?:ruled|ordered|chosen|decided|requested|directed|instructed|approved|picked)\s+by\s+{WHO}\b(?!{APOS}s)"
+    rf"|\b(?:ruled|ordered|chosen|decided|requested|directed|instructed|approved|picked)\s+by\s+{WHO}\b(?!{APOS}s\s+{COMPOUND}\b)"
     rf"|\bruling\s*\(\s*{WHO}\s*\)",
     re.IGNORECASE)
 # Where the user's words can live: an issue, an issue or review-thread comment, a review.

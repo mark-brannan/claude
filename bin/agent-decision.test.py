@@ -505,7 +505,8 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
               "scale is the user's choice", "scale kept on the user\u2019s order", "Ruling (the user): the scale stays",
               "the user explicitly chose the scale", "the user said to keep the scale", "the human chose it",
               "ids ordered by the user in review", "keys picked by the user, then kept", "per the user: id stays",
-              "scale kept, requested by the user's order", "per the user's request"]
+              "scale kept, requested by the user's order", "per the user's request",
+              "per the user's preference", "approved by the user's reply"]
 
     def test_provenance_claims_are_refused_and_write_nothing(self):
         self.pr()
