@@ -889,3 +889,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t093958z
 - work-item claim tells a parked holder with no link: a link would move a board-card claim the work-item claim does not take Undo: pass the item's home as the link ([#501](https://github.com/mark-brannan/claude/pull/501))
+
+### 20261201t094004z
+- The takeover tell helper is a new lib/takeover.py, one call for the pickup skill and work-item Undo: fold it into lib/sidlive.py ([#501](https://github.com/mark-brannan/claude/pull/501))
