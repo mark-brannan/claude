@@ -109,6 +109,9 @@ def git_push(words):
             if text == "-C" and i + 1 < len(words):
                 dirs.append(words[i + 1].get("text", ""))
             i += 2
+        elif text.startswith("-C") and len(text) > 2 and not w.get("quoted"):
+            dirs.append(text[2:])
+            i += 1
         elif text.startswith("-") and not w.get("quoted"):
             i += 1
         else:
