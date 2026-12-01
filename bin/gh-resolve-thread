@@ -44,7 +44,7 @@ signed() {  # $1 body, $2 what it is, for the message
     '🤖 '*) ;;
     *) echo "gh-resolve-thread: $2 must open with '🤖 ' (rules/code.md, signed replies)" >&2; return 1 ;;
   esac
-  printf '%s\n' "$last" | grep -Eq '^🤖 [^ ]+ · [^ ]+ · [0-9a-f]{8}$' || {
+  printf '%s\n' "$last" | grep -Eq '^🤖 .+ · [^ ]+ · [0-9a-f]{8}$' || {
     echo "gh-resolve-thread: $2 must end with '🤖 <model> · <effort> · <8 hex>'" >&2; return 1; }
 }
 
