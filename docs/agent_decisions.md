@@ -904,3 +904,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t095950z
 - a summary item opening with None, Nothing or n/a reads as an empty list Undo: restore the whole-line match in NONE ([#502](https://github.com/mark-brannan/claude/pull/502))
+
+### 20261201t095956z
+- the 46 post-cut critical-review rows are backfilled after merge, not from the branch Undo: replay the rows now from the branch ([#502](https://github.com/mark-brannan/claude/pull/502))
