@@ -862,3 +862,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t081932z
 - metrics-live's typed-prompt test is session-metrics.jq's leading-tag set, no wider Undo: widen typed() and user_prompt together ([#494](https://github.com/mark-brannan/claude/pull/494))
+
+### 20261201t081954z
+- Friction card 17910117682e4cdfd8 closed as no-repro, fixed by #90 Undo: reopen 17910117682e4cdfd8 ([#494](https://github.com/mark-brannan/claude/pull/494))
