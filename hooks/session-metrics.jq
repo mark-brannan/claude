@@ -679,9 +679,11 @@ def tier($prompt):
       # there would be a lie in the record.
       # Candidates only: the hook keeps the ones whose digest exists.
       # A prompt that is all fence or paste (a hand-off) keeps its first line.
-      last_prompt: ([ $E[].value | select(typed_prompt) | typed_text | select(test("\\S")) ] | last // ""
+      last_prompt: ([ $E[].value | select(typed_prompt) | typed_text
+                      | select(test("\\S") and (test("^\\s*<(task-notification|agent-message|system-reminder|local-command-)") | not)) ]
+                    | last // ""
                     | gsub("</pasted_content[^>]*>"; "</pasted_content>")
-                    | (clean_human(1e15) | firstline) as $c
+                    | (clean_human(1e15) | unfence | firstline) as $c
                     | if $c != "" then $c
                       else gsub("</?pasted_content[^>]*>"; "") | unfence | clean_human(1e15) | firstline end
                     | redact | .[0:200]),

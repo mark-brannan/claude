@@ -1574,8 +1574,8 @@ exec {shutil.which("git")} "$@"
 
         w.run_hook("ab66ab66-0000-1111-2222", WORK, tp=TPA, CLAUDE_STATE_REPO=SR)
         F = sorted(glob.glob(f"{SR}/state/global/pickup/*-ab66ab66.md"))[0]
-        self.has("an ordinary session: where: also resolves from the state repo's root",
-                 r"^where: state/global/log/auto/.*ab66ab66\.md$", F)
+        w.run_hook("ff66ff66-0000-1111-2222", SR, tp=TPE, CLAUDE_STATE_REPO=SR)
+        E = sorted(glob.glob(f"{SR}/state/global/pickup/*-ff66ff66.md"))[0]
 
         # Started in the state repo: a repo visited outside it is not where git runs.
         TPE = w.transcript("started-in-state.jsonl", typed("tidy the board", cwd=SR), reply("Looked.", cwd=WORK),

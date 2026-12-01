@@ -397,11 +397,19 @@ def handoff_fence(text):
     return found
 
 
-def last_cwd_outside(tp, root):
-    """The toplevel of the newest transcript cwd outside root that is still a
-    git work tree; '' when there is none. Git runs in it, so only a folder at
-    or under the one the session started in is taken."""
+    cwds = []
     try:
+        with open(tp, "rb") as fh:
+            for ln in fh:
+                if CWD_RE.search(ln):
+                    try:
+                        d = json.loads(ln).get("cwd")
+                    except (ValueError, AttributeError):
+                        continue
+                    if isinstance(d, str):
+                        cwds.append(d)
+    except OSError:
+        return ""
         with open(tp, "rb") as fh:
             cwds = [json.loads(b'"' + m.group(1) + b'"') for m in map(CWD_RE.search, fh) if m]
     except (OSError, ValueError):
@@ -1112,8 +1120,8 @@ class Stop:
                     except OSError:
                         pass
                 self.pi_pr = self.pi_pr or "none"
-
-        # From the state repo's root, so the path resolves in it as written.
+        base = (SR or self.SD).rstrip("/") + "/"
+        where = self.ckpt[len(base):] if self.ckpt.startswith(base) else self.ckpt
         base = SR if SR and self.ckpt.startswith(SR.rstrip("/") + "/") else self.SD
         where = self.ckpt[len(base.rstrip("/")) + 1:] if self.ckpt.startswith(base.rstrip("/") + "/") else self.ckpt
         text = (f"status: {status}\nupdated: {self.now}\nsession: {sid}\nmodel: {self.s('model', default='?')}\n"
