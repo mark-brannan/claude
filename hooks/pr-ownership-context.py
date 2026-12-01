@@ -65,7 +65,7 @@ NOT_WORD = r"[^A-Za-z0-9_./-]"
 SCAN_WORDS = r"(^|/)(gh|gh-resolve-thread|mergify|git|yadm)$"
 SCAN_TIMEOUT = 10
 # git's global options that take the next word as their value.
-GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
 
 # What makes a Bash call PR-shaped. MULTILINE and no DOTALL: each line alone.
 BASH_MATCH = re.compile(
