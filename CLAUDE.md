@@ -320,11 +320,13 @@ Hooks handle the mechanics unprompted.
   question I haven't seen yet is doing nothing until I do.
 - **The one-way-door test:** every option is a door — acting, pausing,
   deferring, asking me — with me at the keyboard or not. Walk a two-way
-  door fast; take a one-way door slowly, with care and with me, and a
-  judgment call stays mine at either. When every way forward is one-way
-  and the cost runs by the minute, first take the two-way door that stops
-  it and keeps the choice open — a question left with me is not that
-  step — then escalate and tell me. For a
+  door fast. Through a one-way door, care scales with the stakes: a
+  small, bounded loss is yours to take fast; a large or unbounded one
+  goes slowly and with me. A judgment call stays mine at either. When
+  every way forward is one-way and the cost runs by the minute, first
+  take the two-way door that stops it and keeps the choice open, or, with
+  none, the door whose worst case is smallest — a question left with me
+  is neither — then escalate and tell me. For a
   choice in a repo: name the default and its undo; if there is a
   default, the undo is a revert in a repo you control before anyone else
   has seen or built on the choice, and the choice is no convention, take
