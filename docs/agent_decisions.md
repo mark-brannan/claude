@@ -998,3 +998,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t125943z
 - a second push-lock take in a process that already holds it is refused, as the mkdir lock refused it Undo: return True early in push_lock_take when _push_fd is set ([#517](https://github.com/mark-brannan/claude/pull/517))
+
+### 20261201t140633z
+- agora step-4 test lives in bin/ beside state-push, where CI's suite glob reaches Undo: move it under skills/agora/ and widen CI's glob ([#518](https://github.com/mark-brannan/claude/pull/518))
