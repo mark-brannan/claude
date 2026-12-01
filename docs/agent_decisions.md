@@ -874,3 +874,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t091909z
 - pr-ownership-context: MCP calls inject the rules text and record nothing; none holds or pushes a branch Undo: record MCP push_files and create_or_update_file by branch ([#498](https://github.com/mark-brannan/claude/pull/498))
+
+### 20261201t091913z
+- pr-threads-gate: older-format repo lines in a live session's record are skipped after the deploy Undo: honour repo lines without read kind in touched_prs ([#498](https://github.com/mark-brannan/claude/pull/498))
