@@ -1670,6 +1670,16 @@ class MetricsLiveTest(unittest.TestCase):
         with self.assertRaises(mod.Failed):
             h.compute()
 
+    def test_typed_prompt_tags_match_session_metrics_jq(self):
+        """The sitting clock and the friction count read one meaning of "the
+        user typed this": the hook's tag set is the jq's user_prompt set."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("metrics_live_under_test", HOOK)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        jq = (HOOKS / "session-metrics.jq").read_text()
+        self.assertIn('test("^\\\\s*<' + mod.HANDBACK_TAGS + '\\\\b")', jq)
+
     def test_guard_denials_read_languette_record_from_its_state_dir(self):
         """claude#363: call id -> denying guards, from the record under
         $XDG_STATE_HOME/languette (the file and its .1); silent and ask

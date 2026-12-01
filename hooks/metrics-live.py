@@ -1428,12 +1428,16 @@ class Hook:
 _PUNCT_SPACE = re.escape(string.punctuation) + r" \t\n\r\f\v"
 
 
+# session-metrics.jq's user_prompt carries the same alternation; the test
+# suite fails when the two differ.
+HANDBACK_TAGS = "(task-notification|agent-message|system-reminder)"
+
+
 def typed(prompt):
     """True unless the harness queued the prompt on the user's behalf: a
     sub-agent hand-back (<task-notification>, <agent-message>) or injected
-    system content (<system-reminder>). UserPromptSubmit fires for those too.
-    The same test as session-metrics.jq's user_prompt; change both together."""
-    return re.match(r"\s*<(task-notification|agent-message|system-reminder)\b", prompt) is None
+    system content (<system-reminder>). UserPromptSubmit fires for those too."""
+    return re.match(r"\s*<" + HANDBACK_TAGS + r"\b", prompt) is None
 
 
 def is_stay(s):
