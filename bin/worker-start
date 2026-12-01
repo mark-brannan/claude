@@ -13,7 +13,9 @@
 #   default origin/main. --head checks out an existing remote branch; --pr
 #   does the same for that PR's head and prints the PR. With --worktree the
 #   checkout goes in a new worktree at <path> (a --head or --pr one detached,
-#   so the branch stays free for whoever holds it); without, in <repo>.
+#   so the branch stays free for whoever holds it). --new without --worktree
+#   makes one at <main checkout>/.claude/worktrees/<branch, / as ->, never a
+#   checkout in <repo>; --head and --pr without --worktree check out in <repo>.
 #   <path> belongs under the repo's .claude/worktrees/: EnterWorktree asks
 #   on a path anywhere else.
 # A local branch is never reset: --head fails if one by that name exists.
@@ -176,9 +178,14 @@ def main(argv):
         if subprocess.run(["git", "check-ref-format", "--branch", branch],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             p.error("not a branch name: %s" % branch)
+    git = ["git", "-C", a.repo]
+    if a.new and not a.worktree:
+        # --new is always a worktree: the main checkout is never switched off main.
+        listed = git_out(["-C", a.repo, "worktree", "list", "--porcelain"]).splitlines()
+        main = listed[0][len("worktree "):] if listed else os.path.abspath(a.repo)
+        a.worktree = os.path.join(main, ".claude", "worktrees", branch.replace("/", "-"))
     if a.worktree:
         a.worktree = os.path.abspath(a.worktree)
-    git = ["git", "-C", a.repo]
     if checkout:
         require_memory()
         run(git + ["fetch", "-q", "origin"])
@@ -191,10 +198,7 @@ def main(argv):
             sys.exit(2)
     if a.new is not None:
         # --no-track: the start is origin/main, which must not become the upstream.
-        if a.worktree:
-            run(git + ["worktree", "add", "-q", "--no-track", "-b", branch, a.worktree, a.base])
-        else:
-            run(git + ["checkout", "-q", "--no-track", "-b", branch, a.base])
+        run(git + ["worktree", "add", "-q", "--no-track", "-b", branch, a.worktree, a.base])
     elif checkout:
         ref = "origin/" + a.head
         if a.worktree:
