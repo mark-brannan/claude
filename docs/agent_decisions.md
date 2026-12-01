@@ -895,3 +895,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t094907z
 - pr-ownership-context: a sub-agent holds only its own agent-<agent_id> worktree, else owns only what it pushes Undo: drop the own_worktree/PUSH filter for sub-agents ([#498](https://github.com/mark-brannan/claude/pull/498#discussion_r4752112443)) ([#498](https://github.com/mark-brannan/claude/pull/498))
+
+### 20261201t095325z
+- The takeover tell lives in lib/sidlive.py beside the lookup it reads: one lookup, two scripts touched not four Undo: move tell and main to a new lib file ([#501](https://github.com/mark-brannan/claude/pull/501))
