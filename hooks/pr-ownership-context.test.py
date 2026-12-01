@@ -2,8 +2,9 @@
 """Tests for pr-ownership-context.py. Run: python3 hooks/pr-ownership-context.test.py
 
 What matters: it fires on PR-shaped calls and nothing else, exactly once per
-session, emits valid JSON whatever the rules file contains, records the PR a
-call touched (and whether it read or worked it) for the Stop gate, and says so
+session, emits valid JSON whatever the rules file contains, records the
+checkout each agent's call worked in, in that agent's own record, for the gate
+at its finish, and says so
 out loud when the rules file or the heading is missing instead of going quiet.
 
 The hook reads commands through the languette plugin's scanner: the user-scope
@@ -99,13 +100,9 @@ class Base(unittest.TestCase):
     def silent(self, payload, desc=""):
         self.assertIsNone(self.context(payload), f"want silent: {desc}")
 
-    def record(self, sid):
-        p = self.tmpdir / f"claude-pr-threads.{sid}"
+    def record(self, sid, agent=None):
+        p = self.tmpdir / (f"claude-pr-threads.{sid}" + (f".{agent}" if agent else ""))
         return p.read_text().splitlines() if p.exists() else []
-
-    def last(self, sid):
-        rows = self.record(sid)
-        return rows[-1] if rows else ""
 
 
 def setUpModule():
@@ -192,95 +189,70 @@ class Silent(Base):
 
 
 class Records(Base):
-    def test_mergify_records_cwd(self):
-        self.inject(bash("s5f", "mergify stack push", cwd="/repo/checkout"))
-        self.assertEqual(self.record("s5f"), ["cwd\t/repo/checkout"])
-
-    def test_compound_call_does_not_fabricate_a_pair(self):
-        # 2026-09-08: repo and number were each pulled from the whole command,
-        # so one gh call's repo could pair with another's number.
-        self.inject(bash("cx1", "gh api repos/o/r/issues/73 --jq '.state' 2>&1; echo ---; "
-                                "gh api repos/o/r/pulls/80 --jq '.state' 2>&1"))
-        self.assertEqual(self.last("cx1"), "repo\to/r\t80\tread")  # the PR clause, not the issue
-        self.inject(bash("cx2", "gh pr view 73 -R mark-brannan/dotfiles --json state 2>&1; echo ---; "
-                                "gh pr view 80 -R markbrannan/dotfiles --json state 2>&1"))
-        self.assertEqual(self.last("cx2"), "repo\tmark-brannan/dotfiles\t73\tread")  # first clause intact
-
-    def test_real_call_beside_prose_records_the_call(self):
-        self.inject(bash("p3", "cat <<EOF\ngh pr view 9 -R x/y\nEOF\ngh pr comment 7 -R o/r --body ok"))
-        self.assertEqual(self.last("p3"), "repo\to/r\t7\twork")
-
-    def test_read_vs_work(self):
-        # dotfiles#224: a bare view/checks/diff/list, or a non-mutating gh api
-        # call, is a read; anything else naming `gh pr`, a mutating api call
-        # or gh-resolve-thread is work.
+    def test_each_call_records_its_checkout(self):
         cases = [
-            ("gh pr view", "gh pr view 25 -R o/r --comments", "repo\to/r\t25\tread"),
-            ("gh pr checks", "gh pr checks 25 -R o/r", "repo\to/r\t25\tread"),
-            ("gh pr comment", "gh pr comment 25 -R o/r --body hi", "repo\to/r\t25\twork"),
-            ("gh pr merge", "gh pr merge 25 -R o/r --squash", "repo\to/r\t25\twork"),
-            ("gh pr close: unrecognized subcommand fails closed", "gh pr close 25 -R o/r", "repo\to/r\t25\twork"),
-            ("gh api GET on pulls", "gh api repos/o/r/pulls/25/comments", "repo\to/r\t25\tread"),
-            ("gh api -X PATCH on pulls", "gh api repos/o/r/pulls/25 -X PATCH -f state=closed", "repo\to/r\t25\twork"),
-            ("gh api -f is a POST", "gh api repos/o/r/pulls/25/comments/9/replies -f body=fixed", "repo\to/r\t25\twork"),
-            ("gh api -X GET with -f stays a read", "gh api -X GET repos/o/r/pulls/25/comments -f per_page=5", "repo\to/r\t25\tread"),
-            ("gh api -fkey=val attached is a POST", "gh api repos/o/r/pulls/25/comments/9/replies -fbody=fixed", "repo\to/r\t25\twork"),
-            ("gh api graphql query via -f stays a read", "gh api graphql -f query='{x}' -R o/r", "cwd\t/w"),
-            ("read then work on one PR upgrades to work",
-             'gh pr diff 42 -R o/r --patch; gh pr comment 42 -R o/r --body "fixed in latest push"',
-             "repo\to/r\t42\twork"),
-            ("work then read on one PR stays work",
-             "gh pr comment 42 -R o/r --body hi; gh pr diff 42 -R o/r --patch", "repo\to/r\t42\twork"),
-            ("work on a different PR never contributes",
-             "gh pr view 42 -R o/r; gh pr comment 99 -R o/r --body hi", "repo\to/r\t42\tread"),
-            ("repo from a URL in a gh api call", "gh api https://github.com/o/r/pulls/8", "repo\to/r\t8\tread"),
-            ("graphql mutation", "gh api graphql -f query='mutation (x) {y}' -R o/r", "cwd\t/w"),
+            ("gh pr view", "gh pr view 25 -R o/r --comments"),
+            ("gh pr comment", "gh pr comment 25 -R o/r --body hi"),
+            ("gh pr create", "gh pr create --fill"),
+            ("gh pr checkout", "gh pr checkout 25"),
+            ("gh api pulls", "gh api repos/o/r/pulls/25/comments"),
+            ("gh-resolve-thread", "gh-resolve-thread PRRT_abc"),
+            ("mergify stack push", "mergify stack push"),
+            ("git push", "git push -u origin HEAD"),
+        ]
+        for i, (desc, cmd) in enumerate(cases):
+            with self.subTest(desc):
+                self.inject(bash(f"c{i}", cmd, cwd="/w"))
+                self.assertEqual(self.record(f"c{i}"), ["cwd\t/w"])
+
+    def test_git_push_records_the_dir_it_pushed_from(self):
+        cases = [
+            ("-C absolute", "git -C /wt/b2 push -u origin HEAD", ["cwd\t/wt/b2"]),
+            ("-C relative to cwd", "git -C sub push", ["cwd\t/w/sub"]),
+            ("-C twice, each relative to the last", "git -C a -C b push", ["cwd\t/w/a/b"]),
+            ("-C quoted with a space", 'git -C "/wt/a b" push', ["cwd\t/wt/a b"]),
+            ("-c is not -C", "git -c push.default=current push", ["cwd\t/w"]),
+            ("two pushes, two dirs", "git -C /a push; git -C /b push", ["cwd\t/a", "cwd\t/b"]),
+            ("a repeat is one line", "git -C /a push; git -C /a push --tags", ["cwd\t/a"]),
         ]
         for i, (desc, cmd, want) in enumerate(cases):
             with self.subTest(desc):
-                self.inject(bash(f"rw{i}", cmd, cwd="/w"))
-                self.assertEqual(self.last(f"rw{i}"), want)
+                self.inject(bash(f"g{i}", cmd, cwd="/w"))
+                self.assertEqual(self.record(f"g{i}"), want)
 
-    def test_gh_resolve_thread_records_cwd(self):
-        self.inject(bash("rw8", "gh-resolve-thread PRRT_abc", cwd="/repo/checkout"))
-        self.assertEqual(self.last("rw8"), "cwd\t/repo/checkout")
+    def test_git_without_push_is_silent(self):
+        self.silent(bash("g9", "git -C /wt/b2 log --oneline", cwd="/w"))
+        self.silent(bash("g10", 'git -C /wt commit -m "then push"', cwd="/w"))
+        self.assertEqual(self.record("g9") + self.record("g10"), [])
 
-    def test_subagent_cwd_stays_out_of_the_parent_record(self):
+    def test_naming_a_pr_is_not_ownership(self):
+        # No checkout to record: the call names a PR and holds nothing.
+        self.inject(bash("n1", "gh pr comment 7 -R o/r --body ok"))
+        self.inject(bash("n2", "gh pr list"))
+        self.assertEqual(self.record("n1") + self.record("n2"), [])
+
+    def test_mcp_records_nothing(self):
+        self.inject(mcp("m3", "mcp__github__merge_pull_request", {"owner": "o", "repo": "r", "pullNumber": 10}))
+        self.assertEqual(list(self.tmpdir.glob("claude-pr-threads.*")), [])
+
+    def test_one_record_per_agent(self):
         # Real-shaped PreToolUse payloads: a sub-agent's carries agent_id and
         # agent_type beside the parent's session_id and its own worktree cwd.
         sid = "a4ab7805-1111-2222-3333-444455556666"
-        common = {"hook_event_name": "PreToolUse", "permission_mode": "bypassPermissions",
+        common = {"hook_event_name": "PreToolUse", "permission_mode": "auto",
                   "transcript_path": f"/home/u/.claude/projects/-home-u-claude/{sid}.jsonl"}
-        sub = {**common, "agent_id": "a1b2c3d4e5f6", "agent_type": "general-purpose",
+        sub = {**common, "agent_id": "a5a60ec458a120a81", "agent_type": "general-purpose",
                "tool_use_id": "toolu_sub"}
-        wt = "/home/u/claude/.claude/worktrees/agent-a1b2c3d4"
-        # The text fires once per session, so later calls only add to the record.
-        for cmd in ("git push -u origin fix/x", "mergify stack push", "gh-resolve-thread PRRT_abc"):
+        wt = "/home/u/claude/.claude/worktrees/agent-a5a60ec4"
+        for cmd in ("git push -u origin fix/x", "gh pr comment 188 -R mark-brannan/claude -b hi"):
             self.run_hook(bash(sid, cmd, cwd=wt, **sub))
-        # A sub-agent call that names its PR is still recorded.
-        self.run_hook(bash(sid, "gh pr comment 188 -R mark-brannan/claude -b hi", cwd=wt, **sub))
-        # The main session's own push still records its cwd.
         self.run_hook(bash(sid, "git push", cwd="/home/u/claude", tool_use_id="toolu_main", **common))
-        self.assertEqual(self.record(sid), ["repo\tmark-brannan/claude\t188\twork",
-                                            "cwd\t/home/u/claude"])
+        self.assertEqual(set(self.record(sid, "a5a60ec458a120a81")), {f"cwd\t{wt}"})
+        self.assertEqual(self.record(sid), ["cwd\t/home/u/claude"])
 
-    def test_no_pr_and_no_cwd_records_nothing(self):
-        self.inject(bash("nc1", "gh pr list"))
-        self.assertEqual(self.record("nc1"), [])
-
-    def test_mcp_records(self):
-        self.inject(mcp("rw9", "mcp__github__pull_request_read", {"owner": "o", "repo": "r", "pullNumber": 9}))
-        self.assertEqual(self.last("rw9"), "repo\to/r\t9\tread")
-        self.inject(mcp("rw10", "mcp__github__merge_pull_request", {"owner": "o", "repo": "r", "pullNumber": 10}))
-        self.assertEqual(self.last("rw10"), "repo\to/r\t10\twork")
-        self.inject(mcp("rw11", "mcp__github__get_review", {"owner": "o", "repo": "r", "pull_number": 11}))
-        self.assertEqual(self.last("rw11"), "repo\to/r\t11\tread")
-        self.inject(mcp("rw12", "mcp__github__create_pull_request_review", {"owner": "o"}))
-        self.assertEqual(self.record("rw12"), [])  # no repo or number: nothing to record
-
-    def test_session_id_becomes_a_safe_file_name(self):
-        self.inject(bash("a/b c", "gh pr comment 7 -R o/r --body ok"))
-        self.assertEqual(self.last("a_b_c"), "repo\to/r\t7\twork")
+    def test_ids_become_safe_file_names(self):
+        self.inject(bash("a/b c", "gh pr view", cwd="/w", agent_id="x/../y"))
+        self.assertEqual(self.record("a_b_c", "x____y"), ["cwd\t/w"])
 
 
 class NoScanner(Base):
@@ -292,8 +264,8 @@ class NoScanner(Base):
     def test_no_plugin_file(self):
         self.plugins.unlink()
         self.check("nf1", "echo gh pr view 5")  # over-matches
-        self.check("nf2", "gh pr comment 7 -R o/r --body ok")
-        self.assertEqual(self.last("nf2"), "repo\to/r\t7\twork")  # the record still names the PR
+        self.inject(bash("nf2", "echo x; git -C /wt push", cwd="/w"))
+        self.assertEqual(self.record("nf2"), ["cwd\t/wt", "cwd\t/w"])  # the pushed dir, and cwd (over-match)
 
     def test_gone_install_path(self):
         self.plugin_at(Path(self.tmp.name) / "nowhere")
@@ -326,9 +298,9 @@ class OncePerSession(Base):
         self.inject(bash("s9", "gh pr view"))
 
     def test_the_record_keeps_growing_after_the_text_stops(self):
-        self.inject(bash("s12", "gh pr view 1 -R o/r"))
-        self.silent(bash("s12", "gh pr comment 2 -R o/r --body x"))
-        self.assertEqual(self.record("s12"), ["repo\to/r\t1\tread", "repo\to/r\t2\twork"])
+        self.inject(bash("s12", "gh pr view 1 -R o/r", cwd="/a"))
+        self.silent(bash("s12", "git push", cwd="/b"))
+        self.assertEqual(self.record("s12"), ["cwd\t/a", "cwd\t/b"])
 
     def test_no_session_id_always_fires(self):
         payload = {"tool_name": "Bash", "tool_input": {"command": "gh pr list"}}
