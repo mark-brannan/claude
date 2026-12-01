@@ -898,3 +898,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t095325z
 - The takeover tell lives in lib/sidlive.py beside the lookup it reads: one lookup, two scripts touched not four Undo: move tell and main to a new lib file ([#501](https://github.com/mark-brannan/claude/pull/501))
+
+### 20261201t095943z
+- critical-review metrics row gains a reversed count Undo: drop reversed from HEADINGS ([#502](https://github.com/mark-brannan/claude/pull/502))
