@@ -901,3 +901,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t095943z
 - critical-review metrics row gains a reversed count Undo: drop reversed from HEADINGS ([#502](https://github.com/mark-brannan/claude/pull/502))
+
+### 20261201t095950z
+- a summary item opening with None, Nothing or n/a reads as an empty list Undo: restore the whole-line match in NONE ([#502](https://github.com/mark-brannan/claude/pull/502))
