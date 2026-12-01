@@ -877,3 +877,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t091913z
 - pr-threads-gate: older-format repo lines in a live session's record are skipped after the deploy Undo: honour repo lines without read kind in touched_prs ([#498](https://github.com/mark-brannan/claude/pull/498))
+
+### 20261201t091918z
+- pr-threads-gate: a sub-agent's block adds a git switch hint, since release-subagent-branch may detach its worktree at the same SubagentStop Undo: drop DETACHED_NOTE ([#498](https://github.com/mark-brannan/claude/pull/498))
