@@ -153,6 +153,13 @@ def stack_head(head, branch):
     return head.startswith("stack/") and "/".join(head.split("/")[2:]).startswith(branch + "/")
 
 
+def upstream_branch(work_root, branch):
+    """The branch name the local one tracks on its remote, or "" when it has
+    none: local `pr-399-x` tracking `origin/claude/y` has the head `claude/y`."""
+    ok, merge = git(work_root, "config", "--get", f"branch.{branch}.merge")
+    return merge[len("refs/heads/"):] if ok and merge.startswith("refs/heads/") else ""
+
+
 def find_home(work_root, branch, board):
     """(found, card, unverified): why the branch has a home, its remote
     card as `pr <url>` / `issue <url>`, and why it could not be looked for;
@@ -165,12 +172,16 @@ def find_home(work_root, branch, board):
     failed = "gh pr list failed (not authenticated here?)"
     # Any PR with this head is a home: an open one is the point, and a
     # merged or closed one is still a durable record naming the branch.
-    prs = gh_json(work_root, "pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "url")
-    if prs is None:
-        return "", "", failed
-    url = prs[0].get("url") if isinstance(prs, list) and prs and isinstance(prs[0], dict) else None
-    if url:
-        return f"{url} has this head", f"pr {url}", ""
+    # A local name that differs from the one it tracks (`pr-399-x` tracking
+    # `claude/y`) is looked up by both.
+    up = upstream_branch(work_root, branch)
+    for head in dict.fromkeys(h for h in (branch, up) if h):
+        prs = gh_json(work_root, "pr", "list", "--head", head, "--state", "all", "--limit", "5", "--json", "url")
+        if prs is None:
+            return "", "", failed
+        url = prs[0].get("url") if isinstance(prs, list) and prs and isinstance(prs[0], dict) else None
+        if url:
+            return f"{url} has this head", f"pr {url}", ""
     # The exact --head lookup misses a mergify stack PR; broaden once.
     prs = gh_json(work_root, "pr", "list", "--state", "all", "--limit", "50", "--json", "url,headRefName")
     if prs is None:
