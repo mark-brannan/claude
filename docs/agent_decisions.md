@@ -989,3 +989,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t125927z
 - state-push's whole run budget is 100 s and it waits a third of it for the push lock Undo: set STATE_PUSH_SECS or change the default in bin/state-push ([#517](https://github.com/mark-brannan/claude/pull/517))
+
+### 20261201t125933z
+- the Stop hook's git steps end 15 s inside STOP_CONTINUITY_SECS, leaving time to restore set-aside files and release the lock Undo: change DEADLINE_MARGIN in hooks/stop-continuity.py ([#517](https://github.com/mark-brannan/claude/pull/517))
