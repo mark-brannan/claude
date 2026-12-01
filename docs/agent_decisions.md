@@ -986,3 +986,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t121537z
 - The fence the hook took is remembered per session under TMPDIR, not in a pickup header, so a model's rewrite under the same header is never mistaken for it. Undo: drop the claude-pickup-fence TMPDIR file and its check ([#514](https://github.com/mark-brannan/claude/pull/514#discussion_r4753929405))
+
+### 20261201t125927z
+- state-push's whole run budget is 100 s and it waits a third of it for the push lock Undo: set STATE_PUSH_SECS or change the default in bin/state-push ([#517](https://github.com/mark-brannan/claude/pull/517))
