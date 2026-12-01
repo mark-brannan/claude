@@ -123,7 +123,7 @@ git -C "$T/repo" remote set-url origin https://github.com/o/r.git
 
 # --- reply modes: a detached HEAD at or past an open PR's head (a prt fixer) ------
 REPLIED_RESOLVED='{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://github.com/o/r/pull/1#r9"}},"resolveReviewThread":{"thread":{"isResolved":true}}}}'
-refused() { run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 1 "--reply detached $1 refused"; no_mutation "--reply detached $1"; }
+refused() { run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 1 "--reply detached $1 refused"; no_mutation "--reply detached $1"; expect_out "$2" "--reply detached $1 says why"; }
 base=$(commit base); git -C "$T/repo" update-ref refs/remotes/origin/main "$base"
 HEADOID=$(commit 'pr head'); pr_head=$HEADOID
 git -C "$T/repo" checkout -q --detach
@@ -133,18 +133,18 @@ run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 0 "--reply detached at the PR's
 commit fix >/dev/null
 run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 0 "--reply detached on a fix past the PR's head"
 git -C "$T/repo" update-ref refs/remotes/origin/main "$pr_head"
-refused "once the PR's head is on its base"
+refused "once the PR's head is on its base" "already on origin/main"
 git -C "$T/repo" update-ref -d refs/remotes/origin/main
-refused "with no origin/<base> to check against"
+refused "with no origin/<base> to check against" "origin/main is missing"
 git -C "$T/repo" update-ref refs/remotes/origin/main "$base"
 PRSTATE=CLOSED thread 'Please also handle the empty case.'
-refused "on a closed PR"
+refused "on a closed PR" "the PR is CLOSED"
 thread 'Please also handle the empty case.'
 git -C "$T/repo" checkout -q --detach "$base"
-refused "behind the PR's head"
+refused "behind the PR's head" "does not contain"
 for HEADOID in '' 'not-a-sha'; do
   thread 'Please also handle the empty case.'
-  refused "with head commit '$HEADOID'"
+  refused "with head commit '$HEADOID'" "no head commit"
 done
 unset HEADOID
 git -C "$T/repo" checkout -q feat

@@ -20,8 +20,10 @@
 # a PR it is working. So the reply modes post only when this checkout is that
 # PR: its origin is the PR's repo and its branch the PR's head, or its HEAD is
 # detached at or past the head commit of an open PR whose head is not yet on
-# its base (a prt fixer's worktree). Anywhere
-# else they refuse and name the raw reply call, which auto mode then judges.
+# its base: a prt fixer's worktree, and also a worktree a finished session or
+# sub-agent released by detaching, or a stacked branch's checkout for its
+# parent PR. Anywhere else they refuse and name the raw reply call, which auto
+# mode then judges.
 #
 # A cloud session answers GraphQL with HTTP 403. There the thread is named by
 # its PR and first comment instead of a PRRT_ id (the CCR thread list carries
@@ -109,13 +111,15 @@ lastbody=$(printf '%s\n' "$info" | sed '1,9d')
 
 # Detached on this PR: it is open, HEAD is at or past its head commit, and
 # that commit is not on the base yet (else any checkout of the base passes).
+# On failure, $why says which condition refused.
 detached_on_pr() {
-  [ "$state" = OPEN ] && [ -n "$baseref" ] || return 1
-  printf '%s\n' "$headoid" | grep -Eqx '[0-9a-f]{40,64}' || return 1
-  git rev-parse -q --verify "refs/remotes/origin/$baseref" >/dev/null || return 1
-  git merge-base --is-ancestor "$headoid" HEAD 2>/dev/null || return 1
+  short=$(printf '%.7s' "$headoid")
+  [ "$state" = OPEN ] && [ -n "$baseref" ] || { why="the PR is ${state:-of unknown state}"; return 1; }
+  printf '%s\n' "$headoid" | grep -Eqx '[0-9a-f]{40,64}' || { why="GitHub gave no head commit"; return 1; }
+  git rev-parse -q --verify "refs/remotes/origin/$baseref" >/dev/null || { why="origin/$baseref is missing; fetch it"; return 1; }
+  git merge-base --is-ancestor "$headoid" HEAD 2>/dev/null || { why="HEAD does not contain the PR's head $short"; return 1; }
   git merge-base --is-ancestor "$headoid" "refs/remotes/origin/$baseref" 2>/dev/null
-  [ $? -eq 1 ]
+  [ $? -eq 1 ] || { why="the PR's head $short is already on origin/$baseref"; return 1; }
 }
 [ -n "$repo" ] || { echo "gh-resolve-thread: no review thread $id" >&2; exit 1; }
 
@@ -126,12 +130,13 @@ if [ "$mode" != resolve ]; then
     *github.com[:/]"$repo"|*github.com[:/]"$repo".git) here=yes ;;
     *) here=no ;;
   esac
-  onpr=no
+  onpr=no; why=
   if [ "$branch" = "$head" ]; then onpr=yes
   elif [ -z "$branch" ] && detached_on_pr; then onpr=yes
   fi
   if [ "$here" = no ] || [ "$onpr" = no ]; then
     echo "gh-resolve-thread: $id is on $repo#$num (branch $head), and this checkout is not; only a session working that PR replies there." >&2
+    [ "$here" = yes ] && [ -n "$why" ] && echo "  Detached HEAD refused: $why." >&2
     echo "  If this session works it, reply with: gh api -X POST repos/$repo/pulls/$num/comments/$cid/replies -f body=<signed reply>" >&2
     echo "  then resolve with: gh-resolve-thread $id" >&2
     exit 1

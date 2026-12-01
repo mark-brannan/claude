@@ -131,10 +131,11 @@ class RestRoute(unittest.TestCase):
         self.git("checkout", "-q", "--detach")
         return base, head
 
-    def assert_refused(self, label):
+    def assert_refused(self, label, why):
         rc, out, calls = self.run_w(self.H, "--reply", SIGNED)
         self.assertEqual(rc, 1, label)
         self.assertIn("repos/o/r/pulls/7/comments/99/replies", out, label)
+        self.assertIn(why, out, label)
         self.assertEqual(self.posts(calls), [], label)
 
     def test_reply_accepted_detached_at_or_past_the_pr_head(self):
@@ -149,28 +150,28 @@ class RestRoute(unittest.TestCase):
     def test_reply_refused_detached_behind_the_pr_head(self):
         base, _ = self.detached_fixer()
         self.git("checkout", "-q", "--detach", base)
-        self.assert_refused("behind the head")
+        self.assert_refused("behind the head", "does not contain")
 
     def test_reply_refused_detached_without_a_usable_head_sha(self):
         self.detached_fixer()
         for sha in ("", "not-a-sha"):
             self.pr(head={"ref": "feat", "sha": sha})
-            self.assert_refused(f"head sha {sha!r}")
+            self.assert_refused(f"head sha {sha!r}", "no head commit")
 
     def test_reply_refused_detached_once_the_head_is_on_the_base(self):
         _, head = self.detached_fixer()
         self.git("update-ref", "refs/remotes/origin/main", head)
-        self.assert_refused("head merged into origin/main")
+        self.assert_refused("head merged into origin/main", "already on origin/main")
 
     def test_reply_refused_detached_on_a_closed_pr(self):
         _, head = self.detached_fixer()
         self.pr(head={"ref": "feat", "sha": head}, state="closed")
-        self.assert_refused("closed PR")
+        self.assert_refused("closed PR", "the PR is closed")
 
     def test_reply_refused_detached_without_the_base_ref(self):
         self.detached_fixer()
         self.git("update-ref", "-d", "refs/remotes/origin/main")
-        self.assert_refused("no origin/main")
+        self.assert_refused("no origin/main", "origin/main is missing")
 
     def test_resolve_failure_after_reply_says_not_to_repost(self):
         (self.T / "resolvefail").write_text("")

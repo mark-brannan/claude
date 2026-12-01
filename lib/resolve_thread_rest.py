@@ -50,6 +50,7 @@ def signed(body):
 
 
 def local_checkout(repo, pr):
+    """(ok, why): why names the failed condition when a detached HEAD is refused."""
     def out(*cmd):
         p = subprocess.run(cmd, capture_output=True, text=True)
         return p.stdout.strip() if p.returncode == 0 else ""
@@ -61,20 +62,26 @@ def local_checkout(repo, pr):
     # github.com, or a cloud session's local git proxy (.../git/<owner>/<repo>)
     pat = r"(github\.com[:/]|/git/)" + re.escape(repo) + r"(\.git)?/?$"
     if re.search(pat, origin) is None:
-        return False
+        return False, ""
     if branch:
-        return branch == (pr.get("head") or {}).get("ref", "")
-    # Detached (a prt fixer's worktree): the PR is open, HEAD is at or past its
-    # head commit, and that commit is not on the base yet (else any checkout of
-    # the base passes).
+        return branch == (pr.get("head") or {}).get("ref", ""), ""
+    # Detached (a prt fixer's worktree, or one a finished session released): the
+    # PR is open, HEAD is at or past its head commit, and that commit is not on
+    # the base yet (else any checkout of the base passes).
     sha = (pr.get("head") or {}).get("sha") or ""
     base = (pr.get("base") or {}).get("ref") or ""
-    if pr.get("state") != "open" or not base or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
-        return False
     base_ref = f"refs/remotes/origin/{base}"
-    return (rc("git", "rev-parse", "-q", "--verify", base_ref) == 0
-            and rc("git", "merge-base", "--is-ancestor", sha, "HEAD") == 0
-            and rc("git", "merge-base", "--is-ancestor", sha, base_ref) == 1)
+    if pr.get("state") != "open" or not base:
+        return False, f"the PR is {pr.get('state') or 'of unknown state'}"
+    if not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+        return False, "GitHub gave no head commit"
+    if rc("git", "rev-parse", "-q", "--verify", base_ref) != 0:
+        return False, f"origin/{base} is missing; fetch it"
+    if rc("git", "merge-base", "--is-ancestor", sha, "HEAD") != 0:
+        return False, f"HEAD does not contain the PR's head {sha[:7]}"
+    if rc("git", "merge-base", "--is-ancestor", sha, base_ref) != 1:
+        return False, f"the PR's head {sha[:7]} is already on origin/{base}"
+    return True, ""
 
 
 def run(handle, mode, body, say):
@@ -97,8 +104,10 @@ def run(handle, mode, body, say):
     else:
         pr = get_json(base) or {}
         head = (pr.get("head") or {}).get("ref", "")
-        if not local_checkout(repo, pr):
-            raise Refused(f"{handle} is on {repo}#{num} (branch {head}), and this checkout is not; only a session working that PR replies there.\n"
+        ok, why = local_checkout(repo, pr)
+        if not ok:
+            why = f"  Detached HEAD refused: {why}.\n" if why else ""
+            raise Refused(f"{handle} is on {repo}#{num} (branch {head}), and this checkout is not; only a session working that PR replies there.\n{why}"
                           f"  If this session works it, reply with: gh api -X POST {base}/comments/{cid}/replies -f body=<signed reply>\n"
                           f"  then resolve with: gh-resolve-thread {handle}")
         posted = get_json_post(f"{base}/comments/{cid}/replies", body)
