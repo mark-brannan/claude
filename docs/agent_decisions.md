@@ -980,3 +980,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t114300z
 - Stop hook: a failed stop log right after a mint is not guarded; the next Stop would mint a second item Undo: add a guard or retry on the post-mint log ([#515](https://github.com/mark-brannan/claude/pull/515))
+
+### 20261201t115448z
+- A hand-off fence needs no link/model/effort/title line: 81 of the 113 found carry none, the card's own example among them. Undo: add the link/model/effort/title check in handoff_fence ([#514](https://github.com/mark-brannan/claude/pull/514#discussion_r4753684677))
