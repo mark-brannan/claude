@@ -28,18 +28,13 @@ def firstline: split("\n") | map(select(test("\\S"))) | first // "";
 # user record the harness marks origin.kind "human". An opening prompt in the
 # desktop app leaves only the second.
 def typed_prompt:
-  (.type == "queue-operation" and .operation == "enqueue"
-   and (.content // "") != "" and user_prompt)
-  or (.type == "user" and (.origin | type) == "object" and .origin.kind == "human"
-      and (.isSidechain | not));
+  (.type == "queue-operation" and .operation == "enqueue" and (.content // "") != "" and user_prompt)
+  or (.type == "user" and (.origin | type) == "object" and .origin.kind == "human" and (.isSidechain | not));
 
 # Its text: the reminders the harness prepends dropped, a slash command as typed.
 def typed_text:
   (if .type == "queue-operation" then .content
-   else (.message.content
-         | if type == "string" then .
-           elif type == "array" then [ .[] | select(.type == "text") | .text ] | join("\n")
-           else "" end) end)
+   else [ .message.content | strings, (arrays | .[] | select(.type == "text") | .text) ] | join("\n") end)
   | gsub("(?s)<system-reminder>.*?</system-reminder>"; "")
   | if test("<command-name>") then
       ([ match("<command-name>([^<]*)</command-name>").captures[0].string ] | first // "") as $n

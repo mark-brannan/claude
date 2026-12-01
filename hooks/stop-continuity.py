@@ -360,20 +360,16 @@ def last_reply(tp):
     except OSError:
         return ""
     for ln in reversed(data.split(b"\n")):
-        if b'"assistant"' not in ln:
-            continue
         try:
-            e = json.loads(ln)
+            e = json.loads(ln) if b'"assistant"' in ln else None
         except ValueError:
-            continue
-        if not isinstance(e, dict) or e.get("type") != "assistant" or e.get("isSidechain"):
-            continue
-        content = (e.get("message") or {}).get("content")
-        texts = [c.get("text") for c in content if isinstance(c, dict) and c.get("type") == "text"] \
-            if isinstance(content, list) else []
-        text = "\n".join(t for t in texts if isinstance(t, str))
-        if text.strip():
-            return text
+            e = None
+        if isinstance(e, dict) and e.get("type") == "assistant" and not e.get("isSidechain"):
+            content = (e.get("message") or {}).get("content")
+            text = "\n".join(c["text"] for c in content if isinstance(c, dict) and c.get("type") == "text"
+                             and isinstance(c.get("text"), str)) if isinstance(content, list) else ""
+            if text.strip():
+                return text
     return ""
 
 
@@ -407,11 +403,7 @@ def last_cwd_outside(tp, root):
             cwds = [m.group(1) for m in map(CWD_RE.search, fh) if m]
     except OSError:
         return ""
-    seen = set()
-    for c in reversed(cwds):
-        if c in seen:
-            continue
-        seen.add(c)
+    for c in dict.fromkeys(reversed(cwds)):
         try:
             d = json.loads(b'"' + c + b'"')
         except ValueError:
