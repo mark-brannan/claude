@@ -393,7 +393,7 @@ worklist_bin=${GRIND_WORKLIST:-$(command -v worklist 2>/dev/null || find_beside 
 # copy in this file would drift the first time either side is edited.
 # The contract's stop rule says ~$1; a pr item's soft cap is a quarter more so a
 # worker that stops on its own estimate still has the turns to label,
-# comment and push. Proposed, not ruled.
+# comment and push. Current thinking.
 pr_stop_usd=1
 pr_item_cap=$(awk -v s="$pr_stop_usd" 'BEGIN { printf "%g", s * 1.25 }')
 # The one file a worker past its soft cap may still write: hooks/spend-gate.py,
@@ -409,7 +409,7 @@ fixup_contract() {
 }
 
 if [ "$prs" -eq 1 ]; then
-  # Proposed, not ruled (dotfiles#269): a fixup is meant to be cheap and to
+  # Current thinking (dotfiles#269): a fixup is meant to be cheap and to
   # give up loudly, so the per-item cap is the ~$1 the contract's own stop
   # rule names plus headroom ($pr_item_cap), and five dollars is a session.
   [ "$item_budget_set" -eq 0 ] && item_budget=$pr_item_cap
