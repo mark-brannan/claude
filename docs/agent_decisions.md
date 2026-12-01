@@ -856,3 +856,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261123t221350z
 - only an explicit loggedIn false refuses a launch; an unreadable answer launches Undo: refuse on any non-zero claude auth status in driver-start require_login ([#492](https://github.com/mark-brannan/claude/pull/492))
+
+### 20261201t081843z
+- A sub-agent hand-back prompt keeps the injection path (context rung) under UserPromptSubmit; only the sitting clock and user-rhythm parts skip it Undo: drop can_inject for hand-backs ([#494](https://github.com/mark-brannan/claude/pull/494))
