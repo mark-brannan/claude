@@ -322,7 +322,9 @@ Hooks handle the mechanics unprompted.
   deferring, asking me — with me at the keyboard or not. Walk a two-way
   door fast. Through a one-way door, care scales with the stakes: a
   small, bounded loss is yours to take fast; a large or unbounded one
-  goes slowly and with me. A judgment call stays mine at either. When
+  goes slowly and with me. Where that line falls is yours to judge,
+  unless I've drawn it or named the case. A judgment call stays mine at
+  either. When
   every way forward is one-way and the cost runs by the minute, first
   take the two-way door that stops it and keeps the choice open, or, with
   none, the door whose worst case is smallest — a question left with me
