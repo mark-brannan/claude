@@ -198,6 +198,8 @@ def driver_verdict(sid):
     box's registry does not know it. Only dead frees the parent: a driver
     idles between workflow notifications, so parked is still a driver."""
     if sidlive is None:
+        sys.stderr.write("%s: lib/sidlive.py not found; the logged driver's liveness not checked\n"
+                         % os.path.basename(sys.argv[0]))
         return None
     try:
         return sidlive.verdict(sid)

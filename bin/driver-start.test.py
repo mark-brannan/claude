@@ -247,6 +247,12 @@ class DriverStart(unittest.TestCase):
         self.logged_driver(self.OLD)
         self.assert_refused(self.run_tool(PARENT), "not known on this box")
 
+    def test_a_waiting_driver_is_refused(self):
+        # A permission prompt: alive, and never free to replace.
+        self.logged_driver(self.OLD)
+        self.register(self.OLD, 4242, status="waiting")
+        self.assert_refused(self.run_tool(PARENT), "waiting")
+
     def test_a_dead_driver_is_not_replaced_while_another_session_holds_the_parent(self):
         self.logged_driver(self.OLD)
         self.register(self.OLD, 4242, alive=False)
