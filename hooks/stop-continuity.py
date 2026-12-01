@@ -341,7 +341,6 @@ def git_bounded(secs, *args):
 # session's last reply, under a line that names it.
 HANDOFF_LEAD = re.compile(r"(?i)hand-?off|next[- ](session|sitting)|(new|fresh) session|\bpick[- ]?(it )?up\W*$")
 REPLY_TAIL_BYTES = 2 * 1024 * 1024
-CWD_RE = re.compile(rb'"cwd":\s*"((?:[^"\\]|\\.)*)"')
 
 
 def inside(path, root):
@@ -397,22 +396,21 @@ def handoff_fence(text):
     return found
 
 
+def last_cwd_outside(tp, root):
+    """The toplevel of the newest record cwd outside root that is still a
+    git work tree; '' when there is none. Git runs in it, so only a folder at
+    or under the one the session started in is taken."""
     cwds = []
     try:
         with open(tp, "rb") as fh:
             for ln in fh:
-                if CWD_RE.search(ln):
-                    try:
-                        d = json.loads(ln).get("cwd")
-                    except (ValueError, AttributeError):
-                        continue
-                    if isinstance(d, str):
-                        cwds.append(d)
+                try:
+                    d = json.loads(ln).get("cwd") if b'"cwd"' in ln else None
+                except (ValueError, AttributeError):
+                    d = None
+                if isinstance(d, str):
+                    cwds.append(d)
     except OSError:
-        return ""
-        with open(tp, "rb") as fh:
-            cwds = [json.loads(b'"' + m.group(1) + b'"') for m in map(CWD_RE.search, fh) if m]
-    except (OSError, ValueError):
         return ""
     for d in dict.fromkeys(reversed(cwds)):
         if not os.path.isdir(d) or inside(d, root) or not inside(d, cwds[0]):
@@ -1065,14 +1063,23 @@ class Stop:
             if "---" in lines:
                 old_body = sub("".join(ln + "\n" for ln in lines[lines.index("---") + 1:]))
 
+        # A hand-off the last reply gave as a fence is the body while the body
+        # is still the hook's own write: the prompt, or the fence it last took.
+        took = f"{tmpdir()}/claude-pickup-fence.{tr_name(sid)}"
+        try:
+            mine = old_status != "taken" and old_body.strip() and read(took).strip() == old_body.strip()
+        except OSError:
+            mine = False
         body = old_body
-        if not body.translate({ord(c): None for c in WS_ASCII}) or body == old_prompt:
+        if not body.translate({ord(c): None for c in WS_ASCII}) or body == old_prompt or mine:
             body = prompt
-        # A hand-off the last reply gave as a fence is the body, until the
-        # session it launched has taken the item.
-        fence = handoff_fence(last_reply(self.tp)) if old_status != "taken" else ""
+        fence = handoff_fence(last_reply(self.tp)) if old_status != "taken" and body == prompt else ""
         if fence:
             body = fence
+            try:
+                write(took, fence)
+            except OSError:
+                pass
         status = old_status
         # A new prompt reopens a session's item: the last thing talked about
         # is what the next session picks up, whatever the item said before.
@@ -1120,10 +1127,10 @@ class Stop:
                     except OSError:
                         pass
                 self.pi_pr = self.pi_pr or "none"
+
+        # From the state repo's root, so the path resolves in it as written.
         base = (SR or self.SD).rstrip("/") + "/"
         where = self.ckpt[len(base):] if self.ckpt.startswith(base) else self.ckpt
-        base = SR if SR and self.ckpt.startswith(SR.rstrip("/") + "/") else self.SD
-        where = self.ckpt[len(base.rstrip("/")) + 1:] if self.ckpt.startswith(base.rstrip("/") + "/") else self.ckpt
         text = (f"status: {status}\nupdated: {self.now}\nsession: {sid}\nmodel: {self.s('model', default='?')}\n"
                 f"branch: {self.pi_branch_line}\npr: {self.pi_pr}\nwhere: {where}\n")
         # until: is written by a model or the user (a date, an event or a

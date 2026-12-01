@@ -1559,6 +1559,23 @@ exec {shutil.which("git")} "$@"
         w.run_hook("ac77ac77-0000-1111-2222", WORK, tp=TPN)
         self.assertEqual(body(item("ac77ac77")), nested, "a four-backtick hand-off keeps its inner fence whole")
 
+        # The fence is the hook's own write: kept while the reply stands, dropped
+        # once the talk moves on, and never written over a body a model wrote.
+        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
+        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
+        G = item("ad88ad88")
+        self.assertEqual(body(G).split("\n")[0], "Finish the parser.", "a second Stop on the same reply keeps the fence")
+        TPM = w.transcript("moved-on.jsonl", *read(TPB).split("\n")[3:-1],
+                           json.dumps({"type": "queue-operation", "operation": "enqueue",
+                                       "timestamp": "2026-09-26T13:00:00.000Z", "content": "now the lexer"}),
+                           reply("Lexer done."))
+        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPM)
+        self.assertEqual(body(G), "now the lexer", "a new prompt and a reply with no fence drop the fence")
+        head = read(G).split("\n---\n", 1)[0]
+        Path(G).write_text(f"{head}\n---\nThe model's own hand-off.\n")
+        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
+        self.assertEqual(body(G), "The model's own hand-off.", "a fence never replaces a body a model wrote")
+
         # Ended in the state repo, having worked in WORK: the item names WORK.
         _, SR = w.make_state("state")
         TPC = w.transcript("in-state.jsonl", typed("tidy the board"), reply("Board tidied.", cwd=SR))
@@ -1574,8 +1591,8 @@ exec {shutil.which("git")} "$@"
 
         w.run_hook("ab66ab66-0000-1111-2222", WORK, tp=TPA, CLAUDE_STATE_REPO=SR)
         F = sorted(glob.glob(f"{SR}/state/global/pickup/*-ab66ab66.md"))[0]
-        w.run_hook("ff66ff66-0000-1111-2222", SR, tp=TPE, CLAUDE_STATE_REPO=SR)
-        E = sorted(glob.glob(f"{SR}/state/global/pickup/*-ff66ff66.md"))[0]
+        self.has("an ordinary session: where: also resolves from the state repo's root",
+                 r"^where: state/global/log/auto/.*ab66ab66\.md$", F)
 
         # Started in the state repo: a repo visited outside it is not where git runs.
         TPE = w.transcript("started-in-state.jsonl", typed("tidy the board", cwd=SR), reply("Looked.", cwd=WORK),
