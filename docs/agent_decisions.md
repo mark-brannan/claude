@@ -944,3 +944,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t104540z
 - pr-blockers --ci-review reports every triage skip of the head, fingerprint and follow-up included, with the reason for the reader to judge Undo: exempt the fingerprint and follow-up skips by reason ([#510](https://github.com/mark-brannan/claude/pull/510))
+
+### 20261201t104548z
+- pr-blockers --ci-review's remedy names no reviewer, since the pickup skill and a batch brief differ on who reviews Undo: name a reviewer in the remedy ([#510](https://github.com/mark-brannan/claude/pull/510))
