@@ -892,3 +892,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t094004z
 - The takeover tell helper is a new lib/takeover.py, one call for the pickup skill and work-item Undo: fold it into lib/sidlive.py ([#501](https://github.com/mark-brannan/claude/pull/501))
+
+### 20261201t094907z
+- pr-ownership-context: a sub-agent holds only its own agent-<agent_id> worktree, else owns only what it pushes Undo: drop the own_worktree/PUSH filter for sub-agents ([#498](https://github.com/mark-brannan/claude/pull/498#discussion_r4752112443)) ([#498](https://github.com/mark-brannan/claude/pull/498))
