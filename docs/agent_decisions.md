@@ -1010,3 +1010,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t221309z
 - Decision flow is a section of the Decisions & friction tab, not its own tab Undo: move flow in layout ([#520](https://github.com/mark-brannan/claude/pull/520))
+
+### 20261201t221316z
+- Decision flow's ratio counts session questions (dec_total) as decisions of the user's Undo: drop dec_w from human_w ([#520](https://github.com/mark-brannan/claude/pull/520))
