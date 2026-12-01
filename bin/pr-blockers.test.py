@@ -12,6 +12,8 @@
 # blocker (1), on a PR that left the open state (3), or on timeout (4).
 # --leave-easy prints an unanswered claude[bot] [easy] thread on the head as the
 # fixer's while its check pends, never as a blocker or a stop to --wait.
+# --ci-review names a head CI's review skipped, with the triage reason, or one
+# it left no verdict on, as a blocker; without the flag neither blocks.
 # `gh` is a stub serving fixtures.
 import json
 import os
@@ -57,7 +59,8 @@ elif a[:2] == ["api", "graphql"]:
         sys.stderr.write("gh: API rate limit exceeded for user ID 1 (HTTP 403)\n")
         sys.exit(1)
     q = next((x for x in a if x.startswith("query=")), "")
-    print(open(d + ("/threads.json" if "reviewThreads" in q else "/commits.json")).read())
+    print(open(d + ("/threads.json" if "reviewThreads" in q else "/runs.json" if "annotations" in q
+                    else "/commits.json")).read())
 elif a[:3] == ["api", "-i", "graphql"]:
     print("HTTP/2.0 403 Forbidden\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: 1791938505\n")
 else:
@@ -95,6 +98,21 @@ def threads(*nodes):
     return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": list(nodes)}}}}})
 
 
+def triage(outcome="skip", why="cap: 3 reviews already on this PR (at most 3)", at="2026-01-01T00:00:01Z",
+           status="COMPLETED", name="review / triage"):
+    """claude-review.yml's triage job on the head, its notice the run's verdict (None: no notice)."""
+    notes = [] if outcome is None else [f"review triage: {outcome} ({why})"]
+    return {"name": name, "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None,
+            "startedAt": at, "annotations": {"nodes": [{"message": x} for x in notes]}}
+
+
+def head_runs(*runs):
+    """The GraphQL reply for the head commit's check runs and their annotations."""
+    other = {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "", "annotations": {"nodes": []}}
+    return json.dumps({"data": {"repository": {"object": {"checkSuites": {"nodes": [
+        {"checkRuns": {"nodes": [other]}}, {"checkRuns": {"nodes": list(runs)}}]}}}}})
+
+
 def thread(resolved=False, outdated=False, path="a.py", line=7, login="rev", body="rename this\nplease"):
     return {"isResolved": resolved, "isOutdated": outdated, "path": path, "line": line,
             "comments": {"nodes": [{"author": {"login": login}, "body": body}]}}
@@ -113,9 +131,10 @@ class Test(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_tool(self, v, commits_text, ref="o/r#5", th=None, err=None, flags=()):
+    def run_tool(self, v, commits_text, ref="o/r#5", th=None, err=None, flags=(), runs=()):
         (self.T / "view.json").write_text(json.dumps(v))
         (self.T / "threads.json").write_text(th or threads())
+        (self.T / "runs.json").write_text(head_runs(*runs))
         (self.T / "commits.json").write_text(commits_text)
         p = subprocess.run([sys.executable, str(TOOL), *flags, ref], capture_output=True, text=True, env=self.env)
         if err is not None:
@@ -295,11 +314,12 @@ class Test(unittest.TestCase):
         self.assertEqual(p.stdout, want)
         self.assertEqual(p.returncode, 1)
 
-    def run_wait(self, seq, *flags, interval="0", th=None):
+    def run_wait(self, seq, *flags, interval="0", th=None, runs=()):
         """--wait over one view per read (the last repeating); returns (code, stdout, stderr, reads)."""
         (self.T / "seq").write_text(json.dumps(seq))
         (self.T / "count").unlink(missing_ok=True)
         (self.T / "threads.json").write_text(th or threads())
+        (self.T / "runs.json").write_text(head_runs(*runs))
         (self.T / "commits.json").write_text(page(commit("a")))
         env = {**self.env, "PRB_WAIT_INTERVAL": interval}
         try:
@@ -423,6 +443,87 @@ class Test(unittest.TestCase):
         code, out, _, reads = self.run_wait([view(checks=[self.FIXER]), view()], th=threads(easy()))
         self.assertEqual((code, reads), (1, 1))
         self.assertIn("unresolved review thread at b.py:3", out)
+
+    # --ci-review: a head CI's review skipped is never read as a reviewed one.
+    def test_ci_review_names_a_skipped_head_with_the_triage_reason(self):
+        code, out = self.run_tool(view(), page(commit("a")), runs=[triage()], flags=["--ci-review"])
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertTrue(out.startswith("CI review skipped head hhhhhhh: cap: 3 reviews already on this PR (at most 3); fix:"),
+                        out)
+
+    def test_without_ci_review_a_skipped_head_is_no_blocker(self):
+        """The author's hand-over is unchanged: only a caller counting review rounds asks."""
+        code, out = self.run_tool(view(), page(commit("a")), runs=[triage()])
+        self.assertEqual((code, out), (0, ""))
+
+    def test_ci_review_on_a_reviewed_head_is_clean(self):
+        for outcome in ("default", "deep"):
+            code, out = self.run_tool(view(), page(commit("a")), runs=[triage(outcome, "reviewed")],
+                                      flags=["--ci-review"])
+            self.assertEqual((code, out), (0, ""), outcome)
+
+    def test_ci_review_with_no_triage_verdict_says_so(self):
+        for runs in ([], [triage(None)]):  # no review workflow on the head; a triage that left no notice
+            code, out = self.run_tool(view(), page(commit("a")), runs=runs, flags=["--ci-review"])
+            self.assertEqual(code, 1)
+            self.assertTrue(out.startswith("CI review: no verdict on head hhhhhhh"), out)
+
+    def test_ci_review_waits_on_a_running_triage(self):
+        running = triage(None, status="IN_PROGRESS", at="2026-01-01T00:00:09Z")
+        code, out = self.run_tool(view(), page(commit("a")), runs=[triage(), running], flags=["--ci-review"])
+        self.assertEqual((code, out), (0, ""), "the rollup's pending line holds the PR, not an old verdict")
+
+    def test_ci_review_reads_the_latest_triage_run(self):
+        early, late = "2026-01-01T00:00:01Z", "2026-01-01T00:00:09Z"
+        code, out = self.run_tool(view(), page(commit("a")), runs=[triage(at=early), triage("default", "x", late)],
+                                  flags=["--ci-review"])
+        self.assertEqual((code, out), (0, ""), "a rerun that reviewed supersedes the skip")
+        code, out = self.run_tool(view(), page(commit("a")), runs=[triage("default", "x", early), triage(at=late)],
+                                  flags=["--ci-review"])
+        self.assertEqual(code, 1)
+        self.assertIn("CI review skipped", out)
+
+    def test_ci_review_reason_cannot_add_lines(self):
+        code, out = self.run_tool(view(), page(commit("a")), runs=[triage(why="a\nFAKE: clean\x1b[2J")],
+                                  flags=["--ci-review"])
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertNotIn("\x1b", out)
+
+    def test_ci_review_without_graphql_reads_the_same_line(self):
+        code, want = self.run_tool(view(), page(commit("a")), runs=[triage()], flags=["--ci-review"])
+        r, h = "repos/o/r", "h" * 40
+        routes = {
+            f"{r}/pulls/5": {"mergeable": True, "mergeable_state": "clean", "state": "open", "merged": False,
+                             "head": {"sha": h, "ref": "feat"}},
+            f"{r}/pulls/5/reviews": [],
+            f"{r}/commits/{h}/check-runs": {"check_runs": [
+                {"id": 9, "name": "review / triage", "status": "completed", "conclusion": "success",
+                 "started_at": "2026-01-01T00:00:01Z"},
+                {"id": 8, "name": "lint", "status": "completed", "conclusion": "success"}]},
+            f"{r}/check-runs/9/annotations": [{"message": "review triage: skip (cap: 3 reviews already on this PR "
+                                                          "(at most 3))"}],
+            f"{r}/commits/{h}/status": {"state": "success", "statuses": []},
+            f"{r}/pulls/5/commits": [{"sha": "a" * 40, "author": {"login": "me"}, "commit": {
+                "author": {"name": "me"}, "verification": {"verified": True, "reason": "valid"}}}],
+            f"{r}/pulls/5/ccr/review_threads": [],
+        }
+        (self.T / "rest.json").write_text(json.dumps(routes))
+        (self.T / "nographql").write_text("")
+        try:
+            p = subprocess.run([sys.executable, str(TOOL), "--ci-review", "o/r#5"],
+                               capture_output=True, text=True, env=self.env)
+        finally:
+            (self.T / "nographql").unlink()
+        self.assertEqual((p.returncode, p.stdout), (code, want))
+        self.assertEqual(code, 1)
+
+    def test_wait_ci_review_waits_for_ci_then_stops_on_the_skip(self):
+        code, out, _, reads = self.run_wait([view(checks=[self.SLOW]), view(checks=[self.OK])], "--ci-review",
+                                            runs=[triage()])
+        self.assertEqual((code, reads), (1, 2), "the skip neither stops the wait nor clears with it")
+        self.assertIn("CI review skipped", out)
 
     def test_bad_ref_exits_two(self):
         self.assertEqual(self.run_tool(view(), page(), ref="nonsense")[0], 2)

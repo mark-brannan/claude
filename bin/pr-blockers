@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] <owner/repo#n | PR URL>
+# pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>
 #
 # One line per thing that keeps the pull request from merging, each naming its
 # cause and its remedy. Exit 0 when there are none, 1 when there are, 2 when
@@ -25,6 +25,15 @@
 # and does not stop --wait. With no fixer pending it is an ordinary thread
 # line again: the fixer has replied, or will not come. The PR-ownership
 # section of rules/code.md holds the contract this serves.
+#
+# --ci-review asks whether CI's review covered the current head, for a caller
+# that counts it as a review round (a batch driver's clean test): a head whose
+# review workflow skipped it prints a `CI review skipped` line carrying the
+# triage job's reason (its `review triage: skip (<why>)` notice), and a head
+# with no triage verdict at all prints a `CI review: no verdict` line. Each is
+# a blocker (exit 1) that neither stops --wait nor clears with time. Without
+# the flag neither is read, so a PR the review skipped is not held from its
+# author's hand-over. The triage job is mark-brannan/.github's claude-review.yml.
 #
 # Lines come in priority order: open conversations (unresolved review threads,
 # requested changes) first, then merge conflicts, then everything else
@@ -217,6 +226,49 @@ def conversations(threads, decision, head=None, fixer=None):
     return out
 
 
+RUNS = """query($o:String!,$r:String!,$oid:GitObjectID!){repository(owner:$o,name:$r){object(oid:$oid){
+... on Commit{checkSuites(first:50){nodes{checkRuns(first:50){nodes{
+name status conclusion startedAt annotations(first:20){nodes{message}}}}}}}}}}"""
+VERDICT = re.compile(r"review triage: (\S+) \((.*)\)\s*$", re.S)  # claude-review.yml's tier step
+
+
+def is_triage(name):
+    return name == "triage" or name.endswith("/ triage")
+
+
+def head_runs(owner, repo, sha):
+    """The head commit's check runs, each with its annotation messages as `notices`."""
+    try:
+        reply = json.loads(gh("api", "graphql", "-f", f"query={RUNS}",
+                              "-f", f"o={owner}", "-f", f"r={repo}", "-f", f"oid={sha}"))
+        suites = ((reply["data"]["repository"]["object"] or {}).get("checkSuites") or {}).get("nodes") or []
+        return [{**r, "notices": [a["message"] for a in r["annotations"]["nodes"]]}
+                for s in suites for r in s["checkRuns"]["nodes"]]
+    except NoGraphQL:
+        r = f"repos/{owner}/{repo}"
+        return [{"name": c["name"], "status": c["status"].upper(), "conclusion": (c["conclusion"] or "").upper(),
+                 "startedAt": c.get("started_at") or "",
+                 "notices": [a["message"] for a in ghrest.rest(run_gh, f"{r}/check-runs/{c['id']}/annotations")]
+                 if is_triage(c["name"]) else []}
+                for c in ghrest.rest_pages(run_gh, f"{r}/commits/{sha}/check-runs", "check_runs")]
+
+
+def ci_review(runs, sha):
+    """One line when CI's review skipped this head or left no verdict on it; none while triage runs."""
+    triage = [r for r in runs if is_triage(r.get("name") or "")]
+    if any(is_pending(r) for r in triage):
+        return []  # its `check pending` line already holds the PR
+    verdicts = [(r.get("startedAt") or "", m) for r in triage
+                for m in [VERDICT.match(x or "") for x in r.get("notices") or []] if m]
+    fix = "fix: count no clean review round on this head until a review covers it"
+    if not verdicts:
+        return [f"CI review: no verdict on head {sha[:7]}, no triage notice found; {fix}"]
+    m = sorted(verdicts, key=lambda v: v[0])[-1][1]  # the latest run's last notice is its final word
+    if m[1] != "skip":
+        return []
+    return [f"CI review skipped head {sha[:7]}: {oneline(m[2], 200)}; {fix}"]
+
+
 def must_be_open(state, merged=False):
     """state as GitHub spells it, any case; a read without one is open, the old contract."""
     if merged or (state or "OPEN").upper() != "OPEN":
@@ -284,7 +336,7 @@ def rest_read(owner, repo, n):
     return view, commits, threads
 
 
-def blockers(owner, repo, n, leave_easy=False):
+def blockers(owner, repo, n, leave_easy=False, review=False):
     try:
         pr, commits, threads = graphql_read(owner, repo, n)
     except NoGraphQL:
@@ -314,22 +366,24 @@ def blockers(owner, repo, n, leave_easy=False):
             out.append(f"check failing: {name} ({done.lower()}); fix: read its log and repair the cause")
     if state == "UNKNOWN" or pr["mergeable"] == "UNKNOWN":
         out.append("GitHub has not yet computed whether the PR can merge; fix: run pr-blockers again in a minute")
+    if review:
+        out += ci_review(head_runs(owner, repo, pr["headRefOid"]), pr["headRefOid"])
     out = talk + conflicts + out
     if state == "BLOCKED" and not out:
         out.append("BLOCKED, cause not named by pr-blockers: likely review approval or a ruleset rule")
     return out
 
 
-USAGE = "usage: pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] <owner/repo#n | PR URL>\n"
+USAGE = "usage: pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>\n"
 WAITING = ("check pending:", "GitHub has not yet computed")  # lines that time alone may clear
-IDLE = ("the PR is a draft",)  # lines that neither stop a wait nor clear with time
+IDLE = ("the PR is a draft", "CI review")  # lines that neither stop a wait nor clear with time
 FIXERS = "fixer's:"  # --leave-easy: not the caller's, so no exit code and no stop to a wait
 
 
-def attempt(ref, leave_easy=False):
+def attempt(ref, leave_easy=False, review=False):
     """One read: (lines, None), or ([], exit code) when the PR is not open (3) or unreadable (2)."""
     try:
-        return blockers(*ref, leave_easy=leave_easy), None
+        return blockers(*ref, leave_easy=leave_easy, review=review), None
     except RateLimited:
         return [f"GitHub API rate limit exceeded; pr-blockers cannot read the PR until {reset_time()}; "
                 "fix: wait for the reset, then run pr-blockers again"], None
@@ -349,12 +403,12 @@ def report(lines):
     return 1 if any(not x.startswith(FIXERS) for x in lines) else 0
 
 
-def wait(ref, timeout, leave_easy=False):
+def wait(ref, timeout, leave_easy=False, review=False):
     interval = float(os.environ.get("PRB_WAIT_INTERVAL", 30))
     deadline = time.monotonic() + timeout
     lines, failed = None, False
     while True:
-        got, rc = attempt(ref, leave_easy)
+        got, rc = attempt(ref, leave_easy, review)
         if rc == 2 and not failed:
             failed = True  # one transient failure is retried on the next tick
         elif rc:
@@ -377,13 +431,15 @@ def wait(ref, timeout, leave_easy=False):
 
 
 def main(argv):
-    do_wait, leave_easy, timeout, refs = False, False, 540.0, []
+    do_wait, leave_easy, review, timeout, refs = False, False, False, 540.0, []
     it = iter(argv)
     for a in it:
         if a == "--wait":
             do_wait = True
         elif a == "--leave-easy":
             leave_easy = True
+        elif a == "--ci-review":
+            review = True
         elif a == "--timeout":
             try:
                 timeout = float(next(it, ""))
@@ -402,8 +458,8 @@ def main(argv):
         return 2
     ref = parse(refs[0])
     if do_wait:
-        return wait(ref, timeout, leave_easy)
-    lines, rc = attempt(ref, leave_easy)
+        return wait(ref, timeout, leave_easy, review)
+    lines, rc = attempt(ref, leave_easy, review)
     return rc or report(lines)
 
 
