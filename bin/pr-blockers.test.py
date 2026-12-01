@@ -181,9 +181,12 @@ class Test(unittest.TestCase):
         def run(name, at, done, wf="Churn guard"):
             return {"name": name, "workflowName": wf, "status": "COMPLETED", "conclusion": done, "startedAt": at}
         checks = [run("churn", "2026-01-01T00:00:01Z", "FAILURE"), run("churn", "2026-01-01T00:00:04Z", "SUCCESS"),
-                  run("lint", "2026-01-01T00:00:01Z", "SUCCESS"), run("lint", "2026-01-01T00:00:04Z", "FAILURE")]
+                  run("lint", "2026-01-01T00:00:01Z", "SUCCESS"), run("lint", "2026-01-01T00:00:04Z", "FAILURE"),
+                  run("slow", "2026-01-01T00:00:01Z", "SUCCESS"),
+                  {"name": "slow", "workflowName": "Churn guard", "status": "QUEUED", "conclusion": "", "startedAt": ""}]
         code, out = self.run_tool(view(checks=checks), page(commit("a")))
         self.assertEqual(code, 1)
+        self.assertIn("check pending: slow", out, "a queued rerun with no start time is never dropped")
         self.assertNotIn("churn", out, "the rerun passed, so the earlier failure no longer blocks")
         self.assertIn("check failing: lint", out, "a later failure still blocks")
 

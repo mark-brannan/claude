@@ -81,10 +81,10 @@ def superseded(checks):
         return (r.get("workflowName"), r.get("name"))
     last = {}
     for r in checks:
-        if r.get("name") and (r.get("startedAt") or "") > last.get(key(r), ""):
+        if r.get("name") and not is_pending(r) and (r.get("startedAt") or "") > last.get(key(r), ""):
             last[key(r)] = r["startedAt"]
     return [r for r in checks if not (
-        r.get("name") and (r.get("startedAt") or "") < last.get(key(r), ""))]
+        r.get("name") and not is_pending(r) and (r.get("startedAt") or "") < last.get(key(r), ""))]
 
 
 COMMITS = """query($owner:String!,$name:String!,$n:Int!,$endCursor:String){
