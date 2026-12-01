@@ -941,3 +941,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 ### 20261201t104532z
 - gh-resolve-thread: fix the tool side (detached HEAD at or past the PR head counts as the PR), not the prt fixer prompt, on both GraphQL and REST routes Undo: revert PR 509 ([#509](https://github.com/mark-brannan/claude/pull/509))
 - pr-blockers reads the CI review's skip only under an opt-in --ci-review flag, so a skipped PR is not held from its author's hand-over Undo: drop the flag and always read the triage verdict ([#510](https://github.com/mark-brannan/claude/pull/510))
+
+### 20261201t104540z
+- pr-blockers --ci-review reports every triage skip of the head, fingerprint and follow-up included, with the reason for the reader to judge Undo: exempt the fingerprint and follow-up skips by reason ([#510](https://github.com/mark-brannan/claude/pull/510))
