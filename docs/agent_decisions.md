@@ -962,3 +962,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t112331z
 - After per or a passive by, a possessive is read as a compound; a possessive claim noun is left to the possessive-noun alternative Undo: drop the possessive lookahead from the per and passive-by alternatives ([#513](https://github.com/mark-brannan/claude/pull/513))
+
+### 20261201t112853z
+- Supersedes the possessive entry above: after per or a passive by, only a possessive followed by a compound noun is read as a compound; any other possessive refuses Undo: drop the possessive lookahead from the per and passive-by alternatives ([#513](https://github.com/mark-brannan/claude/pull/513#discussion_r4753389146)) ([#513](https://github.com/mark-brannan/claude/pull/513))
