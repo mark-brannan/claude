@@ -950,3 +950,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t105928z
 - pr-blockers --ci-review counts one verdict source by workflow path, not run id, since a reopen starts a second run of the same workflow on one head Undo: count distinct run ids ([#510](https://github.com/mark-brannan/claude/pull/510#discussion_r4752911171)) ([#510](https://github.com/mark-brannan/claude/pull/510))
+
+### 20261201t111040z
+- A broken day-decisions.json is replaced without a trace; the day's other ended sessions' counts are lost (they were unreadable already) Undo: have _day_load trace once before returning {} ([#512](https://github.com/mark-brannan/claude/pull/512))
