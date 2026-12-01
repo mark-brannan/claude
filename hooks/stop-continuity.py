@@ -397,18 +397,15 @@ def handoff_fence(text):
 
 def last_cwd_outside(tp, root):
     """The toplevel of the newest transcript cwd outside root that is still a
-    git work tree; '' when there is none."""
+    git work tree; '' when there is none. Git runs in it, so only a folder at
+    or under the one the session started in is taken."""
     try:
         with open(tp, "rb") as fh:
-            cwds = [m.group(1) for m in map(CWD_RE.search, fh) if m]
-    except OSError:
+            cwds = [json.loads(b'"' + m.group(1) + b'"') for m in map(CWD_RE.search, fh) if m]
+    except (OSError, ValueError):
         return ""
-    for c in dict.fromkeys(reversed(cwds)):
-        try:
-            d = json.loads(b'"' + c + b'"')
-        except ValueError:
-            continue
-        if not os.path.isdir(d) or inside(d, root):
+    for d in dict.fromkeys(reversed(cwds)):
+        if not os.path.isdir(d) or inside(d, root) or not inside(d, cwds[0]):
             continue
         rc, top = git("-C", d, "rev-parse", "--show-toplevel")
         if rc == 0 and top and not inside(top, root):
