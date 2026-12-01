@@ -30,9 +30,9 @@ What it writes (pencil):
     checkpoint log in the state repo. Never rewritten. Later Stops log only
     `stop`, with `home=` when the PR changed.
   - a claimed item keeps its brief; it gets a `stop` line on its first
-    Stop and on any later Stop once refresh_due, so a reader on another
-    machine sees the claim live, and `home=` the PR only while it has no
-    home of its own.
+    Stop and again on a later Stop once its last is a quarter of the lapse
+    old, so a reader on another machine sees the claim live, and `home=`
+    the PR only while it has no home of its own.
 
 Fails open: prints one outcome line for the checkpoint and exits 0, whatever
 happens. A refused mint is never retried under another id. lib/ is found
@@ -152,20 +152,6 @@ def epoch(iso):
         return None
 
 
-def refresh_due(path, sid8):
-    """Whether this session's newest line on the item is a quarter of the
-    claim's lapse old (WORK_ITEM_STALE_SECS, bin/work-item). A reader on
-    another machine sees only these lines, so the claim then lapses 45 to 60
-    minutes after the holder's last Stop, for about four lines an hour."""
-    pat = re.compile(r"^(\S+) " + sid8 + r" ", re.M)
-    try:
-        stamps = [t for t in (epoch(m) for m in pat.findall(open(path).read())) if t is not None]
-    except OSError:
-        return False
-    lapse = int(os.environ.get("WORK_ITEM_STALE_SECS") or 3600)
-    return bool(stamps) and time.time() - max(stamps) >= lapse / 4
-
-
 def short_model(m):
     m = (m or "").lower()
     return next((w for w in ("opus", "sonnet", "haiku", "fable") if w in m), "-")
@@ -239,8 +225,14 @@ def step(a):
     else:
         words = [f"home={home}"] if home and had in ("", "-") else []
         # A claimed item gets a `stop` line at the first Stop, then again once
-        # refresh_due (pencil); how often to write is open in the spec.
-        due = how == "claimed" and (not stop_lines(path, sid8) or refresh_due(path, sid8))
+        # this session's newest line is a quarter of the lapse old (pencil;
+        # how often to write is open in the spec): a reader on another machine
+        # sees only these lines, so the claim lapses 45 to 60 minutes after
+        # the last Stop. how == "claimed" means the holder is this session.
+        last = epoch(facts.get("holder_last", ""))
+        lapse = int(os.environ.get("WORK_ITEM_STALE_SECS") or 3600)
+        due = how == "claimed" and (not stop_lines(path, sid8)
+                                    or (last is not None and time.time() - last >= lapse / 4))
     if words or due:
         work_item(env, "log", item, "stop", *words)
         done += words or ["stop"]
