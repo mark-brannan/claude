@@ -26,6 +26,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HOOK = Path(__file__).resolve().parent / "session-start-continuity.py"
+sys.path.insert(0, str(HOOK.parent.parent / "lib"))
+import lock  # noqa: E402
 
 CHECKPOINT = ("- session abc — worked on the thing\n- next: more thing\n\n"
               "## Uncommitted at Stop\n M foo.sh\n\n## Other\n")
@@ -387,15 +389,7 @@ class Freshen(unittest.TestCase):
         self.assertTrue(self.lock_free(), "the push lock is released")
 
     def lock_free(self):
-        import fcntl
-        if not self.lock.exists():
-            return True
-        with open(self.lock) as f:
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
-                return False
-        return True
+        return not lock.held(self.lock)
 
     def test_fast_forwards_around_a_dirty_tree(self):
         want = self.upstream_moves()
@@ -447,10 +441,9 @@ class Freshen(unittest.TestCase):
     def test_a_held_lock_skips_the_freshen(self):
         self.upstream_moves()
         before = self.head()
-        import fcntl
-        holder = open(self.lock, "w")  # another open file: flock tells it from the hook's own
-        self.addCleanup(holder.close)
-        fcntl.flock(holder, fcntl.LOCK_EX)
+        holder = os.open(self.lock, os.O_RDWR | os.O_CREAT)  # another open file: flock tells it from the hook's own
+        self.addCleanup(os.close, holder)
+        lock.acquire(holder)
         calls = self.T / "calls"
         self.shim(f'echo "$@" >> {calls}')
         self.hook.LOCK_WAIT = 0

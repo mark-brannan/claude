@@ -55,7 +55,8 @@ def main():
         n = ahead()
         if not n:
             return 0
-        ok = hook.pull_and_push(SR, cloud=False)
+        # A cloud clone sits on the harness's branch; the Stop's cloud path lands it on main.
+        ok = hook.pull_and_push(SR, cloud=os.environ.get("CLAUDE_CODE_REMOTE") == "true")
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     print(f"{stamp} state-push: {n} commit(s) {'pushed' if ok else 'NOT pushed'}")
     return 0 if ok else 1

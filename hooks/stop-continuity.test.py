@@ -47,16 +47,9 @@ PR7 = '[{"url":"https://github.com/o/r/pull/7"}]'
 
 def push_lock_free(clone):
     """No process holds the clone's push lock (a flock on a file that stays)."""
-    import fcntl
-    path = Path(clone) / ".git" / "claude-state-push.lock"
-    if not path.exists():
-        return True
-    with open(path) as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return False
-    return True
+    sys.path.insert(0, str(HOOKS.parent / "lib"))
+    import lock
+    return not lock.held(Path(clone) / ".git" / "claude-state-push.lock")
 
 # --- a fake gh: GH_PRS is what `gh pr list` answers ---------------------------
 FAKE_GH = r'''#!/bin/sh
@@ -1609,6 +1602,23 @@ exec {shutil.which("git")} "$@"
             self.has(f"no gate, {gate}: the checkpoint names it and why",
                      r"^- `drafts/ungated\.md` — no pre-commit gate in this clone$", ck())
 
+    def state_deadline(self):
+        # --- one deadline: a hung push ends inside the Stop's cap -----------
+        # Each step's own bound (push 120 s, twice) adds up past the 290 s
+        # stop-sequence kills at; the Stop's steps share one deadline instead.
+        w = self.world("deadline")
+        _, WORK = w.make_work()
+        SRORIGIN, SREPO = w.make_state("deadline-state")
+        (w.BIN / "git").write_text(f'#!/bin/sh\n[ "$1" = push ] && sleep 60\nexec {shutil.which("git")} "$@"\n')
+        (w.BIN / "git").chmod(0o755)
+        t0 = time.time()
+        rc = w.run_hook(SID, WORK, timeout=90, GH_PRS=PR7, CLAUDE_STATE_REPO=SREPO, STOP_CONTINUITY_SECS="30")
+        self.assertEqual(rc, 0, "the hook ends on its own, inside the cap")
+        self.assertLess(time.time() - t0, 45, "a hung push ends with the deadline")
+        self.assertEqual(re.sub(r" \(.*", "", w.git(SREPO, "log", "-1", "--format=%s")),
+                         f"State: work session {SID[:8]}", "the state commit is in the clone")
+        self.assertTrue(push_lock_free(SREPO), "and the push lock is released")
+
     def state_debounce(self):
         # --- the push debounce holds across a pull, however many sessions stop
         # The stamp used to be state/global/.last-state-push, tracked like any
@@ -1775,7 +1785,7 @@ exec {shutil.which("git")} "$@"
         self.assertNotIn("state repo", box(out), "incident, pushed: the 📦 line never names the state repo")
 
     SECTIONS = ("verdict_basics", "verdict_branches", "resume_and_pickup", "session_item", "curia_digests",
-                "salvage", "state_push", "state_merge", "state_signing", "state_items", "state_paths", "state_debounce",
+                "salvage", "state_push", "state_merge", "state_deadline", "state_signing", "state_items", "state_paths", "state_debounce",
                 "live_lock", "incident", "critical_review")
 
     def test_term_stops_the_child_before_the_lock_comes_off(self):

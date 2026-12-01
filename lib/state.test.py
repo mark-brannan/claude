@@ -378,20 +378,17 @@ class LockTest(Base):
         self.assertFalse(self.state.state_lock(self.LOCK))
 
 
-# A process that holds a path's flock until killed; it prints once it holds it.
-HOLDER = ("import fcntl, os, sys, time\n"
-          "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
-          "fcntl.flock(fd, fcntl.LOCK_EX)\n"
-          "print('held', flush=True)\n"
-          "time.sleep(60)\n")
-# Exit 0 when the path's flock is free, 1 when another process holds it.
-PROBE = ("import fcntl, os, sys\n"
-         "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
-         "try:\n    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept OSError:\n    sys.exit(1)\n")
+import lock as lock_lib  # noqa: E402
+
+# A process that holds a path's lock until killed; it prints once it holds it.
+HOLDER = ("import sys, time; sys.path.insert(0, sys.argv[1]); import lock\n"
+          "with lock.locked(sys.argv[2]):\n    print('held', flush=True); time.sleep(60)\n")
+# Exit 0 when another open holds the path's lock.
+HELD = "import sys; sys.path.insert(0, sys.argv[1]); import lock; sys.exit(0 if lock.held(sys.argv[2]) else 1)"
 
 
 def free(path):
-    return subprocess.run([sys.executable, "-c", PROBE, str(path)]).returncode == 0
+    return not lock_lib.held(str(path))
 
 
 class PushLockTest(Base):
@@ -418,7 +415,7 @@ class PushLockTest(Base):
         super().tearDown()
 
     def hold(self, repo):
-        p = subprocess.Popen([sys.executable, "-c", HOLDER, self.state.state_push_lock(str(repo))],
+        p = subprocess.Popen([sys.executable, "-c", HOLDER, str(LIB.parent), self.state.state_push_lock(str(repo))],
                              stdout=subprocess.PIPE, text=True)
         self.holders.append(p)
         self.assertEqual(p.stdout.readline().strip(), "held")
@@ -430,9 +427,9 @@ class PushLockTest(Base):
         os.environ["TMPDIR"] = str(self.T / "elsewhere")
         lock = self.A / ".git" / "claude-state-push.lock"
         self.assertEqual(self.state.state_push_lock(), str(lock))
-        probe = f'{sys.executable} -c "$PROBE" "$CLAUDE_STATE_REPO/.git/claude-state-push.lock"'
-        os.environ["PROBE"] = PROBE
-        self.assertEqual(self.state.push_locked(f"! {probe}"), (0, ""),
+        os.environ["HELD"] = HELD
+        probe = f'{sys.executable} -c "$HELD" "{LIB.parent}" "$CLAUDE_STATE_REPO/.git/claude-state-push.lock"'
+        self.assertEqual(self.state.push_locked(probe), (0, ""),
                          "push_locked holds the clone's lock while it runs")
         self.assertTrue(free(lock), "and releases it")
 

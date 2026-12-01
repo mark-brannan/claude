@@ -24,17 +24,12 @@ D = "state/global/curia/q"
 # with no state repo of its own would find that one, the real one.
 CLOUD_REPO = any(os.path.isdir(d + "/.git") for d in
                  ("/home/user/claude_prompts_scratch", "/workspace/claude_prompts_scratch"))
-# Exit 0 when another process holds the push lock file's flock, 1 when it is free.
-HELD = ("import fcntl, os, sys\n"
-        "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
-        "try:\n    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\nexcept OSError:\n    sys.exit(0)\n"
-        "sys.exit(1)\n")
-# Hold the flock for argv[2] seconds, saying so once held.
-HOLD_FOR = ("import fcntl, os, sys, time\n"
-            "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
-            "fcntl.flock(fd, fcntl.LOCK_EX)\n"
-            "print('held', flush=True)\n"
-            "time.sleep(float(sys.argv[2]))\n")
+LIB = str(SL.parent.parent / "lib")
+# Exit 0 when another process holds the push lock (lib/lock.py), 1 when it is free.
+HELD = f"import sys; sys.path.insert(0, {LIB!r}); import lock; sys.exit(0 if lock.held(sys.argv[1]) else 1)"
+# Hold the lock for argv[2] seconds, saying so once held.
+HOLD_FOR = (f"import sys, time; sys.path.insert(0, {LIB!r}); import lock\n"
+            "with lock.locked(sys.argv[1]):\n    print('held', flush=True); time.sleep(float(sys.argv[2]))\n")
 
 
 def git(*args, cwd):

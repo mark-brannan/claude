@@ -152,6 +152,15 @@ holder.wait()
 rc, out = run(SR)
 check(rc == 0 and "pushed" in out, "once free: the slow commit is pushed", out)
 
+# A cloud clone on the harness's branch (the agora skill runs state-push there
+# too) lands its commit on main, as the Stop's cloud path does.
+git(SR, "checkout", "-q", "-b", "claude/cloud-run")
+commit(SR, "state/global/cloud.txt", "c\n", "cloud-commit")
+r = subprocess.run([sys.executable, SP], capture_output=True, text=True, cwd=S,
+                   env=dict(ENV, CLAUDE_STATE_REPO=SR, CLAUDE_CODE_REMOTE="true"))
+check(r.returncode == 0 and "pushed" in r.stdout, "cloud: pushed", r.stdout + r.stderr)
+check(git(ORIGIN, "log", "-1", "--format=%s", "main") == "cloud-commit", "cloud: the commit landed on main")
+
 # No state repo.
 rc, out = run(None)
 check(rc == 2, "no state repo: exit 2", out)
