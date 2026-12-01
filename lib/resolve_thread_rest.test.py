@@ -35,8 +35,10 @@ elif a[1].endswith("/ccr/review_threads"):
 elif a[1].startswith("repos/o/r/pulls/comments/"):
     print(open(d + "/last.json").read())
 elif a[1] == "repos/o/r/pulls/7":
-    sha = open(d + "/headsha").read().strip() if os.path.exists(d + "/headsha") else ""
-    print(json.dumps({"head": {"ref": "feat", "sha": sha}}))
+    pr = {"head": {"ref": "feat", "sha": ""}, "base": {"ref": "main"}, "state": "open"}
+    if os.path.exists(d + "/pr.json"):
+        pr.update(json.load(open(d + "/pr.json")))
+    print(json.dumps(pr))
 else:
     sys.exit(1)
 '''
@@ -114,9 +116,29 @@ class RestRoute(unittest.TestCase):
         return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
                               check=True, capture_output=True, text=True).stdout.strip()
 
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True)
+
+    def pr(self, **kw):
+        (self.T / "pr.json").write_text(json.dumps(kw))
+
+    def detached_fixer(self):
+        """origin/main at base, the PR's head one commit past it, HEAD detached there."""
+        base = self.commit("base")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        head = self.commit("pr head")
+        self.pr(head={"ref": "feat", "sha": head})
+        self.git("checkout", "-q", "--detach")
+        return base, head
+
+    def assert_refused(self, label):
+        rc, out, calls = self.run_w(self.H, "--reply", SIGNED)
+        self.assertEqual(rc, 1, label)
+        self.assertIn("repos/o/r/pulls/7/comments/99/replies", out, label)
+        self.assertEqual(self.posts(calls), [], label)
+
     def test_reply_accepted_detached_at_or_past_the_pr_head(self):
-        (self.T / "headsha").write_text(self.commit("pr head"))
-        subprocess.run(["git", "-C", str(self.repo), "checkout", "-q", "--detach"], check=True)
+        self.detached_fixer()
         for label in ("at the head", "a fix on top"):
             if label == "a fix on top":
                 self.commit("fix")
@@ -124,17 +146,31 @@ class RestRoute(unittest.TestCase):
             rc, out, _ = self.run_w(self.H, "--reply", SIGNED)
             self.assertEqual((rc, out.strip()), (0, f"resolved {self.H}"), label)
 
-    def test_reply_refused_detached_off_the_pr_head(self):
-        base = self.commit("base")
-        (self.T / "headsha").write_text(self.commit("pr head"))
-        subprocess.run(["git", "-C", str(self.repo), "checkout", "-q", "--detach", base], check=True)
-        for sha in (None, "", "not-a-sha"):
-            if sha is not None:
-                (self.T / "headsha").write_text(sha)
-            rc, out, calls = self.run_w(self.H, "--reply", SIGNED)
-            self.assertEqual(rc, 1, sha)
-            self.assertIn("repos/o/r/pulls/7/comments/99/replies", out)
-            self.assertEqual(self.posts(calls), [])
+    def test_reply_refused_detached_behind_the_pr_head(self):
+        base, _ = self.detached_fixer()
+        self.git("checkout", "-q", "--detach", base)
+        self.assert_refused("behind the head")
+
+    def test_reply_refused_detached_without_a_usable_head_sha(self):
+        self.detached_fixer()
+        for sha in ("", "not-a-sha"):
+            self.pr(head={"ref": "feat", "sha": sha})
+            self.assert_refused(f"head sha {sha!r}")
+
+    def test_reply_refused_detached_once_the_head_is_on_the_base(self):
+        _, head = self.detached_fixer()
+        self.git("update-ref", "refs/remotes/origin/main", head)
+        self.assert_refused("head merged into origin/main")
+
+    def test_reply_refused_detached_on_a_closed_pr(self):
+        _, head = self.detached_fixer()
+        self.pr(head={"ref": "feat", "sha": head}, state="closed")
+        self.assert_refused("closed PR")
+
+    def test_reply_refused_detached_without_the_base_ref(self):
+        self.detached_fixer()
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.assert_refused("no origin/main")
 
     def test_resolve_failure_after_reply_says_not_to_repost(self):
         (self.T / "resolvefail").write_text("")

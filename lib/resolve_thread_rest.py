@@ -49,10 +49,13 @@ def signed(body):
             and bool(SIG_LAST.match(nonblank[-1])))
 
 
-def local_checkout(repo, head, head_sha):
+def local_checkout(repo, pr):
     def out(*cmd):
         p = subprocess.run(cmd, capture_output=True, text=True)
         return p.stdout.strip() if p.returncode == 0 else ""
+
+    def rc(*cmd):
+        return subprocess.run(cmd, capture_output=True).returncode
     origin = out("git", "remote", "get-url", "origin")
     branch = out("git", "symbolic-ref", "--short", "-q", "HEAD")
     # github.com, or a cloud session's local git proxy (.../git/<owner>/<repo>)
@@ -60,10 +63,18 @@ def local_checkout(repo, head, head_sha):
     if re.search(pat, origin) is None:
         return False
     if branch:
-        return branch == head
-    # Detached (a prt fixer's worktree): at or past the PR's head commit.
-    return bool(re.fullmatch(r"[0-9a-f]{40,64}", head_sha or "")) and subprocess.run(
-        ["git", "merge-base", "--is-ancestor", head_sha, "HEAD"], capture_output=True).returncode == 0
+        return branch == (pr.get("head") or {}).get("ref", "")
+    # Detached (a prt fixer's worktree): the PR is open, HEAD is at or past its
+    # head commit, and that commit is not on the base yet (else any checkout of
+    # the base passes).
+    sha = (pr.get("head") or {}).get("sha") or ""
+    base = (pr.get("base") or {}).get("ref") or ""
+    if pr.get("state") != "open" or not base or not re.fullmatch(r"[0-9a-f]{40,64}", sha):
+        return False
+    base_ref = f"refs/remotes/origin/{base}"
+    return (rc("git", "rev-parse", "-q", "--verify", base_ref) == 0
+            and rc("git", "merge-base", "--is-ancestor", sha, "HEAD") == 0
+            and rc("git", "merge-base", "--is-ancestor", sha, base_ref) == 1)
 
 
 def run(handle, mode, body, say):
@@ -84,9 +95,9 @@ def run(handle, mode, body, say):
         if not me or author != me or not signed(last.get("body")):
             raise Refused(f"{handle} has no signed reply of yours ({me}) as its last comment; answer it with --reply BODY")
     else:
-        pr_head = (get_json(base) or {}).get("head") or {}
-        head = pr_head.get("ref", "")
-        if not local_checkout(repo, head, pr_head.get("sha", "")):
+        pr = get_json(base) or {}
+        head = (pr.get("head") or {}).get("ref", "")
+        if not local_checkout(repo, pr):
             raise Refused(f"{handle} is on {repo}#{num} (branch {head}), and this checkout is not; only a session working that PR replies there.\n"
                           f"  If this session works it, reply with: gh api -X POST {base}/comments/{cid}/replies -f body=<signed reply>\n"
                           f"  then resolve with: gh-resolve-thread {handle}")
