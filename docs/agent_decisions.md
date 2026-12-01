@@ -913,3 +913,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t101154z
 - gh-agent: the AGENT_BOT_OFF hint sits on main's token step, so every token failure names the escape Undo: move the hint into the access_tokens die ([#503](https://github.com/mark-brannan/claude/pull/503))
+
+### 20261201t101159z
+- bin/github-mcp-headers keeps reading any non-empty AGENT_BOT_OFF (including 0) as off; out of the card's gh shim scope Undo: none; a follow-up can match it ([#503](https://github.com/mark-brannan/claude/pull/503))
