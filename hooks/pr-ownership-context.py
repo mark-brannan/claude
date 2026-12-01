@@ -228,7 +228,9 @@ def main():
         owned = {}
         for line, dirs in calls:
             path = checkout(cwd, dirs)
-            if path and not os.path.isdir(path):
+            if dirs and path and not os.path.isdir(path):
+                if agent and not own_worktree(cwd, agent):
+                    continue  # the parent's Stop covers the parent's checkout
                 path = cwd  # an unexpanded $VAR in -C: the scanner sees the word, not the shell's value
             if path and (not agent or PUSH.search(line) or own_worktree(path, agent)):
                 owned[path] = True

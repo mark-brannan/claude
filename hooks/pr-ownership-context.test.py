@@ -270,6 +270,9 @@ class Records(Base):
                     "mergify queue add", "git -C /nowhere/b2 log"):
             self.run_hook(bash("sp", cmd, cwd=str(parent), **sub))
         self.assertEqual(self.record("sp", "b1"), [])
+        # An unexpanded "$wt" is no dir to see; falling back to the parent's checkout would gate on its PR.
+        self.run_hook(bash("sp", 'git -C "$wt" push', cwd=str(parent), **sub))
+        self.assertEqual(self.record("sp", "b1"), [])
         self.run_hook(bash("sp", f"git -C {own} push", cwd=str(parent), **sub))
         self.run_hook(bash("sp", "mergify stack push", cwd=str(parent), **sub))
         self.assertEqual(self.record("sp", "b1"), [f"cwd\t{own}", f"cwd\t{parent}"])
