@@ -956,3 +956,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t111046z
 - No merge driver for day-decisions.json in the claude repo: the state repo untracked and gitignored it (aeb0bea91d), so machines no longer conflict on it Undo: re-track the file in the state repo and add a JSON merge driver ([#512](https://github.com/mark-brannan/claude/pull/512))
+
+### 20261201t112324z
+- The provenance check treats a fixed list of software nouns after the person reference as a compound; a noun off the list still refuses Undo: delete COMPOUND and the lookahead on WHO in bin/agent-decision ([#513](https://github.com/mark-brannan/claude/pull/513))
