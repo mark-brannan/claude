@@ -1432,8 +1432,9 @@ _PUNCT_SPACE = re.escape(string.punctuation) + r" \t\n\r\f\v"
 def typed(prompt):
     """True when the user typed the prompt, the app's notices already
     stripped. UserPromptSubmit fires for sub-agent hand-backs too; curia-roll
-    drops them, and a prompt the strip leaves blank, with the same filters."""
-    return bool(prompt.strip()) and not curia_words.is_agent_text(prompt)
+    drops them with the same agent-text filter. A blank prompt still counts:
+    the clock has always wound on a prompt event with no text."""
+    return not curia_words.is_agent_text(prompt)
 
 
 def is_stay(s):
