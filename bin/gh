@@ -18,14 +18,28 @@ def real_gh():
     sys.exit("gh: no gh on PATH but this shim")
 
 
-def as_agent(args):
-    """Asking who the user is, the user's own credentials (gh auth), and merging, stay the user's."""
-    return (args and os.environ.get("CLAUDECODE") == "1" and not os.environ.get("GH_TOKEN")
-            and not os.environ.get("AGENT_BOT_OFF") and os.path.exists(SECRETS)
-            and args[0] != "auth" and args[:2] not in (["api", "user"], ["api", "/user"], ["pr", "merge"]))
+def fallback(args):
+    """None when the call is the human's anyway; "" when it runs as the App; else why a call
+    that is the App's falls back to the human. Asking who the user is, the user's own
+    credentials (gh auth), and merging, stay the user's."""
+    if (not args or os.environ.get("CLAUDECODE") != "1" or args[0] == "auth"
+            or args[:2] in (["api", "user"], ["api", "/user"], ["pr", "merge"])):
+        return None
+    token = os.environ.get("GH_TOKEN", "")
+    if token:
+        # ghs_ is an App installation token: gh-agent's own, run back through this shim.
+        return None if token.startswith("ghs_") else "GH_TOKEN is set"
+    if os.environ.get("AGENT_BOT_OFF", "") not in ("", "0"):
+        return "AGENT_BOT_OFF is set"
+    if not os.path.exists(SECRETS):
+        return f"no App secret at {SECRETS}"
+    return ""
 
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    exe = str(Path(__file__).resolve().parent / "gh-agent") if as_agent(args) else real_gh()
+    why = fallback(args)
+    if why:
+        print(f"gh: as the human, not the agent App: {why}", file=sys.stderr)
+    exe = str(Path(__file__).resolve().parent / "gh-agent") if why == "" else real_gh()
     os.execv(exe, [exe, *args])
