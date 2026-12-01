@@ -916,3 +916,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t101159z
 - bin/github-mcp-headers keeps reading any non-empty AGENT_BOT_OFF (including 0) as off; out of the card's gh shim scope Undo: none; a follow-up can match it ([#503](https://github.com/mark-brannan/claude/pull/503))
+
+### 20261201t101537z
+- driver-start frees a parent only when its logged driver reads dead; parked is refused, since a background driver idles between workflow notifications. Undo: accept parked in driver_verdict's check ([#504](https://github.com/mark-brannan/claude/pull/504))
