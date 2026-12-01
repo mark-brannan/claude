@@ -977,3 +977,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t114254z
 - Stop hook imports lib/ids.py for the mint id rather than shelling out to bin/card-id Undo: shell out to bin/card-id new instead ([#515](https://github.com/mark-brannan/claude/pull/515))
+
+### 20261201t114300z
+- Stop hook: a failed stop log right after a mint is not guarded; the next Stop would mint a second item Undo: add a guard or retry on the post-mint log ([#515](https://github.com/mark-brannan/claude/pull/515))
