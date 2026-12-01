@@ -968,3 +968,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t113207z
 - A hand-off fence is a bare fence in the last reply under a line naming a hand-off, next or new session, or pickup; 113 of the last 1500 transcripts match, and the sample read as hand-offs. Captured, it is the pickup body, so the session item mints from it as from any hand-off body. Undo: revert the handoff_fence call in pickup_item (https://github.com/mark-brannan/claude_prompts_scratch/blob/main/state/global/items/1791504896f267a4fb.md) (no PR, branch claude/b2-c13)
+
+### 20261201t113210z
+- The work's repo moves off the cwd only when the cwd is the state repo: then it is the newest transcript cwd outside the state repo that is still a git work tree. It changes the pickup item and the session item only; the checkpoint name, the salvage and the verdict keep the cwd. Undo: revert work_home in stop-continuity.py (https://github.com/mark-brannan/claude_prompts_scratch/blob/main/state/global/items/1791504896f267a4fb.md) (no PR, branch claude/b2-c13)
