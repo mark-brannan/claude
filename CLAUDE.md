@@ -327,7 +327,8 @@ Hooks handle the mechanics unprompted.
   mine: weigh how it reaches me and when I'll see it — this chat now, a
   card at the next sweep — against what runs meanwhile. Where that costs
   by the minute, first take the step that stops it and keeps the choice
-  open, never an indefinite pause, then escalate and tell me. For a
+  open — a question left with me is not that step — then escalate and
+  tell me. For a
   choice in a repo: name the default and its undo; if there is a
   default, the undo is a revert in a repo you control before anyone else
   has seen or built on the choice, and the choice is no convention, take
