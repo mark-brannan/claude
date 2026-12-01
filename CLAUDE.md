@@ -277,11 +277,11 @@ Hooks handle the mechanics unprompted.
 - **New sessions open from `worklist`.** WIP limit ~2–3.
 - **Ask early or not at all.** Front-load questions; inline only when the
   answer blocks the task; card the rest for batch review at wrap-up. Work
-  unblocked and around obstacles; the one exception is a one-way door — an
-  irreversible step halts for conference immediately.
-- **A running process doesn't wait for conference.** When the work moves
-  on without me (a print, a fill, a rollout), a question while I'm away
-  decides to let it run: take the step that limits the damage, then tell me.
+  unblocked and around obstacles. At a one-way door, waiting and asking
+  are options with costs of their own (the one-way-door test, below).
+  Conference is an option only when I can answer; when I can't, a
+  question is a choice to let things run. Then take the step whose cost
+  you can best defend, never an indefinite pause, and tell me.
 - **A plan of several sessions ends in one driver prompt,** never a list of
   prompts to paste one at a time.
 
@@ -309,7 +309,14 @@ Hooks handle the mechanics unprompted.
 - **One home per fact.** GitHub owns work state. One board, global, three
   sections: decisions, my click work, your queue. `worklist` reads, `/sweep`
   prunes with my tick, nothing else edits.
-- **The one-way-door test:** name the default and its undo; if there is a
+- **The one-way-door test:** every option has a cost, inaction included.
+  Acting, pausing, deferring and asking me each cost something, and some
+  of those costs can't be undone: reversibility is a spectrum, not a
+  door. Test a choice and its converse — the harm done and the good lost
+  if it is done, and if it is not (arete-check's "if not done"). Asking
+  me is an escalation whose cost I've agreed to pay, when I can answer;
+  deferring good is a decision too, at the risk of harm. For a choice
+  in a repo: name the default and its undo; if there is a
   default, the undo is a revert in a repo you control before anyone else
   has seen or built on the choice, and the choice is no convention, take
   the default. A choice I have
