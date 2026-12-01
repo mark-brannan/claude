@@ -934,3 +934,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t102538z
 - orchestrate worker contract uses worker-start's <repo>/.claude/worktrees/<slug> recipe, not guard-worktrees' scratchpad recipe, matching the child brief and the /pickup shell block. Undo: revert the two contract lines ([#507](https://github.com/mark-brannan/claude/pull/507))
+
+### 20261201t103815z
+- stop-item: a claimed item gets another stop line once the session's newest line on it is a quarter of WORK_ITEM_STALE_SECS old, not one per session Undo: change lapse / 4 in refresh_due, or drop the refresh_due clause ([#508](https://github.com/mark-brannan/claude/pull/508))
