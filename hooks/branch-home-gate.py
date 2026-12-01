@@ -156,8 +156,13 @@ def stack_head(head, branch):
 def upstream_branch(work_root, branch):
     """The branch name the local one tracks on its remote, or "" when it has
     none: local `pr-399-x` tracking `origin/claude/y` has the head `claude/y`."""
+    # Only origin's: a fork's branch of the same name is someone else's PR,
+    # and the default branch is never a PR head worth matching.
+    if git(work_root, "config", "--get", f"branch.{branch}.remote")[1] != "origin":
+        return ""
     ok, merge = git(work_root, "config", "--get", f"branch.{branch}.merge")
-    return merge[len("refs/heads/"):] if ok and merge.startswith("refs/heads/") else ""
+    name = merge[len("refs/heads/"):] if ok and merge.startswith("refs/heads/") else ""
+    return "" if name in ("main", "master") else name
 
 
 def find_home(work_root, branch, board):
@@ -176,10 +181,13 @@ def find_home(work_root, branch, board):
     # `claude/y`) is looked up by both.
     up = upstream_branch(work_root, branch)
     for head in dict.fromkeys(h for h in (branch, up) if h):
-        prs = gh_json(work_root, "pr", "list", "--head", head, "--state", "all", "--limit", "5", "--json", "url")
+        prs = gh_json(work_root, "pr", "list", "--head", head, "--state", "all", "--limit", "5",
+                       "--json", "url,isCrossRepository")
         if prs is None:
             return "", "", failed
-        url = prs[0].get("url") if isinstance(prs, list) and prs and isinstance(prs[0], dict) else None
+        # A PR from a fork's same-named branch is not this branch's.
+        own = [p for p in prs if isinstance(p, dict) and not p.get("isCrossRepository")] if isinstance(prs, list) else []
+        url = own[0].get("url") if own else None
         if url:
             return f"{url} has this head", f"pr {url}", ""
     # The exact --head lookup misses a mergify stack PR; broaden once.

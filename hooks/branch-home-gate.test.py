@@ -177,6 +177,21 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.stop("upstream2", GH_PRS=pr, GH_PRS_HEAD="claude/other")[0], "block",
                          "a PR on some other head is no home")
 
+    def test_upstream_name_ignores_forks_and_default_branch(self):
+        self.repo("claude/remote-name")
+        gitq(self.WORK, "branch", "-m", "pr-399-local")
+        pr = '[{"url":"https://github.com/o/r/pull/399"}]'
+        fork = '[{"url":"https://github.com/o/r/pull/8","isCrossRepository":true}]'
+        self.assertEqual(self.stop("upstream3", GH_PRS=fork, GH_PRS_HEAD="claude/remote-name")[0], "block",
+                         "a fork's PR from a same-named branch is no home")
+        gitq(self.WORK, "config", "branch.pr-399-local.remote", "fork")
+        self.assertEqual(self.stop("upstream4", GH_PRS=pr, GH_PRS_HEAD="claude/remote-name")[0], "block",
+                         "an upstream on another remote is not looked up")
+        gitq(self.WORK, "config", "branch.pr-399-local.remote", "origin")
+        gitq(self.WORK, "config", "branch.pr-399-local.merge", "refs/heads/main")
+        self.assertEqual(self.stop("upstream5", GH_PRS=pr, GH_PRS_HEAD="main")[0], "block",
+                         "tracking the default branch is not a PR head")
+
     def test_longer_branch_is_not_a_home(self):
         self.repo("claude/homed")
         self.item("1790000004aaaaaaaa", "Design lives on `claude/homed-extra`.")
