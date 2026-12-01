@@ -18,6 +18,8 @@
 # to call the review, or an unknown outcome is no verdict; so is any verdict
 # on a PR that edits a workflow file; two workflows claiming one fail closed.
 # The base is read by its oid, never its branch name.
+# A reviewing notice with no review job that ran is no verdict; a full GraphQL
+# connection is read over REST; a wait reads workflow edits once per head.
 # `gh` is a stub serving fixtures.
 import base64
 import json
@@ -34,6 +36,7 @@ STUB = r'''#!/usr/bin/env python3
 import json, os, sys
 a = sys.argv[1:]
 d = os.environ["PRB_STUB"]
+open(d + "/gh.log", "a").write(" ".join(a) + "\n")
 REFUSED = "GitHub GraphQL is not available from Claude Code sessions; use the REST API (HTTP 403)\n"
 if a[0] == "api" and a[1].startswith("repos/"):
     path, _, query = a[1].partition("?")
@@ -60,7 +63,6 @@ elif a[:2] == ["pr", "view"]:
     else:
         print(open(d + "/view.json").read())
 elif a[:2] == ["api", "graphql"]:
-    open(d + "/gh.log", "a").write(" ".join(a) + "\n")
     if os.path.exists(d + "/ratelimit"):
         sys.stderr.write("gh: API rate limit exceeded for user ID 1 (HTTP 403)\n")
         sys.exit(1)
@@ -121,15 +123,23 @@ def triage(outcome="skip", why="cap: 3 reviews already on this PR (at most 3)", 
         "startedAt": at, "annotations": {"nodes": [{"message": x} for x in notes]}}}
 
 
-def head_runs(*runs, callers=((REVIEW_YML, CALLS_REVIEW), (".github/workflows/ci.yml", "jobs: {}\n"))):
-    """The GraphQL reply for the base branch's workflow files and the head's check runs, a suite per run."""
+def head_runs(*runs, callers=((REVIEW_YML, CALLS_REVIEW), (".github/workflows/ci.yml", "jobs: {}\n")),
+              review="SUCCESS", more=False):
+    """review: the conclusion of the head's review job (None: it never reported); more: a connection is full."""
+    # The GraphQL reply for the base branch's workflow files and the head's check runs, a suite per run.
     other = {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "", "annotations": {"nodes": []}}
     suites = [{"app": {"slug": "github-actions"}, "workflowRun": {"file": {"path": ".github/workflows/ci.yml"}},
                "checkRuns": {"nodes": [other]}}]
+    if review:
+        job = {"name": "review / review", "status": "COMPLETED", "conclusion": review, "startedAt": "",
+               "annotations": {"nodes": []}}
+        suites.append({"app": {"slug": "github-actions"}, "workflowRun": {"file": {"path": REVIEW_YML}},
+                       "checkRuns": {"nodes": [job]}})
     suites += [{"app": {"slug": r["app"]}, "workflowRun": {"file": {"path": r["workflow"]}} if r["workflow"] else None,
                 "checkRuns": {"nodes": [r["run"]]}} for r in runs]
     tree = {"entries": [{"path": p, "object": {"text": t}} for p, t in callers]} if callers else None
-    return json.dumps({"data": {"repository": {"callers": tree, "object": {"checkSuites": {"nodes": suites}}}}})
+    return json.dumps({"data": {"repository": {"callers": tree, "object": {"checkSuites": {
+        "pageInfo": {"hasNextPage": more}, "nodes": suites}}}}})
 
 
 def thread(resolved=False, outdated=False, path="a.py", line=7, login="rev", body="rename this\nplease"):
@@ -488,6 +498,29 @@ class Test(unittest.TestCase):
             code, out = self.run_tool(view(), page(commit("a")), runs=runs, flags=["--ci-review"])
             self.assertEqual(code, 1)
             self.assertTrue(out.startswith("CI review: no verdict on head hhhhhhh"), out)
+
+    def test_ci_review_wants_a_review_job_that_ran_behind_a_reviewing_notice(self):
+        for review in (None, "SKIPPED"):
+            code, out = self.run_tool(view(), page(commit("a")), flags=["--ci-review"],
+                                      runs_reply=head_runs(triage("default", "x"), review=review))
+            self.assertEqual(code, 1, review)
+            self.assertTrue(out.startswith("CI review: no review run found on head hhhhhhh"), out)
+
+    def test_ci_review_over_a_full_connection_reads_over_rest_instead(self):
+        """GraphQL may have dropped the triage run past its first page; the REST route pages everything."""
+        log = self.T / "gh.log"
+        log.write_text("")
+        code, out = self.run_tool(view(), page(commit("a")), flags=["--ci-review"],
+                                  runs_reply=head_runs(triage("default", "x"), more=True))
+        self.assertNotEqual(code, 0)  # the stub serves no REST route for the head's runs, so the read is refused
+        self.assertIn("contents/.github/workflows?ref=" + BASE, log.read_text())
+
+    def test_wait_ci_review_reads_workflow_edits_once_per_head(self):
+        log = self.T / "gh.log"
+        log.write_text("")
+        self.run_wait([view(checks=[self.SLOW]), view(checks=[self.SLOW]), view(checks=[self.OK])], "--ci-review",
+                      runs=[triage()])
+        self.assertEqual(log.read_text().count("pulls/5/files"), 1)
 
     def test_ci_review_waits_on_a_running_triage(self):
         running = triage(None, status="IN_PROGRESS", at="2026-01-01T00:00:09Z")

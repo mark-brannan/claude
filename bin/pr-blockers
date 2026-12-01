@@ -242,7 +242,7 @@ def conversations(threads, decision, head=None, fixer=None):
 
 RUNS = """query($o:String!,$r:String!,$oid:GitObjectID!,$tree:String!){repository(owner:$o,name:$r){
 callers:object(expression:$tree){... on Tree{entries{path object{... on Blob{text}}}}}
-object(oid:$oid){... on Commit{checkSuites(first:50){nodes{app{slug} workflowRun{file{path}} checkRuns(first:50){
+object(oid:$oid){... on Commit{checkSuites(first:50){pageInfo{hasNextPage} nodes{app{slug} workflowRun{file{path}} checkRuns(first:50){pageInfo{hasNextPage}
 nodes{name status conclusion startedAt annotations(last:20){nodes{message}}}}}}}}}}"""
 # A workflow file on the base branch that calls the shared review; only its runs can carry a verdict.
 CALLER = re.compile(r"^[\s-]*uses:\s*['\"]?mark-brannan/\.github/\.github/workflows/claude-review\.yml@", re.M)
@@ -269,7 +269,11 @@ def head_runs(owner, repo, sha, base):
                               "-f", f"oid={sha}", "-f", f"tree={base}:.github/workflows"))["data"]["repository"]
         callers = {e["path"] for e in (reply["callers"] or {}).get("entries") or []
                    if CALLER.search((e.get("object") or {}).get("text") or "")}
-        suites = ((reply["object"] or {}).get("checkSuites") or {}).get("nodes") or []
+        connection = (reply["object"] or {}).get("checkSuites") or {}
+        suites = connection.get("nodes") or []
+        if (connection.get("pageInfo") or {}).get("hasNextPage") or any(
+                (s["checkRuns"].get("pageInfo") or {}).get("hasNextPage") for s in suites):
+            raise NoGraphQL()  # a full connection may hide the triage run; the REST route pages everything
         return callers, [{**r, "app": (s.get("app") or {}).get("slug"),
                           "workflow": ((s.get("workflowRun") or {}).get("file") or {}).get("path"),
                           "notices": [a["message"] for a in r["annotations"]["nodes"]]}
@@ -278,12 +282,18 @@ def head_runs(owner, repo, sha, base):
         return rest_head_runs(f"repos/{owner}/{repo}", sha, base)
 
 
+REST_CALLERS = {}  # (repo path, base oid) -> the review callers; --wait ticks share it
+EDITS_WORKFLOWS = {}  # (repo, PR, head oid) -> whether the PR edits a workflow file
+
+
 def rest_head_runs(r, sha, base):
     """head_runs over REST: a run's workflow is read through its job only for a run named triage."""
-    ref = base  # an oid
-    listed = json.loads(gh("api", f"{r}/contents/.github/workflows?ref={ref}", missing="[]") or "[]")
-    callers = {e["path"] for e in listed if e.get("type") == "file" and CALLER.search(base64.b64decode(
-        ghrest.rest(run_gh, f"{r}/contents/{urllib.parse.quote(e['path'])}?ref={ref}")["content"]).decode("utf-8", "replace"))}
+    callers = REST_CALLERS.get((r, base))  # a base oid's files never change, so a wait reads them once
+    if callers is None:
+        listed = json.loads(gh("api", f"{r}/contents/.github/workflows?ref={base}", missing="[]") or "[]")
+        callers = REST_CALLERS[(r, base)] = {e["path"] for e in listed if e.get("type") == "file" and CALLER.search(
+            base64.b64decode(ghrest.rest(run_gh, f"{r}/contents/{urllib.parse.quote(e['path'])}?ref={base}")["content"]
+                             ).decode("utf-8", "replace"))}
     runs = []
     for c in ghrest.rest_pages(run_gh, f"{r}/commits/{sha}/check-runs", "check_runs"):
         run = {**rest_run(c), "app": (c.get("app") or {}).get("slug"), "workflow": None, "notices": []}
@@ -307,6 +317,7 @@ def ci_review(callers, runs, sha, unreadable=None):
     triage = [r for r in runs if is_triage(r, callers)]
     if any(is_pending(r) for r in triage):
         return []  # its `check pending` line already holds the PR
+    reviews = [r for r in runs if job_named(r, "review") and r.get("app") == "github-actions"]
     verdicts = [(r.get("startedAt") or "", r["workflow"], m) for r in triage
                 for m in [VERDICT.match(x or "") for x in r.get("notices") or []] if m]
     if len({v[1] for v in verdicts}) > 1:
@@ -315,13 +326,24 @@ def ci_review(callers, runs, sha, unreadable=None):
         return [f"CI review: no verdict on head {sha[:7]}, no triage notice found; {fix}"]
     m = sorted(verdicts, key=lambda v: v[0])[-1][2]  # the latest run's last notice is its final word
     if m[1] != "skip":
+        if any(is_pending(r) for r in reviews):
+            return []
+        if not any(r.get("conclusion") != "SKIPPED" for r in reviews):  # a notice only says a review will run
+            return [f"CI review: no review run found on head {sha[:7]}; {fix}"]
         return []
     return [f"CI review skipped head {sha[:7]}: {oneline(m[2], 200)}; {fix}"]
 
 
-def touches_workflows(owner, repo, n):
+def touches_workflows(owner, repo, n, head):
     """Whether a PR's changed files include a workflow file, read over REST, which GraphQL-less sessions share.
-    """
+    Read once per head: a wait's ticks share the answer, and a push is a new head."""
+    key = (f"{owner}/{repo}", n, head)
+    if key not in EDITS_WORKFLOWS:
+        EDITS_WORKFLOWS[key] = edits_workflows(owner, repo, n)
+    return EDITS_WORKFLOWS[key]
+
+
+def edits_workflows(owner, repo, n):
     files = ghrest.rest_pages(run_gh, f"repos/{owner}/{repo}/pulls/{n}/files")
     paths = [p for f in files for p in (f["filename"], f.get("previous_filename") or "")]
     return any(p.startswith(".github/workflows/") for p in paths)
@@ -429,7 +451,7 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
         unreadable = None
         if pr.get("isCrossRepository") is not False or not pr.get("baseRefOid"):  # unread: fail closed
             unreadable = "a fork's pull request is never reviewed by CI"
-        elif touches_workflows(owner, repo, n):
+        elif touches_workflows(owner, repo, n, pr["headRefOid"]):
             unreadable = "the PR edits a workflow file, so the run that wrote a verdict may be its own copy"
         callers, runs = (set(), []) if unreadable else head_runs(owner, repo, pr["headRefOid"], pr["baseRefOid"])
         out += ci_review(callers, runs, pr["headRefOid"], unreadable)
