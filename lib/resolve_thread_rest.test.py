@@ -35,7 +35,8 @@ elif a[1].endswith("/ccr/review_threads"):
 elif a[1].startswith("repos/o/r/pulls/comments/"):
     print(open(d + "/last.json").read())
 elif a[1] == "repos/o/r/pulls/7":
-    print(json.dumps({"head": {"ref": "feat"}}))
+    sha = open(d + "/headsha").read().strip() if os.path.exists(d + "/headsha") else ""
+    print(json.dumps({"head": {"ref": "feat", "sha": sha}}))
 else:
     sys.exit(1)
 '''
@@ -106,6 +107,34 @@ class RestRoute(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("repos/o/r/pulls/7/comments/99/replies", out)
         self.assertEqual(self.posts(calls), [])
+
+    def commit(self, msg):
+        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-q", "--allow-empty", "-m", msg], check=True)
+        return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_reply_accepted_detached_at_or_past_the_pr_head(self):
+        (self.T / "headsha").write_text(self.commit("pr head"))
+        subprocess.run(["git", "-C", str(self.repo), "checkout", "-q", "--detach"], check=True)
+        for label in ("at the head", "a fix on top"):
+            if label == "a fix on top":
+                self.commit("fix")
+            (self.T / "state.json").write_text('{"resolved": false}')
+            rc, out, _ = self.run_w(self.H, "--reply", SIGNED)
+            self.assertEqual((rc, out.strip()), (0, f"resolved {self.H}"), label)
+
+    def test_reply_refused_detached_off_the_pr_head(self):
+        base = self.commit("base")
+        (self.T / "headsha").write_text(self.commit("pr head"))
+        subprocess.run(["git", "-C", str(self.repo), "checkout", "-q", "--detach", base], check=True)
+        for sha in (None, "", "not-a-sha"):
+            if sha is not None:
+                (self.T / "headsha").write_text(sha)
+            rc, out, calls = self.run_w(self.H, "--reply", SIGNED)
+            self.assertEqual(rc, 1, sha)
+            self.assertIn("repos/o/r/pulls/7/comments/99/replies", out)
+            self.assertEqual(self.posts(calls), [])
 
     def test_resolve_failure_after_reply_says_not_to_repost(self):
         (self.T / "resolvefail").write_text("")

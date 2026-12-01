@@ -18,8 +18,9 @@
 #
 # The allowlist skips auto mode's judgment, which lets a session reply only on
 # a PR it is working. So the reply modes post only when this checkout is that
-# PR: its origin is the PR's repo and its branch the PR's head. Anywhere else
-# they refuse and name the raw reply call, which auto mode then judges.
+# PR: its origin is the PR's repo and its branch the PR's head, or its HEAD is
+# detached at or past the PR's head commit (a prt fixer's worktree). Anywhere
+# else they refuse and name the raw reply call, which auto mode then judges.
 #
 # A cloud session answers GraphQL with HTTP 403. There the thread is named by
 # its PR and first comment instead of a PRRT_ id (the CCR thread list carries
@@ -76,14 +77,15 @@ fi
 # One read for every mode: the PR's repo, head branch and number, the
 # thread's first comment id (for the REST reply call), the caller, the last
 # comment's author, each as type:login (a bot's login drops [bot] in
-# GraphQL, and a user may hold that bare name), then its body.
+# GraphQL, and a user may hold that bare name), the PR's head commit, then
+# the last comment's body.
 err=$(mktemp) || exit 1
 trap 'rm -f "$err"' EXIT
 # shellcheck disable=SC2016  # $id and $body are GraphQL variables, resolved by GitHub
 info=$(gh api graphql \
-  -f query='query($id:ID!){viewer{login} node(id:$id){... on PullRequestReviewThread{pullRequest{number headRefName repository{nameWithOwner}} first:comments(first:1){nodes{databaseId}} last:comments(last:1){nodes{body author{login __typename}}}}}}' \
+  -f query='query($id:ID!){viewer{login} node(id:$id){... on PullRequestReviewThread{pullRequest{number headRefName headRefOid repository{nameWithOwner}} first:comments(first:1){nodes{databaseId}} last:comments(last:1){nodes{body author{login __typename}}}}}}' \
   -f id="$id" \
-  --jq '.data as $d | $d.node | (.pullRequest.repository.nameWithOwner // ""), (.pullRequest.headRefName // ""), (.pullRequest.number // ""), (.first.nodes[0].databaseId // ""), ($d.viewer.login // "" | if endswith("[bot]") then "Bot:" + .[:-5] else "User:" + . end), ((.last.nodes[0].author // {}) | if .login then .__typename + ":" + .login else "" end), (.last.nodes[0].body // "")' \
+  --jq '.data as $d | $d.node | (.pullRequest.repository.nameWithOwner // ""), (.pullRequest.headRefName // ""), (.pullRequest.number // ""), (.first.nodes[0].databaseId // ""), ($d.viewer.login // "" | if endswith("[bot]") then "Bot:" + .[:-5] else "User:" + . end), ((.last.nodes[0].author // {}) | if .login then .__typename + ":" + .login else "" end), (.pullRequest.headRefOid // ""), (.last.nodes[0].body // "")' \
   2>"$err")
 rc=$?
 if [ $rc -ne 0 ]; then
@@ -99,7 +101,8 @@ num=$(printf '%s\n' "$info" | sed -n 3p)
 cid=$(printf '%s\n' "$info" | sed -n 4p)
 me=$(printf '%s\n' "$info" | sed -n 5p)
 lastauthor=$(printf '%s\n' "$info" | sed -n 6p)
-lastbody=$(printf '%s\n' "$info" | sed '1,6d')
+headoid=$(printf '%s\n' "$info" | sed -n 7p)
+lastbody=$(printf '%s\n' "$info" | sed '1,7d')
 [ -n "$repo" ] || { echo "gh-resolve-thread: no review thread $id" >&2; exit 1; }
 
 if [ "$mode" != resolve ]; then
@@ -109,7 +112,12 @@ if [ "$mode" != resolve ]; then
     *github.com[:/]"$repo"|*github.com[:/]"$repo".git) here=yes ;;
     *) here=no ;;
   esac
-  if [ "$here" = no ] || [ "$branch" != "$head" ]; then
+  onpr=no
+  if [ "$branch" = "$head" ]; then onpr=yes
+  elif [ -z "$branch" ] && printf '%s\n' "$headoid" | grep -Eqx '[0-9a-f]{40,64}' \
+       && git merge-base --is-ancestor "$headoid" HEAD 2>/dev/null; then onpr=yes
+  fi
+  if [ "$here" = no ] || [ "$onpr" = no ]; then
     echo "gh-resolve-thread: $id is on $repo#$num (branch $head), and this checkout is not; only a session working that PR replies there." >&2
     echo "  If this session works it, reply with: gh api -X POST repos/$repo/pulls/$num/comments/$cid/replies -f body=<signed reply>" >&2
     echo "  then resolve with: gh-resolve-thread $id" >&2

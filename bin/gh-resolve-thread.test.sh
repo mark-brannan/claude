@@ -7,7 +7,7 @@
 # is a signed agent reply; a reply goes only to the PR this checkout is; and a
 # result GitHub does not confirm is a failure. gh is faked: the read answers
 # from gh.last (repo, head, number, first comment id, caller, last author,
-# last body, as --jq would print them), every other call from gh.out; each call's argv is recorded.
+# head commit, last body, as --jq would print them), every other call from gh.out; each call's argv is recorded.
 set -uo pipefail
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/gh-resolve-thread"
@@ -35,7 +35,8 @@ chmod +x "$T/bin/gh"
 # The checkout the script runs in: o/r, on the PR's head branch.
 git init -q -b feat "$T/repo" && git -C "$T/repo" remote add origin git@github.com:o/r.git
 cd "$T/repo" || exit 1
-thread() { printf 'o/r\n%s\n7\n99\nBot:agent\n%s\n%s\n' "${2:-feat}" "${3:-Bot:agent}" "$1" > "$T/gh.last"; }
+thread() { printf 'o/r\n%s\n7\n99\nBot:agent\n%s\n%s\n%s\n' "${2:-feat}" "${3:-Bot:agent}" "${HEADOID:-}" "$1" > "$T/gh.last"; }
+commit() { git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$1"; git -C "$T/repo" rev-parse HEAD; }
 
 run() { rc=0; : > "$T/gh.argv"; out=$(sh "$SCRIPT" "$@" 2>&1) || rc=$?; }
 ok()   { pass=$((pass+1)); }
@@ -119,6 +120,26 @@ git -C "$T/repo" remote set-url origin git@github.com:o/elsewhere.git
 run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 1 "--reply from another repo's checkout refused"
 no_mutation "--reply from another repo"
 git -C "$T/repo" remote set-url origin https://github.com/o/r.git
+
+# --- reply modes: a detached HEAD at or past the PR's head (a prt fixer) ---------
+REPLIED_RESOLVED='{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://github.com/o/r/pull/1#r9"}},"resolveReviewThread":{"thread":{"isResolved":true}}}}'
+base=$(commit base); HEADOID=$(commit 'pr head')
+git -C "$T/repo" checkout -q --detach
+printf '%s\n' "$REPLIED_RESOLVED" > "$T/gh.out"
+thread 'Please also handle the empty case.'
+run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 0 "--reply detached at the PR's head"
+commit fix >/dev/null
+run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 0 "--reply detached on a fix past the PR's head"
+git -C "$T/repo" checkout -q --detach "$base"
+run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 1 "--reply detached behind the PR's head refused"
+no_mutation "--reply detached behind the head"
+for HEADOID in '' 'not-a-sha'; do
+  thread 'Please also handle the empty case.'
+  run PRRT_kwDOabc123 --reply "$SIGNED"; expect_rc 1 "--reply detached with head commit '$HEADOID' refused"
+  no_mutation "--reply detached, head commit '$HEADOID'"
+done
+unset HEADOID
+git -C "$T/repo" checkout -q feat
 printf '%s\n' "$RESOLVED" > "$T/gh.out"
 
 # --- --reply-only: thread stays open --------------------------------------------
