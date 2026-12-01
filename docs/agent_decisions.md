@@ -868,3 +868,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t084002z
 - metrics-live's typed-prompt test reuses curia_words (strip_harness then is_agent_text), not session-metrics.jq's enqueue tag set; supersedes the earlier tag-set call Undo: switch typed() back to a tag set ([#494](https://github.com/mark-brannan/claude/pull/494))
+
+### 20261201t091905z
+- pr-threads-gate: holding a branch means a PR-shaped call ran in that checkout (cwd or git -C dir); no separate holder or liveness check Undo: record payload cwd only, drop -C parsing ([#498](https://github.com/mark-brannan/claude/pull/498))
