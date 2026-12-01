@@ -466,6 +466,43 @@ class DayDecisionsTest(Base):
         self.hold()
         self.assertEqual(self.day("sess-r", 3, 0, 41300, 10800), (0, 0))
 
+    BROKEN = {
+        "truncated": '{"last_prompt": 41000, "sessions": {"sess-a": {"total": 6, "ju',
+        "conflict markers": ('{\n  "sessions": {\n<<<<<<< HEAD\n    "sess-a": {"total": 6, "junk": 1}\n'
+                             '=======\n    "sess-b": {"total": 2, "junk": 0}\n>>>>>>> origin/main\n  }\n}\n'),
+        "empty": "",
+        "not an object": "[1, 2]",
+        "sessions not an object": '{"last_prompt": 41000, "sessions": [6]}',
+        "not utf-8": b"\xff\xfe{",
+    }
+
+    def write_broken(self, body):
+        self.DAYF.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(body, bytes):
+            self.DAYF.write_bytes(body)
+        else:
+            self.DAYF.write_text(body)
+
+    def test_a_broken_store_is_replaced_by_the_next_write(self):
+        for name, body in self.BROKEN.items():
+            with self.subTest(name):
+                self.write_broken(body)
+                self.assertEqual(self.day("sess-t", 3, 1, 41500, 10800), (3, 1), "only this session counts")
+                self.assertEqual(json.loads(self.DAYF.read_text())["sessions"], {"sess-t": {"total": 3, "junk": 1}},
+                                 "the store is a JSON object again")
+
+    def test_a_broken_store_reads_as_zero_while_the_lock_is_held(self):
+        self.hold()
+        for name, body in self.BROKEN.items():
+            with self.subTest(name):
+                self.write_broken(body)
+                self.assertEqual(self.day("sess-u", 3, 1, 41600, 10800), (0, 0))
+
+    def test_a_session_entry_that_is_not_an_object_is_skipped(self):
+        self.write_broken('{"last_prompt": 41000, "sessions": {"sess-a": 6, "sess-b": {"total": 2, "junk": 1}}}')
+        self.hold()
+        self.assertEqual(self.day("sess-v", 3, 1, 41100, 10800), (2, 1))
+
     def test_no_metrics_dir_raises(self):
         bad = self.T / "bad-repo"
         (bad / ".git").mkdir(parents=True)

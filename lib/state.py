@@ -681,17 +681,28 @@ def verdict_explain(verdict, root=""):
 # id, holding each session's own running counts rather than a delta, so a
 # replayed hook cannot double-count. junk rides beside the total, never
 # subtracted. A lock held elsewhere skips the write and answers the store as
-# it stands. A store that is not JSON raises, for the caller to report.
+# it stands. A store that is not a JSON object (a torn write, git conflict
+# markers) reads as an empty day, and the next locked write replaces it.
+def _day_load(f):
+    try:
+        with open(f, encoding="utf-8") as fh:
+            day = json.load(fh)
+    except (FileNotFoundError, ValueError):
+        return {}
+    if not isinstance(day, dict):
+        return {}
+    if not isinstance(day.get("sessions"), dict):
+        day["sessions"] = {}
+    return day
+
+
 def day_decisions(sid, total, junk, now, gap):
     f = f"{state_dir()}/metrics/day-decisions.json"
     os.makedirs(os.path.dirname(f), exist_ok=True)
     if state_lock(f"{f}.lock"):
         try:
             # Read inside the lock: a read before it is the race the lock closes.
-            day = {}
-            if os.path.exists(f):
-                with open(f, encoding="utf-8") as fh:
-                    day = json.load(fh)
+            day = _day_load(f)
             if (day.get("last_prompt") or 0) > 0 and now - day["last_prompt"] > gap:
                 day = {"day_start": now, "sessions": {}}
             day["last_prompt"] = now
@@ -701,10 +712,7 @@ def day_decisions(sid, total, junk, now, gap):
             atomic.write(f, json.dumps(day, indent=2, ensure_ascii=False) + "\n")
         finally:
             state_unlock()
-    if not os.path.exists(f):
-        return 0, 0
-    with open(f, encoding="utf-8") as fh:
-        sessions = (json.load(fh).get("sessions") or {}).values()
+    sessions = [s for s in _day_load(f).get("sessions", {}).values() if isinstance(s, dict)]
     return (sum(s.get("total") or 0 for s in sessions),
             sum(s.get("junk") or 0 for s in sessions))
 
