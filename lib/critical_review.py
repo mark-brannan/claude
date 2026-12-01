@@ -41,13 +41,17 @@ COMMAND = re.compile(r"^\s*(?:<command-message>[^<]*</command-message>\s*)?"
                      r"(?:<command-args>(.*?)</command-args>)?", re.S)
 # Not the user speaking: hand-backs and injected content the harness queues.
 QUEUED = re.compile(r"^\s*<(task-notification|agent-message|system-reminder|local-command)")
-HEADINGS = (("fixed", "Fixed"), ("look_at", "Look at"), ("pencil", "Pencil"), ("decide", "Decide"))
+HEADINGS = (("fixed", "Fixed"), ("look_at", "Look at"), ("reversed", "Reversed"),
+            ("pencil", "Pencil"), ("decide", "Decide"))
 # `**Fixed**`, `**Fixed** (commit abc)`, `## Fixed`, `Fixed:` -- not `**Fixed now**`.
-_NAMES = "Fixed|Look at|Pencil|Decide"
+_NAMES = "Fixed|Look at|Reversed|Pencil|Decide"
 HEADING = re.compile(rf"^\s{{0,3}}(?:#{{1,6}}\s*)?(?:\*\*\s*({_NAMES})\s*:?\s*\*\*(?:[\s:(—-].*)?"
                      rf"|({_NAMES})\s*:?\s*)$|^\s{{0,3}}#{{1,6}}\s+({_NAMES})\b.*$", re.I)
+# A count given outright, as prt's fixer record does: `fixed: 2`, `pencil: 0`.
+COUNT = re.compile(r"^\s{0,3}(fixed|look[ _]at|reversed|pencil|decide)\s*:\s*(\d+)\s*$", re.I)
 ITEM = re.compile(r"^\s?(?:[-*+]|\d+[.)])\s+(.*\S)")
-NONE = re.compile(r"^[\W_]*(none|nothing|n/a)\b[\W_]*$", re.I)
+# `- None.`, `- None new; the PR's defaults stand.`: an empty list said in words.
+NONE = re.compile(r"^[\W_]*(none|nothing|n/a)\b", re.I)
 USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
@@ -155,20 +159,32 @@ def stamp(ts):
         return None
 
 
+def _key(word):
+    word = word.lower().replace("_", " ")
+    return next(k for k, name in HEADINGS if name.lower() == word)
+
+
 def summary_counts(text):
-    """Item counts under the four summary headings; a heading not found is None."""
+    """Item counts under the summary headings, or a count given outright;
+    a heading not found is None. Unindented prose ends a heading's list."""
     counts = dict.fromkeys(k for k, _ in HEADINGS)
     cur = None
     for ln in text.splitlines():
+        c = COUNT.match(ln)
+        if c:
+            counts[_key(c[1])], cur = int(c[2]), None
+            continue
         h = HEADING.match(ln)
         if h:
-            word = next(g for g in h.groups() if g).lower()
-            cur = next(k for k, name in HEADINGS if name.lower() == word)
+            cur = _key(next(g for g in h.groups() if g))
             counts[cur] = 0
             continue
         item = ITEM.match(ln)
-        if cur and item and not NONE.match(item.group(1)):
-            counts[cur] += 1
+        if item:
+            if cur and not NONE.match(item.group(1)):
+                counts[cur] += 1
+        elif ln.strip() and not ln[:1].isspace():
+            cur = None
     return counts
 
 
