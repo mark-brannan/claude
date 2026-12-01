@@ -526,6 +526,11 @@ def push_lock_take(secs=PUSH_LOCK_SECS, repo=None):
         held = False
     if held:
         _push_fd = fd
+        try:  # a note for whoever reads the file; the flock is the lock
+            os.ftruncate(fd, 0)
+            os.write(fd, f"pid={os.getpid()}\nhostname={os.uname().nodename}\n".encode())
+        except OSError:
+            pass
     else:
         os.close(fd)
     return held
