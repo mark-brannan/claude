@@ -13,8 +13,12 @@
 # --leave-easy prints an unanswered claude[bot] [easy] thread on the head as the
 # fixer's while its check pends, never as a blocker or a stop to --wait.
 # --ci-review names a head CI's review skipped, with the triage reason, or one
-# it left no verdict on, as a blocker; without the flag neither blocks.
+# it left no verdict on, as a blocker; without the flag neither blocks. A
+# verdict from a fork, another app, a workflow the base branch does not use
+# to call the review, or an unknown outcome is no verdict; two workflows
+# claiming one fail closed.
 # `gh` is a stub serving fixtures.
+import base64
 import json
 import os
 import subprocess
@@ -81,7 +85,7 @@ def page(*commits):
 def view(state="CLEAN", mergeable="MERGEABLE", checks=(), decision="", pr_state="OPEN", fork=False):
     return {"mergeStateStatus": state, "mergeable": mergeable, "headRefName": "feat", "headRefOid": HEAD,
             "statusCheckRollup": list(checks), "reviewDecision": decision, "state": pr_state,
-            "isCrossRepository": fork}
+            "isCrossRepository": fork, "baseRefName": "main"}
 
 
 HEAD = "h" * 40
@@ -99,20 +103,28 @@ def threads(*nodes):
     return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": list(nodes)}}}}})
 
 
+REVIEW_YML = ".github/workflows/claude-code-review.yml"
+CALLS_REVIEW = "jobs:\n  review:\n    uses: mark-brannan/.github/.github/workflows/claude-review.yml@main\n"
+
+
 def triage(outcome="skip", why="cap: 3 reviews already on this PR (at most 3)", at="2026-01-01T00:00:01Z",
-           status="COMPLETED", name="review / triage", app="github-actions"):
+           status="COMPLETED", name="review / triage", app="github-actions", workflow=REVIEW_YML):
     """claude-review.yml's triage job on the head, its notice the run's verdict (None: no notice)."""
     notes = [] if outcome is None else [f"review triage: {outcome} ({why})"]
-    return {"app": app, "run": {"name": name, "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None,
-                                "startedAt": at, "annotations": {"nodes": [{"message": x} for x in notes]}}}
+    return {"app": app, "workflow": workflow, "run": {
+        "name": name, "status": status, "conclusion": "SUCCESS" if status == "COMPLETED" else None,
+        "startedAt": at, "annotations": {"nodes": [{"message": x} for x in notes]}}}
 
 
-def head_runs(*runs):
-    """The GraphQL reply for the head commit's check runs and their annotations, a suite per run."""
+def head_runs(*runs, callers=((REVIEW_YML, CALLS_REVIEW), (".github/workflows/ci.yml", "jobs: {}\n"))):
+    """The GraphQL reply for the base branch's workflow files and the head's check runs, a suite per run."""
     other = {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS", "startedAt": "", "annotations": {"nodes": []}}
-    suites = [{"app": {"slug": "github-actions"}, "checkRuns": {"nodes": [other]}}]
-    suites += [{"app": {"slug": r["app"]}, "checkRuns": {"nodes": [r["run"]]}} for r in runs]
-    return json.dumps({"data": {"repository": {"object": {"checkSuites": {"nodes": suites}}}}})
+    suites = [{"app": {"slug": "github-actions"}, "workflowRun": {"file": {"path": ".github/workflows/ci.yml"}},
+               "checkRuns": {"nodes": [other]}}]
+    suites += [{"app": {"slug": r["app"]}, "workflowRun": {"file": {"path": r["workflow"]}} if r["workflow"] else None,
+                "checkRuns": {"nodes": [r["run"]]}} for r in runs]
+    tree = {"entries": [{"path": p, "object": {"text": t}} for p, t in callers]} if callers else None
+    return json.dumps({"data": {"repository": {"callers": tree, "object": {"checkSuites": {"nodes": suites}}}}})
 
 
 def thread(resolved=False, outdated=False, path="a.py", line=7, login="rev", body="rename this\nplease"):
@@ -133,10 +145,10 @@ class Test(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_tool(self, v, commits_text, ref="o/r#5", th=None, err=None, flags=(), runs=()):
+    def run_tool(self, v, commits_text, ref="o/r#5", th=None, err=None, flags=(), runs=(), runs_reply=None):
         (self.T / "view.json").write_text(json.dumps(v))
         (self.T / "threads.json").write_text(th or threads())
-        (self.T / "runs.json").write_text(head_runs(*runs))
+        (self.T / "runs.json").write_text(runs_reply or head_runs(*runs))
         (self.T / "commits.json").write_text(commits_text)
         p = subprocess.run([sys.executable, str(TOOL), *flags, ref], capture_output=True, text=True, env=self.env)
         if err is not None:
@@ -503,8 +515,15 @@ class Test(unittest.TestCase):
         actions = {"slug": "github-actions"}
         routes = {
             f"{r}/pulls/5": {"mergeable": True, "mergeable_state": "clean", "state": "open", "merged": False,
-                             "head": {"sha": h, "ref": "feat", "repo": {"full_name": "x/r" if fork else "o/r"}}},
+                             "head": {"sha": h, "ref": "feat", "repo": {"full_name": "x/r" if fork else "o/r"}},
+                             "base": {"ref": "main"}},
             f"{r}/pulls/5/reviews": [],
+            f"{r}/contents/.github/workflows": [{"type": "file", "path": REVIEW_YML},
+                                                {"type": "file", "path": ".github/workflows/ci.yml"}],
+            f"{r}/contents/{REVIEW_YML}": {"content": base64.b64encode(CALLS_REVIEW.encode()).decode()},
+            f"{r}/contents/.github/workflows/ci.yml": {"content": base64.b64encode(b"jobs: {}\n").decode()},
+            f"{r}/actions/jobs/9": {"run_id": 77},
+            f"{r}/actions/runs/77": {"path": REVIEW_YML},
             f"{r}/commits/{h}/check-runs": {"check_runs": [
                 {"id": 9, "name": "review / triage", "status": "completed", "conclusion": "success",
                  "started_at": "2026-01-01T00:00:01Z", "app": actions},
@@ -534,17 +553,34 @@ class Test(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertTrue(out.startswith("CI review: no verdict on head hhhhhhh, a fork's"), out)
 
-    def test_ci_review_ignores_a_triage_from_another_app_or_an_unknown_outcome(self):
-        for runs in ([triage("default", "x", app="spoofer")], [triage("clean", "trust me")]):
-            code, out = self.run_tool(view(), page(commit("a")), runs=runs, flags=["--ci-review"])
-            self.assertEqual(code, 1)
-            self.assertTrue(out.startswith("CI review: no verdict"), out)
-
-    def test_ci_review_fails_closed_when_two_checks_claim_the_triage(self):
-        runs = [triage("default", "x"), triage("default", "x", name="triage", at="2026-01-01T00:00:09Z")]
-        code, out = self.run_tool(view(), page(commit("a")), runs=runs, flags=["--ci-review"])
+    def test_ci_review_ignores_a_triage_the_base_branch_review_did_not_run(self):
+        spoofs = {"another app": triage("default", "x", app="spoofer"),
+                  "an outcome triage never writes": triage("error", "x"),
+                  "a workflow that does not call the review": triage("default", "x", workflow=".github/workflows/ci.yml"),
+                  "no workflow run": triage("default", "x", workflow=None)}
+        for why, spoof in spoofs.items():
+            code, out = self.run_tool(view(), page(commit("a")), runs=[spoof], flags=["--ci-review"])
+            self.assertEqual(code, 1, why)
+            self.assertTrue(out.startswith("CI review: no verdict"), f"{why}: {out}")
+        code, out = self.run_tool(view(), page(commit("a")), flags=["--ci-review"],
+                                  runs_reply=head_runs(triage("default", "x"), callers=()))
         self.assertEqual(code, 1)
-        self.assertIn("more than one check claims", out)
+        self.assertIn("no workflow on the base branch calls the review", out)
+
+    def test_ci_review_fails_closed_when_two_workflows_claim_the_triage(self):
+        other = ".github/workflows/copy.yml"
+        reply = head_runs(triage("default", "x"), triage("default", "x", workflow=other, at="2026-01-01T00:00:09Z"),
+                          callers=((REVIEW_YML, CALLS_REVIEW), (other, CALLS_REVIEW)))
+        code, out = self.run_tool(view(), page(commit("a")), flags=["--ci-review"], runs_reply=reply)
+        self.assertEqual(code, 1)
+        self.assertIn("more than one workflow claims", out)
+
+    def test_ci_review_reads_the_last_of_a_runs_notices(self):
+        run = triage("default", "x")
+        run["run"]["annotations"]["nodes"].append({"message": "review triage: skip (cap)"})
+        code, out = self.run_tool(view(), page(commit("a")), runs=[run], flags=["--ci-review"])
+        self.assertEqual(code, 1)
+        self.assertIn("CI review skipped head hhhhhhh: cap;", out)
 
     def test_wait_ci_review_waits_for_ci_then_stops_on_the_skip(self):
         code, out, _, reads = self.run_wait([view(checks=[self.SLOW]), view(checks=[self.OK])], "--ci-review",
