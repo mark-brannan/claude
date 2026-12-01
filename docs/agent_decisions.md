@@ -1007,3 +1007,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t221302z
 - Decision flow: a ruling is answered at an agora when a sitting log within two days of its close names the card Undo: change the 2 in near in bin/metrics-dashboard ([#520](https://github.com/mark-brannan/claude/pull/520))
+
+### 20261201t221309z
+- Decision flow is a section of the Decisions & friction tab, not its own tab Undo: move flow in layout ([#520](https://github.com/mark-brannan/claude/pull/520))
