@@ -156,13 +156,15 @@ def stack_head(head, branch):
 def upstream_branch(work_root, branch):
     """The branch name the local one tracks on its remote, or "" when it has
     none: local `pr-399-x` tracking `origin/claude/y` has the head `claude/y`."""
-    # Only origin's: a fork's branch of the same name is someone else's PR,
-    # and the default branch is never a PR head worth matching.
-    if git(work_root, "config", "--get", f"branch.{branch}.remote")[1] != "origin":
-        return ""
+    # The remote the branch tracks; a stranger's same-named fork PR is
+    # dropped by find_home's owner filter, and the remote's default branch is
+    # never a PR head worth matching.
+    remote = git(work_root, "config", "--get", f"branch.{branch}.remote")[1]
     ok, merge = git(work_root, "config", "--get", f"branch.{branch}.merge")
-    name = merge[len("refs/heads/"):] if ok and merge.startswith("refs/heads/") else ""
-    default = git(work_root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")[1]
+    if not remote or remote == "." or not ok or not merge.startswith("refs/heads/"):
+        return ""
+    name = merge[len("refs/heads/"):]
+    default = git(work_root, "symbolic-ref", "-q", "--short", f"refs/remotes/{remote}/HEAD")[1]
     return "" if name in ("main", "master", default.split("/", 1)[-1]) else name
 
 
@@ -182,8 +184,10 @@ def find_home(work_root, branch, board):
     # A local name that differs from the one it tracks (`pr-399-x` tracking
     # `claude/y`) is looked up by both, for the PR, the card and the issue.
     names = list(dict.fromkeys(h for h in (branch, upstream_branch(work_root, branch)) if h))
-    if board and any(state.names_branch(state.board_union(), n) for n in names):
-        return f"a work item in {state.items_dir()} names it", "", ""
+    if board:
+        text = state.board_union()
+        if any(state.names_branch(text, n) for n in names):
+            return f"a work item in {state.items_dir()} names it", "", ""
     if not shutil.which("gh"):
         return "", "", "gh is not installed here"
     failed = "gh pr list failed (not authenticated here?)"

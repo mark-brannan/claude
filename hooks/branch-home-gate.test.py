@@ -184,9 +184,13 @@ class Gate(unittest.TestCase):
         fork = '[{"url":"https://github.com/o/r/pull/8","isCrossRepository":true}]'
         self.assertEqual(self.stop("upstream3", GH_PRS=fork, GH_PRS_HEAD="claude/remote-name")[0], "block",
                          "a fork's PR from a same-named branch is no home")
+        gitq(self.WORK, "remote", "add", "fork", "git@github.com:Me/repo.git")
         gitq(self.WORK, "config", "branch.pr-399-local.remote", "fork")
-        self.assertEqual(self.stop("upstream4", GH_PRS=pr, GH_PRS_HEAD="claude/remote-name")[0], "block",
-                         "an upstream on another remote is not looked up")
+        mine = '[{"url":"https://github.com/o/r/pull/8","isCrossRepository":true,"headRepositoryOwner":{"login":"me"}}]'
+        self.assertEqual(self.stop("upstream4", GH_PRS=mine, GH_PRS_HEAD="claude/remote-name")[0], "silent",
+                         "an upstream on the tracked fork remote is looked up, owner matching")
+        self.assertEqual(self.stop("upstream4b", GH_PRS=mine.replace('"me"', '"stranger"'),
+                                   GH_PRS_HEAD="claude/remote-name")[0], "block")
         gitq(self.WORK, "config", "branch.pr-399-local.remote", "origin")
         gitq(self.WORK, "config", "branch.pr-399-local.merge", "refs/heads/main")
         self.assertEqual(self.stop("upstream5", GH_PRS=pr, GH_PRS_HEAD="main")[0], "block",
