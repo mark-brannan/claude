@@ -1019,3 +1019,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261201t221333z
 - Decision flow counts no pencil call as seen: none carries a read-from mark Undo: filter on read-from in pencil_entry ([#520](https://github.com/mark-brannan/claude/pull/520))
+
+### 20261202t003217z
+- branch-home-gate: a checked-out fork PR counts as the branch's home only while its head commit is in the local history; a checkout behind the PR's head still blocks until pulled, rather than adding a network call to the hook Undo: drop the holds test in find_home (hooks/branch-home-gate.py) ([#500](https://github.com/mark-brannan/claude/pull/500#discussion_r4753797697)) ([#500](https://github.com/mark-brannan/claude/pull/500))
