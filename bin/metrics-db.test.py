@@ -593,6 +593,25 @@ class DecisionFlowTest(FixtureTest):
         git("commit", "-q", "--no-gpg-sign", "-m", "log")
         git("update-ref", "refs/remotes/origin/decisions", "HEAD")
         git("remote", "add", "origin", url)
+        return d, git
+
+    def test_github_flag_fetches_the_decisions_branch_before_reading_it(self):
+        d, git = self.clone("widgets", PENCIL_LOG.split("### 20261012")[0])
+        # origin moved on: a bare repo stands in for github.com, reached through insteadOf,
+        # so the origin url still names the repo and no network is touched
+        bare = self.fx.home / "remotes" / "widgets.git"
+        bare.parent.mkdir()
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
+        (d / "docs" / "agent_decisions.md").write_text(PENCIL_LOG)
+        git("commit", "-q", "--no-gpg-sign", "-am", "later call")
+        git("push", "-q", str(bare), "HEAD:refs/heads/decisions")
+        git("config", "url." + str(bare) + ".insteadOf", "https://github.com/acme/widgets.git")
+        later = "select count(*) from pencil where ts = '2026-10-12T08:00:00Z'"
+        self.build("--quiet")
+        self.assertEqual(self.fx.q(later), [(0,)])  # the clone's own origin/decisions is still the stale one
+        self.build("--github", "--quiet")
+        self.assertEqual(self.fx.q(later), [(1,)])
+        self.assertEqual(self.fx.q("select distinct repo from pencil"), [("acme/widgets",)])
 
     def test_pencil_calls_come_from_each_clones_decisions_branch(self):
         self.clone("widgets", PENCIL_LOG)
