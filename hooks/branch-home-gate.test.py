@@ -220,6 +220,23 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.stop("tracked1", GH_PRS=mine)[0], "silent", "the tracked remote's owner has this PR")
         self.assertEqual(self.stop("tracked2", GH_PRS=mine.replace('"me"', '"stranger"'))[0], "block")
 
+    def test_checked_out_contributor_fork_pr(self):
+        # `gh pr checkout` of a stranger's fork PR: no remote names the owner,
+        # but the branch holds the PR's head commit.
+        self.repo("fix-x")
+        theirs = ('[{"url":"https://github.com/o/r/pull/42","isCrossRepository":true,'
+                  '"headRepositoryOwner":{"login":"stranger"},"headRefOid":"%s"}]')
+        head = subprocess.run(["git", "-C", str(self.WORK), "rev-parse", "HEAD"], check=True,
+                              capture_output=True, text=True).stdout.strip()
+        self.assertEqual(self.stop("checkout1", GH_PRS=theirs % head)[0], "silent", "HEAD is the PR's head")
+        self.assertEqual(self.card(GH_PRS=theirs % head), "pr https://github.com/o/r/pull/42")
+        (self.WORK / "h").write_text("three\n")
+        gitq(self.WORK, "add", "--", "h")
+        gitq(self.WORK, "commit", "-m", "three")
+        self.assertEqual(self.stop("checkout2", GH_PRS=theirs % head)[0], "silent", "the PR's head is in the history")
+        self.assertEqual(self.stop("checkout3", GH_PRS=theirs % ("0" * 40))[0], "block", "an unrelated head is a stranger's")
+        self.assertEqual(self.stop("checkout4", GH_PRS=theirs % "--all")[0], "block", "an odd oid is no home")
+
     def test_stacked_branch_published_under_its_own_name_is_not_homed_by_its_base(self):
         self.repo("claude/remote-name")
         gitq(self.WORK, "branch", "-m", "pr-399-local")

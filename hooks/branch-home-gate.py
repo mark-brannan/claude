@@ -179,6 +179,12 @@ def remote_owner(work_root, remote):
     return m.group(1).lower() if m else ""
 
 
+def holds(work_root, oid):
+    """True when oid is a commit in HEAD's history."""
+    return (isinstance(oid, str) and re.fullmatch(r"[0-9a-f]{40,64}", oid) is not None
+            and git(work_root, "merge-base", "--is-ancestor", oid, "HEAD")[0])
+
+
 def find_home(work_root, branch, board):
     """(found, card, unverified): why the branch has a home, its remote
     card as `pr <url>` / `issue <url>`, and why it could not be looked for;
@@ -202,14 +208,17 @@ def find_home(work_root, branch, board):
     owners = {o for o in (remote_owner(work_root, "origin"), remote_owner(work_root, tracked)) if o}
     for head in names:
         prs = gh_json(work_root, "pr", "list", "--head", head, "--state", "all", "--limit", "30",
-                      "--json", "url,isCrossRepository,headRepositoryOwner")
+                      "--json", "url,isCrossRepository,headRepositoryOwner,headRefOid")
         if prs is None:
             return "", "", failed
         # A PR from a stranger's same-named fork branch is not this branch's;
-        # one from origin's or the tracked remote's owner (a fork workflow) is.
+        # one from origin's or the tracked remote's owner (a fork workflow) is,
+        # and so is one whose head commit this branch already holds: a
+        # contributor's PR checked out here, or a push that goes to a fork.
         own = [p for p in prs if isinstance(p, dict) and (
             not p.get("isCrossRepository")
-            or ((p.get("headRepositoryOwner") or {}).get("login") or "").lower() in owners)
+            or ((p.get("headRepositoryOwner") or {}).get("login") or "").lower() in owners
+            or holds(work_root, p.get("headRefOid")))
         ] if isinstance(prs, list) else []
         url = own[0].get("url") if own else None
         if url:
