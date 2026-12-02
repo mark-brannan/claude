@@ -130,8 +130,12 @@ grep -q 'resolveReviewThread' "$T/gh.argv" && bad "reply-only must not resolve" 
 printf '{"errors":[{"message":"Could not resolve to a node"}]}\n' > "$T/gh.out"
 run PRRT_kwDOabc123 --reply-only "$SIGNED"; expect_rc 1 "reply not posted is a failure"; expect_out "Could not resolve" "surfaces the error"
 
+# a model name with a space still signs
+thread 'Please also handle the empty case.'
+printf '{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://github.com/o/r/pull/1#r9"}},"resolveReviewThread":{"thread":{"isResolved":true}}}}\n' > "$T/gh.out"
+run PRRT_kwDOabc123 --reply $'🤖 Fixed.\n\n🤖 Opus 5.5 · medium · a0e46df2'; expect_rc 0 "a model name with a space is signed"
 # --- unsigned replies never reach gh --------------------------------------------
-for body in "Fixed in 96d9b1c." $'🤖 Fixed.' $'🤖 Fixed.\n🤖 claude-opus-5-5 · high' $'Fixed.\n🤖 claude-opus-5-5 · high · a0e46df2'; do
+for body in "Fixed in 96d9b1c." $'🤖 Fixed.' $'🤖 Fixed.\n🤖 claude-opus-5-5 · high' $'🤖 Fixed.\n🤖 Opus 5.5 · medium' $'Fixed.\n🤖 claude-opus-5-5 · high · a0e46df2'; do
   run PRRT_kwDOabc123 --reply "$body"; expect_rc 1 "unsigned body refused: ${body//$'\n'/⏎}"
   [ -s "$T/gh.argv" ] && bad "unsigned body must not call gh" || ok
 done

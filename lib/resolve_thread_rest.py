@@ -24,7 +24,7 @@ import ghrest  # noqa: E402
 
 HANDLE = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+):(\d+)$")
 SIG_FIRST = "\U0001f916 "
-SIG_LAST = re.compile(r"^\U0001f916 [^ ]+ · [^ ]+ · [0-9a-f]{8}$")
+SIG_LAST = re.compile(r"^\U0001f916 .+ · [^ ]+ · [0-9a-f]{8}$")
 
 
 class Refused(Exception):
