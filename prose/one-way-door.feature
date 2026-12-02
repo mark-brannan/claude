@@ -1,5 +1,8 @@
 Feature: the one-way-door test and the do-nothing test
 
+  # prose/ is apart from features/ on purpose: pytest-bdd binds every scenario
+  # under features/, and these have no steps; bin/prose-accept reads them.
+
   # Agent-drafted from the 2026-12-01 print: the watch agent asked at the
   # moment it first saw the failure, nobody answered, and 50 more layers ran.
   # The label is unconfirmed until the user removes @draft.

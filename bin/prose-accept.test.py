@@ -101,10 +101,14 @@ class RunTest(unittest.TestCase):
         fake.write_text(FAKE)
         fake.chmod(0o755)
         os.environ["PROSE_ACCEPT_CLAUDE"] = str(fake)
+        self.state = r / "state-repo"  # the cost rows land here, never in the real state repo
+        (self.state / ".git").mkdir(parents=True)
+        os.environ["CLAUDE_STATE_REPO"] = str(self.state)
         self.repo = str(r)
 
     def tearDown(self):
         os.environ.pop("PROSE_ACCEPT_CLAUDE", None)
+        os.environ.pop("CLAUDE_STATE_REPO", None)
         self.tmp.cleanup()
 
     def run_main(self, *args):
@@ -126,8 +130,35 @@ class RunTest(unittest.TestCase):
     def test_table_and_drafts(self):
         code, out = self.run_main("--runs", "1", "--include-drafts", "--ref", "before", "--ref", "WORKTREE")
         self.assertEqual(code, 0)
-        self.assertIn("s1        haiku     0/1           1/1           draft, unscored", out)
+        self.assertRegex(out, r"s1\s+haiku\s+0/1\s+1/1\s+draft, unscored")
         self.assertIn("FAIL  s2 before haiku", out)
+
+    def test_each_run_is_a_headless_run_row(self):
+        self.run_main("--runs", "2", "--ref", "before", "--ref", "WORKTREE")
+        log = self.state / "state" / "global" / "metrics" / "headless-runs" / "prose-accept.jsonl"
+        rows = [json.loads(l) for l in log.read_text().splitlines()]
+        self.assertEqual(len(rows), 4)
+        self.assertEqual({r["what"] for r in rows}, {"prose-accept"})
+        self.assertEqual({(r["ref"], r["outcome"]) for r in rows}, {("before", "fail"), ("WORKTREE", "pass")})
+        self.assertAlmostEqual(sum(r["total_cost_usd"] for r in rows), 0.044)
+        self.assertEqual(rows[0]["scenario"], "s2")
+        self.assertEqual(rows[0]["model"], "haiku")
+
+    def test_missing_claude_is_an_error_row_not_a_traceback(self):
+        for bad in (str(Path(self.repo) / "no-such-claude"), str(Path(self.repo) / "CLAUDE.md")):  # absent; not executable
+            os.environ["PROSE_ACCEPT_CLAUDE"] = bad
+            code, out = self.run_main("--runs", "1")
+            self.assertEqual(code, 0)
+            self.assertIn("(1 err)", out)
+            self.assertRegex(out, r"error\s+s2 WORKTREE haiku: subject .*(No such file|Permission denied)")
+
+    def test_is_error_carries_the_cli_reason(self):
+        fake = Path(self.repo) / "fake-claude"
+        fake.write_text('#!/usr/bin/env python3\nimport json\n'
+                        'print(json.dumps({"is_error": True, "result": "budget spent", "total_cost_usd": 0}))\n')
+        code, out = self.run_main("--runs", "1")
+        self.assertEqual(code, 0)
+        self.assertIn("subject is_error: budget spent", out)
 
     def test_no_scenario_is_exit_2(self):
         code, _ = self.run_main("--scenario", "nope")

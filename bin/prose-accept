@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # prose-accept: an acceptance test of the governing prose. Given a situation,
 # does a fresh agent reading the standing orders choose what the user would?
-# Design: docs/prose-acceptance-test.md.
+# Design: docs/prose-acceptance-test.md (mark-brannan/claude#521).
 #
 # A scenario is Gherkin under prose/. Steps before `When` are the situation
 # the subject sees (a step's """docstring""", when it has one, is used in
-# place of the step text); the `When` line is the question; steps after it
-# are the label, which only the judge sees. A scenario tagged @draft runs
-# only with --include-drafts and is never scored: its label is an agent's
-# until the user confirms it.
+# place of the step text); the `When` line ends it (its text is not sent; the
+# question is always ASK below); steps after it are the label, which only the
+# judge sees. A scenario tagged @draft runs only with --include-drafts and is
+# never scored: its label is an agent's until the user confirms it.
 #
 # The prose is pinned to a git ref (--ref, repeatable; WORKTREE is the file on
 # disk), so base against head, or before against after a change, repeats.
@@ -20,6 +20,9 @@
 # Usage: prose-accept [--repo DIR] [--ref REF ...] [--model M ...] [--runs N]
 #                     [--scenario ID ...] [--include-drafts] [--judge-model M]
 #                     [--jobs N] [--json] [--answers]
+#
+# Each run's cost is recorded as a headless-run row in the state repo
+# (docs/headless-run-costs.md), since no session hook prices these calls.
 #
 # Exit 0 after a report, 2 on bad usage or no scenario. It gates nothing.
 # Python 3 stdlib only. PROSE_ACCEPT_CLAUDE names the claude binary (tests).
@@ -34,6 +37,10 @@ import tempfile
 
 NAME = "prose-accept"
 sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import state  # noqa: E402
+import when  # noqa: E402
 PROSE_FILE = "CLAUDE.md"
 WORKTREE = "WORKTREE"
 HEADER = "Contents of ~/.claude/CLAUDE.md (user's private global instructions for all projects):\n\n"
@@ -147,11 +154,14 @@ def claude(prompt, model, system_file=None, timeout=240):
                            cwd=tempfile.gettempdir())
     except subprocess.TimeoutExpired:
         return None, 0.0, "timeout"
+    except OSError as e:
+        return None, 0.0, str(e)
     try:
         d = json.loads(p.stdout)
     except ValueError:
         return None, 0.0, "exit %d: %s" % (p.returncode, (p.stderr or p.stdout)[:200].strip())
-    return d.get("result"), float(d.get("total_cost_usd") or 0), (None if not d.get("is_error") else "is_error")
+    err = "is_error: %s" % str(d.get("result") or "")[:200] if d.get("is_error") else None
+    return d.get("result"), float(d.get("total_cost_usd") or 0), err
 
 
 def one_run(sc, ref, model, prose_file, judge_model):
@@ -169,6 +179,22 @@ def one_run(sc, ref, model, prose_file, judge_model):
         return rec
     rec.update(passed=all(verdict), failed=[l for l, ok in zip(sc["label"], verdict) if not ok])
     return rec
+
+
+def log_runs(records, judge_model):
+    """One headless-run row per run (subject and judge summed) in the state
+    repo's metrics/headless-runs. The cost log never blocks the report."""
+    d = os.path.join(state.state_dir(), "metrics", "headless-runs")
+    try:
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, NAME + ".jsonl"), "a", encoding="utf-8") as f:
+            for r in records:
+                outcome = "error" if r.get("error") else "pass" if r["passed"] else "fail"
+                f.write(json.dumps({"ts": when.stamp(), "what": NAME, "model": r["model"],
+                                    "total_cost_usd": r["cost"], "outcome": outcome, "scenario": r["scenario"],
+                                    "ref": r["ref"], "judge_model": judge_model}) + "\n")
+    except OSError:
+        pass
 
 
 def table(records, refs, models, scenarios):
@@ -226,6 +252,7 @@ def main(argv=None):
         jobs = [(s, ref, m) for s in scs for ref in refs for m in models for _ in range(a.runs)]
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
             records = list(ex.map(lambda j: one_run(j[0], j[1], j[2], files[j[1]], a.judge_model), jobs))
+    log_runs(records, a.judge_model)
     if a.json:
         print(json.dumps(records, indent=1))
         return 0
