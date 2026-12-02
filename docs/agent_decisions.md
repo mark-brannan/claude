@@ -1022,3 +1022,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261202t003217z
 - branch-home-gate: a checked-out fork PR counts as the branch's home only while its head commit is in the local history; a checkout behind the PR's head still blocks until pulled, rather than adding a network call to the hook Undo: drop the holds test in find_home (hooks/branch-home-gate.py) ([#500](https://github.com/mark-brannan/claude/pull/500#discussion_r4753797697)) ([#500](https://github.com/mark-brannan/claude/pull/500))
+
+### 20261202t003252z
+- prose-accept writes one headless-run row per run, subject and judge cost summed, model the subject's, judge_model beside it, rather than one row per call Undo: in log_runs, write one row per claude call with that call's own model instead of one per run ([#522](https://github.com/mark-brannan/claude/pull/522#discussion_r4762552315)) ([#522](https://github.com/mark-brannan/claude/pull/522))
