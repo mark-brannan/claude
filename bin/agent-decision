@@ -167,13 +167,18 @@ def repo_root(given):
     return os.path.realpath(out.stdout.strip()) if out.returncode == 0 else None
 
 
-def gh(root, *args):
-    """gh's parsed JSON output, or None when gh is missing or fails."""
+def gh_found(root, *args):
+    """(gh's parsed JSON output or None, whether GitHub answered 404 Not Found)."""
     try:
         p = subprocess.run(["gh", *args], cwd=root, capture_output=True, text=True, timeout=60)
-        return json.loads(p.stdout) if p.returncode == 0 else None
+        return (json.loads(p.stdout), False) if p.returncode == 0 else (None, "HTTP 404" in p.stderr)
     except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
+        return None, False
+
+
+def gh(root, *args):
+    """gh's parsed JSON output, or None when gh is missing or fails."""
+    return gh_found(root, *args)[0]
 
 
 def pr_view(root, target, fields):
@@ -282,7 +287,9 @@ def pr_record(root, tag):
     closing = set(numbers)
     numbers += [n for n in re.findall(r"(?<![\w/])#(\d+)\b", view.get("body") or "") if n not in numbers]
     for n in numbers[:ISSUE_CAP]:
-        issue = gh(root, "api", f"repos/{slug}/issues/{n}")
+        issue, absent = gh_found(root, "api", f"repos/{slug}/issues/{n}")
+        if absent and n not in closing:  # a bare #n no issue or PR of this repo has: another repo's number
+            continue
         if not isinstance(issue, dict):
             came = "closing reference of" if n in closing else "bare #n in the body of"
             hint = "" if n in closing else f"; if it names another repo, write owner/repo#{n}"

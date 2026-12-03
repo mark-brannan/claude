@@ -14,10 +14,12 @@
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -25,6 +27,7 @@ AD = Path(__file__).resolve().parent / "agent-decision"
 STAMP = re.compile(r"^### \d{8}t\d{6}z$")
 GH = """#!/bin/sh
 f="$GH_STUB/$(printf '%s_%s' "$1" "$2" | tr '/' '_').json"
+[ -f "$f.404" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 [ -f "$f.err" ] && { cat "$f.err" >&2; exit 1; }
 [ -f "$f" ] && cat "$f" && exit 0
 [ "$1 $2" = "pr view" ] && echo "GraphQL is not available" >&2
@@ -44,7 +47,7 @@ def git(*args, cwd=None, env=None):
 
 class AgentDecisionTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         t = Path(self.tmp.name)
         self.origin, self.repo, self.state = t / "origin.git", t / "repo", t / "state"
         self.stub, self.bin = t / "stub", t / "bin"
@@ -59,7 +62,10 @@ class AgentDecisionTest(unittest.TestCase):
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                     "GIT_COMMITTER_EMAIL": "t@t", "PATH": f"{self.bin}:{os.environ['PATH']}",
                     "GH_STUB": str(self.stub), "CLAUDE_STATE_REPO": str(self.state),
-                    "CLAUDE_STUB": str(t / "verdict"), "CLAUDE_SEEN": str(self.seen)}
+                    "CLAUDE_STUB": str(t / "verdict"), "CLAUDE_SEEN": str(self.seen),
+                    # no background gc or maintenance writing into .git while the tempdir is removed
+                    "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "gc.auto", "GIT_CONFIG_VALUE_0": "0",
+                    "GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false"}
         for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
             self.env.pop(k, None)
         git("init", "-q", "--bare", "-b", "main", str(self.origin), env=self.env)
@@ -75,6 +81,13 @@ class AgentDecisionTest(unittest.TestCase):
         (self.curia / "roll.md").write_text("words\n")
 
     def tearDown(self):
+        # A git child can still be writing under .git when the test ends ("Directory not
+        # empty"); retry the removal, then let the TemporaryDirectory sweep what is left.
+        for _ in range(5):
+            shutil.rmtree(self.tmp.name, ignore_errors=True)
+            if not os.path.exists(self.tmp.name):
+                break
+            time.sleep(0.2)
         self.tmp.cleanup()
 
     def clone(self, name):
@@ -471,6 +484,19 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.assertEqual(p.returncode, 1)
         self.assertIn("cannot read", p.stderr)
         self.assertEqual(len(self.bullets(self.branch_log())), 2)
+
+    def test_a_bare_number_that_is_nothing_in_this_repo_does_not_block_the_log_line(self):
+        self.pr(body="Part of #3, mirrors dotfiles #526.")
+        self.said("repos/o/r/issues/3", body="the issue's rule")
+        (self.stub / "api_repos_o_r_issues_526.json.404").write_text("")
+        self.verdict('{"verdict":"consistent"}')
+        self.assertEqual(self.run_ad("a call").returncode, 0)
+        self.assertIn("the issue's rule", self.seen.read_text())
+        # a closing reference that 404s, or a bare one that fails any other way, still refuses
+        self.pr(issues=[526], body="Part of #3.")
+        p = self.run_ad("another call")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("issue #526", p.stderr)
 
     CLAIMS = ["Solace chose the scale", "the human ruled the scale", "the user ruled the scale", "scale set per the user",
               "scale kept on the user's order", "the user asked for the scale", "scale kept as ordered",

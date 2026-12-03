@@ -90,7 +90,8 @@ class WorkerStart(unittest.TestCase):
     def test_new_cuts_claude_branch_and_reads_issue(self):
         r = self.run_tool("--new", "fix-x", "--issue", "7")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.branch(), "claude/fix-x")
+        self.assertEqual(self.branch(self.repo / ".claude/worktrees/claude-fix-x"), "claude/fix-x")
+        self.assertEqual(self.branch(), "main")
         self.assertEqual(self.gh_calls(), ["gh issue view 7 --comments"])
         self.assertIn("$ git -C", r.stdout)
 
@@ -100,6 +101,22 @@ class WorkerStart(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.branch(wt), "claude/fix-y")
         self.assertEqual(self.branch(), "main")
+
+    def test_new_without_worktree_makes_one_and_leaves_the_main_checkout(self):
+        for slug, name in (("fix-d", "claude-fix-d"), ("team/fix-e", "team-fix-e")):
+            r = self.run_tool("--new", slug)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.branch(self.repo / ".claude/worktrees" / name),
+                             slug if "/" in slug else "claude/" + slug)
+        self.assertEqual(self.branch(), "main")
+
+    def test_new_from_inside_a_worktree_still_uses_the_main_checkouts(self):
+        wt = self.tmp / "wt"
+        self.assertEqual(self.run_tool("--new", "fix-p", "--worktree", str(wt)).returncode, 0)
+        r = subprocess.run([sys.executable, str(TOOL), "-C", str(wt), "--new", "fix-q"],
+                           env=self.env, text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.branch(self.repo / ".claude/worktrees/claude-fix-q"), "claude/fix-q")
 
     def test_head_checks_out_remote_branch(self):
         r = self.run_tool("--head", "feature")
@@ -127,10 +144,10 @@ class WorkerStart(unittest.TestCase):
         self.assertEqual(Path(str(self.log) + ".pwd").read_text().split(), [str(self.repo.resolve())])
 
     def test_new_branch_has_no_upstream(self):
-        for wt in (None, self.tmp / "wt"):
-            r = self.run_tool("--new", "fix-u%s" % bool(wt), *(["--worktree", str(wt)] if wt else []))
+        for wt in (self.repo / ".claude/worktrees/claude-fix-uFalse", self.tmp / "wt"):
+            r = self.run_tool("--new", "fix-u%s" % (wt == self.tmp / "wt"), *(["--worktree", str(wt)] if wt.parent == self.tmp else []))
             self.assertEqual(r.returncode, 0, r.stderr)
-            u = subprocess.run(["git", "-C", str(wt or self.repo), "rev-parse", "--abbrev-ref", "@{upstream}"],
+            u = subprocess.run(["git", "-C", str(wt), "rev-parse", "--abbrev-ref", "@{upstream}"],
                                capture_output=True)
             self.assertNotEqual(u.returncode, 0)
 
@@ -181,13 +198,13 @@ class WorkerStart(unittest.TestCase):
         r = self.with_work_item('echo "$*" >> "$GH_LOG.item"')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(Path(str(self.log) + ".item").read_text(), "log abc123 dispatched\n")
-        self.assertEqual(self.branch(), "claude/fix-i")
+        self.assertEqual(self.branch(self.repo / ".claude/worktrees/claude-fix-i"), "claude/fix-i")
 
     def test_item_that_fails_to_log_still_starts(self):
         r = self.with_work_item("echo boom >&2; exit 1")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("work item abc123 not logged: boom", r.stderr)
-        self.assertEqual(self.branch(), "claude/fix-i")
+        self.assertEqual(self.branch(self.repo / ".claude/worktrees/claude-fix-i"), "claude/fix-i")
 
     def test_item_with_no_work_item_beside_still_starts(self):
         beside = self.tmp / "alone"
@@ -298,13 +315,14 @@ class Setup(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.tmp / "w1" / "downloads"))
         self.assertFalse(self.exclude.exists() and "node_modules" in self.exclude.read_text())
 
-    def test_setup_needs_a_worktree(self):
+    def test_setup_runs_for_the_default_worktree(self):
         self.fake_origin("https://github.com/mark-brannan/portolani.git")
         r = subprocess.run([sys.executable, str(TOOL), "-C", str(self.repo), "--new", "w1"],
                            env=self.env, text=True, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+        wt = self.repo / ".claude" / "worktrees" / "claude-w1"
+        self.assertEqual(os.readlink(wt / "node_modules"), str(self.repo / "node_modules"))
         self.assertFalse((self.repo / "node_modules").is_symlink())
-        self.assertEqual(self.npm_calls(), [])
 
     def test_unknown_repo_gets_nothing_and_says_nothing(self):
         self.fake_origin("https://github.com/someone/else.git")
