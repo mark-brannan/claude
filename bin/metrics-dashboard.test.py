@@ -80,6 +80,13 @@ class DashboardFixture(unittest.TestCase):
         (sd / "items" / "card-two.md").write_text(
             f"# Re-owned card\n\n## Log\n{day(5)} abcd1234 status=open owner=agent\n"
             f"{day(4)} abcd1234 status=claimed\n{day(3)} abcd1234 status=open owner=human-ruling\n")
+        # A ruling answered at an agora: the sitting two days ago names it, and it opens and closes that
+        # day, so it is never waiting at a day's end and the backlog counts above stay as they are.
+        (sd / "items" / "1788912201d654192b.md").write_text(
+            f"# Agora card\n\n## Log\n{day(2)[:10]}T09:00:00Z abcd1234 status=open owner=human-ruling repo=acme/widgets\n"
+            f"{day(2)} abcd1234 status=done\n")
+        (sd / "log").mkdir()
+        (sd / "log" / f"{day(2)[:10]}-agora-widgets.md").write_text("# Agora sitting\n\n## 1788912201d654192b\nruled.\n")
         projects = root / "projects" / "-fixture"
         projects.mkdir(parents=True)
         # typed-a was resumed: a second transcript carries the same session id.
@@ -109,6 +116,8 @@ class DashboardFixture(unittest.TestCase):
             (1, "issue", day(10), None, None, "OPEN", None),
             (2, "pr", day(4), day(2), day(2), "MERGED", "claude/fixture")])
         cx.execute("insert or replace into meta values ('gh_refreshed_at', '2026-01-01T00:00:00Z')")
+        # Pencil calls as metrics-db reads them off a decisions branch: three now, one in the 28 days before.
+        cx.executemany("insert into pencil values (?, 'acme/widgets', 'a call')", [(day(1),), (day(2),), (day(3),), (day(40),)])
         cx.commit()
         cx.close()
         cls.run_result = subprocess.run([sys.executable, str(DASH), "--db", str(cls.db), "--out", str(cls.out)],
@@ -163,6 +172,22 @@ class RenderTest(DashboardFixture):
         self.assertIn("Merged PRs per week, by prompts typed on the branch", self.page)
         self.assertIn("API-equivalent $ per week, by model", self.page)
         self.assertIn('<span><i class="s1"></i>opus</span><span><i class="s3"></i>sonnet</span>', self.page)
+
+    def test_decision_flow_marks_agora_sittings_and_splits_rulings_by_where(self):
+        self.assertIn('<h2 id="flow">', self.page)
+        sitting = day(2)[:10]
+        # the sitting is a dotted vertical on the daily backlog, hover-titled with its scope
+        self.assertIn(f"<title>agora {sitting}: widgets</title>", self.page)
+        # the card the sitting names, closed that day, is answered at an agora, not elsewhere
+        self.assertRegex(self.page, r"answered at an agora: 1\b")
+        self.assertNotRegex(self.page, r"answered elsewhere: [1-9]")
+
+    def test_decision_flow_table_compares_the_last_28_days_with_the_28_before(self):
+        row = re.search(r"<tr><td>widgets</td>(.*?)</tr>", self.page)
+        self.assertIsNotNone(row, "no widgets row in the by-repo table")
+        cells = re.findall(r"<td[^>]*>([^<]*)</td>", row.group(1))
+        # pencil now, pencil before, rulings opened, answered, answered before, pencil per answer
+        self.assertEqual(cells, ["3", "1", "1", "1", "0", "3.0"])
 
     def test_ci_checks_section_totals_runs_and_means_per_check(self):
         self.assertIn('<h2 id="ci">', self.page)

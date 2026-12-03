@@ -3,8 +3,9 @@
 #
 # What matters: a review runs from the /critical-review command to the next
 # human prompt, and only that window is priced; sub-agents it started count,
-# others do not; the four summary headings are counted, and a heading the
-# summary lacks is null, never zero; a bare PR number is resolved from the
+# others do not; the summary headings are counted, prose ends a heading's
+# list, prt's record gives counts outright, and a heading the summary lacks
+# is null, never zero; a bare PR number is resolved from the
 # checkout and marked a guess; quoting the command is not running it; a Stop
 # that fires again rewrites the session's rows instead of adding, and keeps
 # prt's.
@@ -182,6 +183,28 @@ class CriticalReviewTest(unittest.TestCase):
                               assistant("m", "2026-10-09T07:00:01Z", text="Still working.")])
         [row] = cr.session_rows(SID, str(self.tp), "/w")
         self.assertEqual([row[k] for k in ("fixed", "look_at", "pencil", "decide")], [None] * 4)
+
+    def counts(self, text):
+        return [cr.summary_counts(text)[k] for k in ("fixed", "look_at", "reversed", "pencil", "decide")]
+
+    def test_the_summary_since_the_reviewer_stopped_fixing(self):
+        # Shape of a by=user review from 2026-11-12: Reversed is a heading, and the
+        # open-threads list after Decide is not Decide's.
+        text = ("Adds a decisions line. Not ready to merge.\n\n"
+                "| Claim | Checked | Result |\n|---|---|---|\n| a | b | holds |\n\n"
+                "### Look at\n- [docs/decisions.md:20-27](docs/decisions.md:20) — the whole diff\n\n"
+                "### Reversed\n- a.md · the record said: x · the bot wanted: y · you did: kept\n\n"
+                "### Pencil\n- **risk** · the because is the agent's · undo: drop it\n- None new; two stand.\n\n"
+                "### Decide\n- None. The label is already on the PR.\n\n"
+                "Open threads, all the author's:\n- `[nit] [easy]` one\n- `[nit] [easy]` two\n- `[nit]` three\n\n"
+                "https://github.com/o/r/pull/7\n")
+        self.assertEqual(self.counts(text), [None, 1, 1, 1, 0])
+
+    def test_prts_fixer_record_gives_its_counts_outright(self):
+        text = ("Nothing to fix on o/r#33.\n\n```prt\npr: o/r#33\nready: yes\nfixed: 2\npencil: 1\n"
+                "fixup-hard: no\npushed: abc1234\nthreads_resolved: PRRT_1\ndecide:\n- **risk** · q? · [thread](l)\n"
+                "reversed:\n- none\n```")
+        self.assertEqual(self.counts(text), [2, None, 0, 1, 1], "no Look at in the record: null")
 
     def test_a_bare_number_is_resolved_from_the_checkout_and_marked_a_guess(self):
         repo = self.T / "checkout"
