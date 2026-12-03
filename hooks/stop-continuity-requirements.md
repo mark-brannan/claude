@@ -23,9 +23,14 @@ is under Interfaces.
   that ends any way at all is recorded.
 - Always exits 0. A failure in one job never fails the Stop.
 - `stop-sequence.py` runs it first, then `metrics-live.sh`'s readout, which
-  reads this hook's verdict back. It gets 290 s and is killed as a process
-  group (`SIGKILL`) past that: no trap runs, and the next Stop reclaims any
-  lock the dead hook held, its pid gone.
+  reads this hook's verdict back. It gets 290 s (`STOP_CONTINUITY_SECS`)
+  and is killed as a process group (`SIGKILL`) past that: no trap runs.
+  The push lock is a kernel lock, so a killed hook's lock is dropped with
+  it and the next Stop takes it with no reclaim.
+- Its git steps share one deadline, 15 s short of that cap: each waits
+  at most its own bound or what the deadline leaves, whichever is less,
+  and one with too little left is skipped. The kill so lands after the
+  git work has ended and the hook has come off its locks, never mid-pull.
 - Every file it writes under the state dir is the session's own, except
   `metrics-rollup.sh`'s untracked rollup (job 3), a curia digest (job 10)
   and the state commit (jobs 12, 13). The metrics and the checkpoint are
@@ -40,8 +45,9 @@ is under Interfaces.
   `CLAUDE_CODE_REMOTE` (`true` is the cloud), `CLAUDE_STATE_REPO`, `CI` and
   `GITHUB_ACTIONS` (refuse the salvage), `GIT_AUTHOR_NAME` and
   `GIT_AUTHOR_EMAIL` (the state commit's author), `TMPDIR`,
-  `STATE_LOCK_DIR`, `STATE_LOCK_STALE_SECS`, `WORK_ITEM_DIR`,
-  `WORK_ITEM_BIN`.
+  `STATE_LOCK_DIR`, `STATE_LOCK_STALE_SECS`, `STOP_CONTINUITY_SECS` (the
+  cap `stop-sequence.py` kills it at, default 290; the deadline above),
+  `WORK_ITEM_DIR`, `WORK_ITEM_BIN`.
 - The state repo clone's git dir: `claude-state-push.lock` (job 5;
   under `${TMPDIR:-/tmp}` when there is no state repo).
 - Files under `${TMPDIR:-/tmp}`: `claude-stop-home.<pid>` (the home line, job 6 to job 9),
@@ -96,9 +102,10 @@ session's item replaces that carry (question 16); the rest of the file stays.
 
 ## 5. Take the push lock
 
-Waits up to 90 s for the state-push lock, one per state repo clone
+Waits for the state-push lock, one per state repo clone
 (`claude-state-push.lock` in its git dir), shared with every actor that
-runs git in that clone. The 90 s is fixed in the code. Not taken,
+runs git in that clone: up to 90 s, or what the deadline leaves when that
+is less. Not taken,
 the hook exits: jobs 6 to 13 do not run and the checkpoint keeps its
 placeholder verdict. The exit releases every lock the hook holds.
 
@@ -161,7 +168,8 @@ The commit: `git add -A`; signing forced on,
 key or not; 30 s; message `wip: session <id8> at Stop (<date>)`. A failed
 commit resets the index and is a refusal. The commit is written to
 `refs/heads/wip/<session-id>`, the branch is reset (mixed) to where it was
-whatever else happened, and only that ref is force-pushed, 120 s. The
+whatever else happened, and only that ref is force-pushed, 120 s at most
+(the deadline above). The
 checkpoint says salvaged and pushed, or salvaged with the push failed.
 
 - The commit message carries a `Co-Authored-By: Claude
@@ -257,7 +265,8 @@ A 300 s window per clone, stamped at the literal
 tree. The stamp records the attempt, not the success. A cloud session
 (`CLAUDE_CODE_REMOTE=true`) whose verdict is archivable skips the window.
 Two attempts, each a `pull --rebase --autostash` (a conflict is aborted,
-never left) then a push, 120 s each. In the cloud a failed push becomes a
+never left) then a push, each step 120 s or what is left of the
+deadline, whichever is less. In the cloud a failed push becomes a
 verdict reason; locally the commit is the promise.
 
 ## 14. The session's item
@@ -330,8 +339,6 @@ on them.
   Its name carries the date, so today it writes two.
 - Whether a lock-wait failure (job 5) should say more than the placeholder
   verdict.
-- What a kill at 290 s should leave. The per-job timeouts (90 s lock, 60 s
-  fetches, 30 s commits, 120 s pushes and pulls) add up past it.
 - What replaces job 8's release and refresh once the store's claim holds:
   `work-item release` writes `status=ready`, which puts the item in grind's
   queue, and a claim goes stale two hours after its holder's last line,
