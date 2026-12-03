@@ -245,8 +245,10 @@ def fetch(work, i, repo, num, limit):
     UNKNOWN, the re-asked MERGE_QUERY reply text: it runs here, in the pool,
     so N PRs still cost one fetch window plus one recheck, not N rechecks."""
     base = os.path.join(work, str(i))
-    rc = bounded(graphql(repo, num, THREADS_QUERY), base + ".out", limit)
-    out = read_text(base + ".out")
+    # stderr after the reply: a line gh prints first must not hide the JSON from first_json.
+    with open(base + ".err", "wb") as err:
+        rc = bounded(graphql(repo, num, THREADS_QUERY), base + ".out", limit, err)
+    out = "\n".join(t for t in (read_text(base + ".out"), read_text(base + ".err")) if t)
     view = None
     if not_found_on_repository(first_json(out)):
         vrc = bounded(["gh", "repo", "view", repo], base + ".view.out", limit)
@@ -319,7 +321,7 @@ def check(prs):
                 else:
                     # Unconfirmed failure proves nothing -- failed-closed, not dropped.
                     failed += (f"\n- {repo}#{num}: repository NOT_FOUND over GraphQL, and `gh repo view` failed "
-                               f"without confirming it is gone ({view_out.split(chr(10))[0]}) -- unverified, not dropped")
+                               f"without confirming it is gone ({view_out.split(chr(10))[-1]}) -- unverified, not dropped")
                 continue
             if rc != 0:
                 failed += f"\n- {repo}#{num}: {first_lines(out, 3)}"

@@ -182,7 +182,7 @@ main() {
     "") usage >&2; exit 2 ;;
   esac
   require_files
-  GH_TOKEN=$(token) || exit 1
+  GH_TOKEN=$(token) || die "no App token; AGENT_BOT_OFF=1 gh ... runs the call as you instead"
   export GH_TOKEN
   exec gh "$@"
 }

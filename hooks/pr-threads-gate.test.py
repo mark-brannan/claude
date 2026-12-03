@@ -29,6 +29,7 @@ RUN = ["/bin/sh"] if HOOK.suffix == ".sh" else [sys.executable]
 
 FAKE_GH = r"""#!/bin/sh
 echo "$*" >> "$GH_LOG"
+[ -n "${GH_STDERR_FIRST:-}" ] && echo "gh: a note on stderr before the reply" >&2
 case "$1 $2" in
   "pr view") [ -n "${GH_HANG_VIEW:-}" ] && sleep 30
     [ -n "${GH_NO_BRANCH_PR:-}" ] && { echo 'no pull requests found for branch "fix183"' >&2; exit 1; }
@@ -191,6 +192,13 @@ class OpenThreads(Base):
         self.pr("s3", "o/r", "25")
         self.assertSilent("s3", "merged")
 
+    def test_a_stderr_line_before_the_reply_still_verifies(self):
+        self.pr("s8", "o/r", "25")
+        self.assertSilent("s8", "resolved", GH_STDERR_FIRST="1")
+        self.pr("s9", "o/r", "25")
+        self.assertBlocks("s9", "open", GH_STDERR_FIRST="1")
+        self.says("PRRT_b")
+
 
 class CwdRecords(Base):
     def test_cwd_resolves_through_gh_pr_view(self):
@@ -331,6 +339,9 @@ class NotFoundRepo(Base):
         self.assertBlocks("dn4", "fail")
         self.says("unverified, not dropped")
         self.lacks("never a PR this agent worked")
+        self.pr("dn5", "o/flaky", "1")
+        self.assertBlocks("dn5", "fail", GH_STDERR_FIRST="1")
+        self.says(r"\(gh: HTTP 403: rate limit exceeded\) -- unverified")
 
     @unittest.skipUnless(shutil.which("timeout"), "the shell hook bounds a fetch only with timeout(1)")
     def test_confirmations_run_concurrently(self):
