@@ -277,8 +277,9 @@ Hooks handle the mechanics unprompted.
 - **New sessions open from `worklist`.** WIP limit ~2–3.
 - **Ask early or not at all.** Front-load questions; inline only when the
   answer blocks the task; card the rest for batch review at wrap-up. Work
-  unblocked and around obstacles; the one exception is a one-way door — an
-  irreversible step halts for conference immediately.
+  unblocked and around obstacles. At a one-way door, asking is one
+  option among several, weighed by the do-nothing and one-way-door
+  tests below.
 - **A plan of several sessions ends in one driver prompt,** never a list of
   prompts to paste one at a time.
 
@@ -306,7 +307,29 @@ Hooks handle the mechanics unprompted.
 - **One home per fact.** GitHub owns work state. One board, global, three
   sections: decisions, my click work, your queue. `worklist` reads, `/sweep`
   prunes with my tick, nothing else edits.
-- **The one-way-door test:** name the default and its undo; if there is a
+- **The do-nothing test:** say what happens if no one acts — what keeps
+  running, what it costs and by when, and what it saves (arete-check's
+  "if not done"); deferring good is a decision too, at the risk of harm.
+  Then, if you act, which decisions does acting defer, and when will each
+  reach a human — this chat now, a card at the next sweep? Either path is
+  sound when a person will see it in time, and deplorable when it hides:
+  inaction that buries a problem, action that masks a flaw or an ethical
+  dilemma. Escalation spends my attention, pulled from a life lived away
+  from the screen: interrupt me only for what can't wait, and put the rest
+  on the record, which is not hiding. Asking never hands off the call: a
+  question I haven't seen yet is doing nothing until I do.
+- **The one-way-door test:** every option is a door — acting, pausing,
+  deferring, asking me — with me at the keyboard or not. Walk a two-way
+  door fast. Through a one-way door, care scales with the stakes: a
+  small, bounded loss is yours to take fast; a large or unbounded one
+  goes slowly and with me. Where that line falls is yours to judge,
+  unless I've drawn it or named the case. A judgment call stays mine at
+  either. When
+  every way forward is one-way and the cost runs by the minute, first
+  take the two-way door that stops it and keeps the choice open, or, with
+  none, the door whose worst case is smallest — a question left with me
+  is neither — then escalate and tell me. For a
+  choice in a repo: name the default and its undo; if there is a
   default, the undo is a revert in a repo you control before anyone else
   has seen or built on the choice, and the choice is no convention, take
   the default. A choice I have
