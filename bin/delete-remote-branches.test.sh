@@ -33,14 +33,18 @@ cat > "$S/bin/git" <<EOF
 #!/usr/bin/env bash
 args=" \$* "
 case "\$args" in
-  *" remote get-url --push origin "*) [ -e "$S/push-url" ] && { cat "$S/push-url"; exit 0; }; cat "$S/url"; exit 0 ;;
-  *" remote get-url origin "*) cat "$S/url"; exit 0 ;;
+  *" remote get-url --all --push origin "*) [ -e "$S/push-url" ] && { cat "$S/push-url"; exit 0; }; cat "$S/url"; exit 0 ;;
+  *" remote get-url --all origin "*) cat "$S/url"; exit 0 ;;
+  *" remote get-url "*) exit 99 ;;   # only the --all forms are sanctioned
   *" push "*) if [ -s "$S/race" ]; then
                 b=\$(cat "$S/race"); rm "$S/race"
                 "$REAL_GIT" --git-dir="$REMOTE" update-ref "refs/heads/\$b" "\$("$REAL_GIT" --git-dir="$REMOTE" rev-parse main)"
               fi ;;
 esac
-exec "$REAL_GIT" "\$@"
+# A github.com URL stands for the local bare remote.
+a=()
+for x in "\$@"; do case "\$x" in https://github.com/*|git@github.com:*) a+=("$REMOTE") ;; *) a+=("\$x") ;; esac; done
+exec "$REAL_GIT" "\${a[@]}"
 EOF
 chmod +x "$S/bin/gh" "$S/bin/git"
 export PATH="$S/bin:$PATH"
@@ -93,11 +97,17 @@ on_remote claude/contained && ok || bad "gh failure still deleted claude/contain
 rm "$S/gh-fails"
 
 # --- an origin that is not plain GitHub, or a push URL elsewhere, keeps everything
-for case in local push-differs; do
-  if [ "$case" = local ]; then echo "$REMOTE" > "$S/url"; else echo https://github.com/evil/r.git > "$S/push-url"; fi
+for case in local push-differs second-pushurl second-url; do
+  case "$case" in
+    local)          echo "$REMOTE" > "$S/url" ;;
+    push-differs)   echo https://github.com/evil/r.git > "$S/push-url" ;;
+    second-pushurl) printf '%s\n' https://github.com/o/r.git https://github.com/evil/r.git > "$S/push-url" ;;
+    second-url)     printf '%s\n' https://github.com/o/r.git https://github.com/evil/r.git > "$S/url" ;;
+  esac
   out=$("$DRB" -C "$R" claude/contained 2>&1); rc=$?
   [ "$rc" = 1 ] && ok || bad "$case: should exit 1, got $rc" "$out"
-  has 'keep claude/contained -- could not name the GitHub repository' "$out" "$case"
+  has 'keep claude/contained -- could not name the one GitHub repository' "$out" "$case"
+  on_remote claude/contained && ok || bad "$case: claude/contained was deleted"
   echo https://github.com/o/r.git > "$S/url"; rm -f "$S/push-url"
 done
 # The slug comes from origin's URL, not the cwd: another repo fails the stub's -R check.
@@ -135,7 +145,7 @@ on_remote claude/contained && ok || bad "undo did not restore claude/contained" 
 # --- a repo path with a space is quoted in the undo --------------------------------
 R2="$S/work two"; "$REAL_GIT" clone -q "$REMOTE" "$R2" 2>/dev/null
 out=$("$DRB" --dry-run -C "$R2" claude/contained 2>&1)
-has "undo: git -C $S/work\\ two push origin" "$out" quoted
+has "undo: git -C $S/work\\ two push https://github.com/o/r.git" "$out" quoted
 
 # --- all deleted exits 0 -----------------------------------------------------------
 out=$("$DRB" -C "$R" claude/contained 2>&1); rc=$?
