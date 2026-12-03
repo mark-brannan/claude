@@ -1133,6 +1133,38 @@ class MetricsLiveTest(unittest.TestCase):
         w.t("a tool call leaves the sitting clock where it found it", before, w.sit_start())
         return self.done(w)
 
+    # --- 12b. a sub-agent hand-back is a prompt event the user never typed ------
+    def section_handback_prompt(self):
+        w = self.world()
+        S = w.scratch
+        tp = w.turn(S / "hb.jsonl", 40000)
+        handbacks = ('<agent-message from="a5c4cef9de807f9f4">\n[Subagent hand-back] done',
+                     "\n<task-notification>\n<task-id>a1</task-id>\n</task-notification>",
+                     'Another Claude session sent a message:\n<agent-message from="a1">\ndone')
+        w.clock_clear()
+        for hb in handbacks:
+            w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=hb), "prompt")
+        w.t("a hand-back starts no sitting clock", "no", "yes" if w.sitf.exists() else "no")
+        w.sitting("hb", 30, 5)
+        before = w.read(w.sitf)
+        for hb in handbacks:
+            w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=hb), "prompt")
+        w.t("nor winds a running one", before, w.read(w.sitf))
+        w.turn(tp, 152000)
+        o = w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=handbacks[0]), "prompt", show=True)
+        w.has("though it still injects a context rung, as a tool call would", "Context at 152k", w.ctx(o))
+        w.t("under the event Claude Code dispatched", "UserPromptSubmit",
+            w.field(o, "hookSpecificOutput", "hookEventName"))
+        typed = "<system-reminder>\nYou are operating in a git worktree.\n</system-reminder>\nwhat did it find?"
+        w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=typed), "prompt")
+        w.t("a typed prompt winds the clock, the app's notice before it or not", "what did it find?",
+            w.read(w.sitf).get("last_prompt_preview"))
+        w.sitting("hb", 30, 5)
+        o = w.hook(w.payload(tp, "hb", S, "UserPromptSubmit", prompt=typed.replace("what did it find?", "stay 30")),
+                   "prompt", show=True)
+        w.has("and `stay` behind the notice still quiets the clock", "staying 30", w.msg(o))
+        return self.done(w)
+
     # --- 13. day decisions: counted machine-wide, never nagged (#301) -----------
     def section_day_decisions(self):
         w = self.world()
@@ -1153,6 +1185,13 @@ class MetricsLiveTest(unittest.TestCase):
                env={"METRICS_DECISION_GAP_MIN": "180", "METRICS_SIT_EVERY_MIN": "0"})
         w.t("a gap past the limit clears the day, so the store holds only the new session", "day-c",
             next(iter(w.read(dayf)["sessions"]), ""))
+        # A torn store (truncated, or git conflict markers) neither traces nor sticks.
+        dayf.write_text('{"last_prompt": 1, "sessions": {"day-c": {"total": 1, "ju')
+        for _ in range(2):
+            w.hook(w.payload(tpd, "day-c", S), "prompt", show=True, env={"METRICS_SIT_EVERY_MIN": "0"})
+        w.t("a truncated store is never traced", 0,
+            sum(1 for ln in w.errors() if '"stage":"day_decisions"' in ln))
+        w.t("and the next prompt rewrites it whole", ["day-c"], list(w.read(dayf)["sessions"]))
         return self.done(w)
 
     # --- 14. the nag lock never blocks the hook (dotfiles#161) -------------------
