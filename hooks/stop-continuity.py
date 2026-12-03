@@ -46,6 +46,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import textwrap
 import time
 
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -357,6 +358,134 @@ def git_bounded(secs, *args):
     return bounded(["git", *args], secs)[0]
 
 
+# ------------------------------------------------- the work's home, the hand-off
+# A hand-off given in chat rather than through /handoff: a bare fence in the
+# session's last reply, under a line that names it.
+HANDOFF_LEAD = re.compile(r"(?i)hand-?off|next[- ](session|sitting)|(new|fresh) session|\bpick[- ]?(it )?up\W*$")
+REPLY_TAIL_BYTES = 2 * 1024 * 1024
+
+
+def inside(path, root):
+    p, r = os.path.realpath(path), os.path.realpath(root)
+    return p == r or p.startswith(r.rstrip("/") + "/")
+
+
+def _loads(ln):
+    try:
+        return json.loads(ln)
+    except ValueError:
+        return None
+
+
+def _human_turn(e):
+    """True when a user record is something a person sent, not a tool result."""
+    content = (e.get("message") or {}).get("content")
+    if isinstance(content, str):
+        return bool(content.strip())
+    return isinstance(content, list) and any(
+        isinstance(c, dict) and c.get("type") != "tool_result" for c in content)
+
+
+def last_reply(tp):
+    """The text of the last assistant record that has any in the session's
+    last turn, read from the transcript's tail; '' when the turn has none:
+    the scan stops at the last human record rather than reading an earlier
+    turn's reply."""
+    try:
+        with open(tp, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - REPLY_TAIL_BYTES))
+            data = fh.read()
+    except OSError:
+        return ""
+    for ln in reversed(data.split(b"\n")):
+        try:
+            e = json.loads(ln) if b'"assistant"' in ln else None
+        except ValueError:
+            e = None
+        if b'"user"' in ln and isinstance(e := _loads(ln), dict) and e.get("type") == "user" \
+                and not e.get("isSidechain") and _human_turn(e):
+            return ""
+        if isinstance(e, dict) and e.get("type") == "assistant" and not e.get("isSidechain"):
+            content = (e.get("message") or {}).get("content")
+            text = "\n".join(c["text"] for c in content if isinstance(c, dict) and c.get("type") == "text"
+                             and isinstance(c.get("text"), str)) if isinstance(content, list) else ""
+            if text.strip():
+                return text
+    return ""
+
+
+FENCE_MAX = 8000
+SECRET_RES = (
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S), "[redacted]"),
+    (re.compile(r"(?i)(?P<k>(api|access|auth|oauth|bearer|client|secret|private|refresh|session)[_-]?(key|token|secret)"
+                r"|_authtoken|passwo?r?d|passphrase|credential)(?P<s>\s*[:=]\s*)[^\s'\"]{6,}"), r"\g<k>\g<s>[redacted]"),
+    (re.compile(r"(?i)\b(?P<b>bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\g<b> [redacted]"),
+    (re.compile(r"npm_[A-Za-z0-9]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}"
+                r"|sk-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|BEGIN [A-Z ]*PRIVATE KEY"), "[redacted]"),
+)
+
+
+def redact(text):
+    """The same secret filter session-metrics.jq's `redact` applies to a prompt."""
+    for rx, rep in SECRET_RES:
+        text = rx.sub(rep, text)
+    return text
+
+
+def handoff_fence(text):
+    """The last bare fence in text whose lead-in line names a hand-off, its
+    content dedented; '' when there is none. A fence closes on a bare run of
+    backticks at least as long as the one that opened it."""
+    found, lead, close, keep, block = "", "", 0, False, []
+    for ln in text.split("\n"):
+        s = ln.strip()
+        if not close:
+            m = re.match(r"(`{3,})(.*)", s)
+            if m:
+                close, block = len(m[1]), []
+                keep = not m[2].strip() and bool(HANDOFF_LEAD.search(lead))
+            elif s:
+                lead = s
+        elif re.fullmatch(f"`{{{close},}}", s):
+            close, lead = 0, ""
+            got = textwrap.dedent("\n".join(block)).strip("\n")
+            if keep and got.strip():
+                found = redact(got)[:FENCE_MAX]
+        else:
+            block.append(ln)
+    return found
+
+
+def last_cwd_outside(tp, root):
+    """The toplevel of the newest record cwd outside root that is still a
+    git work tree; '' when there is none. Git runs in it, so only a folder at
+    or under the one the session started in is taken."""
+    def cwd_of(ln):
+        try:
+            e = json.loads(ln) if b'"cwd"' in ln else None
+        except ValueError:
+            return None
+        d = e.get("cwd") if isinstance(e, dict) and not e.get("isSidechain") else None
+        return d if isinstance(d, str) else None
+
+    try:
+        with open(tp, "rb") as fh:
+            start = next((d for d in map(cwd_of, fh) if d), "")
+            fh.seek(0, os.SEEK_END)
+            fh.seek(max(0, fh.tell() - REPLY_TAIL_BYTES))
+            cwds = [d for d in map(cwd_of, fh.read().split(b"\n")) if d]
+    except OSError:
+        return ""
+    for d in dict.fromkeys(reversed(cwds)):
+        if not os.path.isdir(d) or inside(d, root) or not inside(d, start):
+            continue
+        rc, top = git("-C", d, "rev-parse", "--show-toplevel")
+        if rc == 0 and top and not inside(top, root):
+            return top
+    return ""
+
+
 # ------------------------------------------------------------ the Stop
 class Stop:
     def __init__(self, sid, tp, cwd):
@@ -511,6 +640,7 @@ class Stop:
             verb = "release" if self.verdict == "archivable" else "refresh"
             quiet([sys.executable, cs, verb, "-C", self.work_root, sid])
 
+        self.work_home()
         self.pickup_item()
         self.session_item()
         self.curia_digests()
@@ -934,6 +1064,19 @@ class Stop:
             self.sc_note(f"salvaged to `{wip_ref}` (`{salvaged}`) but the push failed — the commit is "
                          f"local only; `{work_branch}` is untouched")
 
+    # ------------------------------------------------------- the work's home
+    # The repo the pickup item and the session's item name: a session that
+    # ends in the state repo, having worked elsewhere, is recorded where it
+    # last worked.
+    def work_home(self):
+        self.pick_root, self.pick_repo, self.pick_branch = self.work_root, self.work_repo, self.work_branch
+        SR = state.state_repo()
+        if self.work_root and SR and inside(self.work_root, SR):
+            top = last_cwd_outside(self.tp, SR)
+            if top:
+                self.pick_root, self.pick_repo = top, basename(top)
+                self.pick_branch = git("-C", top, "rev-parse", "--abbrev-ref", "HEAD")[1]
+
     # ------------------------------------------------------- the pickup item
     # One item per session in pickup/, which /pickup reads in place of the
     # old checkpoint resume block (dotfiles#110). The resume block depended
@@ -953,7 +1096,7 @@ class Stop:
     # origin (a PR cannot exist before that), and a miss is cached ten
     # minutes so a pushed branch with no PR does not pay a gh call every turn.
     def pickup_item(self):
-        sid, work_root = self.sid, self.work_root
+        sid, work_root, SR = self.sid, self.pick_root, state.state_repo()
         d = f"{self.SD}/pickup"
         try:
             os.makedirs(d, exist_ok=True)
@@ -985,9 +1128,23 @@ class Stop:
             if "---" in lines:
                 old_body = sub("".join(ln + "\n" for ln in lines[lines.index("---") + 1:]))
 
+        # A hand-off the last reply gave as a fence is the body while the body
+        # is still the hook's own write: the prompt, or the fence it last took.
+        took = f"{tmpdir()}/claude-pickup-fence.{tr_name(sid)}"
+        try:
+            mine = old_status != "taken" and old_body.strip() and read(took).strip() == old_body.strip()
+        except OSError:
+            mine = False
         body = old_body
-        if not body.translate({ord(c): None for c in WS_ASCII}) or body == old_prompt:
+        if not body.translate({ord(c): None for c in WS_ASCII}) or body == old_prompt or mine:
             body = prompt
+        fence = handoff_fence(last_reply(self.tp)) if old_status != "taken" and body == prompt else ""
+        if fence:
+            body = fence
+            try:
+                write(took, fence)
+            except OSError:
+                pass
         status = old_status
         # A new prompt reopens a session's item: the last thing talked about
         # is what the next session picks up, whatever the item said before.
@@ -1003,13 +1160,13 @@ class Stop:
 
         self.pi_pr = old_pr or "none"
         if work_root:
-            ust = state.unpushed_state(work_root, self.work_branch)
+            ust = state.unpushed_state(work_root, self.pick_branch)
             if ust.startswith("ahead "):
                 ust_desc = f"{ust[len('ahead '):]} ahead"
             else:
                 ust_desc = {"never-pushed": "never pushed", "safe": "nothing ahead"}.get(ust, "ahead unknown")
             dirty = "dirty" if state.dirty_paths(work_root).rstrip("\n") else "clean"
-            self.pi_branch_line = f"{self.work_repo} {self.work_branch} ({ust_desc}, {dirty})"
+            self.pi_branch_line = f"{self.pick_repo} {self.pick_branch} ({ust_desc}, {dirty})"
             miss = f"{tmpdir()}/claude-pickup-pr-miss.{tr_name(sid)}"
             gate = f"{HOOK_DIR}/branch-home-gate.py"
             try:
@@ -1020,7 +1177,8 @@ class Stop:
                 # The verdict's own home check (archivable, lib/state.py) kept
                 # its line; reuse it rather than paying the gh round trip
                 # twice in one Stop.
-                home = self.home or cap([sys.executable, gate, "--check", work_root])[1]
+                home = (self.home if work_root == self.work_root else "") \
+                    or cap([sys.executable, gate, "--check", work_root])[1]
                 if home.startswith("home: https://"):
                     found = []
                     for ln in home.split("\n"):
@@ -1035,7 +1193,9 @@ class Stop:
                         pass
                 self.pi_pr = self.pi_pr or "none"
 
-        where = self.ckpt[len(self.SD) + 1:] if self.ckpt.startswith(self.SD + "/") else self.ckpt
+        # From the state repo's root, so the path resolves in it as written.
+        base = (SR or self.SD).rstrip("/") + "/"
+        where = self.ckpt[len(base):] if self.ckpt.startswith(base) else self.ckpt
         text = (f"status: {status}\nupdated: {self.now}\nsession: {sid}\nmodel: {self.s('model', default='?')}\n"
                 f"branch: {self.pi_branch_line}\npr: {self.pi_pr}\nwhere: {where}\n")
         # until: is written by a model or the user (a date, an event or a
@@ -1064,7 +1224,7 @@ class Stop:
     def session_item(self):
         si_out = bounded(["python3", f"{HOOK_DIR}/stop-item.py", f"--session={self.sid}",
                           f"--items={self.SD}/items", f"--pr={self.pi_pr}", f"--checkpoint={self.ckpt}",
-                          f"--work-root={self.work_root}", f"--repo={self.work_repo}",
+                          f"--work-root={self.pick_root}", f"--repo={self.pick_repo}",
                           f"--started={self.started}", f"--prompt={self.s('last_prompt')}",
                           f"--model={self.s('model')}", f"--handoff={self.handoff}"], 60, capture=True)[1]
         append(self.ckpt, f"\n## Session item\n\n{si_out or 'failed: stop-item.py did not run'}\n")

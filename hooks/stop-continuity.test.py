@@ -630,6 +630,21 @@ class StopContinuityTest(unittest.TestCase):
         n1 = nlog(ITEMS / f"{CARD}.md")
         w.run_hook("b5b6b7b8-0000-1111-2222", WORK, GH_PRS=PR7)
         self.assertEqual(nlog(ITEMS / f"{CARD}.md"), n1, "14.3: and only once while nothing changes")
+        # A quarter of the lapse on, a Stop writes again, so a reader on
+        # another machine, who sees only these lines, still reads it held.
+        cardf = ITEMS / f"{CARD}.md"
+        past = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 20 * 60))
+        cardf.write_text(re.sub(r"^\S+(?= b5b6b7b8 )", past, read(cardf), flags=re.M))
+        def remote():  # a ten-minute lapse, so the twenty-minute-old lines read lapsed
+            return sh(sys.executable, str(WI), "fold", CARD,
+                      env=w.env(CLAUDE_CODE_SESSION_ID="99990000-aaaa", WORK_ITEM_DIR=ITEMS,
+                                WORK_ITEM_STALE_SECS=600)).split("holder_stale=")[1].split("\n")[0]
+        self.assertEqual(remote(), "yes", "14.3: before the refresh, the reader sees the claim lapsed")
+        w.run_hook("b5b6b7b8-0000-1111-2222", WORK, GH_PRS=PR7)
+        self.assertEqual(nlog(cardf), n1 + 1, "14.3: twenty minutes quiet, the next Stop refreshes the claim")
+        self.assertEqual(remote(), "no", "14.3: after it, the same reader reads it held")
+        w.run_hook("b5b6b7b8-0000-1111-2222", WORK, GH_PRS=PR7)
+        self.assertEqual(nlog(cardf), n1 + 1, "14.3: and not again at once")
 
         # A session that minted and then claims another writes onto the claimed one.
         CARD2 = wi("99990000-aaaa", "create", "--id", "178557840299990000", "--brief",
@@ -1516,6 +1531,117 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(subject(), "State: work session f1f2f3f4", "14.7, crashed: the state commit is made and pushed")
         self.has("14.7, crashed: the checkpoint says it did not run", r"^failed: stop-item.py did not run$", ck14("f1f2f3f4"))
 
+    def pickup_sources(self):
+        # --- what the pickup item is written from: the typed prompt, a hand-off
+        # given in chat, and the repo the work sits in (card 1791504896f267a4fb)
+        w = self.world("pickup-sources")
+        _, WORK = w.make_work()
+
+        def typed(text, cwd=WORK):  # an opening prompt as the desktop app records it
+            return json.dumps({"type": "user", "origin": {"kind": "human"}, "cwd": str(cwd),
+                               "timestamp": "2026-09-26T12:00:00.000Z",
+                               "message": {"role": "user", "content": [
+                                   {"type": "text", "text": "<system-reminder>\nWorktree path: x\n</system-reminder>\n"},
+                                   {"type": "text", "text": text}]}})
+
+        def reply(text, cwd=WORK):
+            return json.dumps({"type": "assistant", "uuid": "a-reply", "requestId": "r-reply", "cwd": str(cwd),
+                               "timestamp": "2026-09-26T12:00:05.000Z",
+                               "message": {"role": "assistant", "model": "m", "content": [{"type": "text", "text": text}]}})
+
+        def item(sid):
+            found = sorted(glob.glob(f"{w.PICKD}/*-{sid[:8]}.md"))
+            return found[0] if found else ""
+
+        handoff = "**Hand-off** (Sonnet, effort low):\n\n```\nFinish the parser.\nlink: o/r#3\nmodel: sonnet\n```"
+        TPA = w.transcript("typed.jsonl", typed("build the parser\nthen test it"), reply("Done. Try it:\n\n```bash\nmake\n```"))
+        w.run_hook("aa11aa11-0000-1111-2222", WORK, tp=TPA)
+        A = item("aa11aa11")
+        self.assertEqual(field(A, "prompt"), "build the parser",
+                         "a prompt only a human-origin user record carries is the prompt, its reminder dropped")
+        self.assertEqual(body(A), "build the parser", "a fence that is not a hand-off leaves the body alone")
+
+        TPB = w.transcript("fenced.jsonl",
+                           json.dumps({"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-09-26T12:00:00.000Z",
+                                       "content": "```\nPick up o/r#5 and land it.\nlink: o/r#5\n```"}),
+                           reply(f"Context is past the rung.\n\n{handoff}\n"))
+        w.run_hook("bb22bb22-0000-1111-2222", WORK, tp=TPB)
+        B = item("bb22bb22")
+        self.assertEqual(field(B, "prompt"), "Pick up o/r#5 and land it.", "a prompt that is all fence keeps its first line")
+        self.assertEqual(body(B), "Finish the parser.\nlink: o/r#3\nmodel: sonnet",
+                         "a hand-off the last reply gave as a bare fence is the body")
+
+        Path(B).write_text(re.sub(r"^status: open$", "status: taken", read(B), flags=re.M).replace(
+            "Finish the parser.", "Finish the parser, as launched."))
+        w.run_hook("bb22bb22-0000-1111-2222", WORK, tp=TPB)
+        self.assertEqual(body(B).split("\n")[0], "Finish the parser, as launched.",
+                         "a taken item keeps the hand-off it was launched with")
+
+        nested = "Run this:\n```bash\nmake test\n```\nlink: o/r#4"
+        TPN = w.transcript("nested.jsonl", typed("go"), reply(f"Hand-off:\n\n````\n{nested}\n````\n"))
+        w.run_hook("ac77ac77-0000-1111-2222", WORK, tp=TPN)
+        self.assertEqual(body(item("ac77ac77")), nested, "a four-backtick hand-off keeps its inner fence whole")
+
+        # The fence is the hook's own write: kept while the reply stands, dropped
+        # once the talk moves on, and never written over a body a model wrote.
+        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
+        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
+        G = item("ad88ad88")
+        self.assertEqual(body(G).split("\n")[0], "Finish the parser.", "a second Stop on the same reply keeps the fence")
+        TPM = w.transcript("moved-on.jsonl", *read(TPB).split("\n")[3:-1],
+                           json.dumps({"type": "queue-operation", "operation": "enqueue",
+                                       "timestamp": "2026-09-26T13:00:00.000Z", "content": "now the lexer"}),
+                           reply("Lexer done."))
+        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPM)
+        self.assertEqual(body(G), "now the lexer", "a new prompt and a reply with no fence drop the fence")
+        head = read(G).split("\n---\n", 1)[0]
+        Path(G).write_text(f"{head}\n---\nThe model's own hand-off.\n")
+        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
+        self.assertEqual(body(G), "The model's own hand-off.", "a fence never replaces a body a model wrote")
+
+        # A hand-off from an earlier turn is not this turn's, and a secret in a fence is redacted and capped.
+        TPS = w.transcript("stale.jsonl", typed("first"), reply(f"Hand-off:\n\n{handoff}\n"), typed("now the lexer"),
+                           json.dumps({"type": "assistant", "uuid": "a-tool", "timestamp": "2026-09-26T12:00:09.000Z",
+                                       "message": {"role": "assistant", "model": "m", "content": [
+                                           {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}}))
+        w.run_hook("af99af99-0000-1111-2222", WORK, tp=TPS)
+        self.assertEqual(body(item("af99af99")), "now the lexer", "a turn that gave no reply does not read an earlier turn's fence")
+        secret = "\n".join(["Do it:", "export " + "_".join(["api", "key"]) + "=" + "".join(["abcdef", "123456789"]),
+                           "curl -H 'Authorization: " + " ".join(["Bearer", "abcdefghijklmnop1234"]) + "'",
+                           "-----BEGIN " + "RSA PRIVATE KEY-----", "MIIEpAIBAAKCAQEAkeybodyline1", "-----END " + "RSA PRIVATE KEY-----", "x" * 9000])
+        TPK = w.transcript("secret.jsonl", typed("go"), reply(f"Hand-off:\n\n```\n{secret}\n```\n"))
+        w.run_hook("ba11ba11-0000-1111-2222", WORK, tp=TPK)
+        K = body(item("ba11ba11"))
+        self.assertNotIn("abcdef123456789", K, "a fence is redacted like a prompt")
+        self.assertNotIn("abcdefghijklmnop1234", K, "a bearer token in a fence is redacted")
+        self.assertNotIn("keybodyline1", K, "a whole private-key block in a fence is redacted")
+        self.assertLessEqual(len(K), 8100, "a fence is capped")
+
+        # Ended in the state repo, having worked in WORK: the item names WORK.
+        _, SR = w.make_state("state")
+        TPC = w.transcript("in-state.jsonl", typed("tidy the board"), reply("Board tidied.", cwd=SR))
+        w.run_hook("cc33cc33-0000-1111-2222", SR, tp=TPC, GH_PRS=PR7, CLAUDE_STATE_REPO=SR)
+        C = sorted(glob.glob(f"{SR}/state/global/pickup/*-cc33cc33.md"))[0]
+        self.has("ended in the state repo: the branch is the work's", r"^branch: work claude/work \(0 ahead, clean\)$", C)
+        self.has("where: resolves from the state repo's root", r"^where: state/global/log/auto/.*cc33cc33\.md$", C)
+
+        TPD = w.transcript("only-state.jsonl", typed("tidy the board", cwd=SR), reply("Board tidied.", cwd=SR))
+        w.run_hook("dd44dd44-0000-1111-2222", SR, tp=TPD, CLAUDE_STATE_REPO=SR)
+        D = sorted(glob.glob(f"{SR}/state/global/pickup/*-dd44dd44.md"))[0]
+        self.has("worked only in the state repo: the branch is the state repo's", r"^branch: state main ", D)
+
+        w.run_hook("ab66ab66-0000-1111-2222", WORK, tp=TPA, CLAUDE_STATE_REPO=SR)
+        F = sorted(glob.glob(f"{SR}/state/global/pickup/*-ab66ab66.md"))[0]
+        self.has("an ordinary session: where: also resolves from the state repo's root",
+                 r"^where: state/global/log/auto/.*ab66ab66\.md$", F)
+
+        # Started in the state repo: a repo visited outside it is not where git runs.
+        TPE = w.transcript("started-in-state.jsonl", typed("tidy the board", cwd=SR), reply("Looked.", cwd=WORK),
+                           reply("Board tidied.", cwd=SR))
+        w.run_hook("ee55ee55-0000-1111-2222", SR, tp=TPE, CLAUDE_STATE_REPO=SR)
+        E = sorted(glob.glob(f"{SR}/state/global/pickup/*-ee55ee55.md"))[0]
+        self.has("a repo outside the folder the session started in is not taken", r"^branch: state main ", E)
+
     def state_paths(self):
         # --- the second commit: every other changed path, bar what is held back (12.5, 12.6)
         w = self.world("paths12")
@@ -1785,7 +1911,8 @@ exec {shutil.which("git")} "$@"
         self.assertNotIn("state repo", box(out), "incident, pushed: the 📦 line never names the state repo")
 
     SECTIONS = ("verdict_basics", "verdict_branches", "resume_and_pickup", "session_item", "curia_digests",
-                "salvage", "state_push", "state_merge", "state_deadline", "state_signing", "state_items", "state_paths", "state_debounce",
+                "salvage", "state_push", "state_merge", "state_deadline", "state_signing", "state_items",
+                "pickup_sources", "state_paths", "state_debounce",
                 "live_lock", "incident", "critical_review")
 
     def test_term_stops_the_child_before_the_lock_comes_off(self):

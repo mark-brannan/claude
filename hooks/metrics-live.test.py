@@ -1185,6 +1185,13 @@ class MetricsLiveTest(unittest.TestCase):
                env={"METRICS_DECISION_GAP_MIN": "180", "METRICS_SIT_EVERY_MIN": "0"})
         w.t("a gap past the limit clears the day, so the store holds only the new session", "day-c",
             next(iter(w.read(dayf)["sessions"]), ""))
+        # A torn store (truncated, or git conflict markers) neither traces nor sticks.
+        dayf.write_text('{"last_prompt": 1, "sessions": {"day-c": {"total": 1, "ju')
+        for _ in range(2):
+            w.hook(w.payload(tpd, "day-c", S), "prompt", show=True, env={"METRICS_SIT_EVERY_MIN": "0"})
+        w.t("a truncated store is never traced", 0,
+            sum(1 for ln in w.errors() if '"stage":"day_decisions"' in ln))
+        w.t("and the next prompt rewrites it whole", ["day-c"], list(w.read(dayf)["sessions"]))
         return self.done(w)
 
     # --- 14. the nag lock never blocks the hook (dotfiles#161) -------------------
