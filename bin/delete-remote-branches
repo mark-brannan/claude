@@ -8,16 +8,21 @@
 # another repository's open PRs, so it asks.
 #
 # This script does that check itself and more. A branch is deleted only when
-#   its name starts with claude/,
+#   its name is claude/ followed by letters, digits and . _ / - only,
 #   it exists on origin,
-#   no open PR names it as base or head (gh under `timeout 20`; any gh
+#   no open PR names it as base or head, asked of the GitHub repository
+#     origin's URL names (gh under `timeout 20`; an origin that is not a
+#     plain github.com URL, a push URL that differs from it, or any gh
 #     failure keeps every branch), and
-#   its tip is merged into origin's default branch: contained by sha,
-#     patch-equivalent (`git cherry` all `-`), or squash-merged (the whole
-#     branch's diff is one commit on the default branch).
+#   its tip is merged into origin's default branch, as the server names it
+#     (`git ls-remote --symref`; a claude/ default is refused): contained
+#     by sha, patch-equivalent (`git cherry` all `-`), or squash-merged
+#     (the whole branch's diff is one commit on the default branch).
+# The deletion is one atomic push, each branch leased to the tip that was
+# checked, so a branch that moved since is not deleted and nothing is.
 # Anything else is kept and named with its reason. Prints an undo per
 # deletion. Exit 0 when every branch named was deleted (or would be, with
-# --dry-run), 1 when any was kept, 2 on a usage error.
+# --dry-run), 1 when any was kept or the push failed, 2 on a usage error.
 set -uo pipefail
 
 dry=0 repo=''
@@ -37,11 +42,25 @@ done
 
 g=(git -C "$repo")
 "${g[@]}" rev-parse --git-dir >/dev/null 2>&1 || { echo "delete-remote-branches: $repo is not a git repository" >&2; exit 2; }
-"${g[@]}" fetch --prune --quiet origin || { echo "delete-remote-branches: fetch from origin failed; nothing deleted" >&2; exit 1; }
-base=$("${g[@]}" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)
-"${g[@]}" rev-parse -q --verify "$base" >/dev/null || { echo "delete-remote-branches: no $base to compare against; nothing deleted" >&2; exit 1; }
 
-slug=$(cd "$repo" && timeout 20 gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null) || slug=''
+# The default branch as the server names it, never the local origin/HEAD.
+def=$("${g[@]}" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\(.*\)\tHEAD$|\1|p' | head -1)
+[ -n "$def" ] || { echo "delete-remote-branches: origin names no default branch; nothing deleted" >&2; exit 1; }
+case "$def" in claude/*) echo "delete-remote-branches: origin's default branch is $def, a claude/ branch; nothing deleted" >&2; exit 1 ;; esac
+"${g[@]}" fetch --prune --quiet origin "+refs/heads/*:refs/remotes/origin/*" \
+  || { echo "delete-remote-branches: fetch from origin failed; nothing deleted" >&2; exit 1; }
+base="refs/remotes/origin/$def"
+"${g[@]}" rev-parse -q --verify "$base" >/dev/null || { echo "delete-remote-branches: no $base after fetch; nothing deleted" >&2; exit 1; }
+
+# The GitHub repository the push goes to, from origin's own URL: the PR check
+# and the push must name the same repository.
+slug=''
+url=$("${g[@]}" remote get-url origin 2>/dev/null) || url=''
+purl=$("${g[@]}" remote get-url --push origin 2>/dev/null) || purl=''
+if [ -n "$url" ] && [ "$url" = "$purl" ]; then
+  slug=$(printf '%s\n' "$url" | sed -nE 's#^(https://github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\2#p')
+  slug=${slug%.git}
+fi
 
 # open_prs <branch>: the count of open PRs naming it as base or head; empty on any failure.
 open_prs() {
@@ -54,52 +73,58 @@ open_prs() {
   echo "$total"
 }
 
-# merged <branch> <tip>: why the tip is on $base, or nothing.
+# merged <tip>: why the tip is on $base, or nothing.
 merged() {
-  local b=$1 tip=$2 mb cherry id ids
-  if "${g[@]}" merge-base --is-ancestor "$tip" "$base" 2>/dev/null; then echo "contained in $base"; return; fi
+  local tip=$1 mb cherry id ids
+  if "${g[@]}" merge-base --is-ancestor "$tip" "$base" 2>/dev/null; then echo "contained in origin/$def"; return; fi
   mb=$("${g[@]}" merge-base "$base" "$tip" 2>/dev/null) || return 0
   # A branch with no net diff proves nothing by patch id: keep it.
   "${g[@]}" diff --quiet "$mb" "$tip" 2>/dev/null && return 0
   cherry=$("${g[@]}" cherry "$base" "$tip" 2>/dev/null) || cherry=''
-  if [ -n "$cherry" ] && ! printf '%s\n' "$cherry" | grep -q '^+'; then echo "patch-equivalent to $base"; return; fi
+  if [ -n "$cherry" ] && ! printf '%s\n' "$cherry" | grep -q '^+'; then echo "patch-equivalent to origin/$def"; return; fi
   id=$("${g[@]}" diff "$mb" "$tip" 2>/dev/null | "${g[@]}" patch-id --stable | cut -d' ' -f1)
   ids=$("${g[@]}" log -p --no-merges "$mb..$base" 2>/dev/null | "${g[@]}" patch-id --stable)
-  [ -n "$id" ] && grep -q "^$id " <<<"$ids" && echo "squash-merged into $base"
+  [ -n "$id" ] && grep -q "^$id " <<<"$ids" && echo "squash-merged into origin/$def"
 }
 
-go=() undo=() why=()
+go=() tips=() why=()
 kept=0
+keep() { printf 'keep %q -- %s\n' "$1" "$2"; kept=$((kept + 1)); }
 for b in "${branches[@]}"; do
   b=${b#refs/heads/}; b=${b#origin/}
-  case "$b" in
-    claude/*) ;;
-    *) echo "keep $b -- not a claude/ branch"; kept=$((kept + 1)); continue ;;
-  esac
+  if ! [[ "$b" =~ ^claude/[A-Za-z0-9._/-]+$ ]] || [[ "$b" == *..* ]]; then
+    keep "$b" "not a claude/ branch of plain characters"; continue
+  fi
   tip=$("${g[@]}" rev-parse -q --verify "refs/remotes/origin/$b" 2>/dev/null) || tip=''
-  [ -n "$tip" ] || { echo "keep $b -- not on origin"; kept=$((kept + 1)); continue; }
-  if [ -z "$slug" ]; then echo "keep $b -- could not name the GitHub repository to check its open PRs"; kept=$((kept + 1)); continue; fi
+  [ -n "$tip" ] || { keep "$b" "not on origin"; continue; }
+  [ -n "$slug" ] || { keep "$b" "could not name the GitHub repository origin pushes to, to check its open PRs"; continue; }
   n=$(open_prs "$b")
   case "$n" in
-    '') echo "keep $b -- gh could not list open PRs"; kept=$((kept + 1)); continue ;;
+    '') keep "$b" "gh could not list open PRs on $slug"; continue ;;
     0)  ;;
-    *)  echo "keep $b -- $n open PR(s) name it as base or head"; kept=$((kept + 1)); continue ;;
+    *)  keep "$b" "$n open PR(s) on $slug name it as base or head"; continue ;;
   esac
-  reason=$(merged "$b" "$tip")
-  [ -n "$reason" ] || { echo "keep $b -- $("${g[@]}" rev-list --count "$base..$tip" 2>/dev/null || echo '?') commit(s) not merged into $base"; kept=$((kept + 1)); continue; }
-  go+=("$b"); undo+=("git -C $repo push origin ${tip}:refs/heads/$b"); why+=("$reason")
+  reason=$(merged "$tip")
+  [ -n "$reason" ] || { keep "$b" "$("${g[@]}" rev-list --count "$base..$tip" 2>/dev/null || echo '?') commit(s) not merged into origin/$def"; continue; }
+  go+=("$b"); tips+=("$tip"); why+=("$reason")
 done
 
 verb='would delete'
 if [ ${#go[@]} -gt 0 ] && [ "$dry" = 0 ]; then
-  if ! "${g[@]}" push --atomic --quiet origin --delete "${go[@]}"; then
-    echo "delete-remote-branches: push --delete failed; nothing deleted" >&2
+  leases=() refs=()
+  for i in "${!go[@]}"; do
+    leases+=("--force-with-lease=refs/heads/${go[$i]}:${tips[$i]}")
+    refs+=(":refs/heads/${go[$i]}")
+  done
+  if ! "${g[@]}" push --atomic --quiet "${leases[@]}" origin "${refs[@]}"; then
+    echo "delete-remote-branches: push failed (a branch may have moved since it was checked); nothing deleted" >&2
     exit 1
   fi
   verb='deleted'
 fi
 for i in "${!go[@]}"; do
-  echo "$verb ${go[$i]} (${why[$i]})  undo: ${undo[$i]}"
+  printf '%s %s (%s)  undo: git -C %q push origin %q\n' "$verb" "${go[$i]}" "${why[$i]}" \
+    "$repo" "${tips[$i]}:refs/heads/${go[$i]}"
 done
 echo "$verb ${#go[@]}, kept $kept"
 [ "$kept" = 0 ]

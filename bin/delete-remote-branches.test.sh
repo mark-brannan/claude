@@ -1,41 +1,60 @@
 #!/usr/bin/env bash
 # Tests for delete-remote-branches. Run: bash bin/delete-remote-branches.test.sh
-# gh is a stub on PATH: `repo view` names o/r, `pr list --head|--base B`
-# answers 1 for a branch listed in $S/open-prs, else 0; $S/gh-fails makes
-# every call fail. Each keep rule is failed alone by one branch; the rest go
-# in one push, and the printed undo restores a branch.
+# Stubs on PATH:
+#   gh   -- `pr list -R o/r --head|--base B` answers 1 for a branch listed in
+#           $S/open-prs, else 0; any other -R, or $S/gh-fails, fails.
+#   git  -- the real git, except `remote get-url [--push] origin` prints
+#           $S/url (and $S/push-url for --push, when present), and a push
+#           while $S/race names a branch first moves that branch on the
+#           remote: another session pushing between check and delete.
+# Each keep rule is failed alone by one branch; the rest go in one push, the
+# printed undo restores a branch, and a raced branch stops the whole push.
 set -uo pipefail
 
 DRB="$(cd "$(dirname "$0")" && pwd)/delete-remote-branches"
+REAL_GIT=$(command -v git)
 pass=0; fail=0
 S=$(mktemp -d); trap 'rm -rf "$S"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+REMOTE="$S/remote.git"
+PWN="$S/pwn"
 
 mkdir -p "$S/bin"
 cat > "$S/bin/gh" <<EOF
 #!/usr/bin/env bash
 [ -e "$S/gh-fails" ] && exit 1
-case "\$1 \$2" in
-  "repo view") echo o/r; exit 0 ;;
-  "pr list") ;;
-  *) exit 1 ;;
-esac
-b=''; while [ \$# -gt 0 ]; do case "\$1" in --head|--base) b=\$2; shift ;; esac; shift; done
+[ "\$1 \$2" = "pr list" ] || exit 1
+b='' r=''
+while [ \$# -gt 0 ]; do case "\$1" in --head|--base) b=\$2; shift ;; -R) r=\$2; shift ;; esac; shift; done
+[ "\$r" = o/r ] || exit 1
 grep -qxF -- "\$b" "$S/open-prs" 2>/dev/null && echo 1 || echo 0
 EOF
-chmod +x "$S/bin/gh"
+cat > "$S/bin/git" <<EOF
+#!/usr/bin/env bash
+args=" \$* "
+case "\$args" in
+  *" remote get-url --push origin "*) [ -e "$S/push-url" ] && { cat "$S/push-url"; exit 0; }; cat "$S/url"; exit 0 ;;
+  *" remote get-url origin "*) cat "$S/url"; exit 0 ;;
+  *" push "*) if [ -s "$S/race" ]; then
+                b=\$(cat "$S/race"); rm "$S/race"
+                "$REAL_GIT" --git-dir="$REMOTE" update-ref "refs/heads/\$b" "\$("$REAL_GIT" --git-dir="$REMOTE" rev-parse main)"
+              fi ;;
+esac
+exec "$REAL_GIT" "\$@"
+EOF
+chmod +x "$S/bin/gh" "$S/bin/git"
 export PATH="$S/bin:$PATH"
+echo https://github.com/o/r.git > "$S/url"
 
 gitq() { git -C "$1" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "${@:2}" >/dev/null 2>&1; }
 ok()   { pass=$((pass+1)); }
 bad()  { fail=$((fail+1)); echo "FAIL: $1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/    /'; }
-has()  { grep -q -- "$1" <<<"$2" && ok || bad "expected /$1/ in: $3" "$2"; }
-on_remote() { git --git-dir="$REMOTE" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
+has()  { grep -qF -- "$1" <<<"$2" && ok || bad "expected '$1' in: $3" "$2"; }
+on_remote() { "$REAL_GIT" --git-dir="$REMOTE" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
 
-REMOTE="$S/remote.git"; git init -q --bare -b main "$REMOTE"
+"$REAL_GIT" init -q --bare -b main "$REMOTE"
 R="$S/work"; git init -q -b main "$R"; gitq "$R" remote add origin "$REMOTE"
 gitq "$R" commit -q --allow-empty -m base; gitq "$R" push -u origin main
-gitq "$R" remote set-head origin main
 
 mk() { gitq "$R" checkout -q -b "$1" main; }
 put() { echo "$2" > "$R/$1"; gitq "$R" add "$1"; gitq "$R" commit -q -m "$1"; }
@@ -44,15 +63,19 @@ mk claude/contained;   put c c
 mk claude/squashed;    put s1 1; put s2 2
 mk claude/unmerged;    put u u
 mk claude/open-pr;     put o o
+mk claude/raced;       put r r
 mk not-claude;         put n n
 gitq "$R" checkout -q main
 gitq "$R" merge -q --ff-only claude/contained
 echo 1 > "$R/s1"; echo 2 > "$R/s2"; gitq "$R" add s1 s2; gitq "$R" commit -q -m "squash"
 gitq "$R" merge -q --no-edit claude/open-pr
-for b in main claude/contained claude/squashed claude/unmerged claude/open-pr not-claude; do gitq "$R" push origin "$b"; done
+gitq "$R" merge -q --no-edit claude/raced
+for b in main claude/contained claude/squashed claude/unmerged claude/open-pr claude/raced not-claude; do gitq "$R" push origin "$b"; done
 echo claude/open-pr > "$S/open-prs"
+# A stale local origin/HEAD must not be the base: point it at an unmerged branch.
+gitq "$R" fetch origin; gitq "$R" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/claude/unmerged
 
-ALL=(claude/contained claude/squashed claude/unmerged claude/open-pr not-claude claude/absent)
+ALL=(claude/contained claude/squashed claude/unmerged claude/open-pr not-claude claude/absent "claude/x;touch\$IFS$PWN")
 
 # --- dry run deletes nothing ---------------------------------------------------
 out=$("$DRB" --dry-run -C "$R" "${ALL[@]}" 2>&1); rc=$?
@@ -65,29 +88,65 @@ on_remote claude/contained && ok || bad "dry run deleted claude/contained"
 touch "$S/gh-fails"
 out=$("$DRB" -C "$R" claude/contained 2>&1); rc=$?
 [ "$rc" = 1 ] && ok || bad "gh failure should exit 1, got $rc" "$out"
-has 'keep claude/contained -- could not name' "$out" gh-fails
+has 'keep claude/contained -- gh could not list' "$out" gh-fails
 on_remote claude/contained && ok || bad "gh failure still deleted claude/contained"
 rm "$S/gh-fails"
+
+# --- an origin that is not plain GitHub, or a push URL elsewhere, keeps everything
+for case in local push-differs; do
+  if [ "$case" = local ]; then echo "$REMOTE" > "$S/url"; else echo https://github.com/evil/r.git > "$S/push-url"; fi
+  out=$("$DRB" -C "$R" claude/contained 2>&1); rc=$?
+  [ "$rc" = 1 ] && ok || bad "$case: should exit 1, got $rc" "$out"
+  has 'keep claude/contained -- could not name the GitHub repository' "$out" "$case"
+  echo https://github.com/o/r.git > "$S/url"; rm -f "$S/push-url"
+done
+# The slug comes from origin's URL, not the cwd: another repo fails the stub's -R check.
+echo git@github.com:other/r.git > "$S/url"
+out=$("$DRB" -C "$R" claude/contained 2>&1)
+has 'keep claude/contained -- gh could not list open PRs on other/r' "$out" other-slug
+echo https://github.com/o/r.git > "$S/url"
+
+# --- a lease: a branch moved between check and push stops the whole push -------
+echo claude/raced > "$S/race"
+out=$("$DRB" -C "$R" claude/contained claude/raced 2>&1); rc=$?
+[ "$rc" = 1 ] && ok || bad "raced push should exit 1, got $rc" "$out"
+has 'push failed' "$out" race
+on_remote claude/contained && ok || bad "atomic push still deleted claude/contained" "$out"
+on_remote claude/raced && ok || bad "raced branch was deleted" "$out"
 
 # --- the real run ------------------------------------------------------------------
 out=$("$DRB" -C "$R" "${ALL[@]}" 2>&1); rc=$?
 [ "$rc" = 1 ] && ok || bad "run with keeps should exit 1, got $rc" "$out"
-has 'keep claude/unmerged -- 1 commit(s) not merged' "$out" run
-has 'keep claude/open-pr -- 2 open PR' "$out" run   # the stub answers on both sides
+has 'keep claude/unmerged -- 1 commit(s) not merged into origin/main' "$out" run
+has 'keep claude/open-pr -- 2 open PR(s)' "$out" run   # the stub answers on both sides
 has 'keep not-claude -- not a claude/ branch' "$out" run
 has 'keep claude/absent -- not on origin' "$out" run
-has 'deleted 2, kept 4' "$out" run
+has 'keep claude/x\;touch' "$out" run
+has 'deleted 2, kept 5' "$out" run
 for b in claude/contained claude/squashed; do on_remote "$b" && bad "$b still on origin" || ok; done
 for b in claude/unmerged claude/open-pr not-claude; do on_remote "$b" && ok || bad "$b was deleted"; done
+[ -e "$PWN" ] && bad "a branch name ran as a command" || ok
 
 # --- the printed undo restores, from any cwd ---------------------------------------
 u=$(sed -n 's/^deleted claude\/contained .*undo: //p' <<<"$out")
 (cd / && eval "$u") >/dev/null 2>&1
 on_remote claude/contained && ok || bad "undo did not restore claude/contained" "$u"
 
+# --- a repo path with a space is quoted in the undo --------------------------------
+R2="$S/work two"; "$REAL_GIT" clone -q "$REMOTE" "$R2" 2>/dev/null
+out=$("$DRB" --dry-run -C "$R2" claude/contained 2>&1)
+has "undo: git -C $S/work\\ two push origin" "$out" quoted
+
 # --- all deleted exits 0 -----------------------------------------------------------
 out=$("$DRB" -C "$R" claude/contained 2>&1); rc=$?
 [ "$rc" = 0 ] && ok || bad "a clean run should exit 0, got $rc" "$out"
+
+# --- a claude/ default branch is refused ---------------------------------------------
+"$REAL_GIT" --git-dir="$REMOTE" symbolic-ref HEAD refs/heads/claude/unmerged
+out=$("$DRB" -C "$R" claude/squashed 2>&1); rc=$?
+[ "$rc" = 1 ] && ok || bad "claude/ default should exit 1, got $rc" "$out"
+has 'a claude/ branch; nothing deleted' "$out" claude-default
+"$REAL_GIT" --git-dir="$REMOTE" symbolic-ref HEAD refs/heads/main
 
 # --- usage ---------------------------------------------------------------------------
 "$DRB" claude/x >/dev/null 2>&1; [ $? = 2 ] && ok || bad "missing -C should exit 2"
