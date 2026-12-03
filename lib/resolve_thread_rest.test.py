@@ -94,6 +94,10 @@ class RestRoute(unittest.TestCase):
                          ["repos/o/r/pulls/7/comments/99/replies", "repos/o/r/pulls/7/ccr/comments/99/resolve"])
         self.assertIn("body=" + SIGNED, calls[[c[3] if len(c) > 3 else "" for c in calls].index("repos/o/r/pulls/7/comments/99/replies")])
 
+    def test_reply_with_a_spaced_model_name(self):
+        rc, _, _ = self.run_w(self.H, "--reply", "\U0001f916 Fixed.\n\n\U0001f916 Opus 5.5 · medium · a0e46df2")
+        self.assertEqual(rc, 0)
+
     def test_reply_only_leaves_it_open(self):
         rc, out, calls = self.run_w(self.H, "--reply-only", SIGNED)
         self.assertEqual((rc, out.strip()), (0, f"replied on {self.H}"))
