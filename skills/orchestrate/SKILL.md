@@ -203,9 +203,6 @@ or claimed drops it off the list.
   is opening one from a stopped worker's pushed branch (`gh pr create
   --head`, no checkout). Keep your own reads small; act on reports and on
   the recount.
-- **A worker's `gh pr view` can land in your session's pr-threads record**
-  (the #224 shape). A Stop gate naming a PR you never worked is that:
-  clear the read from the record, not the PR.
 
 ## 6. Ending
 
