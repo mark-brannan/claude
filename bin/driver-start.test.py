@@ -4,7 +4,9 @@
 # What matters: one background session per parent, with Remote Control on and
 # `/pickup <parent>` as its prompt, in --cwd; the parent's model and effort
 # passed when its create line names them; `driver_session=<uuid>` logged on
-# the parent; a parent that already has one refused, and nothing started; the
+# the parent; a parent whose logged driver is not dead (live, parked, or unknown
+# to a faked session registry) refused, and nothing started; a dead one gets a
+# successor logged with relayed_from=, unless another session holds the parent; the
 # claude.ai/code link read from the session's output and printed, or said
 # missing without failing; a failing `claude --bg` passes its code through.
 # --relay: allowed only from the session holding the parent, however the
@@ -14,6 +16,7 @@
 # (a faked /proc/meminfo), a start or a relay is refused with the numbers.
 # `claude` and `work-item` are stubs; the tool runs from a copy beside the
 # work-item stub, as it finds its own work-item.
+import json
 import os
 import shutil
 import subprocess
@@ -53,7 +56,7 @@ WORK_ITEM = r'''#!/bin/sh
 case "$1" in
   show) [ -f "$STUB_ITEM" ] || { echo "no such item" >&2; exit 1; }; cat "$STUB_ITEM" ;;
   log) shift; echo "$*" >> "$STUB_ITEM.log"; [ -z "$STUB_LOG_RC" ] || exit "$STUB_LOG_RC" ;;
-  fold) echo "holder=$STUB_HOLDER" ;;
+  fold) echo "holder=$STUB_HOLDER"; echo "holder_stale=${STUB_HOLDER_STALE:-no}" ;;
   release|claim) echo "$1" >> "$STUB_ITEM.moves"
     [ "$1" = claim ] && [ -n "$STUB_CLAIM_RC" ] && { echo "held elsewhere" >&2; exit "$STUB_CLAIM_RC"; }
     exit 0 ;;
@@ -100,9 +103,14 @@ class DriverStart(unittest.TestCase):
         self.item = self.tmp / "item.md"
         self.item.write_text(ITEM % ("-", "-"))
         self.claude_log = self.tmp / "claude.log"
+        # The session registry and /proc that lib/sidlive.py reads a driver's liveness from.
+        self.sessions, self.pids = self.tmp / "sessions", self.tmp / "pids"
+        self.sessions.mkdir()
+        self.pids.mkdir()
         self.env = dict(os.environ, PATH="%s:%s" % (stubs, os.environ["PATH"]),
                         STUB_LOG=str(self.claude_log), STUB_ITEM=str(self.item),
-                        CLAUDE_PROC=str(self.proc))
+                        CLAUDE_PROC=str(self.proc), CLAUDE_SESSIONS_DIR=str(self.sessions),
+                        CLAUDE_PROC_ROOT=str(self.pids))
 
     def run_tool(self, *args, **env):
         return subprocess.run([sys.executable, str(self.tool), "--cwd", str(self.cwd), "--wait", "0", *args],
@@ -179,6 +187,78 @@ class DriverStart(unittest.TestCase):
         r = self.run_tool(PARENT)
         self.assertEqual(r.returncode, 1)
         self.assertIn("one session per yes", r.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.logged(), [])
+
+    # A logged driver read as /pickup reads a claim's holder: only a dead one gets a successor.
+    OLD = "c0ffee00-1111-2222-3333-444455556666"
+
+    def register(self, sid, pid, alive=True, status="busy", updated=1000):
+        (self.sessions / ("%d.json" % pid)).write_text(json.dumps(
+            {"pid": pid, "sessionId": sid, "procStart": "777", "status": status,
+             "statusUpdatedAt": updated, "updatedAt": updated}))
+        if alive:
+            (self.pids / str(pid)).mkdir()
+            (self.pids / str(pid) / "stat").write_text("%d (claude) S %s 777 0\n" % (pid, " ".join(["0"] * 18)))
+
+    def logged_driver(self, sid):
+        self.item.write_text(ITEM % ("-", "-") + "2026-11-06T10:07:00Z c116ad7b driver_session=%s "
+                             "driver_about=batch-x\n" % sid)
+
+    def test_a_dead_driver_gets_a_successor(self):
+        self.logged_driver(self.OLD)
+        self.register(self.OLD, 4242, alive=False)
+        r = self.run_tool(PARENT, STUB_HOLDER="c0ffee00", STUB_HOLDER_STALE="yes")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        n = "Driver %s: batch-x 2026-11-06 relay 1" % PARENT
+        bg = [c for c in self.calls() if c.startswith("--bg")]
+        self.assertEqual(bg, ["--bg --remote-control %s -n %s /pickup %s" % (n, n, PARENT)])
+        self.assertEqual(self.logged(), ["%s driver_session=%s driver_about=batch-x relayed_from=c0ffee00"
+                                         % (PARENT, UUID)])
+        self.assertEqual(self.moves(), [])
+
+    def test_a_dead_driver_whose_successor_cannot_start_claims_nothing(self):
+        self.logged_driver(self.OLD)
+        self.register(self.OLD, 4242, alive=False)
+        r = self.run_tool(PARENT, STUB_BG_RC="3")
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(self.moves(), [])
+        self.assertEqual(self.logged(), [])
+
+    def assert_refused(self, r, verdict):
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("session %s, %s: one session per yes" % (self.OLD, verdict), r.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.logged(), [])
+
+    def test_a_live_driver_is_refused(self):
+        self.logged_driver(self.OLD)
+        self.register(self.OLD, 4242)
+        self.assert_refused(self.run_tool(PARENT), "live")
+
+    def test_a_parked_driver_is_refused(self):
+        # Idle while the user prompts elsewhere is how a driver waits on its workflow.
+        self.logged_driver(self.OLD)
+        self.register(self.OLD, 4242, status="idle", updated=1000)
+        self.register("other-session", 5151, updated=2000)
+        self.assert_refused(self.run_tool(PARENT), "parked")
+
+    def test_a_driver_this_box_does_not_know_is_refused(self):
+        self.logged_driver(self.OLD)
+        self.assert_refused(self.run_tool(PARENT), "not known on this box")
+
+    def test_a_waiting_driver_is_refused(self):
+        # A permission prompt: alive, and never free to replace.
+        self.logged_driver(self.OLD)
+        self.register(self.OLD, 4242, status="waiting")
+        self.assert_refused(self.run_tool(PARENT), "waiting")
+
+    def test_a_dead_driver_is_not_replaced_while_another_session_holds_the_parent(self):
+        self.logged_driver(self.OLD)
+        self.register(self.OLD, 4242, alive=False)
+        r = self.run_tool(PARENT, STUB_HOLDER="bbbbbbbb")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("session bbbbbbbb holds the parent", r.stderr)
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.logged(), [])
 

@@ -310,8 +310,8 @@ def _live_claim_names(names, self8, hook_dir):
 # read-only check.
 #
 # Home is checked before session-live, and both only when dirty/unpushed are
-# already clean: both can shell out to `gh` (branch-home-gate.py up to three
-# 15s calls per mode, and session-live asks for its --card after the home
+# already clean: both can shell out to `gh` (branch-home-gate.py up to four
+# 12s calls per mode, and session-live asks for its --card after the home
 # check has), so a dirty mid-work tree -- the common
 # case, and the one Stop fires on every turn -- never pays that cost.
 #
@@ -674,6 +674,28 @@ def verdict_explain(verdict, root=""):
     return "\n".join(lines)
 
 
+def _day_count(v):
+    return v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))
+
+
+def _day_load(f):
+    """The day store, keeping only what day_decisions can add up; {} when it is
+    missing or not a JSON object."""
+    try:
+        with open(f, encoding="utf-8") as fh:
+            day = json.load(fh)
+    except (FileNotFoundError, ValueError):
+        return {}
+    if not isinstance(day, dict):
+        return {}
+    if not _day_count(day.get("last_prompt")):
+        del day["last_prompt"]
+    sessions = day.get("sessions")
+    day["sessions"] = {k: v for k, v in (sessions.items() if isinstance(sessions, dict) else ())
+                       if isinstance(v, dict) and _day_count(v.get("total")) and _day_count(v.get("junk"))}
+    return day
+
+
 # day_decisions -- fold this session's decision counts into the machine-wide
 # store beside sitting.json and answer the day's totals as (total, junk).
 # Decision load is spent across a day, not per chat (#99); a prompt gap past
@@ -681,17 +703,16 @@ def verdict_explain(verdict, root=""):
 # id, holding each session's own running counts rather than a delta, so a
 # replayed hook cannot double-count. junk rides beside the total, never
 # subtracted. A lock held elsewhere skips the write and answers the store as
-# it stands. A store that is not JSON raises, for the caller to report.
+# it stands. A store that is not a JSON object (a torn write, git conflict
+# markers) reads as an empty day, and the next locked write replaces it; a
+# wrong-typed value in one is dropped the same way.
 def day_decisions(sid, total, junk, now, gap):
     f = f"{state_dir()}/metrics/day-decisions.json"
     os.makedirs(os.path.dirname(f), exist_ok=True)
     if state_lock(f"{f}.lock"):
         try:
             # Read inside the lock: a read before it is the race the lock closes.
-            day = {}
-            if os.path.exists(f):
-                with open(f, encoding="utf-8") as fh:
-                    day = json.load(fh)
+            day = _day_load(f)
             if (day.get("last_prompt") or 0) > 0 and now - day["last_prompt"] > gap:
                 day = {"day_start": now, "sessions": {}}
             day["last_prompt"] = now
@@ -701,10 +722,7 @@ def day_decisions(sid, total, junk, now, gap):
             atomic.write(f, json.dumps(day, indent=2, ensure_ascii=False) + "\n")
         finally:
             state_unlock()
-    if not os.path.exists(f):
-        return 0, 0
-    with open(f, encoding="utf-8") as fh:
-        sessions = (json.load(fh).get("sessions") or {}).values()
+    sessions = _day_load(f).get("sessions", {}).values()
     return (sum(s.get("total") or 0 for s in sessions),
             sum(s.get("junk") or 0 for s in sessions))
 

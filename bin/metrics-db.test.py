@@ -567,6 +567,82 @@ class CardCostTest(FixtureTest):
                          [("kid", 1.75), ("parent", None)])
 
 
+PENCIL_LOG = """# Agent decisions
+
+### 20261005t101500z
+- The fixture default stands. Undo: revert it. ([#4](https://github.com/acme/widgets/pull/4))
+- read-from 20261005t101500z
+- A second call in the same second. Undo: drop it.
+
+### 20261012t080000z
+- A later call. Undo: revert. (no PR, branch claude/x)
+"""
+
+
+class DecisionFlowTest(FixtureTest):
+    def clone(self, name, log, url="https://github.com/acme/widgets.git"):
+        """A clone under the fixture home whose origin/decisions holds log."""
+        d = self.fx.home / name
+        git = lambda *a: subprocess.run(["git", "-C", str(d), *a], check=True, capture_output=True,
+                                        env={**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                                             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
+        (d / "docs").mkdir(parents=True)
+        git("init", "-q", "-b", "decisions")
+        (d / "docs" / "agent_decisions.md").write_text(log)
+        git("add", "docs")
+        git("commit", "-q", "--no-gpg-sign", "-m", "log")
+        git("update-ref", "refs/remotes/origin/decisions", "HEAD")
+        git("remote", "add", "origin", url)
+        return d, git
+
+    def test_github_flag_fetches_the_decisions_branch_before_reading_it(self):
+        d, git = self.clone("widgets", PENCIL_LOG.split("### 20261012")[0])
+        # origin moved on: a bare repo stands in for github.com, reached through insteadOf,
+        # so the origin url still names the repo and no network is touched
+        bare = self.fx.home / "remotes" / "widgets.git"
+        bare.parent.mkdir()
+        subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True, capture_output=True)
+        (d / "docs" / "agent_decisions.md").write_text(PENCIL_LOG)
+        git("commit", "-q", "--no-gpg-sign", "-am", "later call")
+        git("push", "-q", str(bare), "HEAD:refs/heads/decisions")
+        git("config", "url." + str(bare) + ".insteadOf", "https://github.com/acme/widgets.git")
+        later = "select count(*) from pencil where ts = '2026-10-12T08:00:00Z'"
+        self.build("--quiet")
+        self.assertEqual(self.fx.q(later), [(0,)])  # the clone's own origin/decisions is still the stale one
+        self.build("--github", "--quiet")
+        self.assertEqual(self.fx.q(later), [(1,)])
+        self.assertEqual(self.fx.q("select distinct repo from pencil"), [("acme/widgets",)])
+
+    def test_pencil_calls_come_from_each_clones_decisions_branch(self):
+        self.clone("widgets", PENCIL_LOG)
+        # a staler second clone of the same repo: the longer, append-only log wins
+        self.clone("widgets-wt-old", PENCIL_LOG.split("### 20261012")[0])
+        self.clone("no-decisions", "", url="https://example.com/other.git")
+        self.build("--quiet")
+        self.assertEqual(self.fx.q("select ts, repo from pencil order by ts, call"), [
+            ("2026-10-05T10:15:00Z", "acme/widgets"), ("2026-10-05T10:15:00Z", "acme/widgets"),
+            ("2026-10-12T08:00:00Z", "acme/widgets")])
+        self.assertEqual(self.fx.q("select count(*) from pencil where call like 'read-from%'"), [(0,)])
+
+    def test_agora_sittings_name_their_cards_and_curia_rolls_count_stamps(self):
+        log = self.fx.sd / "log"
+        log.mkdir()
+        (log / "2026-10-09-agora-widgets.md").write_text(
+            "# Agora sitting\n\n## 1788912201d654192b (a card)\nruled. Also 1788912201d654192b again, and 1788912202d654192b.\n")
+        (log / "2026-10-10-agora.md").write_text("# Agora sitting, all\n")
+        (log / "2026-10-10-checkpoint.md").write_text("1788912203d654192b is not a sitting\n")
+        roll = self.fx.sd / "curia" / "one" / "roll.md"
+        roll.parent.mkdir(parents=True)
+        roll.write_text("# Roll\n\n### 20261003t120000z\nthe user's words\n\n### 20261004t090000z\nmore\n")
+        self.build("--quiet")
+        self.assertEqual(self.fx.q("select day, scope from agora order by day"),
+                         [("2026-10-09", "widgets"), ("2026-10-10", "all")])
+        self.assertEqual(self.fx.q("select day, item_id from agora_items order by item_id"),
+                         [("2026-10-09", "1788912201d654192b"), ("2026-10-09", "1788912202d654192b")])
+        self.assertEqual(self.fx.q("select ts, curia from curia_roll order by ts"),
+                         [("2026-10-03T12:00:00Z", "one"), ("2026-10-04T09:00:00Z", "one")])
+
+
 class GithubTest(FixtureTest):
     def test_github_flag_loads_repos_issues_and_prs(self):
         r = self.build("--github")

@@ -70,10 +70,10 @@ import sys
 
 sys.dont_write_bytecode = True
 HOOK = "branch-home-gate"
-# Per gh call. Up to three run in a row and settings.json wraps the gate in a 60 s
+# Per gh call. Up to four run in a row and settings.json wraps the gate in a 60 s
 # timeout whose fail-closed fallback only runs if the hook exits first, so the
-# three must fit inside it.
-GH_SECS = 15
+# four must fit inside it.
+GH_SECS = 12
 
 
 class Quiet(Exception):
@@ -153,30 +153,82 @@ def stack_head(head, branch):
     return head.startswith("stack/") and "/".join(head.split("/")[2:]).startswith(branch + "/")
 
 
+def upstream_branch(work_root, branch):
+    """The branch name the local one tracks on its remote, or "" when it has
+    none: local `pr-399-x` tracking `origin/claude/y` has the head `claude/y`."""
+    # The remote the branch tracks; a stranger's same-named fork PR is
+    # dropped by find_home's owner filter, and the remote's default branch is
+    # never a PR head worth matching.
+    remote = git(work_root, "config", "--get", f"branch.{branch}.remote")[1]
+    ok, merge = git(work_root, "config", "--get", f"branch.{branch}.merge")
+    if not remote or remote == "." or not ok or not merge.startswith("refs/heads/"):
+        return ""
+    name = merge[len("refs/heads/"):]
+    # Published under its own name: the upstream is only where it started.
+    if git(work_root, "rev-parse", "--verify", "-q", f"refs/remotes/{remote}/{branch}")[0]:
+        return ""
+    default = git(work_root, "symbolic-ref", "-q", "--short", f"refs/remotes/{remote}/HEAD")[1]
+    return "" if name in ("main", "master", default.split("/", 1)[-1]) else name
+
+
+def remote_owner(work_root, remote):
+    """The lowercased owner in a remote's URL, or ""."""
+    if not remote:
+        return ""
+    m = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?/?$", git(work_root, "remote", "get-url", remote)[1])
+    return m.group(1).lower() if m else ""
+
+
+def holds(work_root, oid):
+    """True when oid is a commit in HEAD's history."""
+    return (isinstance(oid, str) and re.fullmatch(r"[0-9a-f]{40,64}", oid) is not None
+            and git(work_root, "merge-base", "--is-ancestor", oid, "HEAD")[0])
+
+
 def find_home(work_root, branch, board):
     """(found, card, unverified): why the branch has a home, its remote
     card as `pr <url>` / `issue <url>`, and why it could not be looked for;
     each "" when not. board: read the local item store first."""
     import state
-    if board and state.names_branch(state.board_union(), branch):
-        return f"a work item in {state.items_dir()} names it", "", ""
+    # A local name that differs from the one it tracks (`pr-399-x` tracking
+    # `claude/y`) is looked up by both, for the PR, the card and the issue.
+    names = list(dict.fromkeys(h for h in (branch, upstream_branch(work_root, branch)) if h))
+    if board:
+        text = state.board_union()
+        if any(state.names_branch(text, n) for n in names):
+            return f"a work item in {state.items_dir()} names it", "", ""
     if not shutil.which("gh"):
         return "", "", "gh is not installed here"
     failed = "gh pr list failed (not authenticated here?)"
     # Any PR with this head is a home: an open one is the point, and a
     # merged or closed one is still a durable record naming the branch.
-    prs = gh_json(work_root, "pr", "list", "--head", branch, "--state", "all", "--limit", "5", "--json", "url")
-    if prs is None:
-        return "", "", failed
-    url = prs[0].get("url") if isinstance(prs, list) and prs and isinstance(prs[0], dict) else None
-    if url:
-        return f"{url} has this head", f"pr {url}", ""
+    # Owners whose fork PRs are this branch's: origin's, and the remote the
+    # branch tracks (origin may be the upstream and the branch live on a fork).
+    tracked = git(work_root, "config", "--get", f"branch.{branch}.remote")[1]
+    owners = {o for o in (remote_owner(work_root, "origin"), remote_owner(work_root, tracked)) if o}
+    for head in names:
+        prs = gh_json(work_root, "pr", "list", "--head", head, "--state", "all", "--limit", "30",
+                      "--json", "url,isCrossRepository,headRepositoryOwner,headRefOid")
+        if prs is None:
+            return "", "", failed
+        # A PR from a stranger's same-named fork branch is not this branch's;
+        # one from origin's or the tracked remote's owner (a fork workflow) is,
+        # and so is one whose head commit this branch already holds: a
+        # contributor's PR checked out here, or a push that goes to a fork.
+        own = [p for p in prs if isinstance(p, dict) and (
+            not p.get("isCrossRepository")
+            or ((p.get("headRepositoryOwner") or {}).get("login") or "").lower() in owners
+            or holds(work_root, p.get("headRefOid")))
+        ] if isinstance(prs, list) else []
+        url = own[0].get("url") if own else None
+        if url:
+            return f"{url} has this head", f"pr {url}", ""
     # The exact --head lookup misses a mergify stack PR; broaden once.
     prs = gh_json(work_root, "pr", "list", "--state", "all", "--limit", "50", "--json", "url,headRefName")
     if prs is None:
         return "", "", failed
     for p in prs if isinstance(prs, list) else []:
-        if isinstance(p, dict) and stack_head(str(p.get("headRefName") or ""), branch) and p.get("url"):
+        if isinstance(p, dict) and any(stack_head(str(p.get("headRefName") or ""), n) for n in names) and p.get("url"):
             return f"{p['url']} has this head (a mergify stack PR)", f"pr {p['url']}", ""
     iss = gh_json(work_root, "issue", "list", "--state", "open", "--limit", "200",
                   "--json", "number,title,body,url")
@@ -188,7 +240,7 @@ def find_home(work_root, branch, board):
         if not isinstance(i, dict):
             continue
         text = f"{i.get('title') or ''} {i.get('body') or ''}".replace("\n", " ")
-        if state.names_branch(text, branch):
+        if any(state.names_branch(text, n) for n in names):
             iurl = i.get("url") or ""
             return f"open issue #{i.get('number')} names it", (f"issue {iurl}" if iurl else ""), ""
     return "", "", ""
