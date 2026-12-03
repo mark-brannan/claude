@@ -31,10 +31,11 @@ ASK = re.compile(
 )
 REASON = (
     'no-prose-gate: the turn ends asking permission ("%s") without AskUserQuestion. '
-    "Inside the order: do it now, then report. A one-way door: ask with AskUserQuestion "
-    "and options. Anything else: take the default, put a ruling card (default, undo, "
-    "until, risk) in the global board's ## Needs ruling via /card-write, and carry on. "
-    "Then end the turn again; this gate does not fire twice."
+    "Inside the order: do it now, then report. A one-way door: weigh it by the standing "
+    "orders' do-nothing and one-way-door tests, asking included; if asking wins, use "
+    "AskUserQuestion with options. Anything else: take the default, put a ruling card "
+    "(default, undo, until, risk) in the global board's ## Needs ruling via /card-write, "
+    "and carry on. Then end the turn again; this gate does not fire twice."
 )
 
 
