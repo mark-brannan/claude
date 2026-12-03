@@ -12,10 +12,10 @@ Record vs. reality. The board is one item file per card under
 decision memo and "Pending:" tail is a claim about GitHub or repo state; this
 skill checks the claim, not the decision behind it. Sonnet-shaped: many cheap `gh` calls, no open questions.
 
-**The read is capped.** `list --all` returns every live item, hundreds of
-them. A run checks at most 50 cards: only those whose line carries a link
-`gh` can check, skipping any whose brief already starts `Done/Ruled`, drawn
-at random (`shuf -n 50`). A card checked and still correct carries no mark,
+**The read is capped.** `list --all` returns every item, done and closed
+included, hundreds of them. A run checks at most 50 cards: only those whose
+line carries a link `gh` can check and whose status is not `done` or
+`closed`, drawn at random (`shuf -n 50`). A card checked and still correct carries no mark,
 so a fixed order would re-check the same 50 every run; a random draw lets
 repeated runs reach the whole board. The output says how many it left.
 
@@ -57,12 +57,11 @@ that's a `/agora` card.
 
 ## Fixes, applied directly (no dialog — these are corrections, not calls)
 
-- **Done card / merged PR, text still open:** prefix the brief with
-  `Done/Ruled <date> — <link>`, keep the original text as evidence, per
-  `/sweep`'s convention: `work-item show <id>`, copy the text under `## Brief`
-  (minus the `points:` line), and send the prefixed text back with
-  `work-item brief <id> -`. Edit briefs only: the status is left alone and
-  `/sweep` retires it.
+- **Done card / merged PR, text still open:** retire it by `/sweep`'s Retire
+  table: `work-item claim <id>` (an `open` card gets `log <id> status=ready`
+  first), then `log <id> status=done "evidence=<link>"`. A refused claim is
+  reported, not worked around; a `human-ruling` card is left for `/sweep`'s
+  tick. The brief is not edited.
 - **Stale memo:** append a one-line dated annotation under the memo's H1
   naming what superseded it. Never reword or delete the body.
 - **"Pending:" tail with no contract:** don't resolve it — rewrite it as a
