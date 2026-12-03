@@ -215,6 +215,11 @@ rm -rf "$T/run"
 bash -x "$SCRIPT" pr list >"$T/xtrace" 2>&1
 grep -q -e ghs_minted.dotted-name -e Bearer "$T/xtrace" && bad "bash -x never traces the token or the JWT" || ok
 bash "$SCRIPT" --agent-help | grep -q "settings/installations" && ok || bad "usage names the undo"
+rm -rf "$T/run"; mv "$T/token.json" "$T/token.away"
+out=$(bash "$SCRIPT" pr list 2>&1); rc=$?
+eq "$rc" 1 "a failed mint fails the call"
+case $out in *AGENT_BOT_OFF*) ok ;; *) bad "a failed mint names the AGENT_BOT_OFF escape: $out" ;; esac
+mv "$T/token.away" "$T/token.json"
 
 # --- --login: the App's slug as GitHub writes its author name ----------------
 cat > "$T/bin/curl" <<'G'
