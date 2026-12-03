@@ -22,6 +22,27 @@ def user_prompt:
      else false end);
 
 def lastline: split("\n") | map(select(test("\\S"))) | last // "";
+def firstline: split("\n") | map(select(test("\\S"))) | first // "";
+
+# A prompt the user typed, from either record it leaves: an enqueue, or a
+# user record the harness marks origin.kind "human". An opening prompt in the
+# desktop app leaves only the second.
+def typed_prompt:
+  (.type == "queue-operation" and .operation == "enqueue" and (.content // "") != "" and user_prompt)
+  or (.type == "user" and (.origin | type) == "object" and .origin.kind == "human" and (.isSidechain | not));
+
+# Its text: the reminders the harness prepends dropped, a slash command as typed.
+def typed_text:
+  (if .type == "queue-operation" then .content
+   else [ .message.content | strings, (arrays | .[] | objects | select(.type == "text") | .text) ] | join("\n") end)
+  | gsub("(?s)<system-reminder>.*?</system-reminder>"; "")
+  | if test("<command-name>") then
+      ([ match("<command-name>([^<]*)</command-name>").captures[0].string ] | first // "") as $n
+      | ([ match("(?s)<command-args>(.*?)</command-args>").captures[0].string ] | first // "") as $a
+      | [$n, $a] | map(select(. != "")) | join(" ")
+    else . end;
+
+def unfence: split("\n") | map(select(test("^\\s*```") | not)) | join("\n");
 
 # --- what counts as an ask ------------------------------------------------
 # The original test -- last non-blank line ends in "?" -- misses the exact
@@ -657,15 +678,17 @@ def tier($prompt):
       # cats or lists a curia has not sat on it, and stamping its floor
       # there would be a lie in the record.
       # Candidates only: the hook keeps the ones whose digest exists.
-      last_prompt: ([ $E[].value
-                      | select(.type == "queue-operation" and .operation == "enqueue"
-                               and (.content // "") != "")
-                      | .content ] | last // ""
-                    | clean_human(1e15) | split("\n") | map(select(test("\\S"))) | first // ""
+      # A prompt that is all fence or paste (a hand-off) keeps its first line.
+      last_prompt: ([ $E[].value | select(typed_prompt) | typed_text
+                      | select(test("\\S") and (test("^\\s*<(task-notification|agent-message|system-reminder|local-command-)") | not)) ]
+                    | last // ""
+                    | gsub("</pasted_content[^>]*>"; "</pasted_content>")
+                    | (clean_human(1e15) | unfence | firstline) as $c
+                    | if $c != "" then $c
+                      else gsub("</?pasted_content[^>]*>"; "") | unfence | clean_human(1e15) | firstline end
                     | redact | .[0:200]),
       curia_refs:  ([ $E[].value
-                      | select(.type == "queue-operation" and .operation == "enqueue")
-                      | .content // "" ]
+                      | select(typed_prompt) | typed_text ]
                     | map([ match("(?:state/global/curia/|[Cc]uria[/ ]+|[Cc]onfer +)([a-z0-9][a-z0-9-]*)"; "g")
                             | .captures[0].string ])
                     | add // []
