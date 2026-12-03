@@ -65,7 +65,9 @@ def main():
     payload = sys.stdin.buffer.read()
     since = str(int(time.time()))
     run(["python3", os.path.join(HOOK_DIR, "..", "bin", "input-export"), "--quiet"], b"", INPUT_SECS)
-    run(["python3", os.path.join(HOOK_DIR, "stop-continuity.py")], payload, CONTINUITY_SECS)
+    # The cap it is killed at, so its own git deadline ends inside it.
+    run(["python3", os.path.join(HOOK_DIR, "stop-continuity.py")], payload, CONTINUITY_SECS,
+        env=dict(os.environ, STOP_CONTINUITY_SECS=str(CONTINUITY_SECS)))
     env = dict(os.environ, STOP_VERDICT_SINCE=since)
     out = run(["python3", os.path.join(HOOK_DIR, "metrics-live.py"), "stop", "0", "show"],
               payload, READOUT_SECS, env=env, keep_stdout=True)

@@ -59,6 +59,16 @@ class StopSequenceTest(unittest.TestCase):
         self.assertGreaterEqual(since, before)
         self.assertTrue(lines[1].endswith('{"session_id":"s"}'))
 
+    def test_continuity_is_told_the_cap_it_is_killed_at(self):
+        # Its git deadline ends inside this cap; one owner, so they cannot drift.
+        self.stub_py("stop-continuity.py",
+                     'open(os.environ["LOG"], "a").write(os.environ.get("STOP_CONTINUITY_SECS", "unset") + "\\n")')
+        self.stub_py("metrics-live.py", "")
+        env = {k: v for k, v in os.environ.items() if k != "STOP_CONTINUITY_SECS"}
+        subprocess.run([sys.executable, str(self.dir / "stop-sequence.py")], input=b"{}",
+                       env=dict(env, LOG=str(self.log)), timeout=30, check=True)
+        self.assertEqual(self.log.read_text().splitlines()[0], "290")
+
     def test_hung_continuity_is_killed_whole_and_readout_still_runs(self):
         pidfile = self.dir / "child.pid"
         self.stub_py("stop-continuity.py",

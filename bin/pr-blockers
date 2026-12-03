@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] <owner/repo#n | PR URL>
+# pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>
 #
 # One line per thing that keeps the pull request from merging, each naming its
 # cause and its remedy. Exit 0 when there are none, 1 when there are, 2 when
@@ -26,6 +26,19 @@
 # line again: the fixer has replied, or will not come. The PR-ownership
 # section of rules/code.md holds the contract this serves.
 #
+# --ci-review asks whether CI's review covered the current head, for a caller
+# that counts it as a review round (a batch driver's clean test): a head whose
+# review workflow skipped it prints a `CI review skipped` line carrying the
+# triage job's reason (its `review triage: skip (<why>)` notice), and a head
+# with no triage verdict prints a `CI review: no verdict` line. A check run's
+# name is its workflow's to choose, so a verdict counts only from the triage
+# job of a workflow that, on the base branch, calls the shared review, with an
+# outcome the triage writes, on a PR from the repo itself, and only when one
+# workflow carries it. Each line is
+# a blocker (exit 1) that neither stops --wait nor clears with time. Without
+# the flag neither is read, so a PR the review skipped is not held from its
+# author's hand-over. The triage job is mark-brannan/.github's claude-review.yml.
+#
 # Lines come in priority order: open conversations (unresolved review threads,
 # requested changes) first, then merge conflicts, then everything else
 # (signatures, draft, checks). Both need a human or a merge before the checks
@@ -48,6 +61,7 @@
 # GraphQL bucket has budget. When GitHub answers 403 "rate limit
 # exceeded" the PR is unreadable, which is itself what blocks the caller: it
 # prints one blocker line with the reset time and exits 1, not 2.
+import base64
 import json
 import os
 import re
@@ -55,6 +69,7 @@ import shlex
 import subprocess
 import sys
 import time
+import urllib.parse
 from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
@@ -105,7 +120,8 @@ class NotOpen(Exception):
     """Not an open pull request; str(e) says what it is."""
 
 
-def gh(*args):
+def gh(*args, missing=None):
+    """missing: the reply to return for an HTTP 404, where absence is an answer."""
     p = subprocess.run(["gh", *args], capture_output=True, text=True)
     if p.returncode != 0:
         if "rate limit" in (p.stderr + p.stdout).lower():
@@ -113,6 +129,8 @@ def gh(*args):
         if ghrest.NO_GRAPHQL in p.stderr + p.stdout:
             raise NoGraphQL()
         tail = ((p.stderr or p.stdout).strip().splitlines() or ["failed"])[-1]
+        if missing is not None and "HTTP 404" in tail:
+            return missing
         if "Could not resolve to a PullRequest" in tail or (  # the PR read itself; a 404 on a later route is still exit 2
                 "HTTP 404" in tail and re.fullmatch(r"repos/[^/]+/[^/]+/pulls/\d+", args[-1])):
             raise NotOpen("not a pull request (an issue, or no such number)")
@@ -178,10 +196,15 @@ BOT_LOGINS = {"claude", "claude[bot]"}  # GraphQL drops the [bot] that REST keep
 def fixer_pending(checks):
     """The name of a fixer check still queued or running, else None."""
     for r in checks or []:
-        name = r.get("name") or ""
-        if (name == "fixer" or name.endswith("/ fixer")) and is_pending(r):
-            return name
+        if job_named(r, "fixer") and is_pending(r):
+            return r["name"]
     return None
+
+
+def job_named(r, job):
+    """A check run of the job, called directly or through a reusable workflow (`<caller job> / <job>`)."""
+    name = r.get("name") or ""
+    return name == job or name.endswith(f"/ {job}")
 
 
 def fixers(t, head):
@@ -217,6 +240,115 @@ def conversations(threads, decision, head=None, fixer=None):
     return out
 
 
+RUNS = """query($o:String!,$r:String!,$oid:GitObjectID!,$tree:String!){repository(owner:$o,name:$r){
+callers:object(expression:$tree){... on Tree{entries{path object{... on Blob{text}}}}}
+object(oid:$oid){... on Commit{checkSuites(first:50){pageInfo{hasNextPage} nodes{app{slug} workflowRun{file{path}} checkRuns(first:50){pageInfo{hasNextPage}
+nodes{name status conclusion startedAt annotations(last:20){nodes{message}}}}}}}}}}"""
+# A workflow file on the base branch that calls the shared review; only its runs can carry a verdict.
+CALLER = re.compile(r"^[\s-]*uses:\s*['\"]?mark-brannan/\.github/\.github/workflows/claude-review\.yml@", re.M)
+# claude-review.yml's tier step; an outcome word it never writes is no verdict.
+VERDICT = re.compile(r"review triage: (skip|default|deep) \((.*)\)\s*$", re.S)
+
+
+def is_triage(r, callers):
+    """A check run that may carry the review's verdict: the triage job of a base-branch caller's run."""
+    return job_named(r, "triage") and r.get("app") == "github-actions" and r.get("workflow") in callers
+
+
+def rest_run(c):
+    """A REST check run as statusCheckRollup's row."""
+    return {"name": c["name"], "status": c["status"].upper(), "conclusion": (c["conclusion"] or "").upper(),
+            "startedAt": c.get("started_at") or ""}
+
+
+def head_runs(owner, repo, sha, base):
+    """(the base commit's review callers, by path; the head's check runs, each with its app, workflow and notices).
+    The base is read by oid, never by branch name, which a tag of the same name shadows."""
+    try:
+        reply = json.loads(gh("api", "graphql", "-f", f"query={RUNS}", "-f", f"o={owner}", "-f", f"r={repo}",
+                              "-f", f"oid={sha}", "-f", f"tree={base}:.github/workflows"))["data"]["repository"]
+        callers = {e["path"] for e in (reply["callers"] or {}).get("entries") or []
+                   if CALLER.search((e.get("object") or {}).get("text") or "")}
+        connection = (reply["object"] or {}).get("checkSuites") or {}
+        suites = connection.get("nodes") or []
+        if (connection.get("pageInfo") or {}).get("hasNextPage") or any(
+                (s["checkRuns"].get("pageInfo") or {}).get("hasNextPage") for s in suites):
+            raise NoGraphQL()  # a full connection may hide the triage run; the REST route pages everything
+        return callers, [{**r, "app": (s.get("app") or {}).get("slug"),
+                          "workflow": ((s.get("workflowRun") or {}).get("file") or {}).get("path"),
+                          "notices": [a["message"] for a in r["annotations"]["nodes"]]}
+                         for s in suites for r in s["checkRuns"]["nodes"]]
+    except NoGraphQL:
+        return rest_head_runs(f"repos/{owner}/{repo}", sha, base)
+
+
+REST_CALLERS = {}  # (repo path, base oid) -> the review callers; --wait ticks share it
+EDITS_WORKFLOWS = {}  # (repo, PR, head oid) -> whether the PR edits a workflow file
+
+
+def rest_head_runs(r, sha, base):
+    """head_runs over REST: a run's workflow is read through its job only for a run named triage."""
+    callers = REST_CALLERS.get((r, base))  # a base oid's files never change, so a wait reads them once
+    if callers is None:
+        listed = json.loads(gh("api", f"{r}/contents/.github/workflows?ref={base}", missing="[]") or "[]")
+        callers = REST_CALLERS[(r, base)] = {e["path"] for e in listed if e.get("type") == "file" and CALLER.search(
+            base64.b64decode(ghrest.rest(run_gh, f"{r}/contents/{urllib.parse.quote(e['path'])}?ref={base}")["content"]
+                             ).decode("utf-8", "replace"))}
+    runs = []
+    for c in ghrest.rest_pages(run_gh, f"{r}/commits/{sha}/check-runs", "check_runs"):
+        run = {**rest_run(c), "app": (c.get("app") or {}).get("slug"), "workflow": None, "notices": []}
+        if job_named(run, "triage") and run["app"] == "github-actions":
+            job = ghrest.rest(run_gh, f"{r}/actions/jobs/{c['id']}")
+            run["workflow"] = ghrest.rest(run_gh, f"{r}/actions/runs/{job['run_id']}").get("path")
+            run["notices"] = [a["message"] for a in ghrest.rest_pages(run_gh, f"{r}/check-runs/{c['id']}/annotations")]
+        runs.append(run)
+    return callers, runs
+
+
+def ci_review(callers, runs, sha, unreadable=None):
+    """One line when CI's review skipped this head or left no verdict on it; none while triage runs.
+    unreadable names why no run on this head can be trusted: a fork's workflows are its author's to write,
+    and a PR that edits a workflow file runs its own copy of it."""
+    fix = "fix: count no clean review round on this head until a review covers it"
+    if unreadable:
+        return [f"CI review: no verdict on head {sha[:7]}, {unreadable}; {fix}"]
+    if not callers:
+        return [f"CI review: no verdict on head {sha[:7]}, no workflow on the base branch calls the review; {fix}"]
+    triage = [r for r in runs if is_triage(r, callers)]
+    if any(is_pending(r) for r in triage):
+        return []  # its `check pending` line already holds the PR
+    reviews = [r for r in runs if job_named(r, "review") and r.get("app") == "github-actions"]
+    verdicts = [(r.get("startedAt") or "", r["workflow"], m) for r in triage
+                for m in [VERDICT.match(x or "") for x in r.get("notices") or []] if m]
+    if len({v[1] for v in verdicts}) > 1:
+        return [f"CI review: no verdict on head {sha[:7]}, more than one workflow claims to be its triage; {fix}"]
+    if not verdicts:
+        return [f"CI review: no verdict on head {sha[:7]}, no triage notice found; {fix}"]
+    m = sorted(verdicts, key=lambda v: v[0])[-1][2]  # the latest run's last notice is its final word
+    if m[1] != "skip":
+        if any(is_pending(r) for r in reviews):
+            return []
+        if not any(r.get("conclusion") != "SKIPPED" for r in reviews):  # a notice only says a review will run
+            return [f"CI review: no review run found on head {sha[:7]}; {fix}"]
+        return []
+    return [f"CI review skipped head {sha[:7]}: {oneline(m[2], 200)}; {fix}"]
+
+
+def touches_workflows(owner, repo, n, head):
+    """Whether a PR's changed files include a workflow file, read over REST, which GraphQL-less sessions share.
+    Read once per head: a wait's ticks share the answer, and a push is a new head."""
+    key = (f"{owner}/{repo}", n, head)
+    if key not in EDITS_WORKFLOWS:
+        EDITS_WORKFLOWS[key] = edits_workflows(owner, repo, n)
+    return EDITS_WORKFLOWS[key]
+
+
+def edits_workflows(owner, repo, n):
+    files = ghrest.rest_pages(run_gh, f"repos/{owner}/{repo}/pulls/{n}/files")
+    paths = [p for f in files for p in (f["filename"], f.get("previous_filename") or "")]
+    return any(p.startswith(".github/workflows/") for p in paths)
+
+
 def must_be_open(state, merged=False):
     """state as GitHub spells it, any case; a read without one is open, the old contract."""
     if merged or (state or "OPEN").upper() != "OPEN":
@@ -225,7 +357,8 @@ def must_be_open(state, merged=False):
 
 def graphql_read(owner, repo, n):
     pr = json.loads(gh("pr", "view", n, "--repo", f"{owner}/{repo}", "--json",
-                       "mergeStateStatus,mergeable,statusCheckRollup,headRefName,headRefOid,reviewDecision,state"))
+                       "mergeStateStatus,mergeable,statusCheckRollup,headRefName,headRefOid,reviewDecision,state,"
+                       "isCrossRepository,baseRefOid"))
     must_be_open(pr.get("state"))
     replies = values(gh("api", "graphql", "--paginate", "-f", f"query={COMMITS}",
                         "-f", f"owner={owner}", "-f", f"name={repo}", "-F", f"n={n}"))
@@ -252,15 +385,15 @@ def rest_read(owner, repo, n):
         if rv["state"] in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
             latest[(rv["user"] or {}).get("login")] = rv["state"]
     # No workflow name on this route, so superseded() keys REST runs on name alone.
-    checks = [{"name": c["name"], "status": c["status"].upper(), "conclusion": (c["conclusion"] or "").upper(),
-               "startedAt": c.get("started_at") or ""}
-              for c in ghrest.rest_pages(run_gh, f"{r}/commits/{sha}/check-runs", "check_runs")]
+    checks = [rest_run(c) for c in ghrest.rest_pages(run_gh, f"{r}/commits/{sha}/check-runs", "check_runs")]
     checks += [{"context": s["context"], "state": s["state"].upper()}
                for s in ghrest.rest(run_gh, f"{r}/commits/{sha}/status").get("statuses") or []]
     view = {"mergeStateStatus": pr["mergeable_state"].upper(),
             "mergeable": {True: "MERGEABLE", False: "CONFLICTING"}.get(pr["mergeable"], "UNKNOWN"),
             "statusCheckRollup": checks, "headRefName": pr["head"]["ref"], "headRefOid": sha,
-            "reviewDecision": "CHANGES_REQUESTED" if "CHANGES_REQUESTED" in latest.values() else ""}
+            "reviewDecision": "CHANGES_REQUESTED" if "CHANGES_REQUESTED" in latest.values() else "",
+            "isCrossRepository": ((pr["head"].get("repo") or {}).get("full_name") or "").lower() != f"{owner}/{repo}".lower(),
+            "baseRefOid": (pr.get("base") or {}).get("sha")}
     commits = [{"oid": c["sha"], "author": {"name": c["commit"]["author"]["name"],
                                             "user": {"login": (c.get("author") or {}).get("login")}},
                 "signature": {"isValid": c["commit"]["verification"]["verified"],
@@ -284,7 +417,7 @@ def rest_read(owner, repo, n):
     return view, commits, threads
 
 
-def blockers(owner, repo, n, leave_easy=False):
+def blockers(owner, repo, n, leave_easy=False, review=False):
     try:
         pr, commits, threads = graphql_read(owner, repo, n)
     except NoGraphQL:
@@ -314,22 +447,30 @@ def blockers(owner, repo, n, leave_easy=False):
             out.append(f"check failing: {name} ({done.lower()}); fix: read its log and repair the cause")
     if state == "UNKNOWN" or pr["mergeable"] == "UNKNOWN":
         out.append("GitHub has not yet computed whether the PR can merge; fix: run pr-blockers again in a minute")
+    if review:
+        unreadable = None
+        if pr.get("isCrossRepository") is not False or not pr.get("baseRefOid"):  # unread: fail closed
+            unreadable = "a fork's pull request is never reviewed by CI"
+        elif touches_workflows(owner, repo, n, pr["headRefOid"]):
+            unreadable = "the PR edits a workflow file, so the run that wrote a verdict may be its own copy"
+        callers, runs = (set(), []) if unreadable else head_runs(owner, repo, pr["headRefOid"], pr["baseRefOid"])
+        out += ci_review(callers, runs, pr["headRefOid"], unreadable)
     out = talk + conflicts + out
     if state == "BLOCKED" and not out:
         out.append("BLOCKED, cause not named by pr-blockers: likely review approval or a ruleset rule")
     return out
 
 
-USAGE = "usage: pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] <owner/repo#n | PR URL>\n"
+USAGE = "usage: pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>\n"
 WAITING = ("check pending:", "GitHub has not yet computed")  # lines that time alone may clear
-IDLE = ("the PR is a draft",)  # lines that neither stop a wait nor clear with time
+IDLE = ("the PR is a draft", "CI review")  # lines that neither stop a wait nor clear with time
 FIXERS = "fixer's:"  # --leave-easy: not the caller's, so no exit code and no stop to a wait
 
 
-def attempt(ref, leave_easy=False):
+def attempt(ref, leave_easy=False, review=False):
     """One read: (lines, None), or ([], exit code) when the PR is not open (3) or unreadable (2)."""
     try:
-        return blockers(*ref, leave_easy=leave_easy), None
+        return blockers(*ref, leave_easy=leave_easy, review=review), None
     except RateLimited:
         return [f"GitHub API rate limit exceeded; pr-blockers cannot read the PR until {reset_time()}; "
                 "fix: wait for the reset, then run pr-blockers again"], None
@@ -349,12 +490,12 @@ def report(lines):
     return 1 if any(not x.startswith(FIXERS) for x in lines) else 0
 
 
-def wait(ref, timeout, leave_easy=False):
+def wait(ref, timeout, leave_easy=False, review=False):
     interval = float(os.environ.get("PRB_WAIT_INTERVAL", 30))
     deadline = time.monotonic() + timeout
     lines, failed = None, False
     while True:
-        got, rc = attempt(ref, leave_easy)
+        got, rc = attempt(ref, leave_easy, review)
         if rc == 2 and not failed:
             failed = True  # one transient failure is retried on the next tick
         elif rc:
@@ -377,13 +518,15 @@ def wait(ref, timeout, leave_easy=False):
 
 
 def main(argv):
-    do_wait, leave_easy, timeout, refs = False, False, 540.0, []
+    do_wait, leave_easy, review, timeout, refs = False, False, False, 540.0, []
     it = iter(argv)
     for a in it:
         if a == "--wait":
             do_wait = True
         elif a == "--leave-easy":
             leave_easy = True
+        elif a == "--ci-review":
+            review = True
         elif a == "--timeout":
             try:
                 timeout = float(next(it, ""))
@@ -402,8 +545,8 @@ def main(argv):
         return 2
     ref = parse(refs[0])
     if do_wait:
-        return wait(ref, timeout, leave_easy)
-    lines, rc = attempt(ref, leave_easy)
+        return wait(ref, timeout, leave_easy, review)
+    lines, rc = attempt(ref, leave_easy, review)
     return rc or report(lines)
 
 

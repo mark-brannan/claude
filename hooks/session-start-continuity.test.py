@@ -26,6 +26,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HOOK = Path(__file__).resolve().parent / "session-start-continuity.py"
+sys.path.insert(0, str(HOOK.parent.parent / "lib"))
+import lock  # noqa: E402
 
 CHECKPOINT = ("- session abc — worked on the thing\n- next: more thing\n\n"
               "## Uncommitted at Stop\n M foo.sh\n\n## Other\n")
@@ -350,7 +352,7 @@ class Freshen(unittest.TestCase):
         self.g("clone", "-q", str(T / "origin.git"), str(T / "sr"))
         self.sr = T / "sr"
         os.environ["CLAUDE_STATE_REPO"] = str(self.sr)
-        self.lock = self.sr / ".git" / "claude-state-push.lock.d"
+        self.lock = self.sr / ".git" / "claude-state-push.lock"
         self.hook = load_hook()
 
     def tearDown(self):
@@ -384,7 +386,10 @@ class Freshen(unittest.TestCase):
         self.assertFalse((gd / "rebase-merge").exists(), "no rebase-merge/ left behind")
         self.assertFalse((gd / "rebase-apply").exists(), "no rebase-apply/ left behind")
         self.assertEqual(self.g("-C", str(self.sr), "stash", "list"), "", "nothing stranded in a stash")
-        self.assertFalse(self.lock.exists(), "the push lock is released")
+        self.assertTrue(self.lock_free(), "the push lock is released")
+
+    def lock_free(self):
+        return not lock.held(self.lock)
 
     def test_fast_forwards_around_a_dirty_tree(self):
         want = self.upstream_moves()
@@ -436,15 +441,16 @@ class Freshen(unittest.TestCase):
     def test_a_held_lock_skips_the_freshen(self):
         self.upstream_moves()
         before = self.head()
-        self.lock.mkdir()
-        (self.lock / "meta").write_text(f"pid={os.getpid()}\nhostname={os.uname().nodename}\n")
+        holder = os.open(self.lock, os.O_RDWR | os.O_CREAT)  # another open file: flock tells it from the hook's own
+        self.addCleanup(os.close, holder)
+        lock.acquire(holder)
         calls = self.T / "calls"
         self.shim(f'echo "$@" >> {calls}')
         self.hook.LOCK_WAIT = 0
         self.hook.pull(str(self.sr))
         self.assertFalse(calls.exists(), "no git runs while another actor holds the lock")
         self.assertEqual(self.head(), before)
-        self.assertTrue(self.lock.is_dir(), "the other holder's lock is left alone")
+        self.assertFalse(self.lock_free(), "the other holder's lock is left alone")
 
 
 if __name__ == "__main__":
