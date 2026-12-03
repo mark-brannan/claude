@@ -27,6 +27,7 @@ AD = Path(__file__).resolve().parent / "agent-decision"
 STAMP = re.compile(r"^### \d{8}t\d{6}z$")
 GH = """#!/bin/sh
 f="$GH_STUB/$(printf '%s_%s' "$1" "$2" | tr '/' '_').json"
+[ -f "$f.404" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
 [ -f "$f.err" ] && { cat "$f.err" >&2; exit 1; }
 [ -f "$f" ] && cat "$f" && exit 0
 [ "$1 $2" = "pr view" ] && echo "GraphQL is not available" >&2
@@ -483,6 +484,19 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.assertEqual(p.returncode, 1)
         self.assertIn("cannot read", p.stderr)
         self.assertEqual(len(self.bullets(self.branch_log())), 2)
+
+    def test_a_bare_number_that_is_nothing_in_this_repo_does_not_block_the_log_line(self):
+        self.pr(body="Part of #3, mirrors dotfiles #526.")
+        self.said("repos/o/r/issues/3", body="the issue's rule")
+        (self.stub / "api_repos_o_r_issues_526.json.404").write_text("")
+        self.verdict('{"verdict":"consistent"}')
+        self.assertEqual(self.run_ad("a call").returncode, 0)
+        self.assertIn("the issue's rule", self.seen.read_text())
+        # a closing reference that 404s, or a bare one that fails any other way, still refuses
+        self.pr(issues=[526], body="Part of #3.")
+        p = self.run_ad("another call")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("issue #526", p.stderr)
 
     CLAIMS = ["Solace chose the scale", "the human ruled the scale", "the user ruled the scale", "scale set per the user",
               "scale kept on the user's order", "the user asked for the scale", "scale kept as ordered",

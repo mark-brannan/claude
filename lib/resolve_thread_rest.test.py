@@ -35,7 +35,10 @@ elif a[1].endswith("/ccr/review_threads"):
 elif a[1].startswith("repos/o/r/pulls/comments/"):
     print(open(d + "/last.json").read())
 elif a[1] == "repos/o/r/pulls/7":
-    print(json.dumps({"head": {"ref": "feat"}}))
+    pr = {"head": {"ref": "feat", "sha": ""}, "base": {"ref": "main"}, "state": "open"}
+    if os.path.exists(d + "/pr.json"):
+        pr.update(json.load(open(d + "/pr.json")))
+    print(json.dumps(pr))
 else:
     sys.exit(1)
 '''
@@ -91,6 +94,10 @@ class RestRoute(unittest.TestCase):
                          ["repos/o/r/pulls/7/comments/99/replies", "repos/o/r/pulls/7/ccr/comments/99/resolve"])
         self.assertIn("body=" + SIGNED, calls[[c[3] if len(c) > 3 else "" for c in calls].index("repos/o/r/pulls/7/comments/99/replies")])
 
+    def test_reply_with_a_spaced_model_name(self):
+        rc, _, _ = self.run_w(self.H, "--reply", "\U0001f916 Fixed.\n\n\U0001f916 Opus 5.5 · medium · a0e46df2")
+        self.assertEqual(rc, 0)
+
     def test_reply_only_leaves_it_open(self):
         rc, out, calls = self.run_w(self.H, "--reply-only", SIGNED)
         self.assertEqual((rc, out.strip()), (0, f"replied on {self.H}"))
@@ -106,6 +113,81 @@ class RestRoute(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("repos/o/r/pulls/7/comments/99/replies", out)
         self.assertEqual(self.posts(calls), [])
+
+    def commit(self, msg):
+        subprocess.run(["git", "-C", str(self.repo), "-c", "user.name=t", "-c", "user.email=t@t",
+                        "commit", "-q", "--allow-empty", "-m", msg], check=True)
+        return subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def git(self, *args):
+        subprocess.run(["git", "-C", str(self.repo), *args], check=True)
+
+    def pr(self, **kw):
+        (self.T / "pr.json").write_text(json.dumps(kw))
+
+    def detached_fixer(self):
+        """origin/main at base, the PR's head one commit past it, HEAD detached there."""
+        base = self.commit("base")
+        self.git("update-ref", "refs/remotes/origin/main", base)
+        head = self.commit("pr head")
+        self.pr(head={"ref": "feat", "sha": head})
+        self.git("checkout", "-q", "--detach")
+        return base, head
+
+    def assert_refused(self, label, why):
+        rc, out, calls = self.run_w(self.H, "--reply", SIGNED)
+        self.assertEqual(rc, 1, label)
+        self.assertIn("repos/o/r/pulls/7/comments/99/replies", out, label)
+        self.assertIn(why, out, label)
+        self.assertEqual(self.posts(calls), [], label)
+
+    def test_reply_accepted_detached_at_or_past_the_pr_head(self):
+        self.detached_fixer()
+        for label in ("at the head", "a fix on top"):
+            if label == "a fix on top":
+                self.commit("fix")
+            (self.T / "state.json").write_text('{"resolved": false}')
+            rc, out, _ = self.run_w(self.H, "--reply", SIGNED)
+            self.assertEqual((rc, out.strip()), (0, f"resolved {self.H}"), label)
+
+    def test_reply_refused_detached_behind_the_pr_head(self):
+        base, _ = self.detached_fixer()
+        self.git("checkout", "-q", "--detach", base)
+        self.assert_refused("behind the head", "does not contain")
+
+    def test_reply_refused_detached_with_an_unfetched_head(self):
+        self.detached_fixer()
+        self.pr(head={"ref": "feat", "sha": "e" * 40})
+        self.assert_refused("unfetched head", "is not fetched")
+
+    def test_reply_refused_detached_without_a_usable_head_sha(self):
+        self.detached_fixer()
+        for sha in ("", "not-a-sha"):
+            self.pr(head={"ref": "feat", "sha": sha})
+            self.assert_refused(f"head sha {sha!r}", "no head commit")
+
+    def test_reply_refused_detached_once_the_head_is_on_the_base(self):
+        _, head = self.detached_fixer()
+        self.git("update-ref", "refs/remotes/origin/main", head)
+        self.assert_refused("head merged into origin/main", "already on origin/main")
+
+    def test_reply_refused_detached_when_the_base_cannot_be_compared(self):
+        self.detached_fixer()
+        tree = subprocess.run(["git", "-C", str(self.repo), "hash-object", "-t", "tree", "-w", "/dev/null"],
+                              check=True, capture_output=True, text=True).stdout.strip()
+        self.git("update-ref", "refs/remotes/origin/main", tree)
+        self.assert_refused("base ref is not a commit", "cannot compare with origin/main")
+
+    def test_reply_refused_detached_on_a_closed_pr(self):
+        _, head = self.detached_fixer()
+        self.pr(head={"ref": "feat", "sha": head}, state="closed")
+        self.assert_refused("closed PR", "the PR is closed")
+
+    def test_reply_refused_detached_without_the_base_ref(self):
+        self.detached_fixer()
+        self.git("update-ref", "-d", "refs/remotes/origin/main")
+        self.assert_refused("no origin/main", "origin/main is missing")
 
     def test_resolve_failure_after_reply_says_not_to_repost(self):
         (self.T / "resolvefail").write_text("")
