@@ -100,17 +100,24 @@ PR_REF = re.compile(r"\[#\d+\]\((https://github\.com/[^/\s]+/[^/\s]+)/pull/(\d+)
 SLUG = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 STAMP = re.compile(r"\d{8}t\d{6}z")
 APOS = "['\u2019]"
-WHO = r"(?:solace|the\s+user|the\s+owner|the\s+human)"
+# A noun right after "the user" makes a compound ("the user id", "the user-facing text"), not a person.
+COMPOUND = (r"(?:id|ids|name|names|agent|agents|table|tables|row|rows|record|records|column|columns|field|fields|"
+            r"data|account|accounts|profile|profiles|model|input|inputs|list|key|keys|type|types|object|objects|"
+            r"settings|config|session|sessions|interface|guide|manual|story|stories|group|groups|role|roles|"
+            r"email|login|handle|count|path|home|directory|dir|file|files|prompt|prompts|message|messages|"
+            r"level|space|mode|scope|experience|query|queries|entry|entries|string|token|tokens|permission|"
+            r"permissions|repo|repos|org|team|sid|uid)")
+WHO = rf"(?:solace|the\s+user|the\s+owner|the\s+human)(?!-\w|\s+{COMPOUND}\b)"
 VERB = (r"(?:chose|chosen|ruled|ordered|decided|asked|requested|directed|instructed|approved|picked|wanted|"
         r"said|told|preferred|agreed|confirmed)")
 NOUN = r"(?:order|orders|ruling|request|instruction|instructions|direction|choice|decision)"
 CLAIM = re.compile(
     rf"\b{WHO}(?:{APOS}s)?\s+(?:(?:has|had|have|also|then|already|just|\w+ly)\s+){{0,2}}{VERB}\b"
-    rf"|\bper\s+{WHO}\b"
+    rf"|\bper\s+{WHO}\b(?!{APOS}s\s+{COMPOUND}\b)"
     rf"|\b{WHO}{APOS}s\s+{NOUN}\b"
     rf"|\b(?:on|at|by)\s+{WHO}\s+{NOUN}\b"
     r"|\bas\s+(?:ordered|ruled|instructed|directed|requested)\b(?!\s+by\b)"
-    rf"|\b(?:ruled|ordered|chosen|decided|requested|directed|instructed|approved|picked)\s+by\s+{WHO}\b"
+    rf"|\b(?:ruled|ordered|chosen|decided|requested|directed|instructed|approved|picked)\s+by\s+{WHO}\b(?!{APOS}s\s+{COMPOUND}\b)"
     rf"|\bruling\s*\(\s*{WHO}\s*\)",
     re.IGNORECASE)
 # Where the user's words can live: an issue, an issue or review-thread comment, a review.

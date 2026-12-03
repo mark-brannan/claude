@@ -4,8 +4,10 @@
 # What matters: inside a Claude Code session with the agent App's secret,
 # gh runs as the App; asking who the user is and merging stay the user's;
 # outside a session, with GH_TOKEN set, with AGENT_BOT_OFF=1 or with no
-# secret, it is the real gh, found past any Claude layer's bin/. A failed
-# mint fails the call; it never falls back to the user.
+# secret, it is the real gh, found past any Claude layer's bin/, and a
+# session's fallback to the human says so in one stderr line. AGENT_BOT_OFF=0
+# is the escape unset. A failed mint fails the call; it never falls back to
+# the user.
 import os
 import shutil
 import subprocess
@@ -61,6 +63,25 @@ class Shim(unittest.TestCase):
         self.assertEqual(self.gh("pr", "list", AGENT_BOT_OFF="1")[1], "user pr list", "the escape")
         self.secret.unlink()
         self.assertEqual(self.gh("pr", "list")[1], "user pr list", "no App secret")
+
+    def test_a_sessions_fallback_to_the_human_says_why_in_one_line(self):
+        for env, why in (({"GH_TOKEN": "gho_t"}, "GH_TOKEN"), ({"AGENT_BOT_OFF": "1"}, "AGENT_BOT_OFF"),
+                         ({"AGENT_BOT_SECRETS": str(self.T / "absent")}, str(self.T / "absent"))):
+            err = self.gh("pr", "list", **env)[2]
+            self.assertEqual(len(err.splitlines()), 1, f"{env}: {err!r}")
+            self.assertIn(why, err, env)
+
+    def test_no_fallback_line_where_the_human_is_the_point_or_the_app_runs(self):
+        self.assertEqual(self.gh("pr", "list", CLAUDECODE="", AGENT_BOT_OFF="1")[2], "", "outside a session")
+        self.assertEqual(self.gh("pr", "merge", "3", AGENT_BOT_OFF="1")[2], "", "merging is the user's")
+        self.assertEqual(self.gh("api", "user", GH_TOKEN="gho_t")[2], "", "asking who the user is")
+        self.assertEqual(self.gh("pr", "list")[2], "", "as the App")
+
+    def test_an_app_token_run_back_through_the_shim_is_not_a_fallback(self):
+        self.assertEqual(self.gh("pr", "list", GH_TOKEN="ghs_app")[1:], ("user pr list", ""))
+
+    def test_agent_bot_off_0_is_the_escape_unset(self):
+        self.assertEqual(self.gh("pr", "list", AGENT_BOT_OFF="0")[1], "agent pr list")
 
     def test_a_link_to_the_shim_is_not_the_real_gh(self):
         link = self.T / "link"

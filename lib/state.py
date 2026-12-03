@@ -7,9 +7,9 @@ work-item store and the board read from it, work records, ruling readiness
 and branch_brief. Shell tools reach it through the command line at the
 bottom (`python3 lib/state.py <fn> [args]`).
 
-The locks are a mkdir protocol, not lib/lock.py: every hook and skill that
-takes the state locks takes them through this module, so they hold against
-each other.
+The locks are taken through this module, so every hook and skill holds them
+against each other: the push lock is lib/lock.py's flock, the rest a mkdir
+protocol the shell once shared.
 
 The one home for this lookup (dotfiles#517). hooks/lib_state.py re-exports
 it; bin tools put this directory on sys.path and `import state`.
@@ -310,8 +310,8 @@ def _live_claim_names(names, self8, hook_dir):
 # read-only check.
 #
 # Home is checked before session-live, and both only when dirty/unpushed are
-# already clean: both can shell out to `gh` (branch-home-gate.py up to three
-# 15s calls per mode, and session-live asks for its --card after the home
+# already clean: both can shell out to `gh` (branch-home-gate.py up to four
+# 12s calls per mode, and session-live asks for its --card after the home
 # check has), so a dirty mid-work tree -- the common
 # case, and the one Stop fires on every turn -- never pays that cost.
 #
@@ -471,22 +471,24 @@ def state_unlock():
     _held = None
 
 
-# state_lock_wait -- state_lock, retried once a second for up to secs: the
-# portable `flock -w`. A bare `flock` here silently exited every Stop hook
-# on macOS before the state-repo push.
-PUSH_LOCK_NAME = "claude-state-push.lock.d"
+# The push lock is flock(2) on a file in the clone's git dir (lib/lock.py):
+# the kernel drops it when its holder dies, so a killed or rebooted holder
+# never leaves it stuck and no reclaim can race.
+PUSH_LOCK_NAME = "claude-state-push.lock"
 
 
 PUSH_LOCK_SECS = 90  # how long an actor waits for the push lock by default
+_push_fd = None
 
 
 def state_push_lock(repo=None):
     """The push lock every actor that runs git in the state repo's clone
     shares: the Stop hook, abandon-branch, session start's freshen,
-    scoping-lock and the agora skill. It lives in the clone's own git dir, so
-    one clone has one lock whatever TMPDIR each caller runs under; with no
-    state repo here, it falls back to TMPDIR. A caller that already holds the
-    clone's path passes it, so the lock and the git it guards name one clone."""
+    scoping-lock, state-push and the agora skill. It lives in the clone's own
+    git dir, so one clone has one lock whatever TMPDIR each caller runs under;
+    with no state repo here, it falls back to TMPDIR. A caller that already
+    holds the clone's path passes it, so the lock and the git it guards name
+    one clone."""
     if repo is None:
         repo = state_repo()
     if repo is not None:
@@ -494,14 +496,43 @@ def state_push_lock(repo=None):
     return f"{os.environ.get('TMPDIR') or '/tmp'}/{PUSH_LOCK_NAME}"
 
 
-def state_lock_wait(d, secs=90):
-    n = secs
-    while not state_lock(d):
-        if n <= 0:
-            return False
-        n -= 1
-        time.sleep(1)
-    return True
+def push_lock_take(secs=PUSH_LOCK_SECS, repo=None):
+    """Take the push lock within secs; True when held. False when this
+    process holds it already, as when another process does."""
+    global _push_fd
+    if _push_fd is not None:
+        return False
+    try:
+        fd = os.open(state_push_lock(repo), os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError:
+        return False
+    try:
+        import lock  # here, not at the top: what imports this file for anything else never needs it
+        held = lock.acquire(fd, max(0, secs))
+    except (ImportError, OSError):
+        held = False
+    if held:
+        _push_fd = fd
+        try:  # a note for whoever reads the file; the flock is the lock
+            os.ftruncate(fd, 0)
+            os.write(fd, f"pid={os.getpid()}\nhostname={os.uname().nodename}\n".encode())
+        except OSError:
+            pass
+    else:
+        os.close(fd)
+    return held
+
+
+def push_lock_release():
+    """Release the push lock this process holds; a no-op when it holds none.
+    The file stays: removing it would let a waiter lock an unlinked inode."""
+    global _push_fd
+    if _push_fd is not None:
+        try:
+            os.close(_push_fd)
+        except OSError:
+            pass
+    _push_fd = None
 
 
 @contextlib.contextmanager
@@ -509,12 +540,12 @@ def push_lock(secs=PUSH_LOCK_SECS, repo=None):
     """`with push_lock() as held:` -- the push lock for the block, taken
     within secs; held is False when it was not. Released on the way out,
     an exception or sys.exit included."""
-    held = state_lock_wait(state_push_lock(repo), secs)
+    held = push_lock_take(secs, repo)
     try:
         yield held
     finally:
         if held:
-            state_unlock()
+            push_lock_release()
 
 
 def push_locked(command):
@@ -674,6 +705,28 @@ def verdict_explain(verdict, root=""):
     return "\n".join(lines)
 
 
+def _day_count(v):
+    return v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))
+
+
+def _day_load(f):
+    """The day store, keeping only what day_decisions can add up; {} when it is
+    missing or not a JSON object."""
+    try:
+        with open(f, encoding="utf-8") as fh:
+            day = json.load(fh)
+    except (FileNotFoundError, ValueError):
+        return {}
+    if not isinstance(day, dict):
+        return {}
+    if not _day_count(day.get("last_prompt")):
+        del day["last_prompt"]
+    sessions = day.get("sessions")
+    day["sessions"] = {k: v for k, v in (sessions.items() if isinstance(sessions, dict) else ())
+                       if isinstance(v, dict) and _day_count(v.get("total")) and _day_count(v.get("junk"))}
+    return day
+
+
 # day_decisions -- fold this session's decision counts into the machine-wide
 # store beside sitting.json and answer the day's totals as (total, junk).
 # Decision load is spent across a day, not per chat (#99); a prompt gap past
@@ -681,17 +734,16 @@ def verdict_explain(verdict, root=""):
 # id, holding each session's own running counts rather than a delta, so a
 # replayed hook cannot double-count. junk rides beside the total, never
 # subtracted. A lock held elsewhere skips the write and answers the store as
-# it stands. A store that is not JSON raises, for the caller to report.
+# it stands. A store that is not a JSON object (a torn write, git conflict
+# markers) reads as an empty day, and the next locked write replaces it; a
+# wrong-typed value in one is dropped the same way.
 def day_decisions(sid, total, junk, now, gap):
     f = f"{state_dir()}/metrics/day-decisions.json"
     os.makedirs(os.path.dirname(f), exist_ok=True)
     if state_lock(f"{f}.lock"):
         try:
             # Read inside the lock: a read before it is the race the lock closes.
-            day = {}
-            if os.path.exists(f):
-                with open(f, encoding="utf-8") as fh:
-                    day = json.load(fh)
+            day = _day_load(f)
             if (day.get("last_prompt") or 0) > 0 and now - day["last_prompt"] > gap:
                 day = {"day_start": now, "sessions": {}}
             day["last_prompt"] = now
@@ -701,10 +753,7 @@ def day_decisions(sid, total, junk, now, gap):
             atomic.write(f, json.dumps(day, indent=2, ensure_ascii=False) + "\n")
         finally:
             state_unlock()
-    if not os.path.exists(f):
-        return 0, 0
-    with open(f, encoding="utf-8") as fh:
-        sessions = (json.load(fh).get("sessions") or {}).values()
+    sessions = _day_load(f).get("sessions", {}).values()
     return (sum(s.get("total") or 0 for s in sessions),
             sum(s.get("junk") or 0 for s in sessions))
 

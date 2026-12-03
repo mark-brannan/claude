@@ -47,6 +47,7 @@ HOOK_DIR = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HOOK_DIR)
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import curia_words  # noqa: E402
 import lib_state  # noqa: E402
 import metrics_format  # noqa: E402
 
@@ -379,7 +380,7 @@ class Hook:
         self.cwd = text(ev.get("cwd")) or text(obj(ev.get("workspace")).get("current_dir"))
         self.hook_name = text(ev.get("hook_event_name"))
         self.agent_id = text(ev.get("agent_id"))
-        self.prompt = text(ev.get("prompt"))
+        self.prompt = curia_words.strip_harness(text(ev.get("prompt")))
         self.sys_lines, self.model_lines, self.arch_lines = [], [], []
 
     # -- the run, in order -----------------------------------------------------
@@ -887,9 +888,12 @@ class Hook:
         # consumes a crossing. can_inject: where Claude Code accepts
         # additionalContext (Stop says its piece through the block reason).
         # is_prompt gates what the user's own rhythm winds: the sitting clock.
+        # A hand-back arrives as a prompt event but is not the user's rhythm:
+        # it may still inject, like a tool call, and winds nothing.
         ev = self.event
-        is_prompt = ev in ("prompt", "userpromptsubmit")
-        can_inject = is_prompt or ev == "posttooluse"
+        prompt_event = ev in ("prompt", "userpromptsubmit")
+        is_prompt = prompt_event and typed(self.prompt)
+        can_inject = prompt_event or ev == "posttooluse"
         run_engine = can_inject or ev in ("stop", "subagentstop")
         # The hookEventName must match the event Claude Code dispatched, or
         # the injection is discarded silently.
@@ -1423,6 +1427,14 @@ class Hook:
 
 # ------------------------------------------------------------------- helpers
 _PUNCT_SPACE = re.escape(string.punctuation) + r" \t\n\r\f\v"
+
+
+def typed(prompt):
+    """True when the user typed the prompt, the app's notices already
+    stripped. UserPromptSubmit fires for sub-agent hand-backs too; curia-roll
+    drops them with the same agent-text filter. A blank prompt still counts:
+    the clock has always wound on a prompt event with no text."""
+    return not curia_words.is_agent_text(prompt)
 
 
 def is_stay(s):

@@ -503,7 +503,10 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
               "scale kept, ruled by the user", "the owner chose the scale", "per the owner, the scale stays",
               "the owner decided the scale", "THE USER DECIDED the scale", "the user has ordered the scale",
               "scale is the user's choice", "scale kept on the user\u2019s order", "Ruling (the user): the scale stays",
-              "the user explicitly chose the scale", "the user said to keep the scale", "the human chose it"]
+              "the user explicitly chose the scale", "the user said to keep the scale", "the human chose it",
+              "ids ordered by the user in review", "keys picked by the user, then kept", "per the user: id stays",
+              "scale kept, requested by the user's order", "per the user's request",
+              "per the user's preference", "approved by the user's reply"]
 
     def test_provenance_claims_are_refused_and_write_nothing(self):
         self.pr()
@@ -522,7 +525,10 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         for call in ["Points on the brief are 1 2 3 5 8 13", "Sorted the user table by name",
                      "Order of the steps follows the ordered list in the doc", "Rows are ordered by time",
                      "The user's session ends with a wrap-up", "The user-facing text says Retry",
-                     "Kept the default; the user decides at merge", "the user wants X at merge"]:
+                     "Kept the default; the user decides at merge", "the user wants X at merge",
+                     "Rows are ordered by the user id", "Columns are picked by the user agent",
+                     "Labels are picked by the human-readable name", "Rows sorted per the owner field",
+                     "Tokens are requested by the user's session"]:
             with self.subTest(call=call):
                 self.assertEqual(self.run_ad(call).returncode, 0)
 

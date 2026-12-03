@@ -2,7 +2,8 @@
 # Tests for pr-threads-gate.py. Run: python3 hooks/pr-threads-gate.test.py
 #
 # Cost per push: about five seconds, most of it the two timeout cases.
-# What matters: silent when the session touched no PR, silent when every
+# What matters: each agent checked on its own record only (a parent never on a
+# sub-agent's PR); silent when the agent holds or pushed no PR, silent when every
 # thread is resolved or the PR is closed, blocks once (and only once) with the
 # thread ids when one is open, and blocks -- never goes quiet -- when the
 # check itself could not run. gh is faked; each case picks a reply via
@@ -28,9 +29,11 @@ RUN = ["/bin/sh"] if HOOK.suffix == ".sh" else [sys.executable]
 
 FAKE_GH = r"""#!/bin/sh
 echo "$*" >> "$GH_LOG"
+[ -n "${GH_STDERR_FIRST:-}" ] && echo "gh: a note on stderr before the reply" >&2
 case "$1 $2" in
   "pr view") [ -n "${GH_HANG_VIEW:-}" ] && sleep 30
     [ -n "${GH_NO_BRANCH_PR:-}" ] && { echo 'no pull requests found for branch "fix183"' >&2; exit 1; }
+    [ -f .pr-url ] && { cat .pr-url; exit 0; }
     printf 'https://github.com/o/r/pull/7\n'; exit 0 ;;
   "pr list") case "$*" in *headRefOid*) printf 'https://github.com/o/r/pull/7\n' ;; esac; exit 0 ;;
   "repo view")
@@ -91,12 +94,23 @@ class Base(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def record(self, sid, *fields):
-        with open(self.tmpdir / f"claude-pr-threads.{sid}", "a") as f:
+    def record(self, sid, *fields, agent=None):
+        with open(self.tmpdir / (f"claude-pr-threads.{sid}" + (f".{agent}" if agent else "")), "a") as f:
             f.write("\t".join(fields) + "\n")
 
-    def gate(self, sid=None, mode="", active=False, raw=None, **env):
-        payload = raw if raw is not None else json.dumps({"session_id": sid, "stop_hook_active": active, "cwd": "/x"})
+    def pr(self, sid, repo, num, agent=None):
+        """A checkout whose branch gh says is repo#num, recorded for sid's agent."""
+        d = self.root / "prs" / f"{repo.replace('/', '_')}-{num}"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / ".pr-url").write_text(f"https://github.com/{repo}/pull/{num}\n")
+        self.record(sid, "cwd", str(d), agent=agent)
+
+    def gate(self, sid=None, mode="", active=False, raw=None, agent=None, **env):
+        ev = {"session_id": sid, "stop_hook_active": active, "cwd": "/x", "hook_event_name": "Stop"}
+        if agent:  # the shape a SubagentStop payload has (probed 2026-12-01)
+            ev.update(hook_event_name="SubagentStop", agent_id=agent, agent_type="general-purpose",
+                      agent_transcript_path=f"/p/{sid}/subagents/agent-{agent}.jsonl")
+        payload = raw if raw is not None else json.dumps(ev)
         e = {**self.env, "GH_MODE": mode, **env}
         r = subprocess.run(RUN + [str(HOOK)], input=payload, capture_output=True, text=True, env=e, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -135,34 +149,32 @@ class NothingToCheck(Base):
 
 
 class Recorder(Base):
-    """The recorder writes what the gate reads."""
+    """The recorder writes what the gate reads, into the calling agent's own record."""
 
-    def rec(self, ev):
+    def rec(self, ev, name="claude-pr-threads.r1"):
         subprocess.run([sys.executable, str(RECORDER)], input=json.dumps(ev), capture_output=True, text=True,
                        env=self.env)
-        return (self.tmpdir / "claude-pr-threads.r1").read_text().splitlines()[-1]
+        path = self.tmpdir / name
+        lines = path.read_text().splitlines() if path.exists() else []
+        path.unlink(missing_ok=True)
+        return lines
 
-    def bash(self, cmd):
-        return self.rec({"session_id": "r1", "cwd": "/work/here", "tool_name": "Bash", "tool_input": {"command": cmd}})
+    def bash(self, cmd, **extra):
+        return self.rec({"session_id": "r1", "cwd": "/work/here", "tool_name": "Bash", "tool_input": {"command": cmd},
+                         **extra}, "claude-pr-threads.r1" + (f".{extra['agent_id']}" if "agent_id" in extra else ""))
 
     def test_lines(self):
-        self.assertEqual(self.bash("gh pr view 25 --repo o/r --comments"), "repo\to/r\t25\tread")
-        self.assertEqual(self.bash("gh pr checks 3 -R o/r"), "repo\to/r\t3\tread")
-        self.assertEqual(self.bash("gh api repos/o/r/pulls/4/comments"), "repo\to/r\t4\tread")
-        self.assertEqual(self.bash("gh pr view --json url"), "cwd\t/work/here")
-        self.assertEqual(self.bash("gh pr view 9"), "cwd\t/work/here")
-        mcp = {"session_id": "r1", "tool_name": "mcp__github__pull_request_read",
+        self.assertEqual(self.bash("gh pr view 25 --repo o/r --comments"), ["cwd\t/work/here"])
+        self.assertIn(f"cwd\t{self.root}", self.bash(f"git -C {self.root} push"))
+        self.assertEqual(self.bash("git push", agent_id="a9"), ["cwd\t/work/here"])
+        mcp = {"session_id": "r2", "tool_name": "mcp__github__pull_request_read",
                "tool_input": {"owner": "o", "repo": "r", "pullNumber": 8}}
-        self.assertEqual(self.rec(mcp), "repo\to/r\t8\tread")
-        mcp = {"session_id": "r1", "tool_name": "mcp__github__get_pull_request_review",
-               "tool_input": {"owner": "o", "repo": "r"}}
-        self.assertEqual(self.rec(mcp), "repo\to/r\t8\tread")
-        self.assertEqual(self.bash("gh pr merge 26 --repo o/r"), "repo\to/r\t26\twork")
+        self.assertEqual(self.rec(mcp, "claude-pr-threads.r2"), [])
 
 
 class OpenThreads(Base):
     def test_open_thread_blocks_once(self):
-        self.record("s1", "repo", "o/r", "25")
+        self.pr("s1", "o/r", "25")
         self.assertBlocks("s1", "open")
         self.says("o/r#25 has 1 unresolved")
         self.says("PRRT_b")
@@ -173,12 +185,19 @@ class OpenThreads(Base):
         self.assertSilent("s1", "open", active=True)
 
     def test_all_resolved(self):
-        self.record("s2", "repo", "o/r", "25")
+        self.pr("s2", "o/r", "25")
         self.assertSilent("s2", "resolved")
 
     def test_merged_pr_ignored(self):
-        self.record("s3", "repo", "o/r", "25")
+        self.pr("s3", "o/r", "25")
         self.assertSilent("s3", "merged")
+
+    def test_a_stderr_line_before_the_reply_still_verifies(self):
+        self.pr("s8", "o/r", "25")
+        self.assertSilent("s8", "resolved", GH_STDERR_FIRST="1")
+        self.pr("s9", "o/r", "25")
+        self.assertBlocks("s9", "open", GH_STDERR_FIRST="1")
+        self.says("PRRT_b")
 
 
 class CwdRecords(Base):
@@ -186,7 +205,7 @@ class CwdRecords(Base):
         repo = str(self.root / "repo")
         self.record("s4", "cwd", repo)
         self.record("s4", "cwd", repo)
-        self.record("s4", "repo", "o/r", "7")
+        self.pr("s4", "o/r", "7")
         self.assertBlocks("s4", "open")
         self.says("o/r#7 has")
         self.assertEqual(self.graphql_calls(), 1, "same PR queried once")
@@ -211,7 +230,7 @@ class MergeState(Base):
     """Green checks are not a mergeable branch (dotfiles#212)."""
 
     def test_conflicting(self):
-        self.record("m1", "repo", "o/r", "25")
+        self.pr("m1", "o/r", "25")
         self.assertBlocks("m1", "conflicting")
         self.says("o/r#25 conflicts with its base")
         self.says("fixup contract")
@@ -220,35 +239,35 @@ class MergeState(Base):
     def test_behind_is_left_alone(self):
         # The fixup contract (pickup skill, section 6): only a conflict needs a
         # hand; a branch merely behind its base is the queue's to update.
-        self.record("m2", "repo", "o/r", "25")
+        self.pr("m2", "o/r", "25")
         self.assertSilent("m2", "behind")
 
     def test_unknown_after_reask(self):
         for sid, mode in (("m3", "unknown"), ("m5", "mergeable_unknown_mstate"),
                           ("m6", "unknown_mergeable_mstate_clean")):
-            self.record(sid, "repo", "o/r", "25")
+            self.pr(sid, "o/r", "25")
             self.assertBlocks(sid, mode)
             self.says("merge state still UNKNOWN")
 
     def test_merged_ignores_merge_state(self):
-        self.record("m4", "repo", "o/r", "25")
+        self.pr("m4", "o/r", "25")
         self.assertSilent("m4", "merged")
 
 
 class CannotVerify(Base):
     def test_gh_fails(self):
-        self.record("s6", "repo", "o/r", "25")
+        self.pr("s6", "o/r", "25")
         self.assertBlocks("s6", "fail")
         self.says("Could not verify")
         self.says("Bad credentials")
 
     def test_pr_not_found(self):
-        self.record("s7", "repo", "o/r", "25")
+        self.pr("s7", "o/r", "25")
         self.assertBlocks("s7", "missing")
         self.says("not found")
 
     def test_gh_absent(self):
-        self.record("s8", "repo", "o/r", "25")
+        self.pr("s8", "o/r", "25")
         nogh = self.root / "nogh"
         nogh.mkdir()
         for b in ("jq", "cat", "tr", "sort", "head", "wc", "sed"):
@@ -260,13 +279,13 @@ class CannotVerify(Base):
 
     @unittest.skipUnless(shutil.which("timeout"), "the shell hook bounds a fetch only with timeout(1)")
     def test_hung_fetch(self):
-        self.record("s10", "repo", "o/r", "1")
+        self.pr("s10", "o/r", "1")
         self.assertBlocks("s10", "hang", PR_THREADS_GATE_TIMEOUT="1")
         self.says("o/r#1: fetch timed out")
 
     def test_timeout_zero_is_no_bound(self):
         # timeout(1) reads a duration of 0 as no bound; so does the gate.
-        self.record("s10z", "repo", "o/r", "25")
+        self.pr("s10z", "o/r", "25")
         self.assertSilent("s10z", "resolved", PR_THREADS_GATE_TIMEOUT="0")
 
 
@@ -275,7 +294,7 @@ class Bounds(Base):
     def test_rechecks_run_concurrently(self):
         # Each recheck sleeps 1 s; serially, four PRs would take 4 s of them.
         for i in "1234":
-            self.record("b1", "repo", "o/r", i)
+            self.pr("b1", "o/r", i)
         start = time.monotonic()
         self.assertSilent("b1", "slow_unknown")
         self.assertLess(time.monotonic() - start, 3.5, "the rechecks ran serially")
@@ -293,50 +312,53 @@ class NotFoundRepo(Base):
     (dotfiles#263, #309, #342)."""
 
     def test_confirmed_404_dropped_with_a_note(self):
-        self.record("dn1", "repo", "o/r", "25")
-        self.record("dn1", "repo", "o/notfound", "1")
+        self.pr("dn1", "o/r", "25")
+        self.pr("dn1", "o/notfound", "1")
         self.gate("dn1", "resolved")
         self.assertIn("systemMessage", self.out)
         self.assertNotIn("decision", self.out)
         self.says("o/notfound#1")
-        self.says("never a PR this session worked")
+        self.says("never a PR this agent worked")
 
     def test_dropped_beside_a_real_open_thread(self):
-        self.record("dn2", "repo", "o/r", "25")
-        self.record("dn2", "repo", "o/notfound", "1")
+        self.pr("dn2", "o/r", "25")
+        self.pr("dn2", "o/notfound", "1")
         self.assertBlocks("dn2", "open")
         self.says("o/r#25 has 1 unresolved")
         self.says("o/notfound#1")
-        self.says("never a PR this session worked")
+        self.says("never a PR this agent worked")
 
     def test_repo_view_sees_it(self):
-        self.record("dn3", "repo", "o/hidden", "1")
+        self.pr("dn3", "o/hidden", "1")
         self.assertBlocks("dn3", "fail")
         self.says("access problem, not a missing repo")
-        self.lacks("never a PR this session worked")
+        self.lacks("never a PR this agent worked")
 
     def test_repo_view_fails_unconfirmed(self):
-        self.record("dn4", "repo", "o/flaky", "1")
+        self.pr("dn4", "o/flaky", "1")
         self.assertBlocks("dn4", "fail")
         self.says("unverified, not dropped")
-        self.lacks("never a PR this session worked")
+        self.lacks("never a PR this agent worked")
+        self.pr("dn5", "o/flaky", "1")
+        self.assertBlocks("dn5", "fail", GH_STDERR_FIRST="1")
+        self.says(r"\(gh: HTTP 403: rate limit exceeded\) -- unverified")
 
     @unittest.skipUnless(shutil.which("timeout"), "the shell hook bounds a fetch only with timeout(1)")
     def test_confirmations_run_concurrently(self):
         # dotfiles#345: serially, four hung confirmations cost four windows.
         for i in "1234":
-            self.record("s11", "repo", "o/slow", i)
+            self.pr("s11", "o/slow", i)
         start = time.monotonic()
         self.assertBlocks("s11", PR_THREADS_GATE_TIMEOUT="1")
         self.assertLess(time.monotonic() - start, 4, "the confirmations ran serially")
         self.says("o/slow#4: repository NOT_FOUND over GraphQL")
-        self.lacks("never a PR this session worked")
+        self.lacks("never a PR this agent worked")
 
 
 class FanOut(Base):
     def test_every_pr_checked(self):
         for i in "12345678":
-            self.record("s9", "repo", "o/r", i)
+            self.pr("s9", "o/r", i)
         self.assertSilent("s9", "resolved")
         self.assertEqual(self.graphql_calls(), 8)
         self.assertBlocks("s9", "open")
@@ -344,34 +366,68 @@ class FanOut(Base):
         self.lacks("not checked")
 
 
-class ReadsNeverGate(Base):
-    """dotfiles#224: a read never gates the Stop, whatever threads it has."""
+class NamingIsNotOwnership(Base):
+    """Only a checkout the agent held or pushed counts; an older recorder's
+    PR-by-name line is never fetched."""
 
-    def test_read_ignored_and_never_fetched(self):
-        self.record("rd1", "repo", "o/r", "25", "read")
+    def test_repo_line_ignored_and_never_fetched(self):
+        self.record("rd1", "repo", "o/r", "25", "work")
+        self.record("rd1", "repo", "o/r", "26")
         self.assertSilent("rd1", "open")
-        self.assertSilent("rd1", "resolved")
         self.assertEqual(self.graphql_calls(), 0)
 
-    def test_work_blocks(self):
+    def test_repo_line_beside_a_checkout(self):
         self.record("rd2", "repo", "o/r", "25", "work")
+        self.pr("rd2", "o/r", "26")
         self.assertBlocks("rd2", "open")
-        self.says("o/r#25 has 1 unresolved")
-
-    def test_read_beside_work(self):
-        self.record("rd3", "repo", "o/r", "25", "read")
-        self.record("rd3", "repo", "o/r", "26", "work")
-        self.assertBlocks("rd3", "open")
         self.lacks("o/r#25")
-        self.says("o/r#26")
-        self.record("rd4", "repo", "o/r", "25", "read")
-        self.record("rd4", "repo", "o/r", "26", "work")
-        self.assertSilent("rd4", "resolved")
+        self.says("o/r#26 has 1 unresolved")
 
-    def test_no_kind_is_work(self):
-        # Hand-written or from an older recorder: fail closed.
-        self.record("rd5", "repo", "o/r", "25")
-        self.assertBlocks("rd5", "open")
+
+class PerAgent(Base):
+    """One check per agent, at its own finish, on its own record."""
+
+    def test_parent_never_gates_on_a_sub_agents_pr(self):
+        self.pr("pa1", "o/r", "40", agent="a5a60ec458a120a81")
+        self.assertSilent("pa1", "open")  # the parent's Stop
+        self.assertEqual(self.graphql_calls(), 0)
+
+    def test_sub_agent_is_checked_at_its_finish(self):
+        self.pr("pa2", "o/r", "40", agent="a5a60ec458a120a81")
+        self.assertBlocks("pa2", "open", agent="a5a60ec458a120a81")
+        self.says("o/r#40 has 1 unresolved")
+        self.says("git switch <branch>")
+        self.assertSilent("pa2", "open", agent="a5a60ec458a120a81", active=True)  # once, then it goes
+
+    def test_sub_agent_never_gates_on_the_parents_or_a_siblings_pr(self):
+        self.pr("pa3", "o/r", "41")
+        self.pr("pa3", "o/r", "42", agent="sibling")
+        self.pr("pa3", "o/r", "43", agent="me")
+        self.assertBlocks("pa3", "open", agent="me")
+        self.says("o/r#43")
+        self.lacks("o/r#41")
+        self.lacks("o/r#42")
+        self.assertBlocks("pa3", "open")  # the parent's Stop: its own PR only
+        self.says("o/r#41")
+        self.lacks("o/r#4[23]")
+        self.lacks("git switch")
+
+    def test_sub_agent_reading_in_the_parents_checkout_is_not_gated(self):
+        # Recorder and gate end to end: an Explore sub-agent shares the
+        # parent's cwd, whose branch is the parent's PR.
+        self.pr("pa5", "o/r", "50")
+        parent = self.root / "prs" / "o_r-50"
+        for cmd in ("gh pr diff 50", "gh pr view 50 --comments"):
+            subprocess.run([sys.executable, str(RECORDER)], capture_output=True, text=True, env=self.env,
+                           input=json.dumps({"session_id": "pa5", "cwd": str(parent), "agent_id": "ex1",
+                                             "tool_name": "Bash", "tool_input": {"command": cmd}}))
+        self.assertSilent("pa5", "open", agent="ex1")
+        self.assertBlocks("pa5", "open")  # the parent still answers for its own PR
+        self.says("o/r#50")
+
+    def test_sub_agent_with_no_record_is_silent(self):
+        self.pr("pa4", "o/r", "41")
+        self.assertSilent("pa4", "open", agent="clean")
 
 
 @unittest.skipIf(HOOK.suffix == ".sh", "the Python hook's own failure path")
@@ -379,7 +435,7 @@ class FailsClosed(Base):
     def test_crash_exits_nonzero_for_the_wrapper(self):
         # An unreadable record is a crash past the size check; the hook must
         # not exit 0 silently, or the settings.json wrapper cannot block.
-        self.record("c1", "repo", "o/r", "25")
+        self.pr("c1", "o/r", "25")
         rec = self.tmpdir / "claude-pr-threads.c1"
         rec.chmod(0)
         if os.access(rec, os.R_OK):

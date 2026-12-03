@@ -61,6 +61,17 @@ class LockTest(unittest.TestCase):
         self.assertGreaterEqual(time.monotonic() - t, 0.5, "blocked until the holder let go")
         self.assertEqual(Path(self.path).read_bytes(), b"x")
 
+    def test_held_says_whether_another_open_holds_it(self):
+        self.assertFalse(lock.held(self.path), "a missing path is not held")
+        p = self.holder(30)
+        self.assertTrue(lock.held(self.path), "another process holds it")
+        p.kill()
+        p.wait()
+        self.assertFalse(lock.held(self.path), "free once the holder dies")
+        with lock.locked(self.path):
+            self.assertTrue(lock.held(self.path), "this process's own lock counts")
+        self.assertFalse(lock.held(self.path), "and the probe leaves it free")
+
     def test_close_releases(self):
         with lock.locked(self.path):
             pass
