@@ -283,6 +283,22 @@ class PrtTest(unittest.TestCase):
         self.assertEqual([n for n, f in p.items() if not f["handoff"]], [1])
         self.assertIn("over the cap", p[2]["handoff"])
 
+    def test_02a_default_is_no_cap_config_sets_it_and_a_flag_beats_config(self):
+        cfg = self.T / "prt-config.json"
+        open_ = lambda p: [n for n, f in p.items() if not f["handoff"]]
+        # the shipped config: no cap
+        out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json"))
+        self.assertEqual(out["cap"], 0)
+        self.assertEqual(len(open_(self.plan("--repo", REPO, "--dry-run"))), 5)
+        # config sets it
+        cfg.write_text(json.dumps({"limits": {"prt": {"max_prs": 1}}}))
+        env = {"PRT_CONFIG": str(cfg)}
+        p = self.plan("--repo", REPO, "--dry-run", env=env)
+        self.assertEqual(open_(p), [1])
+        self.assertIn("over the cap of 1", p[2]["handoff"])
+        # a flag beats config
+        self.assertEqual(len(open_(self.plan("--repo", REPO, "--dry-run", "--cap", "2", env=env))), 2)
+
     def test_03_a_claim_read_that_says_nothing_hands_off(self):
         p = self.plan("--repo", REPO, "--dry-run", env={"CLAUDE_CLAIM_STAMP": "off"})
         self.assertEqual(p[1]["handoff"], "unverified: claim-stamp gave no answer")

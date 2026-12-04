@@ -5,7 +5,7 @@
 # one critical review per PR, its fixes worked to the fixup contract -- is
 # the prt skill's agents.
 #
-#   prt [<scope>] [--cap N] [--dry-run] [--json]
+#   prt [<scope>] [--cap N]  (default limits.prt.max_prs in config.json; 0 is none) [--dry-run] [--json]
 #       the plan. Without --dry-run it also claims each worked PR, then finds
 #       or creates its work item and logs the estimate on it; a PR that is
 #       claimed already is handed off instead. --dry-run writes nothing.
@@ -64,7 +64,20 @@ except ImportError:
              "(looked beside the tool and in ~/.claude/lib)")
 
 HERE = Path(__file__).resolve().parent
-CAP = 15
+
+
+def limit(key):
+    """limits.prt.<key> from config.json (PRT_CONFIG names another file, for tests), else 0: off."""
+    for c in (os.environ.get("PRT_CONFIG"), str(HERE.parent / "config.json"),
+              os.path.expanduser("~/.claude/config.json")):
+        if c and os.path.isfile(c):
+            try:
+                return int(json.load(open(c)).get("limits", {}).get("prt", {}).get(key) or 0)
+            except (ValueError, TypeError, OSError):
+                return 0
+    return 0
+
+
 # Guesses until three runs are measured; then the mean of the logged spend.
 REVIEW_USD = 0.75
 FIX_USD = 1.00  # the fixup contract's stop rule: one honest attempt or ~$1
@@ -180,7 +193,7 @@ def all_repos(owner):
 
 
 def parse_scope(args, flags=()):
-    o = {"repos": [], "project": "", "all": False, "owner": "", "cap": CAP, "dry": False,
+    o = {"repos": [], "project": "", "all": False, "owner": "", "cap": limit("max_prs"), "dry": False,
          "json": False}
     while args:
         a = args.pop(0)
@@ -632,10 +645,11 @@ def plan(args):
     prs = list(pool.map(lambda rp: facts(*rp), [(r, pr) for r in repos for pr in open_prs(r)]))
     work = [f for f in prs if not f["handoff"]]
     work.sort(key=lambda f: (bool(f["depends_on"]), f["lines"], f["number"], f["repo"]))
-    for k, f in enumerate(work):
-        if k >= cap:
-            f["handoff"] = f"over the cap of {cap}"
-    work = work[:cap]
+    if cap > 0:  # 0 is no cap
+        for k, f in enumerate(work):
+            if k >= cap:
+                f["handoff"] = f"over the cap of {cap}"
+        work = work[:cap]
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
         f["clone"] = str(clones[f["repo"]][0])
@@ -715,7 +729,7 @@ def render(out, work):
     many = len(groups) > 1
     n_open = sum(len(g["prs"]) for g in groups)
     print(f"prt {out['run']} · {out['scope']} · {n_open} open"
-          + (f" in {len(groups)} repos" if many else "") + f", cap {out['cap']}"
+          + (f" in {len(groups)} repos" if many else "") + (f", cap {out['cap']}" if out["cap"] else ", no cap")
           + (" · dry run: nothing written, nothing pushed" if out["dry_run"] else ""))
     print()
 
