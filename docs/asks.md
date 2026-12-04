@@ -44,6 +44,11 @@ Then the part is in view, and I touched nothing
 The agent writes it and shows it in the turn it is written. It is the
 item's test for final acceptance.
 
+Naming the end before the start is preferred: an ask or a trial should say
+what ends it, should as in RFC 2119. Deferring it is permitted, and the
+choice is the user's, taken when the end is ambiguous or the measure of
+success looks wrong.
+
 ## Done, then seen
 
 | Moment | The item |
@@ -123,7 +128,6 @@ Drafted here, added as its own change:
 
 ## Open
 
-- **When the end is named:** must an ask or trial say what ends it before it starts, or may that come later?
 - **The work-item spec:** is an observation of the `Then` what closes an item with the block?
 - **A tool's evidence:** does it close the item alone, or need the user's word beside it?
 - **How long seen lasts:** is one observation enough for what fails some of the time?
