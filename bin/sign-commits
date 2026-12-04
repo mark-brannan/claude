@@ -61,6 +61,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 try:
+    import gitrun  # noqa: E402
     import state  # noqa: E402
 except ImportError:
     sys.stderr.write("sign-commits: lib/state.py not found (looked beside the tool and in ~/.claude/lib)\n")
@@ -87,7 +88,7 @@ PR_RE = re.compile(r"^(?:https://github\.com/)?(?:([\w.-]+)/([\w.-]+)(?:#|/pull/
 
 def origin_slug(root):
     """owner/repo of root's origin, lower-cased, or '' when it is not GitHub."""
-    p = subprocess.run(["git", "-C", root, "remote", "get-url", "origin"], text=True, capture_output=True)
+    p = gitrun.run("-C", root, "remote", "get-url", "origin")
     m = re.search(r"github\.com[:/]([^/]+)/(.+?)(?:\.git)?/?$", p.stdout.strip()) if p.returncode == 0 else None
     return f"{m.group(1)}/{m.group(2)}".lower() if m else ""
 
@@ -100,7 +101,7 @@ def sign_pr(spec, dry, cwd=None, brief=state.branch_brief, run=subprocess.run, o
     owner, repo, num = m.groups()
 
     def git(root, *a):
-        return subprocess.run(["git", "-C", root, *a], text=True, capture_output=True)
+        return gitrun.run("-C", root, *a)
 
     here = git(cwd or ".", "rev-parse", "--show-toplevel")
     here = here.stdout.strip() if here.returncode == 0 else ""
@@ -206,7 +207,7 @@ def main(argv, cwd=None, brief=state.branch_brief, run=subprocess.run, out=sys.s
         return sign_pr(br, dry, cwd=cwd, brief=brief, run=run, out=out, err=err, gh=gh)
 
     def git(*a):
-        return subprocess.run(["git", *a], cwd=cwd, text=True, capture_output=True)
+        return gitrun.run(*a, cwd=cwd)
 
     p = git("rev-parse", "--show-toplevel")
     if p.returncode:

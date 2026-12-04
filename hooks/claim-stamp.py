@@ -341,8 +341,9 @@ def usable():
 
 
 def git_branch(d):
-    ok, out = run(["git", "-C", d, "rev-parse", "--abbrev-ref", "HEAD"])
-    return out if ok else None
+    import gitrun
+    p = gitrun.run("-C", d, "rev-parse", "--abbrev-ref", "HEAD", timeout=TIMEOUT)
+    return p.stdout.strip() if p.returncode == 0 else None
 
 
 # ------------------------------------------------------------------ actions

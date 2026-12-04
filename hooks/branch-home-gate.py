@@ -92,8 +92,9 @@ def run(argv, cwd=None, timeout=None):
 
 
 def git(root, *args):
-    ok, out = run(["git", "-C", root, *args])
-    return ok, out.strip()
+    import gitrun  # lib/, on sys.path once lib_state is imported
+    p = gitrun.run("-C", root, *args, errors="surrogateescape")
+    return p.returncode == 0, p.stdout.strip()
 
 
 def tr_name(s):
