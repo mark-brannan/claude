@@ -1070,3 +1070,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t082351z
 - delete-remote-branches exits 0 for a branch not on origin and prints it as gone, so a mistyped name reads as gone, not as a failure. Undo: count a branch not on origin as kept again ([#523](https://github.com/mark-brannan/claude/pull/523#discussion_r4793241472)) ([#523](https://github.com/mark-brannan/claude/pull/523))
+
+### 20261204t082355z
+- delete-remote-branches runs gh with no time limit on a box that has no timeout command, as bin/worklist does, so a hung gh hangs the call. Undo: a timer in the shell around gh ([#523](https://github.com/mark-brannan/claude/pull/523))
