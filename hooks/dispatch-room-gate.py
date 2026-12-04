@@ -102,7 +102,8 @@ def launches_bash(command, depth=0):
     """Does this Bash command start claude headless or in the background?"""
     segs = segments(command)
     if segs is None or "<<" in command.replace("<<<", ""):  # unreadable, or a heredoc: fail closed
-        if LOOSE_CLAUDE.search(command) and LOOSE_FLAG.search(command):
+        bare = re.sub(r"[\\'\"]", "", command)  # claude '-p' and cl\aude -p are still a launch
+        if LOOSE_CLAUDE.search(bare) and LOOSE_FLAG.search(bare):
             return True
     return any(starts_claude(seg, depth) for seg in segs or [])
 

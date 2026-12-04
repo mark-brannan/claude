@@ -54,7 +54,8 @@ class GateTest(unittest.TestCase):
                     "echo 'open quote\nclaude -p x", "cat <<EOF\nbody\nEOF\nclaude -p x",
                     "true # c\nclaude -p x", "cat <(claude -p x)", "diff >(claude --bg) y",
                     "cat <<EOF\n\"\nEOF\nclaude -p x\n\"",
-                    "cat <<EOF\nclaude -p x\nEOF"):  # a heredoc fails closed: the cost of the line above
+                    "cat <<EOF\nclaude -p x\nEOF", "cat <<EOF\n\"\nEOF\nclaude '-p' x\n\"",
+                    "cat <<EOF\n\"\nEOF\ncl\\aude -p x\n\""):  # a heredoc fails closed: the cost of the line above
             self.assertIsNotNone(run(bash(cmd), "no room"), cmd)
 
     def test_other_bash_passes_without_room(self):
