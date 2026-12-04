@@ -606,17 +606,9 @@ def items_dir():
     return Path(work_item("dir"))
 
 
-_last_id = [""]
-
-
 def new_id():
-    """card-id new, stepping past this process's own same-second id."""
-    while True:
-        i = sh(["sh", tool("bin/card-id"), "new"]).stdout.strip()
-        if i != _last_id[0]:
-            _last_id[0] = i
-            return i
-        time.sleep(1)
+    """card-id new: every call is a fresh id (lib/ids.py)."""
+    return sh(["sh", tool("bin/card-id"), "new"]).stdout.strip()
 
 
 def home_item(ref):
