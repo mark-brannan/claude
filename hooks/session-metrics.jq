@@ -23,7 +23,7 @@ import "prices" as $prices {search: "../lib/claude_costing"};
 def user_prompt:
   ((.content // "")
    | if type == "string"
-     then test("^\\s*(<(task-notification|agent-message|cross-session-message|system-reminder)\\b|Another Claude session sent a message|Base directory for this skill:|\\[Subagent hand-back\\])") | not
+     then test("^\\s*(<(task-notification|agent-message|cross-session-message|system-reminder)\\b|Another Claude session sent a message:|Base directory for this skill:|\\[Subagent hand-back\\])") | not
      else false end);
 
 def lastline: split("\n") | map(select(test("\\S"))) | last // "";
