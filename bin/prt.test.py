@@ -586,12 +586,12 @@ class PrtTest(unittest.TestCase):
         self.prt("queue", f"{REPO}#3", "--merge", "--said-yes", code=1)
         self.prt("queue", f"{REPO}#1", "--merge", "--said-yes", code=1)
         self.assertEqual(self.writes()[before:], [])
-        # A safety path takes the owner's yes on GitHub; the user's word in a session is not enough.
-        out = self.prt("queue", f"https://github.com/{REPO}/pull/2", "--merge", "--said-yes", code=1)
         self.prt("queue", f"{REPO}#9", "--merge")
         self.prt("queue", f"https://github.com/{REPO}/pull/10", "--merge", "--said-yes")
+        self.prt("queue", f"https://github.com/{REPO}/pull/2", "--merge", "--said-yes")
         self.assertEqual(self.writes()[before:], [f"pr comment 9 --repo {REPO} --body @mergifyio queue",
-                                                  f"pr comment 10 --repo {REPO} --body @mergifyio queue"])
+                                                  f"pr comment 10 --repo {REPO} --body @mergifyio queue",
+                                                  f"pr comment 2 --repo {REPO} --body @mergifyio queue"])
         self.assertEqual((self.T / "stub" / "comment-env").read_text().splitlines()[-1], "1",
                          "the queue post goes as the user (AGENT_BOT_OFF=1): Mergify refuses the App")
         # pencils_block true makes a Pencil line a reason again.
@@ -840,13 +840,11 @@ class PrtTest(unittest.TestCase):
             self.assertIn("not the owner", got[0])
         labeller = ("O", "User")
         self.assertEqual(no(labels=("merge",), **gov), [])
-        # safety paths: the owner's yes on GitHub, never the user's word in the session
+        # safety paths: the owner's yes on GitHub, or the user's yes in the session
         self.assertIn("safety path: hooks/a.sh", no(paths=("hooks/a.sh",))[0])
         self.assertEqual(no(paths=("hooks/a.sh",), reviews=(("APPROVED", OWNER),)), [])
         self.assertEqual(no({"safety_paths": True}, paths=("hooks/a.sh",)), [])
-        self.assertEqual(len(no(paths=("hooks/a.sh",), said_yes=True)), 1)
-        self.assertEqual(len(no(paths=("languette/scan.py",), said_yes=True)), 0, "o/r has no languette list")
-        self.assertEqual(no(paths=("hooks/a.sh",), reviews=(("APPROVED", OWNER),), said_yes=True), [])
+        self.assertEqual(no(paths=("hooks/a.sh",), said_yes=True), [])
         # pencils
         pencil = "## Pencil:\n- **risk** · a default\n"
         self.assertEqual(no(body=pencil), [])

@@ -231,10 +231,7 @@ only reasons are config's paths: clean, nothing open.
 
 **When the user answers** in the session: a yes to a "Yours to merge" or
 release row runs `prt queue <ref> --merge --said-yes`. `--said-yes` is
-passed only on the user's word in the current turn, naming that PR. It
-never opens a safety path (hooks, settings, permissions, a repo's own
-list): those take the owner's approval or `merge` label on GitHub, so
-ask for that instead. An answer to a question goes to a fixer for that PR
+passed only on the user's word in the current turn, naming that PR. An answer to a question goes to a fixer for that PR
 as its instruction, then the PR rejoins the rounds.
 
 ## Never

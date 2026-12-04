@@ -48,8 +48,7 @@
 #       print the `@mergifyio queue` line with what unattended() finds
 #       against it; post it only with --merge, and only when it finds
 #       nothing. --said-yes is the user's yes to this PR in the current turn:
-#       it waives the configurable criteria but the safety paths, which take
-#       the owner's own yes on GitHub, and nothing else.
+#       it waives the configurable criteria and nothing else.
 #
 # The lock is per PR. Before anything else is written for a worked PR, prt
 # claims it (claim-stamp.py card-claim) under a sid made for that PR in this
@@ -793,9 +792,8 @@ def read_form(f):
 
 def unattended(f, um, said_yes=False):
     """Every reason the PR may NOT merge unattended; empty means it may.
-    The first block is always required. The rest is config's unattended_merge;
-    the user's yes in the current turn (said_yes) waives all of it but the
-    safety paths, which take the owner's own yes on GitHub (read_yes)."""
+    The first block is always required. The rest is config's unattended_merge,
+    which the user's yes in the current turn (said_yes) waives."""
     no = [what + " unread" for what in f["unread"]]
     if f["draft"]:
         no.append("draft")
@@ -831,11 +829,10 @@ def unattended(f, um, said_yes=False):
         no.append(what + (": never unattended" if value is False else
                           f": {f['yes_stale']}" if f["yes_stale"] else
                           ": no yes from the owner on the PR (their approval of the head, or their merge label)"))
-    # Safety paths take the owner's yes on GitHub; the user's word in a session does not waive them.
-    if f["safety"]:
-        gate(um["safety_paths"], "safety path: " + " ".join(f["safety"]))
     if said_yes:
         return no
+    if f["safety"]:
+        gate(um["safety_paths"], "safety path: " + " ".join(f["safety"]))
     if not um["enabled"]:
         no.append("unattended merge is off in config")
     if um["pencils_block"] and f["pencils"]:
