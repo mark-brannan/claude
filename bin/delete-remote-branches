@@ -9,9 +9,10 @@
 #
 # This script does that check itself and more. A branch is deleted only when
 #   its name is claude/ followed by letters, digits and . _ / - only,
-#   it exists on origin,
+#   it exists on origin (one already gone is said as `gone`, not kept),
 #   no open PR names it as base or head, asked of the GitHub repository
-#     origin's one URL names (gh under `timeout 20`; an origin with more or
+#     origin's one URL names (gh, under `timeout 20` where the box has
+#     `timeout`, as bin/worklist does; an origin with more or
 #     fewer than one fetch URL or push URL, the two differing, a URL that is
 #     not plain github.com, or any gh failure keeps every branch), and
 #   its tip is merged into origin's default branch, as the server names it
@@ -23,7 +24,8 @@
 # checked, so a branch that moved since is not deleted and nothing is.
 # Anything else is kept and named with its reason. Prints an undo per
 # deletion. Exit 0 when every branch named was deleted (or would be, with
-# --dry-run), 1 when any was kept or the push failed, 2 on a usage error.
+# --dry-run) or was already gone from origin, 1 when any was kept or the
+# push failed, 2 on a usage error.
 set -uo pipefail
 
 dry=0 repo=''
@@ -51,7 +53,7 @@ slug=''
 urls=$("${g[@]}" remote get-url --all origin 2>/dev/null) || urls=''
 purls=$("${g[@]}" remote get-url --all --push origin 2>/dev/null) || purls=''
 url=$urls
-if [ -n "$urls" ] && [ "$(printf '%s\n' "$urls" | wc -l)" = 1 ] && [ "$urls" = "$purls" ]; then
+if [ -n "$urls" ] && [[ "$urls" != *$'\n'* ]] && [ "$urls" = "$purls" ]; then
   slug=$(printf '%s\n' "$url" | sed -nE 's#^(https://github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\2#p')
   slug=${slug%.git}
 fi
@@ -64,7 +66,7 @@ if [ -z "$slug" ]; then
 fi
 
 # The default branch as the server names it, never the local origin/HEAD.
-def=$("${g[@]}" ls-remote --symref "$url" HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\(.*\)\tHEAD$|\1|p' | head -1)
+def=$("${g[@]}" ls-remote --symref "$url" HEAD 2>/dev/null | awk -F'\t' '$2 == "HEAD" && sub(/^ref: refs\/heads\//, "", $1) { print $1; exit }')
 [ -n "$def" ] || { echo "delete-remote-branches: origin names no default branch; nothing deleted" >&2; exit 1; }
 case "$def" in claude/*) echo "delete-remote-branches: origin's default branch is $def, a claude/ branch; nothing deleted" >&2; exit 1 ;; esac
 "${g[@]}" fetch --prune --quiet "$url" "+refs/heads/*:refs/remotes/origin/*" \
@@ -73,17 +75,20 @@ base="refs/remotes/origin/$def"
 "${g[@]}" rev-parse -q --verify "$base" >/dev/null || { echo "delete-remote-branches: no $base after fetch; nothing deleted" >&2; exit 1; }
 
 # open_prs <branch>: the count of open PRs naming it as base or head; empty on any failure.
+TIMEOUT=$(command -v timeout 2>/dev/null || :)   # macOS has none: gh then runs unbounded
+run_t() { if [ -n "$TIMEOUT" ]; then "$TIMEOUT" 20 "$@"; else "$@"; fi; }
 open_prs() {
   local n total=0 side
   for side in --base --head; do
-    n=$(timeout 20 gh pr list -R "$slug" --state open "$side" "$1" --json number --jq length 2>/dev/null) || return 0
+    n=$(run_t gh pr list -R "$slug" --state open "$side" "$1" --json number --jq length 2>/dev/null) || return 0
     case "$n" in ''|*[!0-9]*) return 0 ;; esac
     total=$((total + n))
   done
   echo "$total"
 }
 
-# merged <tip>: why the tip is on $base, or nothing.
+# merged <tip>: why the tip is on $base, or nothing. bin/prune-branches holds
+# the same patch-id and squash test for its own base: a fix to one goes to both.
 merged() {
   local tip=$1 mb cherry id ids
   if "${g[@]}" merge-base --is-ancestor "$tip" "$base" 2>/dev/null; then echo "contained in origin/$def"; return; fi
@@ -98,7 +103,7 @@ merged() {
 }
 
 go=() tips=() why=()
-kept=0
+kept=0 gone=0
 keep() { printf 'keep %q -- %s\n' "$1" "$2"; kept=$((kept + 1)); }
 for b in "${branches[@]}"; do
   b=${b#refs/heads/}; b=${b#origin/}
@@ -106,7 +111,8 @@ for b in "${branches[@]}"; do
     keep "$b" "not a claude/ branch of plain characters"; continue
   fi
   tip=$("${g[@]}" rev-parse -q --verify "refs/remotes/origin/$b" 2>/dev/null) || tip=''
-  [ -n "$tip" ] || { keep "$b" "not on origin"; continue; }
+  # Already gone is what a delete wants (GitHub deletes a merged PR's head): not a keep.
+  [ -n "$tip" ] || { printf 'gone %q -- not on origin\n' "$b"; gone=$((gone + 1)); continue; }
   n=$(open_prs "$b")
   case "$n" in
     '') keep "$b" "gh could not list open PRs on $slug"; continue ;;
@@ -118,7 +124,8 @@ for b in "${branches[@]}"; do
   go+=("$b"); tips+=("$tip"); why+=("$reason")
 done
 
-verb='would delete'
+verb='deleted'
+[ "$dry" = 0 ] || verb='would delete'
 if [ ${#go[@]} -gt 0 ] && [ "$dry" = 0 ]; then
   leases=() refs=()
   for i in "${!go[@]}"; do
@@ -129,11 +136,10 @@ if [ ${#go[@]} -gt 0 ] && [ "$dry" = 0 ]; then
     echo "delete-remote-branches: push failed (a branch may have moved since it was checked); nothing deleted" >&2
     exit 1
   fi
-  verb='deleted'
 fi
 for i in "${!go[@]}"; do
   printf '%s %s (%s)  undo: git -C %q push %q %q\n' "$verb" "${go[$i]}" "${why[$i]}" \
     "$repo" "$url" "${tips[$i]}:refs/heads/${go[$i]}"
 done
-echo "$verb ${#go[@]}, kept $kept"
+echo "$verb ${#go[@]}, kept $kept, already gone $gone"
 [ "$kept" = 0 ]
