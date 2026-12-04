@@ -154,11 +154,12 @@ criteria in `config.json`.
   as above. Real, with a plain fix: fixed, in the next push the author
   may make; one the fixer left is the author's then.
   Pedantic, or with no harm anyone can name: dropped, a reply opening
-  `Dropped:` with the reason, resolved. On a governing document only a
-  plain error is fixed in the PR (a typo, a broken link, a stale name);
-  any other nit is deferred on purpose, a reply opening `Deferred:`,
-  resolved, and taken up in a later fix-up of that document read from
-  those threads. A nit is never left open, never under Decide, never a
+  `Dropped:` with the reason, resolved. Fixing it on the PR and deferring
+  it are both fine: a deferred one gets a reply opening `Deferred:`, is
+  resolved, and is collated later from those threads. On a governing
+  document a plain error is fixed (a typo, a broken link, a stale name);
+  any other nit is fixed only where the fix cannot shift the meaning,
+  and deferred otherwise. A nit is never left open, never under Decide, never a
   card, and never why a PR waits: a change that does good, held for a
   nit, is the do-nothing test failed.
 - **Threads are read and resolved one at a time,** never in a loop over
