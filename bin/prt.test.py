@@ -200,7 +200,10 @@ class PrtTest(unittest.TestCase):
         cls.env = {**env, "PATH": f"{T / 'bin'}:{os.environ['PATH']}", "HOME": str(T / "home"),
                    "PRT_STUB": str(T / "stub"), "WORK_ITEM_DIR": str(T / "items"),
                    "CLAUDE_CODE_SESSION_ID": SID, "CLAUDE_STATE_REPO": str(T / "nostate"),
-                   "TMPDIR": str(T / "tmp"), "XDG_CACHE_HOME": str(T / "cache")}
+                   "TMPDIR": str(T / "tmp"), "XDG_CACHE_HOME": str(T / "cache"),
+                   # every run reads this fixture, never the checkout's config.json
+                   "PRT_CONFIG": str(T / "config.json")}
+        (T / "config.json").write_text("{}")
 
     @classmethod
     def tearDownClass(cls):
@@ -282,6 +285,47 @@ class PrtTest(unittest.TestCase):
         p = self.plan("--repo", REPO, "--dry-run", "--cap", "1")
         self.assertEqual([n for n, f in p.items() if not f["handoff"]], [1])
         self.assertIn("over the cap", p[2]["handoff"])
+
+    def test_02a_default_is_no_cap_config_sets_it_and_a_flag_beats_config(self):
+        cfg = self.T / "prt-config.json"
+        open_ = lambda p: [n for n, f in p.items() if not f["handoff"]]
+        # no key: no cap
+        cfg.write_text("{}")
+        out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json", env={"PRT_CONFIG": str(cfg)}))
+        self.assertEqual(out["cap"], 0)
+        self.assertEqual(len(open_(self.plan("--repo", REPO, "--dry-run", env={"PRT_CONFIG": str(cfg)}))), 5)
+        # config sets it
+        cfg.write_text(json.dumps({"limits": {"prt": {"pr_cap": 1}}}))
+        env = {"PRT_CONFIG": str(cfg)}
+        p = self.plan("--repo", REPO, "--dry-run", env=env)
+        self.assertEqual(open_(p), [1])
+        self.assertIn("over the cap of 1", p[2]["handoff"])
+        # a flag beats config
+        self.assertEqual(len(open_(self.plan("--repo", REPO, "--dry-run", "--cap", "2", env=env))), 2)
+
+    def test_02b_a_cap_that_cannot_be_read_refuses_and_an_absent_one_is_no_cap(self):
+        cfg = self.T / "prt-config-bad.json"
+        env = {"PRT_CONFIG": str(cfg)}
+        # absent at any level, or null: no cap, and no crash
+        for absent in ({"limits": None}, {"limits": {"prt": None}}, {"limits": {"prt": {"pr_cap": None}}}):
+            cfg.write_text(json.dumps(absent))
+            out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json", env=env))
+            self.assertEqual(out["cap"], 0, absent)
+        # there and not a count: a usage error, never no cap
+        for bad in ("fifteen", "15", -1, 1.5, True, [3]):
+            cfg.write_text(json.dumps({"limits": {"prt": {"pr_cap": bad}}}))
+            p = subprocess.run([sys.executable, str(PRT), "--repo", REPO, "--dry-run"],
+                               env={**self.env, **env}, capture_output=True, text=True)
+            self.assertEqual((p.returncode, p.stdout), (2, ""), (bad, p.stderr))
+            self.assertIn("limits.prt.pr_cap", p.stderr)
+            self.assertIn("is not a count of PRs", p.stderr)
+        # the flag's own bad value is said in the same words, before config is read
+        p = subprocess.run([sys.executable, str(PRT), "--repo", REPO, "--dry-run", "--cap", "fifteen"],
+                           env={**self.env, **env}, capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (2, "", "prt: --cap fifteen is not a count of PRs\n"))
+        # the flag is the way through: config is not read with --cap
+        self.assertEqual(len([f for f in self.plan("--repo", REPO, "--dry-run", "--cap", "2", env=env).values()
+                              if not f["handoff"]]), 2)
 
     def test_03_a_claim_read_that_says_nothing_hands_off(self):
         p = self.plan("--repo", REPO, "--dry-run", env={"CLAUDE_CLAIM_STAMP": "off"})
