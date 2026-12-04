@@ -1094,3 +1094,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t101634z
 - prt: a changes-requested review from a bot sends the PR to you through unattended()'s reasons, not to a fixer. Undo: make a bot's changes-requested review fix work ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t101647z
+- prt: a fixup-hard retry is the estimate line marked retry=fixup-hard; a second one parks the PR, and a fixer that clears the problem removes the fixup-hard label. Undo: count retries another way ([#534](https://github.com/mark-brannan/claude/pull/534))
