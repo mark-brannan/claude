@@ -1034,3 +1034,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t022340z
 - grind gains --until <time> (end reason pause-until) so /shift --until stops dispatch without killing a running worker. Undo: remove --until from grind and the skill ([#524](https://github.com/mark-brannan/claude/pull/524))
+
+### 20261204t022355z
+- /shift drain keeps a 3% reserve of the weekly meter, pencil. Undo: edit the reserve in skills/shift/SKILL.md ([#524](https://github.com/mark-brannan/claude/pull/524))
