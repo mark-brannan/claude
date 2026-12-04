@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+# Tests for grind-watch. Run: python3 bin/grind-watch.test.py
+#
+# What matters: a watch prints each event once, however often it passes and
+# however often it is armed again on the same seen file. batch: a parent's
+# stall, stop, walk, done and denied log lines print, and nothing the brief
+# says does; a waiting driver is named at once, a dead one on its second
+# reading, the newest driver_session being the driver; a done parent is not
+# read for liveness; the PR cap counts the batch's left, waiting and denied
+# PRs that are open now, across parents, once each. driver: a tool call with
+# no result is a stall only past limits.grind.stall_minutes plus the call's
+# own timeout; an answered call, a finished agent and a torn line are none;
+# the clock and the live cost each stop once. stopped: a stop= log line or a
+# passed clock, never a word in the brief. pr: waits out OPEN, gives up at
+# the timeout (4) and on a second failed read (2).
+# What a watch has printed lives in the tool's own cache folder, a file per
+# parent and per driver session; an id that is no file name is refused.
+# Temporary directories, a stub `gh` and an empty registry: no network, no session.
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.dont_write_bytecode = True
+TOOL = Path(__file__).resolve().parent / "grind-watch"
+loader = importlib.machinery.SourceFileLoader("grind_watch", str(TOOL))
+gw = importlib.util.module_from_spec(importlib.util.spec_from_loader("grind_watch", loader))
+loader.exec_module(gw)
+
+P1, P2, P3 = "1796000001aaaaaaaa", "1796000002bbbbbbbb", "1796000003cccccccc"
+BRIEF = ("# Batch\n\n## Brief\nThe close logs status=done evidence=<PR>, and a stop= line ends it.\n"
+         "2026-12-01T00:00:00Z brief00 stop=not a log line\nhttps://example.com\n\n## Log\n")
+OPEN = "2026-12-04T10:00:00Z aaaaaaaa status=open owner=agent"
+GH = '''#!/bin/sh
+# gh pr view <n> -R <owner/repo> --json state -q .state
+echo "$3" >> "$GH_LOG"
+case "$3" in 12) echo MERGED ;; 99) exit 1 ;; *) echo OPEN ;; esac
+'''
+
+
+def use(i, name, **inp):
+    return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": i, "name": name, "input": inp}]}}
+
+
+def result(i):
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": i, "content": "ok"}]}}
+
+
+PROMPT = {"type": "user", "message": {"content": "a plain string prompt"}}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.items = self.tmp / "items"
+        self.items.mkdir()
+        self.seen_file = str(self.tmp / "seen")
+        self.agents = self.tmp / "proj" / "sid" / "subagents"
+        (self.agents / "workflows" / "wf_1").mkdir(parents=True)
+        self.now = time.time()
+
+    def item(self, parent, *lines):
+        path = self.items / (parent + ".md")
+        path.write_text(BRIEF + "\n".join((OPEN,) + lines) + "\n")
+        return str(path)
+
+    def said(self, fn):
+        """What one call prints, as lines."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fn()
+        return out.getvalue().splitlines()
+
+    def batch(self, paths, cap=0, live=None, states=None):
+        """One pass by a watch armed afresh: each parent's seen file is read anew."""
+        self.reads = []
+
+        def read_state(ref):
+            self.reads.append(ref)
+            return (states or {}).get(ref, "OPEN")
+        parents = {p: (path, gw.Seen(str(self.tmp / (p + ".seen")))) for p, path in paths.items()}
+        return self.said(lambda: gw.batch_pass(parents, cap, liveness=lambda sid: (live or {}).get(sid, "live"),
+                                               read_state=read_state))
+
+    def agent(self, name, records, age_minutes, raw=""):
+        path = self.agents / "workflows" / "wf_1" / f"agent-{name}.jsonl"
+        path.write_text("".join(json.dumps(r) + "\n" for r in records) + raw)
+        at = self.now - age_minutes * 60
+        os.utime(path, (at, at))
+
+    def driver(self, minutes=5, clock=None, stop_usd=None, cost=None, seen=None):
+        return self.said(lambda: gw.driver_pass(seen or gw.Seen(self.seen_file), [str(self.agents)], minutes,
+                                                clock, stop_usd, cost, self.now))
+
+
+class BatchTest(Base):
+    def test_event_lines_print_with_their_parent_and_the_brief_is_never_read(self):
+        stall = "2026-12-04T10:22:00Z bbbbbbbb stall=child 3, EnterWorktree"
+        denied = "2026-12-04T10:21:00Z bbbbbbbb child=2 outcome=denied pr=o/r#12 [Undermining Oversight] text"
+        stop = "2026-12-04T10:30:00Z cccccccc stop=clock"
+        walk = "2026-12-04T11:00:00Z dddddddd walk=state/global/scoping/x/walk.md"
+        done = "2026-12-04T11:00:01Z dddddddd status=done evidence=walk.md"
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s1",
+                               "2026-12-04T10:05:00Z bbbbbbbb child=1 pr=o/r#11",
+                               "2026-12-04T10:20:00Z bbbbbbbb child=1 outcome=left pr=o/r#11 safety path: hooks/",
+                               denied, stall, stop, walk, done)}
+        self.assertEqual(self.batch(paths), [f"{P1} {l}" for l in (denied, stall, stop, walk, done)])
+
+    def test_a_line_prints_once_over_passes_and_over_a_watch_armed_again(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s1",
+                               "2026-12-04T10:30:00Z cccccccc stop=clock")}
+        parents = {P1: (paths[P1], gw.Seen(str(self.tmp / (P1 + ".seen"))))}
+        self.assertEqual(len(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live"))), 1)
+        self.assertEqual(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live")), [])
+        self.assertEqual(self.batch(paths), [])
+        with open(self.items / (P1 + ".md"), "a") as f:
+            f.write("2026-12-04T10:40:00Z cccccccc stall=child 4, Bash\n")
+        self.assertEqual(self.batch(paths),
+                         [f"{P1} 2026-12-04T10:40:00Z cccccccc stall=child 4, Bash"])
+
+    def test_a_waiting_driver_is_named_at_once_and_a_live_one_never(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-wait driver_about=x"),
+                 P2: self.item(P2, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-live")}
+        self.assertEqual(self.batch(paths, live={"s-wait": "waiting"}), [f"WAITING {P1} s-wait"])
+
+    def test_a_dead_driver_is_named_on_its_second_reading_and_the_newest_session_is_the_driver(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-old",
+                               "2026-12-04T10:09:00Z aaaaaaaa driver_session=s-new relayed_from=aaaaaaaa")}
+        live = {"s-old": "live", "s-new": "dead"}
+        self.assertEqual(self.batch(paths, live=live), [])
+        self.assertEqual(self.batch(paths, live=live), [f"DEAD {P1} s-new"])
+        self.assertEqual(self.batch(paths, live=live), [])
+
+    def test_a_parent_with_no_driver_reads_dead(self):
+        paths = {P1: self.item(P1)}
+        self.batch(paths)
+        self.assertEqual(self.batch(paths), [f"DEAD {P1} -"])
+
+    def test_a_done_parent_is_not_read_for_liveness(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-dead",
+                               "2026-12-04T11:00:01Z dddddddd status=done evidence=walk.md")}
+        for _ in (1, 2):
+            lines = self.batch(paths, live={"s-dead": "dead"})
+        self.assertEqual(lines, [])
+
+    def test_the_cap_counts_open_prs_left_waiting_or_denied_across_parents_once_each(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1",
+                               "2026-12-04T10:20:00Z b child=1 outcome=left pr=o/r#11 safety path",
+                               "2026-12-04T10:21:00Z b child=2 outcome=denied pr=o/r#12 text",
+                               "2026-12-04T10:22:00Z b child=3 outcome=merged pr=o/r#13"),
+                 P2: self.item(P2, "2026-12-04T10:00:01Z a driver_session=s2",
+                               "2026-12-04T10:30:00Z c child=1 outcome=waiting pr=o/q#21 merge label on",
+                               "2026-12-04T10:31:00Z c child=1 outcome=waiting pr=o/q#21 merge label on")}
+        states = {"o/r#12": "MERGED"}
+        denied = f"{P1} 2026-12-04T10:21:00Z b child=2 outcome=denied pr=o/r#12 text"
+        self.assertEqual(self.batch(paths, cap=3, states=states), [denied])
+        self.assertEqual(sorted(self.reads), ["o/q#21", "o/r#11", "o/r#12"])
+        self.assertEqual(self.batch(paths, cap=2, states=states), ["CAP 2 of the batch's PRs wait on the user"])
+        self.assertEqual(self.batch(paths, cap=2, states=states), [])
+        self.assertEqual(self.reads, [], "once the cap has printed, no PR is read again")
+        self.assertEqual(self.batch({P2: paths[P2]}, cap=1), [], "nor by a watch over fewer of the parents")
+
+    def test_no_cap_reads_no_pr_and_an_unreadable_pr_is_not_counted(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1",
+                               "2026-12-04T10:20:00Z b child=1 outcome=left pr=o/r#11 x")}
+        self.assertEqual(self.batch(paths, cap=0), [])
+        self.assertEqual(self.reads, [])
+        self.assertEqual(self.batch(paths, cap=1, states={"o/r#11": ""}), [])
+
+
+class DriverTest(Base):
+    def test_a_call_with_no_result_past_the_window_is_a_stall(self):
+        self.agent("hung", [PROMPT, use("e", "EnterWorktree", path="/x/y")], 6)
+        self.agent("fresh", [PROMPT, use("g", "EnterWorktree", path="/x/z")], 1)
+        self.assertEqual(self.driver(), ["STALL agent-hung EnterWorktree /x/y"])
+        self.assertEqual(self.driver(), [], "a second pass over the same seen file prints nothing")
+
+    def test_a_bash_call_is_given_its_own_timeout_first(self):
+        self.agent("ci7", [PROMPT, use("a", "Bash", command="pr-blockers --wait o/r#1", timeout=600000)], 7)
+        self.agent("ci16", [PROMPT, use("b", "Bash", command="pr-blockers --wait o/r#2", timeout=600000)], 16)
+        self.agent("bash6", [PROMPT, use("c", "Bash", command="npm test")], 6)
+        self.agent("bash8", [PROMPT, use("d", "Bash", command="x" * 80)], 8)
+        self.assertEqual(self.driver(), ["STALL agent-bash8 Bash " + "x" * 60,
+                                         "STALL agent-ci16 Bash pr-blockers --wait o/r#2"])
+
+    def test_an_answered_call_a_finished_agent_and_a_torn_line_are_no_stall(self):
+        self.agent("answered", [PROMPT, use("f", "Bash", command="ls"), result("f")], 90)
+        self.agent("finished", [PROMPT, use("h", "StructuredOutput"), result("h"), {"type": "attachment"}], 90)
+        self.agent("torn", [PROMPT, use("i", "Read", path="/a"), result("i")], 90, raw='{"type": "assist')
+        self.agent("empty", [], 90)
+        self.assertEqual(self.driver(), [])
+
+    def test_the_last_open_call_is_the_one_named(self):
+        self.agent("two", [PROMPT, use("j", "Read", path="/a"), result("j"), use("k", "Skill", skill="x")], 30)
+        self.assertEqual(self.driver(), ["STALL agent-two Skill"])
+
+    def test_the_clock_stops_once_at_or_past_it(self):
+        self.assertEqual(self.driver(clock=self.now + 60), [])
+        self.assertEqual(self.driver(clock=self.now), ["STOP clock"])
+        self.assertEqual(self.driver(clock=self.now - 60), [])
+        self.assertEqual(self.driver(clock=None, seen=gw.Seen(str(self.tmp / "other"))), [])
+
+    def test_the_live_cost_stops_at_the_budget(self):
+        self.assertEqual(self.driver(stop_usd=40.0, cost=39.99), [])
+        self.assertEqual(self.driver(stop_usd=40.0, cost=None), [])
+        self.assertEqual(self.driver(stop_usd=40.0, cost=40.0), ["STOP budget"])
+
+    def test_the_live_cost_is_read_from_the_sessions_live_metrics_file(self):
+        repo = self.tmp / "state-repo"
+        live = repo / "state" / "global" / "metrics" / "live" / "ab"
+        live.mkdir(parents=True)
+        (repo / ".git").mkdir()
+        (live / "abcd1234.json").write_text(json.dumps({"cost_usd": 12.5}))
+        with mock.patch.dict(os.environ, {"CLAUDE_STATE_REPO": str(repo)}):
+            self.assertEqual(gw.live_cost("abcd1234"), 12.5)
+            self.assertIsNone(gw.live_cost("ffff0000"))
+
+    def test_the_default_transcripts_are_the_sessions_own(self):
+        home = self.tmp / "home"
+        sub = home / ".claude" / "projects" / "-some-project" / "sid" / "subagents"
+        sub.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertEqual(gw.agents_dirs("", "sid"), [str(sub)])
+            self.assertEqual(gw.agents_dirs("/given", "sid"), ["/given"])
+
+
+class StoppedTest(Base):
+    def test_a_stop_line_or_a_passed_clock_stops_and_the_brief_does_not(self):
+        path = self.item(P1, "2026-12-04T10:05:00Z bbbbbbbb child=1 pr=o/r#11")
+        self.assertEqual(gw.stopped(path, None, self.now), (0, "clear"))
+        self.assertEqual(gw.stopped(path, self.now + 60, self.now), (0, "clear"))
+        self.assertEqual(gw.stopped(path, self.now, self.now), (1, "stopped: clock"))
+        stop = "2026-12-04T10:30:00Z cccccccc stop=budget"
+        path = self.item(P1, stop, "2026-12-04T10:31:00Z cccccccc stop=clock")
+        self.assertEqual(gw.stopped(path, None, self.now), (1, "stopped: " + stop))
+
+
+class WaitTest(Base):
+    def wait(self, replies, timeout=60):
+        replies = list(replies)
+        with mock.patch.dict(os.environ, {"GRIND_WATCH_INTERVAL": "0"}):
+            return gw.wait_pr("o/r#1", timeout, read_state=lambda ref: replies.pop(0) if len(replies) > 1 else replies[0])
+
+    def test_it_waits_out_open_and_names_what_the_pr_became(self):
+        self.assertEqual(self.wait(["OPEN", "OPEN", "MERGED"]), (0, "MERGED"))
+        self.assertEqual(self.wait(["CLOSED"]), (0, "CLOSED"))
+
+    def test_still_open_at_the_timeout_is_exit_4(self):
+        self.assertEqual(self.wait(["OPEN"], timeout=0), (4, "OPEN"))
+
+    def test_one_failed_read_is_retried_and_a_second_is_exit_2(self):
+        self.assertEqual(self.wait(["", "OPEN", "", "MERGED"]), (0, "MERGED"))
+        self.assertEqual(self.wait(["", ""])[0], 2)
+
+    def test_a_watch_passes_again_after_its_interval(self):
+        passes = []
+
+        def one_pass():
+            passes.append(1)
+            if len(passes) == 3:
+                raise KeyboardInterrupt
+        with mock.patch.dict(os.environ, {"GRIND_WATCH_INTERVAL": "0"}), self.assertRaises(KeyboardInterrupt):
+            gw.loop(False, one_pass)
+        self.assertEqual(len(passes), 3)
+        self.assertEqual(gw.loop(True, one_pass), 0)
+        self.assertEqual(len(passes), 4)
+
+
+class ToolTest(Base):
+    """The commands as a session runs them: a stub gh on PATH, an empty
+    registry under a temporary HOME, so every driver reads dead."""
+
+    def setUp(self):
+        super().setUp()
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        gh = bindir / "gh"
+        gh.write_text(GH)
+        gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
+        self.env = dict(os.environ, PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}", HOME=str(self.tmp / "home"),
+                        WORK_ITEM_DIR=str(self.items), GH_LOG=str(self.tmp / "gh.log"), GRIND_WATCH_INTERVAL="0",
+                        XDG_CACHE_HOME=str(self.tmp / "cache"))
+        (self.tmp / "cache" / "grind-watch").mkdir(parents=True)
+        self.env.pop("CLAUDE_STATE_REPO", None)
+
+    def run_tool(self, *args):
+        return subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, env=self.env,
+                              timeout=30)
+
+    def test_batch_reads_the_item_store_the_registry_and_gh(self):
+        stop = "2026-12-04T10:30:00Z cccccccc stop=clock"
+        denied = "2026-12-04T10:21:00Z b child=2 outcome=denied pr=o/r#12 y"
+        self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-gone",
+                  "2026-12-04T10:20:00Z b child=1 outcome=left pr=o/r#11 x", denied, stop)
+        self.item(P2, "2026-12-04T10:00:01Z a driver_session=s-gone-too",
+                  "2026-12-04T10:30:00Z c child=1 outcome=waiting pr=o/q#21 z",
+                  "2026-12-04T10:31:00Z c child=2 outcome=left pr=o/q#99 unreadable")
+        args = ("batch", "--pr-cap", "2", "--once", P1, P2)
+        r = self.run_tool(*args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [f"{P1} {denied}", f"{P1} {stop}",
+                                                 "CAP 2 of the batch's PRs wait on the user"])
+        r = self.run_tool(*args)
+        self.assertEqual(r.stdout.splitlines(), [f"DEAD {P1} s-gone", f"DEAD {P2} s-gone-too"])
+
+    def test_a_parent_with_no_item_is_a_usage_error(self):
+        r = self.run_tool("batch", "--once", P3)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("no work item " + P3, r.stderr)
+        self.assertEqual(self.run_tool("batch", "--once", "../" + P3).returncode, 2)
+        self.assertEqual(self.run_tool("driver", "--session", "../sid", "--once").returncode, 2)
+        self.assertEqual(os.listdir(self.tmp / "cache" / "grind-watch"), [], "and nothing is written for either")
+
+    def test_driver_reads_the_stall_window_from_config(self):
+        minutes = gw.stall_minutes()
+        self.agent("hung", [PROMPT, use("e", "EnterWorktree", path="/x/y")], minutes + 1)
+        self.agent("inside", [PROMPT, use("g", "EnterWorktree", path="/x/z")], max(minutes - 1, 0))
+        args = ("driver", "--session", "sid", "--agents", str(self.agents), "--clock", "1", "--stop-usd", "5", "--once")
+        r = self.run_tool(*args)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), ["STALL agent-hung EnterWorktree /x/y", "STOP clock"])
+        self.assertEqual(self.run_tool(*args).stdout, "", "armed again, it prints nothing twice")
+        self.assertEqual(os.listdir(self.tmp / "cache" / "grind-watch"), ["sid.seen"])
+
+    def test_stopped_exits_by_the_check(self):
+        self.item(P1)
+        r = self.run_tool("stopped", P1)
+        self.assertEqual((r.returncode, r.stdout), (0, "clear\n"))
+        r = self.run_tool("stopped", "--clock", "1", P1)
+        self.assertEqual((r.returncode, r.stdout), (1, "stopped: clock\n"))
+
+    def test_pr_prints_the_state_the_pr_left_open_for(self):
+        r = self.run_tool("pr", "o/r#12")
+        self.assertEqual((r.returncode, r.stdout), (0, "MERGED\n"))
+        r = self.run_tool("pr", "--timeout", "0", "o/r#11")
+        self.assertEqual((r.returncode, r.stdout), (4, "OPEN\n"))
+        self.assertEqual(self.run_tool("pr", "o/r#99").returncode, 2)
+        self.assertEqual(self.run_tool("pr", "12").returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

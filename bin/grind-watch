@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+# grind-watch -- a grind batch's two watches, its stop check and its one wait
+# (skills/grind), as one tested tool: the same thing written as a shell loop
+# in a prompt is a permission dialog, and a program nobody ran.
+#
+#   grind-watch batch [--pr-cap N] [--once] <parent-id>...
+#   grind-watch driver --session <id> [--agents <dir>] [--clock <epoch seconds>]
+#                      [--stop-usd <dollars>] [--once]
+#   grind-watch stopped [--clock <epoch seconds>] <parent-id>
+#   grind-watch pr <owner/repo#n> [--timeout SECONDS]
+#
+# batch and driver run under the Monitor tool: one pass a minute
+# (GRIND_WATCH_INTERVAL seconds, for tests) until the Monitor ends them, one
+# stdout line per event, each line once ever. What a watch has printed is kept
+# in $XDG_CACHE_HOME/grind-watch (~/.cache without it), a file per parent and
+# per driver session, so a watch armed again prints only what is new. --once
+# makes one pass and exits. Those files are all the tool writes.
+#
+# batch is the batch session's watch over its plans' parent cards, read where
+# `work-item dir` says:
+#   <parent> <log line>          a log line of the parent whose first fact is
+#                                stall=, stop=, walk=, status=done, or
+#                                child=<n> outcome=denied
+#   WAITING <parent> <session>   the parent's newest driver_session= reads
+#                                `waiting` (lib/state.py's liveness): it sits
+#                                at a permission prompt
+#   DEAD <parent> <session>      it read `dead` on two passes; <session> is
+#                                `-` for a parent with no driver_session line.
+#                                A parent logged status=done is not read.
+#   CAP <n> of the batch's PRs wait on the user
+#                                with --pr-cap N over 0: N or more of the PRs
+#                                the parents' `outcome=left|waiting|denied
+#                                pr=<owner/repo#n>` lines name are open now.
+#                                One `gh pr view` per such PR a pass, until
+#                                the line prints; a PR gh cannot read is not
+#                                counted.
+#
+# driver is a driver's watch over its own Workflow:
+#   STALL <agent> <tool> <call>  a transcript under --agents (default: the
+#                                session's own, <id>/subagents under
+#                                ~/.claude/projects/*/) whose last tool call
+#                                has no result, silent for
+#                                limits.grind.stall_minutes (config.json) past
+#                                that call's own timeout: a Bash call's
+#                                `timeout`, two minutes when it names none,
+#                                nothing for any other tool. <call> is the
+#                                command or path, cut at 60 characters.
+#   STOP clock                   the time is at or past --clock
+#   STOP budget                  cost_usd in the session's live metrics file
+#                                (hooks/metrics-live.py) is at or over
+#                                --stop-usd
+#
+# stopped is the stop check an admission agent and a worker make before they
+# start: `stopped: clock` at or past --clock, `stopped: <log line>` for the
+# parent's first stop= line (exit 1 either way), else `clear` (exit 0).
+#
+# pr waits for a pull request to leave the open state: it reads the state
+# every 30 s and prints MERGED or CLOSED (exit 0), or OPEN once --timeout
+# seconds have passed (default 540, under the Bash tool's ten-minute ceiling;
+# exit 4). A read that fails twice running is exit 2.
+#
+# Exit 2 too on usage, a parent with no item file, or a config that cannot be
+# read. Python 3 stdlib only.
+import argparse
+import glob
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+try:
+    import config  # noqa: E402
+    import state  # noqa: E402
+except ImportError:
+    sys.exit("grind-watch: lib/ not found (looked beside the tool and in ~/.claude/lib)")
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+WORK_ITEM = os.path.join(HERE, "work-item")
+KEY = re.compile(r"[A-Za-z0-9][\w.-]*")  # a parent id or a session id, as a file name
+LOG = re.compile(r"[0-9T:Z-]+ [^ ]+ (.*)")
+EVENT = re.compile(r"(?:stall|stop|walk)=|status=done|child=[^ ]+ outcome=denied")
+DRIVER = re.compile(r"(?:^| )driver_session=([^ ]+)")
+WAITS = re.compile(r"outcome=(?:left|waiting|denied) pr=([^ ]+)")
+REF = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
+TAIL = 40  # transcript records read for the last tool call
+
+
+def die(msg):
+    print(f"grind-watch: {msg}", file=sys.stderr)
+    sys.exit(2)
+
+
+def interval(default):
+    try:
+        return float(os.environ.get("GRIND_WATCH_INTERVAL") or default)
+    except ValueError:
+        die("GRIND_WATCH_INTERVAL is not a number of seconds")
+
+
+def key(word, what):
+    """A parent or session id that is safe as a file name, or a usage error."""
+    if not KEY.fullmatch(word):
+        die(f"{word!r} is not a {what}")
+    return word
+
+
+class Seen:
+    """The lines already printed for one parent or one driver session, kept
+    in a file so a watch armed again prints nothing twice."""
+
+    def __init__(self, path):
+        self.path = path
+        try:
+            with open(path, encoding="utf-8") as f:
+                self.lines = set(f.read().splitlines())
+        except FileNotFoundError:
+            self.lines = set()
+        except OSError as e:
+            die(f"cannot read {path}: {e}")
+
+    @classmethod
+    def of(cls, name):
+        """The seen file the tool keeps for <name>, in its own cache folder."""
+        d = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache"),
+                         "grind-watch")
+        try:
+            os.makedirs(d, mode=0o700, exist_ok=True)
+        except OSError as e:
+            die(f"cannot make {d}: {e}")
+        return cls(os.path.join(d, name + ".seen"))
+
+    def note(self, line):
+        """Record a line; True when it was new."""
+        if line in self.lines:
+            return False
+        self.lines.add(line)
+        with open(self.path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+        return True
+
+    def say(self, line):
+        if self.note(line):
+            print(line, flush=True)
+
+
+def items_dir():
+    r = subprocess.run([WORK_ITEM, "dir"], text=True, capture_output=True)
+    if r.returncode or not r.stdout.strip():
+        die("work-item dir failed: " + (r.stderr.strip() or "no directory printed"))
+    return r.stdout.strip()
+
+
+def item_path(items, parent):
+    path = os.path.join(items, key(parent, "work item id") + ".md")
+    if not os.path.isfile(path):
+        die(f"no work item {parent} in {items}")
+    return path
+
+
+def log_lines(path):
+    """An item's log as (line, facts): the lines under `## Log`, facts being
+    the text after the timestamp and the session. The brief is never read, so
+    a brief that names a log word is not an event."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return []
+    out, in_log = [], False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            in_log = bool(re.fullmatch(r"## Log[ \t]*", line))
+            continue
+        m = LOG.fullmatch(line) if in_log else None
+        if m:
+            out.append((line, m.group(1)))
+    return out
+
+
+def pr_state(ref):
+    """OPEN, MERGED or CLOSED as gh reads it, or "" when it cannot."""
+    m = REF.fullmatch(ref)
+    if not m:
+        return ""
+    try:
+        r = subprocess.run(["gh", "pr", "view", m.group(2), "-R", m.group(1), "--json", "state", "-q", ".state"],
+                           text=True, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def batch_pass(parents, cap, liveness=state.holder_liveness, read_state=pr_state):
+    """One pass over the parents: {parent id: (item path, its Seen)}."""
+    waits = set()
+    for parent, (path, seen) in parents.items():
+        done, sid = False, "-"
+        for line, facts in log_lines(path):
+            if EVENT.match(facts):
+                seen.say(f"{parent} {line}")
+            done = done or facts.startswith("status=done")
+            m = DRIVER.search(facts)
+            sid = m.group(1) if m else sid
+            waits.update(WAITS.findall(facts))
+        if done:
+            continue
+        verdict = "dead" if sid == "-" else liveness(sid)
+        if verdict == "waiting":
+            seen.say(f"WAITING {parent} {sid}")
+        elif verdict == "dead" and not seen.note(f"d1 {parent} {sid}"):
+            seen.say(f"DEAD {parent} {sid}")
+    seens = [seen for _, seen in parents.values()]
+    if cap > 0 and not any(l.startswith("CAP ") for seen in seens for l in seen.lines):
+        n = sum(1 for ref in sorted(waits) if read_state(ref) == "OPEN")
+        if n >= cap:
+            line = f"CAP {n} of the batch's PRs wait on the user"
+            print(line, flush=True)
+            for seen in seens:  # on every parent, so a watch over fewer of them stays quiet
+                seen.note(line)
+
+
+def last_open_call(path):
+    """The last tool call in a transcript's tail that has no result, or None."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            tail = f.readlines()[-TAIL:]
+    except OSError:
+        return None
+    done, calls = set(), []
+    for raw in tail:
+        try:
+            rec = json.loads(raw)
+        except ValueError:
+            continue
+        content = (rec.get("message") or {}).get("content") if isinstance(rec, dict) else None
+        if not isinstance(content, list):
+            continue
+        for part in content:
+            if not isinstance(part, dict):
+                continue
+            if rec.get("type") == "user" and part.get("type") == "tool_result":
+                done.add(part.get("tool_use_id"))
+            elif rec.get("type") == "assistant" and part.get("type") == "tool_use":
+                calls.append(part)
+    pending = [c for c in calls if c.get("id") not in done]
+    return pending[-1] if pending else None
+
+
+def own_timeout_minutes(call):
+    """What the call itself may take before silence means anything."""
+    if call.get("name") != "Bash":
+        return 0
+    ms = (call.get("input") or {}).get("timeout")
+    return math.ceil((ms if isinstance(ms, (int, float)) and not isinstance(ms, bool) else 120000) / 60000)
+
+
+def agents_dirs(agents, session):
+    if agents:
+        return [agents]
+    return glob.glob(os.path.join(glob.escape(os.path.expanduser("~")), ".claude", "projects", "*",
+                                  glob.escape(session), "subagents"))
+
+
+def live_cost(session):
+    """cost_usd from the session's live metrics file, or None."""
+    path = state.state_shard_path(os.path.join(state.state_dir(), "metrics", "live"), session + ".json", session)
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f).get("cost_usd")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now):
+    for d in dirs:
+        for path in sorted(glob.glob(os.path.join(glob.escape(d), "**", "agent-*.jsonl"), recursive=True)):
+            try:
+                age = int((now - os.stat(path).st_mtime) // 60)
+            except OSError:
+                continue
+            if age < minutes:
+                continue
+            call = last_open_call(path)
+            if call is None or age < minutes + own_timeout_minutes(call):
+                continue
+            inp = call.get("input") or {}
+            what = str(inp.get("command") or inp.get("path") or "").replace("\n", " ")[:60]
+            name = os.path.basename(path)[:-len(".jsonl")]
+            seen.say(f"STALL {name} {call.get('name')} {what}".rstrip())
+    if clock is not None and now >= clock:
+        seen.say("STOP clock")
+    if stop_usd is not None and cost is not None and cost >= stop_usd:
+        seen.say("STOP budget")
+
+
+def stall_minutes():
+    try:
+        v = config.get("limits.grind.stall_minutes")
+    except config.ConfigError as e:
+        die(str(e))
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+        die(f"limits.grind.stall_minutes {json.dumps(v)} is not a number of minutes: fix config.json")
+    return v
+
+
+def loop(once, one_pass):
+    """Passes until killed; the Monitor's timeout is what ends a watch."""
+    every = interval(60)
+    while True:
+        one_pass()
+        if once:
+            return 0
+        time.sleep(every)
+
+
+def stopped(path, clock, now):
+    """(exit code, line) for the stop check."""
+    if clock is not None and now >= clock:
+        return 1, "stopped: clock"
+    for line, facts in log_lines(path):
+        if facts.startswith("stop="):
+            return 1, f"stopped: {line}"
+    return 0, "clear"
+
+
+def wait_pr(ref, timeout, read_state=pr_state):
+    """Poll until the PR is no longer open: (exit code, line)."""
+    every, deadline, failed = interval(30), time.monotonic() + timeout, False
+    while True:
+        got = read_state(ref)
+        if got and got != "OPEN":
+            return 0, got
+        if not got and failed:
+            return 2, f"grind-watch: cannot read {ref}"
+        failed = not got
+        if time.monotonic() + every > deadline:
+            return (4, "OPEN") if got else (2, f"grind-watch: cannot read {ref}")
+        time.sleep(every)
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="grind-watch")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("batch")
+    b.add_argument("--pr-cap", type=int, default=0)
+    b.add_argument("--once", action="store_true")
+    b.add_argument("parents", nargs="+")
+    d = sub.add_parser("driver")
+    d.add_argument("--session", required=True)
+    d.add_argument("--agents", default="")
+    d.add_argument("--clock", type=float)
+    d.add_argument("--stop-usd", type=float)
+    d.add_argument("--once", action="store_true")
+    s = sub.add_parser("stopped")
+    s.add_argument("--clock", type=float)
+    s.add_argument("parent")
+    p = sub.add_parser("pr")
+    p.add_argument("--timeout", type=float, default=540.0)
+    p.add_argument("ref")
+    a = ap.parse_args(argv)
+
+    if a.cmd == "pr":
+        if not REF.fullmatch(a.ref):
+            die(f"{a.ref} is not owner/repo#n")
+        code, line = wait_pr(a.ref, a.timeout)
+        print(line, file=sys.stderr if code == 2 else sys.stdout)
+        return code
+    if a.cmd == "stopped":
+        code, line = stopped(item_path(items_dir(), a.parent), a.clock, time.time())
+        print(line)
+        return code
+    if a.cmd == "batch":
+        items = items_dir()
+        parents = {parent: (item_path(items, parent), Seen.of(parent)) for parent in a.parents}
+        return loop(a.once, lambda: batch_pass(parents, a.pr_cap))
+    minutes, seen = stall_minutes(), Seen.of(key(a.session, "session id"))
+    return loop(a.once, lambda: driver_pass(seen, agents_dirs(a.agents, a.session), minutes, a.clock,
+                                            a.stop_usd, live_cost(a.session) if a.stop_usd is not None else None,
+                                            time.time()))
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except KeyboardInterrupt:
+        sys.exit(130)
