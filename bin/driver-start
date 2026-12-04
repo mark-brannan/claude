@@ -178,7 +178,7 @@ def reclaim(item, relay):
 
 
 def require_memory():
-    """Die when lib/memfloor.py\'s refusal() finds no room: refused, never queued."""
+    """Die when lib/memfloor.py's refusal() finds no room: refused, never queued."""
     if memfloor is None:
         sys.stderr.write("%s: lib/memfloor.py not found; memory not checked\n"
                          % os.path.basename(sys.argv[0]))

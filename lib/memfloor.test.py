@@ -62,7 +62,8 @@ class MemFloorTest(unittest.TestCase):
         self.floor(3.0)
         for avail, swap in ((2.0, 1.0), (8.0, 4.0)):
             self.proc(avail, swap)
-            self.assertIsNone(memfloor.refusal())
+            with mock.patch.object(memfloor, "_limit", return_value=None):
+                self.assertIsNone(memfloor.refusal())
 
     def test_swap_clears_the_thrash_floor_but_not_dispatch_room(self):
         self.proc(1.5, 2.0)
