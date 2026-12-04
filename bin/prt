@@ -44,7 +44,14 @@
 #       the review's row in metrics/critical-review/ (lib/critical_review.py)
 #   prt decide <o/r#n> -                  a review's Decide line on stdin
 #                                         becomes a Needs-ruling card
-#   prt queue <o/r#n> [--merge] [--said-yes]
+#   prt verdict <o/r#n> <head sha> form|substantive [--by <agent id>]
+#       log a read-only agent's substantive-check verdict for that head on
+#       the PR's item; a `form` one opens a governing path while that sha is
+#       the head, as CI's verdict does. The PR body's own lines never do.
+#   --allow <criterion> (repeatable; safety_paths, governing_substantive,
+#       releases), on the plan and on queue: that criterion is true for this
+#       run, only when the user's order for the run says so.
+#   prt queue <o/r#n> [--merge] [--said-yes] [--allow <criterion>]...
 #       print the `@mergifyio queue` line with what unattended() finds
 #       against it; post it only with --merge, and only when it finds
 #       nothing. --said-yes is the user's yes to this PR in the current turn:
@@ -142,23 +149,56 @@ UNATTENDED_KEYS = {"enabled": "bool", "rounds_max": "count", "pencils_block": "b
                    "governing_substantive": GATE, "safety_paths": GATE}
 
 
-def unattended_config():
-    """config.json's unattended_merge block, every key checked. Missing or
-    malformed is a usage error: a merge criterion that cannot be read is
-    never taken as permission."""
-    um = setting("unattended_merge", "")
-    if not isinstance(um, dict):
-        die("unattended_merge is missing from config.json")
+# The criteria --allow may open for one run.
+ALLOWABLE = ("safety_paths", "governing_substantive", "releases")
+
+
+def check_criteria(um, where, partial=False):
+    for k in um:
+        if k not in UNATTENDED_KEYS and not (where == "unattended_merge" and k in ("source", "pencil", "repos")):
+            die(f"{where}.{k} is not a criterion: fix config.json")
     for k, kind in UNATTENDED_KEYS.items():
+        if partial and k not in um:
+            continue
         v = um.get(k)
         ok = (isinstance(v, bool) if kind == "bool" else
               (isinstance(v, int) and not isinstance(v, bool) and v >= 1) if kind == "count" else
               any(v is g or (isinstance(g, str) and v == g) for g in kind))
         if not ok:
-            die(f"unattended_merge.{k} {json.dumps(v)} is not one of "
+            die(f"{where}.{k} {json.dumps(v)} is not one of "
                 + ("true, false" if kind == "bool" else "a count of 1 or more" if kind == "count"
                    else 'true, false, "owner-yes"') + ": fix config.json")
+
+
+def unattended_config():
+    """config.json's unattended_merge block, every key checked, with its
+    per-repo entries (repos: {<repo name>: {<criterion>: value}}). Missing or
+    malformed is a usage error: a merge criterion that cannot be read is
+    never taken as permission."""
+    um = setting("unattended_merge", "")
+    if not isinstance(um, dict):
+        die("unattended_merge is missing from config.json")
+    check_criteria(um, "unattended_merge")
+    repos = um.get("repos", {})
+    if not isinstance(repos, dict) or not all(isinstance(v, dict) for v in repos.values()):
+        die("unattended_merge.repos is not a map of repo name to criteria: fix config.json")
+    for name, entry in repos.items():
+        check_criteria(entry, f"unattended_merge.repos.{name}", partial=True)
     return um
+
+
+def criteria(um, repo, allow=()):
+    """The criteria for one PR: the default, the repo's entry over it, then
+    each criterion this run's --allow opens set to true."""
+    c = {k: um[k] for k in UNATTENDED_KEYS}
+    c.update((um.get("repos") or {}).get(repo.split("/")[-1], {}))
+    c.update({k: True for k in allow})
+    return c
+
+
+def rounds_limit(um, f):
+    """How many fixer rounds a PR gets before it parks: the one place the bound is read."""
+    return criteria(um, f["repo"])["rounds_max"]
 
 
 # Guesses until three runs are measured; then the mean of the logged spend.
@@ -282,12 +322,16 @@ def all_repos(owner):
 
 def parse_scope(args, flags=()):
     o = {"repos": [], "project": "", "all": False, "owner": "", "cap": None, "dry": False,
-         "json": False, "refs": [], "run": "", "budget": None}
+         "json": False, "refs": [], "run": "", "budget": None, "allow": []}
     while args:
         a = args.pop(0)
         if "refs" in flags and ref_of(a):
             ow, name, n = ref_of(a)
             o["refs"].append(f"{ow}/{name}#{n}")
+        elif a == "--allow" and "allow" in flags and args:
+            if args[0] not in ALLOWABLE:
+                die(f"--allow {args[0]} is not one of " + ", ".join(ALLOWABLE))
+            o["allow"].append(args.pop(0))
         elif a == "--run" and "run" in flags and args:
             if not re.fullmatch(r"prt-[\w.-]+", args[0]):
                 die(f"--run {args[0]} is not a prt run id")
@@ -790,7 +834,7 @@ def read_form(f):
     return f
 
 
-def unattended(f, um, said_yes=False):
+def unattended(f, um, said_yes=False, allow=()):
     """Every reason the PR may NOT merge unattended; empty means it may.
     The first block is always required. The rest is config's unattended_merge,
     which the user's yes in the current turn (said_yes) waives."""
@@ -831,6 +875,7 @@ def unattended(f, um, said_yes=False):
                           ": no yes from the owner on the PR (their approval of the head, or their merge label)"))
     if said_yes:
         return no
+    um = criteria(um, f["repo"], allow)
     if f["safety"]:
         gate(um["safety_paths"], "safety path: " + " ".join(f["safety"]))
     if not um["enabled"]:
@@ -843,7 +888,7 @@ def unattended(f, um, said_yes=False):
         gate(um["dependency_bumps"], "dependency bump")
     if f["governing"]:
         # Only CI's verdict on this head is read; no verdict counts as substantive.
-        if f["ci_form"]:
+        if f["ci_form"] or f.get("marks", {}).get("substantive") == "form":
             gate(um["governing_form"], "governing path, form only by CI: " + " ".join(f["governing"]))
         else:
             gate(um["governing_substantive"], "governing path, substantive or no CI verdict on this head: "
@@ -861,10 +906,10 @@ def fix_work(f):
             + (["re-sign commits"] if any(l.startswith("unsigned commit") for l in lines) else []))
 
 
-def next_step(f, um):
+def next_step(f, um, allow=()):
     """(next, why): merge, fix, wait, you or park, from the signals alone."""
     lines = f["blockers"] or []
-    rounds, most = f["rounds"], um["rounds_max"]
+    rounds, most = f["rounds"], rounds_limit(um, f)
     if f["draft"]:
         return "you", "draft"
     if f["fork"]:
@@ -913,7 +958,7 @@ def next_step(f, um):
         return "wait", "checks pending"
     if "merge" in f["labels"]:
         return "wait", "merge label on: the queue has it"
-    no = unattended(f, um)
+    no = unattended(f, um, allow=allow)
     return ("merge", "meets the unattended-merge criteria") if not no else ("you", "; ".join(no))
 
 
@@ -1013,7 +1058,7 @@ def ledger(run):
     """One read of the store: per PR ref its rounds (the `prt estimate` lines
     on its items) and its fixup-hard retries (those lines marked
     retry=fixup-hard), and the dollars run has logged as spent."""
-    rounds, retries, spent_usd = {}, {}, 0.0
+    rounds, retries, spent_usd, marks = {}, {}, 0.0, {}
     for p in glob.glob(str(items_dir() / "*.md")):
         try:
             text = Path(p).read_text()
@@ -1025,10 +1070,18 @@ def ledger(run):
             ref = homes[-1]
             rounds[ref] = rounds.get(ref, 0) + len(est)
             retries[ref] = retries.get(ref, 0) + sum("retry=fixup-hard" in l for l in est)
+            # `prt verdict` lines, the last per (kind, sha): a named check's result on one head.
+            for m in re.finditer(r"(?m)^\S+ \S+ prt verdict kind=(\S+) sha=([0-9a-f]{40}) value=(\S+)", text):
+                marks.setdefault(ref, {})[(m[1], m[2])] = m[3]
         for m in re.finditer(r"(?m)^\S+ \S+ cost (?=.*\bby=prt\b)(?=.*\brun=(\S+)).*\busd=([0-9.]+)", text):
             if m[1] == run:
                 spent_usd += float(m[2])
-    return rounds, retries, round(spent_usd, 2)
+    return rounds, retries, round(spent_usd, 2), marks
+
+
+def head_marks(f, marks):
+    """The verdicts logged for this PR's current head only, by kind."""
+    return {k: v for (k, sha), v in marks.get(f["ref"], {}).items() if sha == f["head_oid"]}
 
 
 def carded_urls():
@@ -1058,7 +1111,7 @@ NEXTS = ("merge", "fix", "wait", "you", "park")
 
 
 def plan(args):
-    o = parse_scope(args, ("cap", "json", "refs", "run", "budget"))
+    o = parse_scope(args, ("cap", "json", "refs", "run", "budget", "allow"))
     # Flags beat config, and config is read only without them; read before any gh call.
     cap = limit("pr_cap") if o["cap"] is None else o["cap"]
     budget = budget_usd() if o["budget"] is None else o["budget"]
@@ -1076,10 +1129,11 @@ def plan(args):
     cards = carded_urls()
     pr_blockers()  # load once, before the threads race on it
     list(pool.map(lambda f: read_all(f, cards), prs))
-    rounds, retries, spent_usd = ledger(run)
+    rounds, retries, spent_usd, marks = ledger(run)
     for f in prs:
         f["rounds"], f["retries"] = rounds.get(f["ref"], 0), retries.get(f["ref"], 0)
-        f["next"], f["why"] = next_step(f, um)
+        f["marks"] = head_marks(f, marks)
+        f["next"], f["why"] = next_step(f, um, o["allow"])
         f["est_usd"] = None
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
@@ -1121,7 +1175,7 @@ def plan(args):
         mine.sort(key=lambda f: (rank[f["next"]], f["number"]))
         groups.append({"repo": r, "clone": str(clones[r][0]),
                        "cloned": (Path(clones[r][0]) / ".git").is_dir(), "prs": mine})
-    out = {"scope": label, "run": run, "cap": cap, "dry_run": dry, "repos": groups,
+    out = {"scope": label, "run": run, "cap": cap, "dry_run": dry, "repos": groups, "allow": o["allow"],
            "next": {n: sum(f["next"] == n for f in prs) for n in NEXTS},
            "batch": {"worked": len(work), "est_usd": total, "source": source,
                      "budget_usd": budget, "spent_usd": spent_usd}}
@@ -1179,6 +1233,7 @@ def render(out, work):
     n_open = sum(len(g["prs"]) for g in groups)
     print(f"prt {out['run']} · {out['scope']} · {n_open} open"
           + (f" in {len(groups)} repos" if many else "") + (f", cap {out['cap']}" if out["cap"] else ", no cap")
+          + (" · allowed this run: " + ", ".join(out["allow"]) if out["allow"] else "")
           + (" · dry run: nothing written, nothing pushed" if out["dry_run"] else ""))
     print()
 
@@ -1360,11 +1415,40 @@ def decide(args):
     return 0
 
 
+def verdict(args):
+    """prt verdict <o/r#n> <head sha> form|substantive [--by <agent id>]: one
+    line on the PR's item recording a read-only agent's substantive-check
+    verdict for that head. The gate reads it only while that sha is the head."""
+    by = ""
+    if "--by" in args:
+        k = args.index("--by")
+        by = args[k + 1] if k + 1 < len(args) else ""
+        args = args[:k] + args[k + 2:]
+        if not re.fullmatch(r"[\w.-]+", by):
+            die("--by takes an agent id")
+    if len(args) != 3 or not re.fullmatch(r"[0-9a-f]{40}", args[1]) or args[2] not in ("form", "substantive"):
+        die("verdict takes <o/r#n> <head sha, 40 hex> form|substantive [--by <agent id>]")
+    owner, name, n = parse_ref(args[0])
+    i, _ = ensure_item({"ref": args[0], "title": args[0],
+                        "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
+    work_item("log", i, "prt", "verdict", "kind=substantive", f"sha={args[1]}", f"value={args[2]}",
+              *([f"by={by}"] if by else []))
+    print(f"{args[0]}: {args[2]} for {args[1][:7]}, logged on item {i}")
+    return 0
+
+
 def queue(args):
     merge, said_yes = "--merge" in args, "--said-yes" in args
     args = [a for a in args if a not in ("--merge", "--said-yes")]
+    allow = []
+    while "--allow" in args:
+        k = args.index("--allow")
+        if k + 1 >= len(args) or args[k + 1] not in ALLOWABLE:
+            die("--allow takes one of " + ", ".join(ALLOWABLE))
+        allow.append(args[k + 1])
+        args = args[:k] + args[k + 2:]
     if len(args) != 1:
-        die("queue takes <o/r#n> [--merge] [--said-yes]")
+        die("queue takes <o/r#n> [--merge] [--said-yes] [--allow <criterion>]...")
     owner, name, n = parse_ref(args[0])
     um = unattended_config()
     repo = f"{owner}/{name}"
@@ -1372,7 +1456,8 @@ def queue(args):
     if not pr:
         refuse(f"{args[0]} is not an open pull request")
     f = read_all(facts_or_unread(repo, pr), carded_urls())
-    no = unattended(f, um, said_yes)
+    f["marks"] = head_marks(f, ledger("")[3])
+    no = unattended(f, um, said_yes, allow)
     line = f"{pr['url']}  @mergifyio queue"
     if not merge:
         print(line + ("  (would be refused: " + "; ".join(no) + ")" if no else ""))
@@ -1401,6 +1486,8 @@ def main(argv):
         return spent(argv[1:])
     if cmd == "decide":
         return decide(argv[1:])
+    if cmd == "verdict":
+        return verdict(argv[1:])
     if cmd == "queue":
         return queue(argv[1:])
     if cmd == "clean":

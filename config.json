@@ -56,7 +56,7 @@
     }
   },
   "unattended_merge": {
-    "source": "when an agent may queue a PR with no one looking: bin/prt's unattended() reads every value here, for its plan and for prt queue --merge. A gate is true, false, or \"owner-yes\": allowed once the repo owner's own approval is current or the owner's own login put the merge label on. A governing path is form only by CI's substantive check on the head, never by the PR body. pencil lists the values no one has measured",
+    "source": "when an agent may queue a PR with no one looking: bin/prt's unattended() reads every value here, for its plan and for prt queue --merge. A gate is true, false, or \"owner-yes\": allowed once the repo owner's own approval is current or the owner's own login put the merge label on. A governing path is form only by a substantive-check verdict on the current head, from CI or logged with prt verdict, never by the PR body. repos holds per-repo entries, keyed by repo name, any of these keys over the default. pencil lists the values no one has measured",
     "pencil": ["rounds_max", "pencils_block", "dependency_bumps", "releases", "governing_form", "governing_substantive", "safety_paths"],
     "enabled": true,
     "rounds_max": 3,
@@ -65,7 +65,8 @@
     "releases": false,
     "governing_form": true,
     "governing_substantive": "owner-yes",
-    "safety_paths": "owner-yes"
+    "safety_paths": "owner-yes",
+    "repos": {}
   },
   "plan": {
     "week_usd": 2000,

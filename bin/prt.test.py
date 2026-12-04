@@ -953,6 +953,51 @@ class PrtTest(unittest.TestCase):
         self.assertFalse(mod.read_form(f)["ci_form"])
         self.assertEqual(mod.next_step(f, um)[0], "you")
 
+    def test_15_repo_entries_verdict_lines_and_allow(self):
+        mod = load_prt()
+        um = dict(CONFIG["unattended_merge"], repos={"r": {"safety_paths": True, "rounds_max": 1}})
+
+        def step(repo, **kw):
+            f = mod.facts(repo, node(1, repo=repo, **kw))
+            return mod.next_step(f, um)
+        # a repo's entry changes the answer for that repo only
+        self.assertEqual(step("o/r", paths=("hooks/a.sh",))[0], "merge")
+        self.assertEqual(step("o/s", paths=("hooks/a.sh",))[0], "you")
+        f = mod.facts("o/r", node(1, threads=(BOT,)))
+        f["rounds"] = 1
+        self.assertEqual(mod.next_step(f, um)[0], "park")
+        f = mod.facts("o/s", node(1, repo="o/s", threads=(BOT,)))
+        f["rounds"] = 1
+        self.assertEqual(mod.next_step(f, um)[0], "fix")
+        # a malformed entry refuses the run
+        for bad in ({"r": {"safety_paths": "maybe"}}, {"r": {"colour": True}}, {"r": True}, []):
+            env = self.config("repos-bad.json", dict(CONFIG, unattended_merge=dict(CONFIG["unattended_merge"], repos=bad)))
+            self.prt(f"{REPO}#9", "--dry-run", env=env, code=2)
+        # a verdict line opens a governing path for the head it names, never for another
+        items = self.T / "verdict-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        self.assertEqual(self.plan(f"{REPO}#10", "--dry-run", env=env)[10]["next"], "you")
+        self.prt("verdict", f"{REPO}#10", "a" * 40, "form", "--by", "agent-x", env=env)
+        self.assertEqual(self.plan(f"{REPO}#10", "--dry-run", env=env)[10]["next"], "you")
+        self.prt("verdict", f"{REPO}#10", f"{10:040d}", "form", "--by", "agent-x", env=env)
+        self.assertEqual(self.plan(f"{REPO}#10", "--dry-run", env=env)[10]["next"], "merge")
+        self.assertNotIn("refused", self.prt("queue", f"{REPO}#10", env=env))
+        self.prt("verdict", f"{REPO}#10", f"{10:040d}", "substantive", env=env)
+        self.assertEqual(self.plan(f"{REPO}#10", "--dry-run", env=env)[10]["next"], "you", "the last line counts")
+        for bad in (["verdict", f"{REPO}#10", "abc", "form"], ["verdict", f"{REPO}#10", f"{10:040d}", "maybe"],
+                    ["verdict", f"{REPO}#10", f"{10:040d}", "form", "--by", "a b"]):
+            self.prt(*bad, env=env, code=2)
+        # --allow opens a criterion for one run, says so, and takes only the named keys
+        p = self.plan(f"{REPO}#2", "--dry-run", "--allow", "safety_paths")
+        self.assertEqual(p[2]["next"], "merge")
+        self.assertIn("allowed this run: safety_paths", self.prt(f"{REPO}#2", "--dry-run", "--allow", "safety_paths"))
+        self.assertEqual(self.plan(f"{REPO}#2", "--dry-run")[2]["next"], "you")
+        self.assertNotIn("refused", self.prt("queue", f"{REPO}#2", "--allow", "safety_paths"))
+        self.assertIn("refused", self.prt("queue", f"{REPO}#2"))
+        self.prt(f"{REPO}#2", "--dry-run", "--allow", "pencils_block", code=2)
+        self.prt("queue", f"{REPO}#2", "--allow", "enabled", code=2)
+
     def test_13_next_step_across_the_signals(self):
         mod = load_prt()
         um = CONFIG["unattended_merge"]

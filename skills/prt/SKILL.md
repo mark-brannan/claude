@@ -65,8 +65,17 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
   --wait <ref>` in the background, as below. **park** and any other
   **wait**: nothing this round.
 
-The criteria live in `config.json`'s `unattended_merge` block; `prt`
-reads them and this skill never restates them. Rounds and the budget
+- **A governing path with no yes and no verdict for its head:** one fresh
+  read-only agent (Haiku is enough), never the PR's author or its fixer,
+  runs the substantive-check skill on that head and returns `form` or
+  `substantive`; record it with `~/.claude/bin/prt verdict <ref> <head
+  sha> <verdict> --by <agent id>`. The PR body's own lines never count.
+
+The criteria live in `config.json`'s `unattended_merge` block, with
+per-repo entries under `repos`; `prt` reads them and this skill never
+restates them. `--allow <criterion>` opens one for the run, and is
+passed to every `prt` and `prt queue` call only when the user's order
+for the run says so. Rounds and the budget
 live in `prt` too: a PR past `rounds_max` parks, and a round claims only
 what fits `limits.prt.budget_usd` (or `--budget`) after the run's logged
 spend; the rest read `wait: budget`.
