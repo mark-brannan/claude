@@ -13,11 +13,13 @@ dispatch_room() is the other question, asked each time a batch runner is
 about to start one more worker or grind: is there room on this box now?
 Available RAM alone (no swap: a box already swapping has no room) against
 limits.dispatch.mem_available_floor_gb, and the 1-minute load per core
-against limits.dispatch.load_per_core_ceiling. bin/dispatch-room prints it.
+against limits.dispatch.load_per_core_ceiling. bin/dispatch-room prints
+refusal(), the one launch check every launcher shares.
 
-What cannot be read refuses nothing: no /proc/meminfo (not Linux), or no
-floor in config.json, and refusal() is None; no /proc/meminfo, and row()
-is None. Stdlib only.
+What cannot be read refuses nothing: a test with no /proc reading (not
+Linux) or no limit in config.json is skipped, and refusal() is None when
+every test is skipped or passes; no /proc/meminfo, and row() is None.
+Stdlib only.
 """
 import os
 import re
