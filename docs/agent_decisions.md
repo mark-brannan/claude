@@ -1064,3 +1064,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t082344z
 - delete-remote-branches does not refuse an insteadOf or pushInsteadOf rewrite of origin's URL: setting one needs write access to the box's git config, which already allows arbitrary code. Undo: refuse when such a key exists, at the cost of any box that rewrites https to ssh ([#523](https://github.com/mark-brannan/claude/pull/523#discussion_r4793243142)) ([#523](https://github.com/mark-brannan/claude/pull/523))
+
+### 20261204t082348z
+- delete-remote-branches keeps its own copy of the merged test: 7 lines also in bin/prune-branches (130 lines), under the 20% rule, with a comment naming the other copy. Undo: move the test to one sourced file both scripts call ([#523](https://github.com/mark-brannan/claude/pull/523#discussion_r4793239966)) ([#523](https://github.com/mark-brannan/claude/pull/523))
