@@ -11,10 +11,11 @@
 import "prices" as $prices {search: "../lib/claude_costing"};
 
 # An enqueue is the user's own prompt unless the harness queued it for them:
-# a sub-agent hand-back (<task-notification>, <agent-message>), a message from
-# another session (<cross-session-message>, "Another Claude session sent a
-# message"), a skill body ("Base directory for this skill:") or injected system
-# content (<system-reminder>). Those are not the user speaking, so they are
+# a sub-agent hand-back (<task-notification>, <agent-message>, "[Subagent
+# hand-back]"), a message from another session (<cross-session-message>,
+# "Another Claude session sent a message"), a skill body ("Base directory for
+# this skill:") or injected system content (<system-reminder>). Those are not
+# the user speaking, so they are
 # neither friction nor a human turn on the decision timeline. An enqueue carries
 # no origin field, so the harness's own wrapper at the start of the text is the
 # only signal there is; what the user pastes (<pasted_content>) is not one.
