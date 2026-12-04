@@ -1139,3 +1139,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t123040z
 - no scheduled CI job runs the prt suite as the program; test_00 checks the two ways agree on every push Undo: add a weekly or dispatch job that sets PRT_TEST_SPAWN=1 ([#543](https://github.com/mark-brannan/claude/pull/543))
+
+### 20261204t131438z
+- streams state lives in a streams folder beside the pickup items in the state repo streams page serves on port 8377 streams kind and loop vocabularies are constants in the tool streams reads a pickup item once, when first seen ([#545](https://github.com/mark-brannan/claude/pull/545))
