@@ -1073,3 +1073,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t082355z
 - delete-remote-branches runs gh with no time limit on a box that has no timeout command, as bin/worklist does, so a hung gh hangs the call. Undo: a timer in the shell around gh ([#523](https://github.com/mark-brannan/claude/pull/523))
+
+### 20261204t084151z
+- asks refuses card evidence that has a k=v word (exit 2, one line) and does not rewrite it, so a logged observation is always in the words given. Undo: swap the refusal in observe() of bin/asks for a rewrite of the = in those words ([#527](https://github.com/mark-brannan/claude/pull/527))
