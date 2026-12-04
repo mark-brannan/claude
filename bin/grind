@@ -545,8 +545,8 @@ if [ -n "$resume_id" ]; then
     item_budget_set=$(jq -r '.item_budget_set // 0' "$state_file"); }  # a pr item's cap is flat unless one was given
   [ "$session_budget_set" -eq 1 ] || session_budget=$(jq -r '.session_budget' "$state_file")
   [ "$pause_every_set" -eq 1 ] || pause_every=$(jq -r '.pause_every' "$state_file")
-  # An older file has neither: no PR cap, the outlier pause on.
-  # A file from before a field keeps what config says for it.
+  # An older file has neither field: each keeps what config says for it, and
+  # with no value there it is off.
   [ "$pr_cap_set" -eq 1 ] || pr_cap=$(jq -r --arg d "$pr_cap" '.pr_cap // $d' "$state_file")
   [ "$outlier_multiple_set" -eq 1 ] \
     || outlier_multiple=$(jq -r --arg d "$outlier_multiple" '.outlier_pause_multiple // $d' "$state_file")
