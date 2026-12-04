@@ -58,6 +58,12 @@ Weigh each finding it returns against the base
 instructions, then post the ones that stand yourself. Every comment is signed as
 an agent's, the way the code rules say, tagged `[blocker]`, `[should]`
 or `[nit]`, with the failure scenario and the wanted fix.
+**A nit is its fix.** A `[nit]` is posted only as `[nit] [easy]`, its fix
+written out whole the way Easy asks below. One whose fix you cannot write
+that way is not posted, on a thread or in the summary; if it matters, it
+is a `[should]` and names the harm. On a governing document a nit is a
+plain error (a typo, a broken link, a stale name) and nothing else:
+length, order and taste in its wording are never findings.
 A finding tells the reader something the PR page does not already show:
 a failing check, a label awaiting the user, or an ask the body already
 makes is never a thread.
@@ -137,6 +143,8 @@ edit** (2026-10-09; languette#112 shipped one, d6227e9 reverted
 it): you do not change the design doc, decisions file, ADR, curia, rules
 file, CLAUDE.md or standing orders on a bot's word. It becomes a Decide
 line and the thread stays open. Typos and broken links in one are yours.
+A `[nit]` against one is neither: it is dropped the way the PR-ownership
+rules say, never a Decide line.
 Find what the record says (the decisions file, the issue, the PR body,
 the curia) before you reply, and write the line in those words:
 

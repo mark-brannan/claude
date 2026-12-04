@@ -147,6 +147,16 @@ criteria in `config.json`.
   Decide. Anything else is verified against the code, fixed or answered
   with the evidence, and resolved with `gh-resolve-thread <id>`; one
   answered with a default goes under Pencil with its thread link.
+- **A nit is fixed or dropped, never held.** A `[nit]` thread ends in the
+  pass that reads it. Real, with a plain fix: fix it, in the push that pass
+  is making. Pedantic, arguable, or with no harm anyone can name: drop it,
+  a reply opening `Dropped:` with the reason in a line, resolved. One the
+  fixer declined is dropped. On a governing document, one against the
+  wording is dropped unless it names a plain error: a typo, a broken link,
+  a stale name. A nit is never left open, never under Decide, never a card,
+  and never why a PR waits: a change that does good, held for a nit, is the
+  do-nothing test failed. Dropped nits stay on their threads; a periodic
+  look reads them from there.
 - **Threads are read and resolved one at a time,** never in a loop over
   "all unresolved": a bot can post between the listing and the resolve
   (dotfiles#60). A finding that shows up again is checked against the
