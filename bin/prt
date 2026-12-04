@@ -19,14 +19,16 @@
 #         wait   nothing to do this round: checks pending, the CI review's
 #                fixer running, the merge label on, auto-merge armed, a live
 #                claim, over the cap, past the budget, or a head the CI
-#                review skipped at its per-PR cap (`own_review`: the run's
-#                own review of that head is due)
+#                review skipped at its per-PR cap or whose review cannot
+#                be trusted (a fork, no base, a workflow edit): `own_review`,
+#                the run's own review of that head is due
 #         you    needs the user: a human thread, changes requested, a Decide
 #                thread, a release, a red check only the user's label clears,
 #                a draft, a fork, or a path the criteria leave to the user.
 #                A Decide PR's other fix work is `fix_also`, worked as a fix
 #         park   it still has work and its logged spend over all runs (the
-#                `cost` lines on its item) reached limits.prt.pr_budget_usd,
+#                `cost` lines on its item, and the estimate of each round
+#                with no cost line) reached limits.prt.pr_budget_usd,
 #                or a fixup-hard retry gave up too
 #       Without --dry-run it claims each `fix` PR, then finds or creates its
 #       work item and logs the round's estimate on it. --run <id> continues a
@@ -646,7 +648,7 @@ def safety_rx(repo):
 # and the per-PR budget, whether its last push is made, how this round may
 # push, a Decide PR's other fix work, and the CI review's cap.
 ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False, "push": "",
-                  "fix_also": [], "gated": False, "review_capped": False, "own_review": False}
+                  "fix_also": [], "gated": False, "review_capped": False, "review_why": "", "own_review": False}
 
 
 def facts(repo, pr):
@@ -787,20 +789,38 @@ CAPPED = re.compile(r"CI review skipped head [0-9a-f]+: cap: ")
 def read_review(f):
     """Whether CI's review skipped this head at its per-PR review cap, read
     the way pr-blockers --ci-review reads it; None when it could not be read.
-    A fork's PR or one that edits a workflow has no trusted verdict, so no
-    cap is read for it. Other skips and verdicts are not read here."""
-    f["review_capped"] = False
+    A fork's PR, one with no base commit, or one that edits a workflow has
+    no CI review to trust: "unknown", and the head counts as not reviewed,
+    as a capped one does. Other skips and verdicts are not read here."""
+    f["review_capped"], f["review_why"] = False, ""
     if f["fork"] or not f["base_oid"]:
+        f["review_capped"] = "unknown"
+        f["review_why"] = "a fork's PR is never reviewed by CI" if f["fork"] else "no base commit was read"
         return f
     pb = pr_blockers()
     owner, name, n = parse_ref(f["ref"])
     try:
-        if not pb.touches_workflows(owner, name, str(n), f["head_oid"]):
+        if pb.touches_workflows(owner, name, str(n), f["head_oid"]):
+            f["review_capped"] = "unknown"
+            f["review_why"] = "the PR edits a workflow file, so CI's review may be its own copy"
+        else:
             callers, runs = pb.head_runs(owner, name, f["head_oid"], f["base_oid"])
             f["review_capped"] = any(CAPPED.match(l) for l in pb.ci_review(callers, runs, f["head_oid"]))
     except (Exception, SystemExit):
         f["review_capped"] = None
     return f
+
+
+def unreviewed(f):
+    """Why this head has no review a hand-off may rest on, or '': CI's review
+    skipped it at its cap, or cannot be trusted, and the run's own review
+    has not been recorded for it."""
+    if f["review_capped"] is None:
+        return "CI review of this head unread"
+    if not f["review_capped"] or f.get("marks", {}).get("review") == "done":
+        return ""
+    return ("CI review skipped this head at its cap" if f["review_capped"] is True
+            else f"CI review of this head cannot be trusted: {f.get('review_why') or '?'}")
 
 
 def guarded(f, path):
@@ -960,10 +980,9 @@ def unattended(f, um, said_yes=False, allow=()):
                           ": no yes from the owner on the PR (their approval of the head, or their merge label)"))
     if said_yes:
         return no
-    if f["review_capped"] is None:
-        no.append("CI review of this head unread")
-    elif f["review_capped"] and f.get("marks", {}).get("review") != "done":
-        no.append("CI review skipped this head at its cap and the run's own review has not run")
+    if unreviewed(f):
+        no.append(unreviewed(f) + ("" if f["review_capped"] is None else
+                                   " and the run's own review has not run"))
     um = criteria(um, f["repo"], allow)
     if f["safety"]:
         gate(um["safety_paths"], "safety path: " + " ".join(f["safety"]))
@@ -1095,9 +1114,9 @@ def work_step(f, um, allow=()):
     f["gated"] = True
     if f["review_capped"] is None:
         return "wait", "pr-blockers could not read the CI review of this head"
-    if f["review_capped"] and f.get("marks", {}).get("review") != "done":
+    if unreviewed(f):
         f["own_review"] = True
-        return "wait", "CI review skipped this head at its cap: the run's own review is due"
+        return "wait", unreviewed(f) + ": the run's own review is due"
     no = unattended(f, um, allow=allow)
     return ("merge", "meets the unattended-merge criteria") if not no else ("you", "; ".join(no))
 
@@ -1217,6 +1236,23 @@ def log_entries(text):
 PRT_COST = re.compile(r"cost (?=.*\bby=prt\b).*\busd=([0-9.]+).*")
 
 
+def round_spend(entries, est):
+    """One item's spend over all runs: its `cost ... by=prt` lines, plus,
+    per run, the estimate of each round past the run's count of cost lines,
+    so a round whose fixer died before `prt spent` still counts."""
+    cost, guess = {}, {}
+    for e in entries:
+        m = PRT_COST.fullmatch(e)
+        if m:
+            r = re.search(r"\brun=(\S+)", e)
+            cost.setdefault(r[1] if r else "", []).append(float(m[1]))
+    for e in est:
+        r, u = re.search(r"\brun=(\S+)", e), re.search(r"\busd=([0-9.]+)", e)
+        guess.setdefault(r[1] if r else "", []).append(float(u[1]) if u else FIX_USD)
+    return (sum(map(sum, cost.values()))
+            + sum(sum(v[len(cost.get(run, [])):]) for run, v in guess.items()))
+
+
 def ledger(run):
     """One read of the store: per PR ref its rounds (the `prt estimate` lines
     on its items) and its fixup-hard retries (those lines marked
@@ -1236,8 +1272,7 @@ def ledger(run):
             ref = homes[-1]
             rounds[ref] = rounds.get(ref, 0) + len(est)
             retries[ref] = retries.get(ref, 0) + sum("retry=fixup-hard" in e.split() for e in est)
-            pr_spent[ref] = pr_spent.get(ref, 0.0) + sum(float(m[1]) for e in entries
-                                                         for m in [PRT_COST.fullmatch(e)] if m)
+            pr_spent[ref] = pr_spent.get(ref, 0.0) + round_spend(entries, est)
             if est:
                 last[ref] = bool({"push=last", "push=none"} & set(est[-1].split()))
             # `prt verdict` entries, the last per (kind, sha): a named check's result on one head.

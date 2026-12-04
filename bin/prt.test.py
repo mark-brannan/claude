@@ -479,20 +479,25 @@ class PrtTest(unittest.TestCase):
     def test_02e_the_pr_budget_and_a_fixup_hard_retry_park_and_nothing_else(self):
         items = self.T / "round-items"
         items.mkdir(exist_ok=True)
-        est = "2026-01-01T00:00:00Z abcdef12 prt estimate usd=1.75 score=1 run=prt-a\n"
+        est = "2026-01-01T00:00:00Z abcdef12 prt estimate usd=1.75 score=1 run=prt-{}\n"
         cost = "2026-01-01T00:00:00Z abcdef12 cost tokens=1 usd={} by=prt run=prt-{}\n"
+        stop = "## Log\n2026-01-01T00:00:00Z abcdef12 stop home={}\n"
         # spend over every run counts against the PR's budget of $5
-        (items / "six.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#6\n" + est * 4
+        (items / "six.md").write_text(stop.format(f"{REPO}#6") + est.format("a") + est.format("b")
                                       + cost.format(3.0, "a") + cost.format(2.5, "b"))
-        (items / "eleven.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#11\n" + est * 6
-                                         + cost.format(4.9, "a"))
-        (items / "fifteen.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#15\n"
-                                          + est.strip() + " retry=fixup-hard\n")
+        (items / "eleven.md").write_text(stop.format(f"{REPO}#11") + est.format("a") + cost.format(4.9, "a"))
+        (items / "fifteen.md").write_text(stop.format(f"{REPO}#15") + est.format("a").strip() + " retry=fixup-hard\n")
         p = self.plan(*FIXES, "--dry-run", env={"WORK_ITEM_DIR": str(items)})
-        self.assertEqual((p[6]["next"], p[6]["why"]), ("park", "spent $5.50 of $5.00 over 4 rounds"))
-        self.assertEqual((p[11]["next"], p[11]["rounds"], p[11]["pr_spent_usd"]), ("fix", 6, 4.9))
+        self.assertEqual((p[6]["next"], p[6]["why"]), ("park", "spent $5.50 of $5.00 over 2 rounds"))
+        self.assertEqual((p[11]["next"], p[11]["rounds"], p[11]["pr_spent_usd"]), ("fix", 1, 4.9))
         self.assertEqual(p[15]["next"], "park")
         self.assertIn("retry on the stronger model gave up too", p[15]["why"])
+        # a round whose fixer logged no spend counts at its estimate: three reach the budget
+        (items / "six.md").write_text(stop.format(f"{REPO}#6") + est.format("a") * 2 + est.format("b"))
+        (items / "eleven.md").write_text(stop.format(f"{REPO}#11") + est.format("a") * 2 + cost.format(1.0, "a"))
+        p = self.plan(*FIXES, "--dry-run", env={"WORK_ITEM_DIR": str(items)})
+        self.assertEqual((p[6]["next"], p[6]["why"]), ("park", "spent $5.25 of $5.00 over 3 rounds"))
+        self.assertEqual((p[11]["next"], p[11]["pr_spent_usd"]), ("fix", 2.75))
 
     def test_03_a_claim_read_that_says_nothing_waits(self):
         p = self.plan(*FIXES, "--dry-run", env={"CLAUDE_CLAIM_STAMP": "off"})
@@ -1220,6 +1225,25 @@ class PrtTest(unittest.TestCase):
         # any other skip is not the cap: the PR is handed off as before
         runs.write_text(ci_runs("skip (12 changed lines (at most 50), no risky path or governing document)"))
         self.assertEqual(self.plan("o/c#41", "--dry-run")[41]["next"], "merge")
+        # a review that cannot be trusted is no review: a workflow edit, or no base commit
+        mod = load_prt()
+        pb = mod.pr_blockers()
+        pb.touches_workflows = lambda *a: True
+        pb.head_runs = lambda *a: self.fail("a workflow edit's runs are never read")
+        f = mod.read_review(mod.facts("o/r", node(1)))
+        self.assertEqual(mod.next_step(f, CONFIG["unattended_merge"]),
+                         ("wait", "CI review of this head cannot be trusted: the PR edits a workflow file, "
+                                  "so CI's review may be its own copy: the run's own review is due"))
+        self.assertIn("cannot be trusted", mod.unattended(f, CONFIG["unattended_merge"])[0])
+        self.assertEqual(mod.unattended(f, CONFIG["unattended_merge"], said_yes=True), [], "the user's yes")
+        f["marks"] = {"review": "done"}
+        self.assertEqual(mod.next_step(f, CONFIG["unattended_merge"])[0], "merge")
+        pr = node(1)
+        pr["baseRefOid"] = None
+        f = mod.read_review(mod.facts("o/r", pr))
+        self.assertEqual((f["review_capped"], mod.next_step(f, CONFIG["unattended_merge"])[0]), ("unknown", "wait"))
+        pb.touches_workflows = lambda *a: 1 / 0
+        self.assertIsNone(mod.read_review(mod.facts("o/r", node(1)))["review_capped"])
 
     def test_11_fixer_prompt_turns_a_bot_finding_on_a_governing_doc_into_a_decide(self):
         root = Path(__file__).resolve().parent.parent / "skills"
