@@ -18,6 +18,7 @@ HOOK = Path(__file__).resolve().parent / "andon-halt.py"
 def call(state, tool, **inp):
     r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps({"tool_name": tool, "tool_input": inp}),
                        env=dict(os.environ, ANDON_STATE=state), capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
     return "deny" if '"deny"' in r.stdout else "allow"
 
 

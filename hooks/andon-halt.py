@@ -52,7 +52,8 @@ def main() -> int:
     call = json.load(sys.stdin)
     if allowed(call):
         return 0
-    since = MARK.read_text().split()[0] if MARK.stat().st_size else "?"
+    parts = MARK.read_text().split()
+    since = parts[0] if parts else "?"
     print(json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse",
         "permissionDecision": "deny",
