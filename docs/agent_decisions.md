@@ -1091,3 +1091,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t101620z
 - prt: Decide threads are found by critical-review's [judgment] tag; a Reversed thread has no tag, so it reads as a bot thread (fix) until a fixer declines it. Undo: add a marker for Reversed threads ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t101634z
+- prt: a changes-requested review from a bot sends the PR to you through unattended()'s reasons, not to a fixer. Undo: make a bot's changes-requested review fix work ([#534](https://github.com/mark-brannan/claude/pull/534))
