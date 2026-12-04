@@ -15,7 +15,7 @@
 # the timeout (4) and on a second failed read (2).
 # What a watch has printed lives in the tool's own cache folder, a file per
 # parent and per driver session; an id that is no file name is refused.
-# Temporary directories, a stub `gh` and an empty registry: no network, no session.
+# Temporary directories, a stub `gh` and a made-up registry: no network, no session.
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -142,6 +142,18 @@ class BatchTest(Base):
         self.assertEqual(self.batch(paths, live=live), [])
         self.assertEqual(self.batch(paths, live=live), [f"DEAD {P1} s-new"])
         self.assertEqual(self.batch(paths, live=live), [])
+
+    def test_a_driver_the_registry_does_not_hold_is_gone_not_dead(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-elsewhere")}
+        self.assertEqual(self.batch(paths, live={"s-elsewhere": "gone"}), [])
+        self.assertEqual(self.batch(paths, live={"s-elsewhere": "gone"}), [f"GONE {P1} s-elsewhere"])
+        self.assertEqual(self.batch(paths, live={"s-elsewhere": "gone"}), [])
+        with mock.patch.object(gw.sidlive, "verdict", return_value=None):
+            self.assertEqual(gw.driver_liveness("s-elsewhere"), "gone")
+        with mock.patch.object(gw.sidlive, "verdict", side_effect=ValueError("an odd registry")):
+            self.assertEqual(gw.driver_liveness("s-elsewhere"), "gone")
+        with mock.patch.object(gw.sidlive, "verdict", return_value="parked"):
+            self.assertEqual(gw.driver_liveness("s-elsewhere"), "parked")
 
     def test_a_parent_with_no_driver_reads_dead(self):
         paths = {P1: self.item(P1)}
@@ -279,8 +291,9 @@ class WaitTest(Base):
 
 
 class ToolTest(Base):
-    """The commands as a session runs them: a stub gh on PATH, an empty
-    registry under a temporary HOME, so every driver reads dead."""
+    """The commands as a session runs them: a stub gh on PATH and a registry
+    of one session whose process is gone, so that driver reads dead and any
+    other is one the registry does not hold."""
 
     def setUp(self):
         super().setUp()
@@ -294,6 +307,10 @@ class ToolTest(Base):
                         XDG_CACHE_HOME=str(self.tmp / "cache"))
         (self.tmp / "cache" / "grind-watch").mkdir(parents=True)
         self.env.pop("CLAUDE_STATE_REPO", None)
+        for name in ("sessions", "proc"):
+            (self.tmp / name).mkdir()
+        (self.tmp / "sessions" / "1.json").write_text(json.dumps({"pid": 4242, "sessionId": "s-dead"}))
+        self.env.update(CLAUDE_SESSIONS_DIR=str(self.tmp / "sessions"), CLAUDE_PROC_ROOT=str(self.tmp / "proc"))
 
     def run_tool(self, *args):
         return subprocess.run([sys.executable, str(TOOL), *args], capture_output=True, text=True, env=self.env,
@@ -302,7 +319,7 @@ class ToolTest(Base):
     def test_batch_reads_the_item_store_the_registry_and_gh(self):
         stop = "2026-12-04T10:30:00Z cccccccc stop=clock"
         denied = "2026-12-04T10:21:00Z b child=2 outcome=denied pr=o/r#12 y"
-        self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-gone",
+        self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-dead",
                   "2026-12-04T10:20:00Z b child=1 outcome=left pr=o/r#11 x", denied, stop)
         self.item(P2, "2026-12-04T10:00:01Z a driver_session=s-gone-too",
                   "2026-12-04T10:30:00Z c child=1 outcome=waiting pr=o/q#21 z",
@@ -313,7 +330,7 @@ class ToolTest(Base):
         self.assertEqual(r.stdout.splitlines(), [f"{P1} {denied}", f"{P1} {stop}",
                                                  "CAP 2 of the batch's PRs wait on the user"])
         r = self.run_tool(*args)
-        self.assertEqual(r.stdout.splitlines(), [f"DEAD {P1} s-gone", f"DEAD {P2} s-gone-too"])
+        self.assertEqual(r.stdout.splitlines(), [f"DEAD {P1} s-dead", f"GONE {P2} s-gone-too"])
 
     def test_a_parent_with_no_item_is_a_usage_error(self):
         r = self.run_tool("batch", "--once", P3)

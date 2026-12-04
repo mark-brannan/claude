@@ -22,11 +22,15 @@
 #                                stall=, stop=, walk=, status=done, or
 #                                child=<n> outcome=denied
 #   WAITING <parent> <session>   the parent's newest driver_session= reads
-#                                `waiting` (lib/state.py's liveness): it sits
-#                                at a permission prompt
+#                                `waiting`, as driver-start reads a logged
+#                                driver (lib/sidlive.py): it sits at a
+#                                permission prompt
 #   DEAD <parent> <session>      it read `dead` on two passes; <session> is
 #                                `-` for a parent with no driver_session line.
 #                                A parent logged status=done is not read.
+#   GONE <parent> <session>      on two passes the registry here held no such
+#                                session, so driver-start refuses a successor:
+#                                it may run on another machine
 #   CAP <n> of the batch's PRs wait on the user
 #                                with --pr-cap N over 0: N or more of the PRs
 #                                the parents' `outcome=left|waiting|denied
@@ -76,6 +80,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 try:
     import config  # noqa: E402
+    import sidlive  # noqa: E402
     import state  # noqa: E402
 except ImportError:
     sys.exit("grind-watch: lib/ not found (looked beside the tool and in ~/.claude/lib)")
@@ -196,7 +201,16 @@ def pr_state(ref):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
-def batch_pass(parents, cap, liveness=state.holder_liveness, read_state=pr_state):
+def driver_liveness(sid):
+    """dead | live | parked | waiting as driver-start reads a logged driver, or
+    `gone` where it reads none: the registry here does not hold the session."""
+    try:
+        return sidlive.verdict(sid) or "gone"
+    except Exception:  # an odd registry: unseen, as driver-start has it
+        return "gone"
+
+
+def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state):
     """One pass over the parents: {parent id: (item path, its Seen)}."""
     waits = set()
     for parent, (path, seen) in parents.items():
@@ -213,8 +227,8 @@ def batch_pass(parents, cap, liveness=state.holder_liveness, read_state=pr_state
         verdict = "dead" if sid == "-" else liveness(sid)
         if verdict == "waiting":
             seen.say(f"WAITING {parent} {sid}")
-        elif verdict == "dead" and not seen.note(f"d1 {parent} {sid}"):
-            seen.say(f"DEAD {parent} {sid}")
+        elif verdict in ("dead", "gone") and not seen.note(f"{verdict[0]}1 {parent} {sid}"):
+            seen.say(f"{verdict.upper()} {parent} {sid}")
     seens = [seen for _, seen in parents.values()]
     if cap > 0 and not any(l.startswith("CAP ") for seen in seens for l in seen.lines):
         n = sum(1 for ref in sorted(waits) if read_state(ref) == "OPEN")

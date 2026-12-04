@@ -279,7 +279,8 @@ report says so and names the title bar's "Keep computer awake". Then one
 Each line is one event, printed once however often the watch passes or
 is armed: a parent's new `stall=`, `stop=`, `walk=`, `status=done` and
 `outcome=denied` log lines, each after its parent's id, and the tool's
-own `WAITING`, `DEAD` and `CAP` (its header has what each reads).
+own `WAITING`, `DEAD`, `GONE` and `CAP` (its header has what each
+reads).
 
 - **The Monitor expiring:** arm it again and ask for the hold again. On
   a `drain`, read the meter then too: at 100 less the reserve,
@@ -288,6 +289,10 @@ own `WAITING`, `DEAD` and `CAP` (its header has what each reads).
   it gives a dead driver a successor. Past
   `limits.grind.driver_restarts` of them for one parent, start no more:
   the plan goes to the user with the parent's last log lines.
+- `GONE`: this machine's registry no longer holds the driver, and
+  `driver-start` refuses a successor for one it cannot read as dead.
+  Start none: the plan goes to the user at once, with the parent's last
+  log lines.
 - `WAITING`: the driver sits at a permission dialog with no one there
   to answer. Say which, in one line, at once; that plan is held until
   the user answers it in that session.
