@@ -18,6 +18,58 @@
       "mark-brannan/languette": {"git": ["-C", "~/languette"], "plugin": "languette@languette"}
     }
   },
+  "memory": {
+    "floor_gb": 3.0
+  },
+  "limits": {
+    "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
+    "pencil": ["grind.hard_cap_multiple", "orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "shift.drain_reserve_pct", "shift.ratio_min_pct", "dispatch.mem_available_floor_gb", "dispatch.load_per_core_ceiling"],
+    "grind": {
+      "item_budget_usd": 5,
+      "session_budget_usd": 20,
+      "pr_item_budget_usd": 1.25,
+      "pr_session_budget_usd": 5,
+      "hard_cap_multiple": 3,
+      "pause_every": 0,
+      "outlier_pause_multiple": 0,
+      "pr_cap": 0
+    },
+    "orchestrate": {
+      "budget_usd": 60,
+      "pr_cap": 0,
+      "context_nudge_tokens": 95000,
+      "context_cap_tokens": 110000,
+      "context_stop_tokens": 140000,
+      "opus_context_offset_tokens": 40000
+    },
+    "prt": {
+      "pr_cap": 0,
+      "budget_usd": 60,
+      "pr_budget_usd": 5
+    },
+    "shift": {
+      "drain_reserve_pct": 3,
+      "ratio_min_pct": 5
+    },
+    "dispatch": {
+      "mem_available_floor_gb": 2.0,
+      "load_per_core_ceiling": 0.75
+    }
+  },
+  "unattended_merge": {
+    "source": "when an agent may queue a PR with no one looking: bin/prt's unattended() reads every value here, for its plan and for prt queue --merge. A gate is true, false, or \"owner-yes\": allowed once the repo owner's own approval is current or the owner's own login put the merge label on. A governing path is form only by a substantive-check verdict on the current head, from CI or logged with prt verdict, never by the PR body. visual and visual_large gate a rendered PR in a repo with .github/show-dont-tell.yml (visual_large when it is labelled goldens-large) and also take \"agent-check\": a visual-clear verdict for the head. repos holds per-repo entries, keyed by repo name, any of these keys over the default. pencil lists the values no one has measured",
+    "pencil": ["pencils_block", "dependency_bumps", "releases", "governing_form", "governing_substantive", "safety_paths", "visual", "visual_large"],
+    "enabled": true,
+    "pencils_block": false,
+    "dependency_bumps": true,
+    "releases": false,
+    "governing_form": true,
+    "governing_substantive": "owner-yes",
+    "safety_paths": "owner-yes",
+    "visual": "agent-check",
+    "visual_large": "agent-check",
+    "repos": {}
+  },
   "plan": {
     "week_usd": 2000,
     "fable_week_usd": 510,

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Tests for state-push. Run: python3 bin/state-push.test.py
 Level with origin: exits 0, prints nothing, no network. Ahead: pushes, also
-past an untracked file the incoming commits carry. No state repo: exit 2."""
+past an untracked file the incoming commits carry. A hung push ends with the
+run's budget; a held lock is left after a third of it. No state repo: exit 2."""
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 SP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state-push")
 fails = 0
@@ -116,6 +119,48 @@ rc, out = run(SR)
 check(rc == 0 and "pushed" in out, "detached: reattached and pushed", out)
 check(git(ORIGIN, "ls-tree", "-r", "--name-only", "main").count("ed.txt") == 2, "detached: both lines reached origin")
 check(git(SR, "branch", "--list", "rescue/*") == "", "detached: no rescue branch left")
+
+# One deadline across the run: a push that hangs ends with the budget, not
+# its own 120 s bound twice over, and says it did not push.
+commit(SR, "state/global/slow.txt", "s\n", "slow-push")
+shim = os.path.join(S, "slow-bin")
+os.makedirs(shim)
+with open(os.path.join(shim, "git"), "w") as f:
+    f.write(f'#!/bin/sh\n[ "$1" = push ] && sleep 60\nexec {shutil.which("git")} "$@"\n')
+os.chmod(os.path.join(shim, "git"), 0o755)
+t0 = time.time()
+r = subprocess.run([sys.executable, SP], capture_output=True, text=True, cwd=S,
+                   env=dict(ENV, CLAUDE_STATE_REPO=SR, STATE_PUSH_SECS="4", PATH=f"{shim}:{ENV['PATH']}"))
+check(time.time() - t0 < 15, f"deadline: the run ends with its budget ({time.time() - t0:.0f}s)")
+check(r.returncode == 1 and "NOT pushed" in r.stdout, "deadline: says it did not push", r.stdout + r.stderr)
+
+# A Stop holding the lock pushes; the job waits a third of its budget, then leaves.
+LOCKF = os.path.join(SR, ".git", "claude-state-push.lock")
+holder = subprocess.Popen([sys.executable, "-c",
+                           "import fcntl, os, sys, time\n"
+                           "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o600)\n"
+                           "fcntl.flock(fd, fcntl.LOCK_EX)\nprint('held', flush=True)\ntime.sleep(60)\n", LOCKF],
+                          stdout=subprocess.PIPE, text=True)
+check(holder.stdout.readline().strip() == "held", "setup: another process holds the lock")
+t0 = time.time()
+r = subprocess.run([sys.executable, SP], capture_output=True, text=True, cwd=S,
+                   env=dict(ENV, CLAUDE_STATE_REPO=SR, STATE_PUSH_SECS="6"))
+check(r.returncode == 0 and time.time() - t0 < 5, "held lock: exit 0 within a third of the budget",
+      f"{time.time() - t0:.1f}s " + r.stdout + r.stderr)
+check("1 commit(s) left; the push lock is held" in r.stderr, "held lock: says what it left", r.stderr)
+holder.kill()
+holder.wait()
+rc, out = run(SR)
+check(rc == 0 and "pushed" in out, "once free: the slow commit is pushed", out)
+
+# A cloud clone on the harness's branch (the agora skill runs state-push there
+# too) lands its commit on main, as the Stop's cloud path does.
+git(SR, "checkout", "-q", "-b", "claude/cloud-run")
+commit(SR, "state/global/cloud.txt", "c\n", "cloud-commit")
+r = subprocess.run([sys.executable, SP], capture_output=True, text=True, cwd=S,
+                   env=dict(ENV, CLAUDE_STATE_REPO=SR, CLAUDE_CODE_REMOTE="true"))
+check(r.returncode == 0 and "pushed" in r.stdout, "cloud: pushed", r.stdout + r.stderr)
+check(git(ORIGIN, "log", "-1", "--format=%s", "main") == "cloud-commit", "cloud: the commit landed on main")
 
 # No state repo.
 rc, out = run(None)

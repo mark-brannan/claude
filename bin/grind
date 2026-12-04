@@ -90,12 +90,16 @@
 #      PR its GitHub updated_at), and works untouched items before changed
 #      ones within a kind.
 #   6. Pause -- print a tally and the exact resume command, then exit 0 --
-#      when: the session's soft budget is reached, one item costs more than twice
-#      the running median, or every N items. Nothing here waits on a
-#      terminal. A run also refuses to start at all -- before touching any
-#      item -- when ten or more PRs on the repo are awaiting a look (the
-#      5-10 review band, memory: review-band-five-to-ten); it stays paused
-#      across later invocations until that count drops below five.
+#      when the session's soft budget is reached: the one stop that is always
+#      on (memory: review-band-five-to-ten).
+#      Every other stop is off unless a flag or config.json's limits.grind
+#      turns it on: every N items (--pause-every, pause_every), one item
+#      costing more than N times the running median (--outlier-pause,
+#      outlier_pause_multiple), N or more PRs in scope awaiting the user's
+#      look (--pr-cap, pr_cap; memory: review-band-five-to-ten), and a time
+#      after which no item starts (--until, this run only). Nothing here
+#      waits on a terminal. How many grinds this box can run at once is
+#      bin/dispatch-room's call, read from its memory and load.
 #
 # Model and effort are the item's, never the run's: a card's work-item rating
 # (its log's model= and effort=), else `model:` and `effort:` fields in an
@@ -111,25 +115,25 @@
 #         tool but one Write to HANDOFF.md is denied, so the worker writes its
 #         hand-off and ends its turn (claude#69). The higher of the item's
 #         `budget:` and --item-budget scaled by its model's price against
-#         Sonnet's and its effort weight. At the $5 default:
+#         Sonnet's and its effort weight. At an item budget of $5:
 #           sonnet/low $2.50, sonnet/medium $5.00, opus/high $20.00
-#   hard  3x the soft cap (pencil), the worker's --max-budget-usd, never cut:
-#         $7.50, $15.00 and $60.00 above. It ends only a worker that has run
-#         three times past the stop it was told.
-# The run has one, --session-budget ($20), where dispatch stops; nothing at the
+#   hard  hard_cap_multiple times the soft cap, the worker's
+#         --max-budget-usd, never cut. It ends only a worker that has run
+#         that many times past the stop it was told.
+# The run has one, --session-budget, where dispatch stops; nothing at the
 # run level kills a worker, so a run overshoots by at most the last item's
-# hard cap.
+# hard cap. The defaults are config.json's limits.grind (item_budget_usd,
+# session_budget_usd, hard_cap_multiple); grind holds no number of its own.
 # `budget:` is read like model and effort: a card's log (`budget=`), else
-# the text. Pause every 3. `--dry-run` prints the plan -- one line per Ready
-# item, the exact command that item would run, both its caps -- and spends
-# nothing.
+# the text. `--dry-run` prints the plan -- one line per Ready item, the exact
+# command that item would run, both its caps -- and spends nothing.
 #
 # State (resume bookkeeping only, never committed): a JSON file per grind
 # session under $XDG_STATE_HOME/grind holding the options and which item
 # refs are already done or carded. `--resume <session>` re-reads it, skips
-# what is already accounted for, and keeps appending to the same file. A cap
-# or --pause-every flag given with --resume wins over the file and is
-# written to it.
+# what is already accounted for, and keeps appending to the same file. A cap,
+# --pause-every, --pr-cap or --outlier-pause given with --resume wins over the
+# file and is written to it (0 turns a stop off).
 #
 # One grind per repo at a time: an mkdir-based lock at
 # $XDG_STATE_HOME/grind/locks/<repo>.lock, held for the run and released on
@@ -142,6 +146,7 @@
 #   grind [--dry-run] [--prs] [--kind pr|issue|card]... [--policy finish-first|start-first|cheapest-first]
 #         [--repo owner/name]
 #         [--item-budget <usd>] [--session-budget <usd>] [--pause-every <n>]
+#         [--pr-cap <n>] [--outlier-pause <x> | --no-outlier-pause] [--until <time>]
 #         [--resume <session-id>] [--heartbeat <seconds>] [--permission-mode <mode>]
 #         [project]
 #
@@ -169,10 +174,11 @@
 # so a session and a headless worker cannot be working to different rules.
 # `done` is checked against Mergify's label, not a PR existing; a PR whose
 # checks are all `cancelled` gets `gh run rerun --failed` instead of a worker.
-# A pr item's soft cap is $1.25 unless --item-budget says otherwise, whatever
-# the other kinds get, and is not scaled by model or effort: the contract's
-# stop rule is a flat ~$1 every fixup worker reads. Its hard cap is 3x, as for
-# any item. A run that is only prs defaults to a $5 session. A pr worker the backstop or an error
+# A pr item's soft cap is limits.grind.pr_item_budget_usd unless --item-budget
+# says otherwise, whatever the other kinds get, and is not scaled by model or
+# effort: the contract's stop rule is a flat amount every fixup worker reads.
+# Its hard cap is the same multiple as any item's. A run that is only prs
+# defaults to limits.grind.pr_session_budget_usd. A pr worker the backstop or an error
 # stops anyway still gets its stop rule -- grind applies the fixup-hard label
 # and the one comment for it -- and its claim stamp released. The pr
 # kind needs a signing key, pr-label-audit, lib/state.py and the contract: a
@@ -188,10 +194,11 @@
 #
 # The session file ends with `.ended = {at, reason, exit}` on every way out
 # once the lock is held and the file exists; reason is pause-budget,
-# pause-outlier, pause-cadence, pause-band, queue-exhausted, signal or error.
+# pause-outlier, pause-cadence, pause-band, pause-until, queue-exhausted,
+# signal or error.
 # A new session's file is created only once there is something to work, so
-# its band pause, failed fetch or empty queue leaves no file at all, and
-# pause-band is recorded only on a --resume.
+# a --pr-cap pause before the first item, a failed fetch or an empty queue
+# leaves no file at all.
 #
 # Output: one INFO line per unit of work started and finished, a heartbeat
 # every --heartbeat seconds (default 60, 0 disables) while a worker runs, WARN
@@ -215,6 +222,7 @@ usage() {
   printf 'usage: grind [--dry-run] [--prs] [--kind pr|issue|card]... [--policy finish-first|start-first|cheapest-first]\n'
   printf '             [--repo owner/name]\n'
   printf '             [--item-budget <usd>] [--session-budget <usd>] [--pause-every <n>]\n'
+  printf '             [--pr-cap <n>] [--outlier-pause <x> | --no-outlier-pause] [--until <time>]\n'
   printf '             [--resume <session-id>] [--heartbeat <seconds>] [--permission-mode <mode>]\n'
   printf '             [project]\n'
 }
@@ -234,9 +242,11 @@ err()  { printf '%s ERR   %s\n' "$(ts)" "$*" >&2; }
 default_pair='sonnet medium'
 model=
 effort=
-item_budget=5
-session_budget=20
-pause_every=3
+# Budgets and stops start empty: a flag sets one run, else config.json's
+# limits.grind (read below), else a stop is off. A budget has no built-in.
+item_budget=""
+session_budget=""
+pause_every=""
 dry_run=0
 prs=0
 kinds=""          # empty until settled: every kind, in policy order
@@ -245,6 +255,12 @@ policy=finish-first
 item_budget_set=0
 session_budget_set=0
 pause_every_set=0
+pr_cap=""
+pr_cap_set=0
+outlier_multiple=""   # pause when one item costs more than this times the median; 0 is off
+outlier_multiple_set=0
+until_at=""       # a time no item starts after; this run's only, never the session's
+until_epoch=0
 repo=""
 project=""
 resume_id=""
@@ -262,6 +278,10 @@ while [ $# -gt 0 ]; do
     --item-budget) shift; item_budget=${1:-}; item_budget_set=1 ;;
     --session-budget) shift; session_budget=${1:-}; session_budget_set=1 ;;
     --pause-every) shift; pause_every=${1:-}; pause_every_set=1 ;;
+    --pr-cap) shift; pr_cap=${1:-}; pr_cap_set=1 ;;
+    --outlier-pause) shift; outlier_multiple=${1:-}; outlier_multiple_set=1 ;;
+    --no-outlier-pause) outlier_multiple=0; outlier_multiple_set=1 ;;
+    --until) shift; until_at=${1:-} ;;
     --resume) shift; resume_id=${1:-} ;;
     --heartbeat) shift; heartbeat=${1:-} ;;
     --permission-mode) shift; permission_mode=${1:-} ;;
@@ -272,15 +292,64 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ -z "$repo" ] || [ -z "$project" ] || { printf 'grind: --repo and a project name are two scopes; pass one\n' >&2; exit 2; }
-# The budgets are dollars and the cadence a count, checked here: awk reads
-# `abc` as 0 and jq refuses it, so a bad value would otherwise pass every
-# comparison and fail later, or write nothing on --resume.
-for fv in "--item-budget $item_budget" "--session-budget $session_budget"; do
-  case ${fv#* } in ''|.|*[!0-9.]*|*.*.*) printf 'grind: %s is not a number of dollars\n' "$fv" >&2; exit 2 ;; esac
-done
-case $pause_every in ''|*[!0-9]*|0) printf 'grind: --pause-every %s is not a count of items\n' "$pause_every" >&2; exit 2 ;; esac
-
 command -v jq >/dev/null 2>&1 || { echo "grind: needs jq" >&2; exit 1; }
+
+# --- limits: a flag, then config.json, then off ---------------------------------
+# Every number that stops or caps a run lives in config.json's limits.grind, so
+# changing one is an edit there, never here. A flag
+# sets one run and beats the file; a session file beats it on --resume. With
+# neither, every stop but the budget is off, and a budget with no value
+# anywhere refuses the run: the budget is the one stop always on. GRIND_CONFIG
+# names another file, for tests.
+config_file=${GRIND_CONFIG:-}
+if [ -z "$config_file" ]; then
+  for c in "${GRIND_ROOT:-$(dirname "$0")/..}/config.json" "$HOME/.claude/config.json"; do
+    [ -f "$c" ] && { config_file=$c; break; }
+  done
+fi
+limit() {  # limit <key under limits.grind> -> its value, or nothing
+  [ -n "$config_file" ] && [ -f "$config_file" ] || return 0
+  jq -r --arg k "$1" '.limits.grind[$k] // empty' "$config_file" 2>/dev/null || true
+}
+[ -n "$item_budget" ] || item_budget=$(limit item_budget_usd)
+[ -n "$session_budget" ] || session_budget=$(limit session_budget_usd)
+pr_item_budget=$(limit pr_item_budget_usd)
+pr_session_budget=$(limit pr_session_budget_usd)
+hard_multiple=$(limit hard_cap_multiple)
+[ -n "$pause_every" ] || pause_every=$(limit pause_every)
+[ -n "$pr_cap" ] || pr_cap=$(limit pr_cap)
+[ -n "$outlier_multiple" ] || outlier_multiple=$(limit outlier_pause_multiple)
+pause_every=${pause_every:-0}; pr_cap=${pr_cap:-0}; outlier_multiple=${outlier_multiple:-0}
+[ -n "$pr_item_budget" ] || pr_item_budget=$item_budget
+[ -n "$pr_session_budget" ] || pr_session_budget=$session_budget
+
+# The budgets are dollars and the cadence and PR cap counts, checked here: awk
+# reads `abc` as 0 and jq refuses it, so a bad value would otherwise pass every
+# comparison and fail later, or write nothing on --resume. 0 turns a stop off.
+need() {  # need <value> <flag> <config key>
+  [ -n "$1" ] || [ -n "$resume_id" ] || { printf 'grind: no %s: pass it, or set limits.grind.%s in %s\n' \
+    "$2" "$3" "${config_file:-config.json}" >&2; exit 2; }
+}
+need "$item_budget" --item-budget item_budget_usd
+need "$session_budget" --session-budget session_budget_usd
+[ -n "$hard_multiple" ] || { printf 'grind: no hard cap multiple: set limits.grind.hard_cap_multiple in %s\n' \
+  "${config_file:-config.json}" >&2; exit 2; }
+for fv in "--item-budget $item_budget" "--session-budget $session_budget" \
+          "limits.grind.pr_item_budget_usd $pr_item_budget" "limits.grind.pr_session_budget_usd $pr_session_budget" \
+          "limits.grind.hard_cap_multiple $hard_multiple" "--outlier-pause $outlier_multiple"; do
+  v=${fv#* }; [ -n "$v" ] || continue
+  what="a number"; case $fv in *budget*) what="a number of dollars" ;; esac
+  case $v in .|*[!0-9.]*|*.*.*) printf 'grind: %s is not %s\n' "$fv" "$what" >&2; exit 2 ;; esac
+done
+case $pause_every in *[!0-9]*) printf 'grind: --pause-every %s is not a count of items\n' "$pause_every" >&2; exit 2 ;; esac
+case $pr_cap in *[!0-9]*) printf 'grind: --pr-cap %s is not a count of PRs\n' "$pr_cap" >&2; exit 2 ;; esac
+# --until: anything GNU date reads (`18:00`, `2026-12-08T13:00Z`), else an ISO
+# UTC time on BSD date.
+if [ -n "$until_at" ]; then
+  until_epoch=$(date -d "$until_at" +%s 2>/dev/null || date -j -u -f %Y-%m-%dT%H:%M:%SZ "$until_at" +%s 2>/dev/null) \
+    || { printf 'grind: --until %s is not a time\n' "$until_at" >&2; exit 2; }
+fi
+
 command -v gh >/dev/null 2>&1 || { echo "grind: needs gh" >&2; exit 1; }
 
 # item_field <model|effort|budget> <text> [card] -- the last `field: value` at
@@ -391,11 +460,10 @@ worklist_bin=${GRIND_WORKLIST:-$(command -v worklist 2>/dev/null || find_beside 
 # The contract is the pickup skill's section 6, read rather than copied
 # (dotfiles#267). Extracting it is what keeps the two runners on one text; a
 # copy in this file would drift the first time either side is edited.
-# The contract's stop rule says ~$1; a pr item's soft cap is a quarter more so a
-# worker that stops on its own estimate still has the turns to label,
-# comment and push. Proposed, not ruled.
-pr_stop_usd=1
-pr_item_cap=$(awk -v s="$pr_stop_usd" 'BEGIN { printf "%g", s * 1.25 }')
+# The contract's stop rule says ~$1; a pr item's soft cap
+# (limits.grind.pr_item_budget_usd) sits a little above it so a worker that
+# stops on its own estimate still has the turns to label, comment and push.
+pr_item_cap=$pr_item_budget
 # The one file a worker past its soft cap may still write: hooks/spend-gate.py,
 # given SPEND_GATE_USD and SPEND_GATE_HANDOFF at dispatch, denies every other
 # tool call (claude#69).
@@ -409,11 +477,11 @@ fixup_contract() {
 }
 
 if [ "$prs" -eq 1 ]; then
-  # Proposed, not ruled (dotfiles#269): a fixup is meant to be cheap and to
-  # give up loudly, so the per-item cap is the ~$1 the contract's own stop
-  # rule names plus headroom ($pr_item_cap), and five dollars is a session.
+  # Current thinking (dotfiles#269): a fixup is meant to be cheap and to
+  # give up loudly, so a pr run's item and session budgets are config's pr_
+  # pair unless a flag names one.
   [ "$item_budget_set" -eq 0 ] && item_budget=$pr_item_cap
-  [ "$session_budget_set" -eq 0 ] && session_budget=5
+  [ "$session_budget_set" -eq 0 ] && session_budget=$pr_session_budget
 fi
 
 # A logged-out claude fails every item the same way -- a $0, 0-token result
@@ -458,7 +526,7 @@ no_checkout() {  # the one drop line, for a repo neither the cwd nor $GRIND_CHEC
 }
 
 # --- state file ---------------------------------------------------------------
-# {session, repo, item_budget, session_budget, pause_every,
+# {session, repo, item_budget, session_budget, pause_every, pr_cap, outlier_pause_multiple,
 #  items: [{ref, status, cost, cost_estimated, model, effort, claim_released,
 #           wip_branch, worker_sid}],
 #  ended: {at, reason, exit}}
@@ -477,6 +545,11 @@ if [ -n "$resume_id" ]; then
     item_budget_set=$(jq -r '.item_budget_set // 0' "$state_file"); }  # a pr item's cap is flat unless one was given
   [ "$session_budget_set" -eq 1 ] || session_budget=$(jq -r '.session_budget' "$state_file")
   [ "$pause_every_set" -eq 1 ] || pause_every=$(jq -r '.pause_every' "$state_file")
+  # An older file has neither field: each keeps what config says for it, and
+  # with no value there it is off.
+  [ "$pr_cap_set" -eq 1 ] || pr_cap=$(jq -r --arg d "$pr_cap" '.pr_cap // $d' "$state_file")
+  [ "$outlier_multiple_set" -eq 1 ] \
+    || outlier_multiple=$(jq -r --arg d "$outlier_multiple" '.outlier_pause_multiple // $d' "$state_file")
   # The kinds and policy are the session's, not the flag's: an UNVERIFIED
   # line promises a retry on --resume, and that retry has to read the same
   # queue. A file without kinds is an older session: prs, or issues.
@@ -494,21 +567,21 @@ else
 fi
 # A new session's file is written by create_state_file, once the run has
 # something to work (below): every exit before that -- the lock held by
-# another grind, a failed fetch, the review-band pause, an empty queue --
+# another grind, a failed fetch, a --pr-cap pause, an empty queue --
 # used to leave an orphan items:[] file under $state_root per timer firing.
 create_state_file() {
   jq -n --arg repo "$repo" --arg project "$project" \
         --argjson ib "$item_budget" --argjson ibs "$item_budget_set" --argjson sb "$session_budget" \
-        --argjson pe "$pause_every" --argjson prs "$prs" \
+        --argjson pe "$pause_every" --argjson pc "$pr_cap" --argjson op "$outlier_multiple" --argjson prs "$prs" \
         --arg kinds "$kinds" --arg policy "$policy" \
     '{repo:$repo, project:$project, item_budget:$ib, item_budget_set:$ibs, session_budget:$sb,
-      pause_every:$pe, prs:$prs, kinds:$kinds, policy:$policy, items:[]}' \
+      pause_every:$pe, pr_cap:$pc, outlier_pause_multiple:$op, prs:$prs, kinds:$kinds, policy:$policy, items:[]}' \
     > "$state_file"
 }
 
 resume_cmd="grind --resume $session_id"
-# The scope names the run everywhere a repo used to: the lock, the band
-# marker, the INFO lines. A project grind holds one lock for the family.
+# The scope names the run everywhere a repo used to: the lock, the PR-cap
+# line, the INFO lines. A project grind holds one lock for the family.
 scope=${project:+project $project}; scope=${scope:-$repo}
 scope_key=$(printf '%s' "$scope" | tr '/ ' '__')
 
@@ -646,8 +719,9 @@ if [ "$dry_run" -eq 0 ]; then
   # does not hold would be resumed next time on the old ones.
   if [ -n "$resume_id" ]; then
     { jq --argjson ib "$item_budget" --argjson ibs "$item_budget_set" --argjson sb "$session_budget" \
-         --argjson pe "$pause_every" \
-         'del(.ended) | .item_budget = $ib | .item_budget_set = $ibs | .session_budget = $sb | .pause_every = $pe' \
+         --argjson pe "$pause_every" --argjson pc "$pr_cap" --argjson op "$outlier_multiple" \
+         'del(.ended) | .item_budget = $ib | .item_budget_set = $ibs | .session_budget = $sb | .pause_every = $pe
+          | .pr_cap = $pc | .outlier_pause_multiple = $op' \
          "$state_file" > "$state_file.tmp" 2>/dev/null && mv "$state_file.tmp" "$state_file"; } \
       || { rm -f "$state_file.tmp"; printf 'grind: cannot write the resumed caps to %s\n' "$state_file" >&2; exit 1; }
   fi
@@ -717,26 +791,20 @@ if [ "$dry_run" -eq 0 ] && [ -n "$project" ]; then
   [ "$(printf '%s' "$repos_json" | jq 'length')" -gt 0 ] || { printf 'grind: every repo in %s is held by another grind\n' "$scope" >&2; exit 1; }
 fi
 
-# --- review band: pause dispatch while PRs awaiting a look pile up -----------
-# memory: review-band-five-to-ten (the user, 2026-09-22). The count is
-# worklist's own buckets.awaiting_human -- the PRs its render calls "Human's
-# turn" -- so grind and worklist cannot disagree about whether the band is
-# full. The hysteresis (paused at ten, resumes below five) lives in a marker
-# file beside the per-repo lock: a `grind --prs` timer firing is a fresh process.
-if [ "$dry_run" -eq 0 ]; then
+# --- --pr-cap: pause dispatch while PRs awaiting a look pile up --------------
+# Off unless set (memory: review-band-five-to-ten): a PR count never stops
+# ordered work unless a flag or config names one. The count is worklist's own
+# buckets.awaiting_human -- the PRs its render calls "Human's turn" -- so grind
+# and worklist cannot disagree about it; each item this run ends `done` adds
+# one (a new PR, or a fixed one back in the user's court), so a long run
+# pauses at the cap without refetching the record. No hysteresis: a later run
+# starts whenever the count is under the cap.
+awaiting_human_count=0
+if [ "$dry_run" -eq 0 ] && [ "$pr_cap" -gt 0 ]; then
   awaiting_human_count=$(printf '%s' "$record" | jq '.buckets.awaiting_human | length')
-  band_marker="$state_root/band-paused-$scope_key"
-  if [ -f "$band_marker" ]; then
-    if [ "$awaiting_human_count" -ge 5 ]; then
-      printf 'grind: paused -- %d PR(s) awaiting your look on %s (resumes below 5)\n' \
-        "$awaiting_human_count" "$scope"
-      end_reason=pause-band; exit 0
-    fi
-    rm -f "$band_marker"
-  elif [ "$awaiting_human_count" -ge 10 ]; then
-    : > "$band_marker"
-    printf 'grind: pausing -- %d PR(s) awaiting your look on %s (band 5-10; resumes below 5)\n' \
-      "$awaiting_human_count" "$scope"
+  if [ "$awaiting_human_count" -ge "$pr_cap" ]; then
+    printf 'grind: pausing -- %d PR(s) awaiting your look on %s (--pr-cap %d)\n' \
+      "$awaiting_human_count" "$scope" "$pr_cap"
     end_reason=pause-band; exit 0
   fi
 fi
@@ -759,8 +827,12 @@ if has_kind pr; then
   done
 fi
 
+# The audit rides in on stdin beside the record, never as an argument: the
+# whole account's audit passed 128 KB, the kernel's cap on one argument, and
+# jq failed with "Argument list too long".
 # shellcheck disable=SC2016  # jq program, not shell
-items=$(printf '%s' "$record" | jq -c --argjson repos "$repos_json" --argjson red "$red_json" --arg kinds " $kinds " --arg policy "$policy" --argjson audit "$audit_json" '
+items=$(printf '%s\n%s' "$record" "$audit_json" | jq -s -c --argjson repos "$repos_json" --argjson red "$red_json" --arg kinds " $kinds " --arg policy "$policy" '
+  .[1] as $audit | .[0] |
   # The fetch is already scoped; the check here is for the cards, which come
   # from the global board and link anywhere, and for a repo dropped above. An
   # origin that is a local path (tests) has no owner, so it matches on name.
@@ -913,7 +985,7 @@ effort_weight() { case $1 in low) echo 0.5 ;; high) echo 2 ;; xhigh) echo 3 ;; m
 # so sonnet/medium is the item budget itself. A pr is not scaled: its stop is
 # the fixup contract's flat ~$1, read by every fixup worker whatever its
 # model, so its base is $pr_item_cap unless --item-budget names one. Its hard
-# cap is 3x this (pencil), at dispatch below.
+# cap is $hard_multiple times this, at dispatch below.
 item_soft_cap() {
   if [ "$1" = pr ]; then
     isc_base=$pr_item_cap; [ "$item_budget_set" -eq 0 ] || isc_base=$item_budget
@@ -958,7 +1030,12 @@ if [ "$dry_run" -eq 0 ]; then
     create_state_file || { rm -f "$state_file"; printf 'grind: cannot write %s\n' "$state_file" >&2; exit 1; }
     write_lock "" ""
   fi
-  info "session $session_id on $scope: $count item(s) ($kind_counts; $policy), item budget $(fmt_usd "$item_budget") (scaled per item; hard 3x), session $(fmt_usd "$session_budget"), pause every $pause_every"
+  stops="pause every $pause_every"; [ "$pause_every" -gt 0 ] || stops="no cadence pause"
+  if [ "$(awk -v x="$outlier_multiple" 'BEGIN { print (x > 0) }')" -eq 1 ]; then stops="$stops, outlier pause at ${outlier_multiple}x"
+  else stops="$stops, no outlier pause"; fi
+  [ "$pr_cap" -eq 0 ] || stops="$stops, pr cap $pr_cap"
+  [ -z "$until_at" ] || stops="$stops, until $until_at"
+  info "session $session_id on $scope: $count item(s) ($kind_counts; $policy), item budget $(fmt_usd "$item_budget") (scaled per item; hard ${hard_multiple}x), session $(fmt_usd "$session_budget"), $stops"
   info "state: $state_file"
 fi
 skipped=0
@@ -1073,7 +1150,7 @@ build_pr_prompt() {
   printf 'branch. Make no other branch. The worktree is deleted when you exit, so\n'
   printf 'anything not committed and pushed is lost.\n\n'
   resume_note
-  printf 'The stop rule\047s $%s is yours to act on: grind does not stop you at it.\n' "$pr_stop_usd"
+  printf 'The stop rule\047s spend is yours to act on: grind does not stop you at it.\n'
   printf 'Your hard stop is $%s: you are ended there, so the stop rule is\n' "$item_hard"
   printf 'the whole of your budget -- label, comment and push at it, then end.\n'
   printf 'Past ~$%s a hook denies every tool but one Write to %s at the\n' "$item_cap" "$handoff_file"
@@ -1569,6 +1646,24 @@ while [ "$i" -lt "$count" ]; do
     printf 'resume: %s\n' "$resume_cmd"
     finish pause-budget
   fi
+  if [ "$dry_run" -eq 0 ] && [ "$until_epoch" -gt 0 ] && [ "$(date +%s)" -ge "$until_epoch" ]; then
+    printf 'pause: --until %s has passed. %d item(s) processed this run. Running total %s / %s.\n' \
+      "$until_at" "$processed_this_run" "$(fmt_usd "$running_total")" "$(fmt_usd "$session_budget")"
+    printf 'resume: %s\n' "$resume_cmd"
+    finish pause-until
+  fi
+  if [ "$dry_run" -eq 0 ] && [ -x "$self_dir/dispatch-room" ]; then
+    while room=$("$self_dir/dispatch-room"); rc=$?; [ "$rc" -eq 1 ] && [ -n "$room" ]; do
+      if [ "$until_epoch" -gt 0 ] && [ "$(date +%s)" -ge "$until_epoch" ]; then
+        printf 'pause: --until %s has passed while waiting for room. %d item(s) processed this run.\n' \
+          "$until_at" "$processed_this_run"
+        printf 'resume: %s\n' "$resume_cmd"
+        finish pause-until
+      fi
+      info "waiting for room before the next item: $room"
+      sleep 60
+    done
+  fi
 
   if [ "$kind" = pr ]; then
     branch=$(gh pr view "$number" --repo "$repo" --json headRefName --jq .headRefName 2>/dev/null) || branch=""
@@ -1604,8 +1699,8 @@ while [ "$i" -lt "$count" ]; do
   fi
 
   # The item's own terms (already read under cheapest-first), and its caps:
-  # the soft one is the worker's stop, the hard one (3x, pencil; never cut)
-  # its --max-budget-usd.
+  # the soft one is the worker's stop, the hard one ($hard_multiple times it;
+  # never cut) its --max-budget-usd.
   terms=$(printf '%s' "$item" | jq -r '.terms // empty')
   [ -n "$terms" ] || terms=$(item_terms "$item")
   # shellcheck disable=SC2086  # three words; splitting them is the point
@@ -1615,7 +1710,7 @@ while [ "$i" -lt "$count" ]; do
   # failed one is seen here, not recorded later as a $0 attempt.
   rates=$(model_rates "$model") || { warn "skipping $ref -- no price for model $model from lib/claude_costing"; continue; }
   item_cap=$(item_soft_cap "$kind" "$model" "$effort" "$3")
-  item_hard=$(awk -v c="$item_cap" 'BEGIN { printf "%.2f", 3 * c }')
+  item_hard=$(awk -v c="$item_cap" -v m="$hard_multiple" 'BEGIN { printf "%.2f", m * c }')
 
   case $kind in
     pr)   cmd_display="claude -p <$ref briefs + fixup contract> --output-format stream-json --verbose --max-budget-usd $item_hard --model $model --effort $effort" ;;
@@ -1631,8 +1726,8 @@ while [ "$i" -lt "$count" ]; do
       printf '  worktree: git -C %s worktree add -b %s %s\n' "$checkout" "$branch" "$wt_path"
     fi
     printf '  command:  %s\n' "$cmd_display"
-    printf '  budget:   soft %s (the worker'"'"'s stop), hard %s (its --max-budget-usd, 3x)\n' \
-      "$(fmt_usd "$item_cap")" "$(fmt_usd "$item_hard")"
+    printf '  budget:   soft %s (the worker'"'"'s stop), hard %s (its --max-budget-usd, %sx)\n' \
+      "$(fmt_usd "$item_cap")" "$(fmt_usd "$item_hard")" "$hard_multiple"
     continue
   fi
 
@@ -2105,10 +2200,13 @@ while [ "$i" -lt "$count" ]; do
     loud_75=1; printf '*** 75%% of session budget spent (%s / %s) ***\n' "$(fmt_usd "$running_total")" "$(fmt_usd "$session_budget")"
   fi
 
-  # pause conditions, checked in this order: budget, outlier cost, cadence.
+  [ "$status" != "done" ] || awaiting_human_count=$((awaiting_human_count + 1))
+
+  # pause conditions, checked in this order: budget, outlier cost, cadence,
+  # PR cap. Only the budget is always on.
   reached_budget=$(awk -v a="$running_total" -v b="$session_budget" 'BEGIN { print (a >= b) ? 1 : 0 }')
   prior_median=$(median "$costs")
-  outlier=$(awk -v c="$cost" -v m="$prior_median" 'BEGIN { print (m > 0 && c > 2 * m) ? 1 : 0 }')
+  outlier=$(awk -v c="$cost" -v m="$prior_median" -v x="$outlier_multiple" 'BEGIN { print (x > 0 && m > 0 && c > x * m) ? 1 : 0 }')
   costs="$costs $cost"
 
   if [ "$reached_budget" -eq 1 ]; then
@@ -2118,16 +2216,22 @@ while [ "$i" -lt "$count" ]; do
     finish pause-budget
   fi
   if [ "$outlier" -eq 1 ]; then
-    printf 'pause: %s cost %s, more than twice the running median (%s). %d item(s) processed this run.\n' \
-      "$ref" "$(fmt_usd "$cost")" "$(fmt_usd "$prior_median")" "$processed_this_run"
+    printf 'pause: %s cost %s, more than %sx the running median (%s). %d item(s) processed this run.\n' \
+      "$ref" "$(fmt_usd "$cost")" "$outlier_multiple" "$(fmt_usd "$prior_median")" "$processed_this_run"
     printf 'resume: %s\n' "$resume_cmd"
     finish pause-outlier
   fi
-  if [ "$processed_this_run" -ge "$pause_every" ]; then
+  if [ "$pause_every" -gt 0 ] && [ "$processed_this_run" -ge "$pause_every" ]; then
     printf 'pause: %d items processed this run (pause every %d). Running total %s / %s.\n' \
       "$processed_this_run" "$pause_every" "$(fmt_usd "$running_total")" "$(fmt_usd "$session_budget")"
     printf 'resume: %s\n' "$resume_cmd"
     finish pause-cadence
+  fi
+  if [ "$pr_cap" -gt 0 ] && [ "$awaiting_human_count" -ge "$pr_cap" ]; then
+    printf 'pause: %d PR(s) awaiting your look on %s (--pr-cap %d). Running total %s / %s.\n' \
+      "$awaiting_human_count" "$scope" "$pr_cap" "$(fmt_usd "$running_total")" "$(fmt_usd "$session_budget")"
+    printf 'resume: %s\n' "$resume_cmd"
+    finish pause-band
   fi
 done
 

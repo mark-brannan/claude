@@ -12,6 +12,11 @@
 #   commits.jsonl                 commits by session and branch        -> commits
 #   items/*.md                    the board: one row per status line   -> item_events
 #                                 allocation=/actual= lines            -> item_money; views card_cost, batch_cost
+#   log/*-agora*.md               one row per agora sitting, and the cards it names -> agora, agora_items
+#   curia*/*/roll.md              one row per `### <stamp>` of the user's words -> curia_roll
+#   <clone>/ origin/decisions:docs/agent_decisions.md, every clone beside the
+#                                 state repo: one row per pencil call  -> pencil
+#                                 (--github fetches that branch first)
 #   ~/.claude/projects/**/*.jsonl the user's own typed prompts         -> typing
 #                                 (local transcripts; incremental by mtime+size)
 #                                 and one row per typed prompt, with its timestamp -> typed_prompts
@@ -146,6 +151,11 @@ create table if not exists input(host text, minute int, keys int, clicks int, sc
 create table if not exists input_win(host text, minute int, category text, seconds int);
 create table if not exists hosts(host text primary key, home text);
 create table if not exists meta(key text primary key, value text);
+-- Decision flow (load_decision_flow): who decides, where, and how fast.
+create table if not exists pencil(ts text, repo text, call text);
+create table if not exists agora(day text, scope text, path text);
+create table if not exists agora_items(day text, item_id text);
+create table if not exists curia_roll(ts text, curia text);
 """
 
 def ignored_by_git(path):
@@ -317,6 +327,88 @@ def load_items(cx, sd):
     cx.execute("delete from item_events")
     cx.executemany("insert into item_events values (?,?,?,?,?,?,?,?,?,?,?)", rows)
     return len(rows)
+
+# --- decision flow -------------------------------------------------------------
+# The machine's side is the pencil log: agent-decision appends one `- <call>`
+# per call under a `### <stamp>` heading on each repo's `decisions` branch.
+# The human's side is spread over the agora sitting logs, the curia rolls and
+# the board (item_events); the dashboard joins them.
+STAMP_RE = re.compile(r"^### (\d{4})(\d\d)(\d\d)t(\d\d)(\d\d)(\d\d)z", re.I)
+ITEM_ID_RE = re.compile(r"\b(\d{10}[0-9a-f]{8})\b")
+ORIGIN_RE = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
+
+def stamped(text, entry):
+    """(ts, line) for each line under a `### <stamp>` heading that entry() keeps."""
+    ts = None
+    for line in text.splitlines():
+        m = STAMP_RE.match(line)
+        if m:
+            ts = "{}-{}-{}T{}:{}:{}Z".format(*m.groups())
+        elif ts and entry(line):
+            yield ts, line
+
+def pencil_entry(line):
+    return line.startswith("- ") and not line.startswith("- read-from ")
+
+def clone_roots(home):
+    """The directories clones sit in: the parents of the state repo's search places."""
+    import config
+    dirs = config.state_repo_dirs(home)
+    return list(dict.fromkeys(os.path.dirname(d) for d in dirs if os.path.isdir(os.path.dirname(d))))
+
+def pencil_logs(roots, fetch=False):
+    """{owner/name: log text} from every clone one level under roots whose origin
+    has a `decisions` branch. Several clones of one repo (a worktree checkout, a
+    second clone) keep the longest log: it is append-only, so longest is newest."""
+    import gitrun
+    best = {}
+    for root in roots:
+        try:
+            names = sorted(os.listdir(root))
+        except OSError:
+            continue
+        for n in names:
+            d = os.path.join(root, n)
+            if not os.path.exists(os.path.join(d, ".git")):
+                continue
+            m = ORIGIN_RE.search(gitrun.out("-C", d, "config", "--get", "remote.origin.url") or "")
+            if not m:
+                continue
+            repo = m.group(1)
+            if fetch and repo not in best:
+                gitrun.run("-C", d, "fetch", "-q", "origin", "+refs/heads/decisions:refs/remotes/origin/decisions", timeout=60)
+            text = gitrun.out("-C", d, "show", "origin/decisions:docs/agent_decisions.md") or ""
+            if len(text) > len(best.get(repo, "")):
+                best[repo] = text
+    return best
+
+def load_decision_flow(cx, sd, roots, fetch=False):
+    pencil = [(ts, repo, line[2:].strip()) for repo, text in pencil_logs(roots, fetch).items()
+              for ts, line in stamped(text, pencil_entry)]
+    agora, agora_items = [], []
+    for p in sorted(glob.glob(os.path.join(sd, "log", "*-agora*.md"))):
+        name = os.path.basename(p)[:-3]
+        day, scope = name[:10], name[11:].partition("agora")[2].strip("-") or "all"
+        try:
+            text = open(p, encoding="utf-8").read()
+        except OSError:
+            continue
+        agora.append((day, scope, os.path.relpath(p, sd)))
+        agora_items += [(day, i) for i in dict.fromkeys(ITEM_ID_RE.findall(text))]
+    roll = []
+    for p in glob.glob(os.path.join(sd, "curia*", "*", "roll.md")):
+        try:
+            text = open(p, encoding="utf-8").read()
+        except OSError:
+            continue
+        curia = os.path.basename(os.path.dirname(p))
+        roll += [("{}-{}-{}T{}:{}:{}Z".format(*m.groups()), curia)
+                 for m in map(STAMP_RE.match, text.splitlines()) if m]
+    for table, rows in (("pencil", pencil), ("agora", agora), ("agora_items", agora_items), ("curia_roll", roll)):
+        cx.execute(f"delete from {table}")
+        if rows:
+            cx.executemany(f"insert into {table} values ({','.join('?' * len(rows[0]))})", rows)
+    return f"{len(pencil)} pencil calls, {len(agora)} agora sittings, {len(roll)} curia roll entries"
 
 # A typed prompt is a user record whose content is a string that no machine
 # wrote: not a tag the harness injects (<system-reminder>, <task-notification>,
@@ -664,7 +756,8 @@ def main():
         unpriced, wf_calls, unchecked = workflow_coverage(cx, sd)
         cx.commit()
     report = {"sessions": load_sessions(cx, sd), **load_streams(cx, sd), "item_events": load_items(cx, sd),
-              "session_pr": load_session_pr(cx, sd)}
+              "session_pr": load_session_pr(cx, sd),
+              "decision_flow": load_decision_flow(cx, sd, clone_roots(os.environ.get("HOME", "")), fetch=a.github)}
     cx.commit()
     if not a.no_typing:
         if a.rescan_typing:

@@ -82,13 +82,23 @@ def frame(keys, vmax, every, tk=None, lab=fmt):
     g.append(f'<line class="base" x1="{ML}" x2="{W-MR}" y1="{y(0):.1f}" y2="{y(0):.1f}"/>')
     return "".join(g), y, pw, ph, top
 
-def lines(title, keys, series, every=7, unit="", right=None, ycap=None, ystep=None, hl=(), box=(), reset=False, hlcolors=()):
-    """series: [(name, {key: value})]; one y axis, same unit for every series."""
+def marks_svg(keys, marks, n, pw, ph):
+    """Dotted verticals at the given keys, each with a hover title: events laid over a series."""
+    out, at = [], {k: i for i, k in enumerate(keys)}
+    for k, label in marks:
+        if k in at:
+            mx = ML + pw * (at[k] + 0.5) / n
+            out.append(f'<path class="s6 ln" stroke-width="1" stroke-dasharray="1 3" d="M{mx:.1f},{MT} L{mx:.1f},{MT+ph}"><title>{html.escape(label)}</title></path>')
+    return "".join(out)
+
+def lines(title, keys, series, every=7, unit="", right=None, ycap=None, ystep=None, hl=(), box=(), reset=False, hlcolors=(), marks=()):
+    """series: [(name, {key: value})]; one y axis, same unit for every series.
+    marks: [(key, label)] drawn as dotted verticals under the lines."""
     vmax = max([v for _, s in series for v in s.values() if v is not None] or [0])
     tk = [round(i * ystep, 2) for i in range(round(ycap / ystep) + 1)] if ycap else None  # a fixed, fine axis; values above it ride the top edge
     g, y, pw, ph, top = frame(keys, vmax, every, tk, (lambda t: f"${t:,.2f}") if ycap else (lambda t: "$" + fmt(t)) if unit == "$" else fmt)
     n = max(len(keys), 1); xs = lambda i: ML + pw * (i + 0.5) / n
-    body = [g]
+    body = [g, marks_svg(keys, marks, n, pw, ph)]
     for si, (name, s) in enumerate(series):
         pts = [(xs(i), y(min(s[k], top) if ycap else s[k])) for i, k in enumerate(keys) if s.get(k) is not None]
         if not pts: continue
@@ -123,12 +133,15 @@ def lines(title, keys, series, every=7, unit="", right=None, ycap=None, ystep=No
         body.append(f'<rect class="hit" x="{xs(i)-pw/n/2:.1f}" y="{MT}" width="{pw/n:.1f}" height="{ph}"><title>{html.escape(tip)}</title></rect>')
     return card(title, "".join(body), ([n for n, _ in series] + [rn + " (right axis)" for rn, _ in (right or ())]) if len(series) > 1 or right else [])
 
-def bars(title, keys, series, every=7, unit=""):
-    """Stacked bars. series: [(name, {key: value})]; segments keep a 2px gap."""
+def bars(title, keys, series, every=7, unit="", over=None, marks=()):
+    """Stacked bars. series: [(name, {key: value})]; segments keep a 2px gap.
+    over: (name, {key: value}) drawn as a line on the same axis, for a flow
+    against what drained it. marks: [(key, label)] dotted verticals."""
     tot = {k: sum((s.get(k) or 0) for _, s in series) for k in keys}
-    g, y, pw, ph, top = frame(keys, max(tot.values() or [0]), every, None, (lambda t: "$" + fmt(t)) if unit == "$" else fmt)
+    vmax = max(list(tot.values()) + [v for v in (over[1].values() if over else ()) if v is not None] or [0])
+    g, y, pw, ph, top = frame(keys, vmax, every, None, (lambda t: "$" + fmt(t)) if unit == "$" else fmt)
     n = max(len(keys), 1); bw = pw / n
-    body = [g]
+    body = [g, marks_svg(keys, marks, n, pw, ph)]
     for i, k in enumerate(keys):
         acc = 0; x0 = ML + bw * i + max(bw * 0.12, 1)
         for si, (name, s) in enumerate(series):
@@ -138,9 +151,16 @@ def bars(title, keys, series, every=7, unit=""):
             hgt = max(y0 - y1 - (2 if acc else 0), 0.5)
             body.append(f'<rect class="s{slot(name, si)}" x="{x0:.1f}" y="{y1:.1f}" width="{max(bw-2*max(bw*0.12,1),1):.1f}" height="{hgt:.1f}" rx="1"/>')
             acc += v
-        tip = k + "".join(f"\n{name}: {fmt(s.get(k) or 0)}{unit}" for name, s in series) + (f"\ntotal: {fmt(tot[k])}{unit}" if len(series) > 1 else "")
+        tip = k + "".join(f"\n{name}: {fmt(s.get(k) or 0)}{unit}" for name, s in series) + (f"\ntotal: {fmt(tot[k])}{unit}" if len(series) > 1 else "") \
+            + (f"\n{over[0]}: {fmt(over[1].get(k) or 0)}{unit}" if over else "")
         body.append(f'<rect class="hit" x="{ML+bw*i:.1f}" y="{MT}" width="{bw:.1f}" height="{ph}"><title>{html.escape(tip)}</title></rect>')
-    return card(title, "".join(body), [n for n, _ in series] if len(series) > 1 else [])
+    if over:
+        oc = slot(over[0], len(series))
+        pts = [(ML + bw * (i + 0.5), y(over[1].get(k) or 0)) for i, k in enumerate(keys)]
+        if len(pts) > 1:
+            body.append(f'<path class="s{oc} ln" pointer-events="none" d="M{" L".join(f"{a:.1f},{b:.1f}" for a, b in pts)}"/>')
+    legend = [nm for nm, _ in series] + ([over[0]] if over else [])
+    return card(title, "".join(body), legend if len(legend) > 1 else [])
 
 def areas(title, keys, series, every=7, unit="", wide=False, right=None, ycap=None, key=()):
     """Stacked areas. series: [(name, {key: value})], first at the bottom; a hover column per key."""
@@ -335,6 +355,61 @@ def build(db, out, ndays):
     ckeys = [d for d in dkeys if d >= card_first]
     user_cards = [(o, {d: cards_open(d, o) for d in ckeys}) for o in ("human-ruling", "human-click")]
     agent_cards = [("agent queue", {d: cards_open(d, "agent") for d in ckeys})]
+
+    # decision flow: the human's decisions against the machine's (metrics-db load_decision_flow) ---
+    has_flow = bool(q("select 1 from sqlite_master where name='pencil'"))
+    monday = lambda d: (dt.date.fromisoformat(d[:10]) - dt.timedelta(days=dt.date.fromisoformat(d[:10]).weekday())).isoformat()
+    sittings = q("select day, scope from agora order by day") if has_flow else []
+    by_day = defaultdict(list)
+    for r in sittings: by_day[r["day"]].append(r["scope"])
+    agora_marks = [(d, f"agora {d}: {', '.join(s)}") for d, s in sorted(by_day.items())]
+    agora_wk = defaultdict(list)
+    for d, s in sorted(by_day.items()): agora_wk[monday(d)] += s
+    agora_wmarks = [(w, f"week of {w}: {len(s)} agora sitting{'s' if len(s) > 1 else ''} ({', '.join(s)})") for w, s in sorted(agora_wk.items())]
+    agora_days = defaultdict(list)
+    for r in (q("select day, item_id from agora_items") if has_flow else []):
+        agora_days[r["item_id"]].append(dt.date.fromisoformat(r["day"]))
+    card_repo = {r["item_id"]: r["repo"] for r in q("select item_id, max(repo) repo from item_events where repo is not null group by item_id")}
+    ruled_open, ruled_at, ruled_else = defaultdict(int), defaultdict(int), defaultdict(int)
+    opened_ev, answered_ev = [], []  # (day, repo) per card that became a ruling, and per ruling closed
+    for it, h in hist.items():
+        owner = None
+        for d, st, o in h:
+            if o and o != owner:
+                if o == "human-ruling": opened_ev.append((d, card_repo.get(it))); ruled_open[monday(d)] += 1
+                owner = o
+            if st in ("done", "closed") and owner == "human-ruling":
+                # answered at an agora: a sitting log within two days names the card
+                near = any(abs((dt.date.fromisoformat(d) - a).days) <= 2 for a in agora_days.get(it, ()))
+                (ruled_at if near else ruled_else)[monday(d)] += 1
+                answered_ev.append((d, card_repo.get(it))); owner = None
+    roll_w = series(q(f"select {wk('ts')} w, count(*) n from curia_roll group by w") if has_flow else [], "w", "n")
+    pen = q(f"select {wk('ts')} w, repo, count(*) n from pencil group by w, repo") if has_flow else []
+    pen_tot = defaultdict(int)
+    for r in pen: pen_tot[r["repo"]] += r["n"]
+    pen_named = sorted(pen_tot, key=lambda k: -pen_tot[k])[:4]
+    pen_series = defaultdict(lambda: defaultdict(int))
+    for r in pen: pen_series[r["repo"] if r["repo"] in pen_named else "other"][r["w"]] += r["n"]
+    short = lambda repo: (repo or "?").split("/")[-1]
+    pen_w = defaultdict(int)
+    for r in pen: pen_w[r["w"]] += r["n"]
+    flow_first = min([w for w in list(pen_w) + list(ruled_open)] or [wkeys[-1] if wkeys else monday(start)])
+    fkeys = [w for w in wkeys if w >= flow_first]
+    # by repo: the last 28 days against the 28 before
+    t28, t56 = (today - dt.timedelta(days=27)).isoformat(), (today - dt.timedelta(days=55)).isoformat()
+    def split(evs):
+        now, before = defaultdict(int), defaultdict(int)
+        for d, repo in evs:
+            if d >= t28: now[repo] += 1
+            elif d >= t56: before[repo] += 1
+        return now, before
+    pen_now, pen_before = split([(r["ts"][:10], r["repo"]) for r in q("select ts, repo from pencil where ts >= ?", t56)] if has_flow else [])
+    op_now, _ = split(opened_ev)
+    ans_now, ans_before = split(answered_ev)
+    repos = sorted({r for r in list(pen_now) + list(pen_before) + list(op_now) + list(ans_now) + list(ans_before) if r},
+                   key=lambda r: (-pen_now[r], -op_now[r], r))
+    per = lambda p, a: f"{p / a:.1f}" if a else ("–" if not p else "no answers")
+    flow_rows = [[short(r), pen_now[r], pen_before[r], op_now[r], ans_now[r], ans_before[r], per(pen_now[r], ans_now[r])] for r in repos[:15]]
 
     # sessions --------------------------------------------------------------
     cx.execute("create temp view tv as select session_id, sum(prompts) prompts from typing group by session_id")
@@ -609,6 +684,9 @@ def build(db, out, ndays):
     ]
     merged_w = {r["w"]: (r["agent"] or 0) + (r["other"] or 0) for r in merged}
     words_pr_w = {r["w"]: round(r["wd"] / merged_w[r["w"]]) for r in typing_w if merged_w.get(r["w"]) and r["wd"]}
+    dec_w = series(weekly, "w", "dec")  # decision flow: every channel of yours, against the pencil
+    human_w = {w: (dec_w.get(w) or 0) + roll_w.get(w, 0) + ruled_at[w] + ruled_else[w] for w in fkeys}
+    pen_per_human = {w: round(pen_w[w] / human_w[w], 2) for w in fkeys if human_w[w]}
 
     figs = {
         "open": [
@@ -633,6 +711,18 @@ def build(db, out, ndays):
             lines("Decisions per keyboard hour, weekly", wkeys, [("decisions/h", ratio(weekly, "dec", "hh", nd=2))], every=4),
             bars("Decisions pushed per day, by type", dkeys, [("scoping", series(daily, "d", "ds")), ("inline", series(daily, "d", "di")), ("gate", series(daily, "d", "dg"))]),
             lines("Board cards waiting on the user, by section", ckeys, user_cards, every=max(len(ckeys) // 8, 1)),
+        ],
+        "flow": [
+            lines("Rulings waiting, daily; dotted: agora sittings", ckeys, user_cards[:1], every=max(len(ckeys) // 8, 1), marks=agora_marks),
+            bars("Rulings per week: answered (bars) vs opened (line); dotted: agora weeks", fkeys,
+                 [("answered at an agora", dict(ruled_at)), ("answered elsewhere", dict(ruled_else))],
+                 every=2, over=("opened", {w: ruled_open[w] for w in fkeys}), marks=agora_wmarks),
+            bars("Your decisions per week, by where they happen", fkeys,
+                 [("questions in sessions", dec_w), ("curia roll entries", roll_w), ("rulings at an agora", dict(ruled_at)), ("rulings elsewhere", dict(ruled_else))],
+                 every=2, marks=agora_wmarks),
+            bars("Pencil calls per week, by repo", fkeys, [(short(k), dict(pen_series[k])) for k in pen_named + (["other"] if "other" in pen_series else [])], every=2),
+            lines("Pencil calls per decision of yours, weekly", fkeys, [("pencil / yours", pen_per_human)], every=2, marks=agora_wmarks),
+            table_card("By repo: last 28 days vs the 28 before", ["repo", "pencil", "pencil before", "rulings opened", "rulings answered", "answered before", "pencil per answer"], flow_rows),
         ],
         "typing": [
             bars("Prompts typed per day (by first-prompt day)", dkeys, [("prompts", series(typing_d, "d", "p"))]),
@@ -679,15 +769,21 @@ def build(db, out, ndays):
         "sessions": f"Daily series cover the last {ndays} days; weekly series the whole record.",
         "friction": "Per keyboard hour, so a busier week does not read as a rougher one. Engaged means 60 s or more at the keyboard; a repeat is friction on something already corrected.",
         "decisions": "Decisions are measured, not alarmed: no wanted direction is set for them.",
+        "flow": ("Your decisions against the machine's. A ruling is a board card owned human-ruling: opened when it takes that owner, "
+                 "answered when it closes under it, at an agora when a sitting log within two days names it. Questions in sessions are the "
+                 "decisions pushed to you in a session (the charts above). A pencil call is one entry an agent logged with agent-decision on "
+                 "a repo's decisions branch; nothing records which you have read, so none is counted as seen. The ratio has no wanted "
+                 "direction: a shift is a prompt to look (load, rules, a hard problem), not a verdict. Ruling repos come from the card's "
+                 "repo=; session questions carry no repo, so the table leaves them out."),
         "typing": "Prompts the user typed into interactive sessions, from the local transcripts. Harness-injected and headless prompts are excluded; pasted blocks are not counted as typing. Each transcript is counted on the day its first prompt was typed, so a session that runs past midnight or is resumed later keeps all its prompts on that first day.",
         "input": f"Per-minute counts from ActivityWatch on each host that exports them (input-export); counts and app categories only. A minute is active input at {ACTIVE_KEYS_PER_MIN}+ key presses; present is time ActivityWatch did not call away. A session's minutes are those between its start and end on the host whose home holds its cwd. Days with no data are gaps, never zeros; the coverage tile says how many there were.",
         "agent": "A touch is one typed prompt. A PR's touches are the prompts typed into every session that committed on its branch. Words per merged PR divides all words typed in the week by the PRs merged in it.",
         "cost": cost_note + "Dollars are the Stop hook's estimate at API list price, pricing each session's four token counts per model (hooks/session-metrics.jq): a weight for comparing sessions, models and weeks, not a bill. A sub-agent's spend lands on its own model. Cold context and context per turn are split by session length, because a one-shot fixer and a long sitting are different work and their mean says nothing about either. Cold context is the share of context tokens written to the cache instead of re-read from it; a write is priced far above a re-read, and a gap past the cache window makes the next turn cold for the whole context. A merged PR's dollars are those of the sessions that committed on its branch, each session's figure split evenly across the branches it committed on; PRs with no session are left out of the mean.",
         "ci": ci_note,
     }
-    titles = {"open": "Open work", "sessions": "Sessions", "friction": "Friction", "decisions": "Decisions",
+    titles = {"open": "Open work", "sessions": "Sessions", "friction": "Friction", "decisions": "Decisions", "flow": "Decision flow",
               "typing": "Typing", "input": "Input", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks"}
-    layout = {"time": ["sessions", "typing", "input"], "friction": ["friction", "decisions"],
+    layout = {"time": ["sessions", "typing", "input"], "friction": ["friction", "decisions", "flow"],
               "work": ["open", "agent"], "cost": ["cost", "ci"]}
     figs["cost"].insert(0, lanes.window_html(db, model_name))
     section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid">{"".join(figs[k])}</div>'

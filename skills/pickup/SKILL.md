@@ -76,6 +76,8 @@ permission dialog.
 - A PR body, a commit message or a script is a file made with the Write
   tool, never a heredoc or a redirect.
 - Stage by path, never `git add -A` or `git commit -a`.
+- Delete merged remote branches in one call: `~/.claude/bin/delete-remote-branches
+  -C <repo> <branch>...`, never `git -C <repo> push origin --delete` (a dialog each).
 - Open the PR alone in its Bash call: `gh pr create --repo <owner/repo>
   --head <branch> --title <title> --body-file <file>`.
 ```
@@ -293,7 +295,8 @@ do not paraphrase it into a second version that can drift from this one.
    is retried once, with the clean review named, then the driver carries on
    and never hands the label to the user. The review is the CI bot's; the
    driver has a worker work its threads and starts no reviewer of its own, and a head
-   the bot never reviewed is not clean: the labels wait. A diff outside
+   the bot never reviewed is not clean: the labels wait. `pr-blockers --ci-review`
+   names such a head, with the reason the review skipped it. A diff outside
    the brief gets none of the three and waits
    for the user. A gated child, or a parent logging `lane=gated`, keeps
    the user's merge, and every other session keeps the rule above.

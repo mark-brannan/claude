@@ -13,13 +13,18 @@
 #   default origin/main. --head checks out an existing remote branch; --pr
 #   does the same for that PR's head and prints the PR. With --worktree the
 #   checkout goes in a new worktree at <path> (a --head or --pr one detached,
-#   so the branch stays free for whoever holds it); without, in <repo>.
+#   so the branch stays free for whoever holds it). --new without --worktree
+#   makes one at <main checkout>/.claude/worktrees/<branch, / as ->, never a
+#   checkout in <repo>; --head and --pr without --worktree check out in <repo>.
 #   <path> belongs under the repo's .claude/worktrees/: EnterWorktree asks
 #   on a path anywhere else.
 # A local branch is never reset: --head fails if one by that name exists.
 # A PR whose head is in a fork is refused. gh runs in <repo>, so it reads
 # that repo's issues and PRs.
 # --issue alone only prints the issue: no fetch, no checkout.
+# A checkout is refused (exit 1), with the numbers and before the fetch, when
+#   lib/memfloor.py's refusal() finds no room (RAM plus swap, free RAM or
+#   load per core); --issue alone is a read and is never refused.
 # With --worktree, a repo in SETUP below gets its opening chores after the
 #   checkout (links to the main checkout's installs, shared excludes). The
 #   table lives here, never in the target repo, so what runs is what was
@@ -39,6 +44,23 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+try:
+    import memfloor  # noqa: E402
+except ImportError:
+    memfloor = None
+
+
+def require_memory():
+    """Exit 1 when lib/memfloor.py's refusal() finds no room: refused, never queued."""
+    if memfloor is None:
+        sys.stderr.write("worker-start: lib/memfloor.py not found; memory not checked\n")
+        return
+    why = memfloor.refusal()
+    if why:
+        sys.stderr.write("worker-start: %s\n" % why)
+        sys.exit(1)
 
 
 def run(cmd, capture=False, cwd=None):
@@ -155,10 +177,16 @@ def main(argv):
         if subprocess.run(["git", "check-ref-format", "--branch", branch],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
             p.error("not a branch name: %s" % branch)
+    git = ["git", "-C", a.repo]
+    if a.new and not a.worktree:
+        # --new is always a worktree: the main checkout is never switched off main.
+        listed = git_out(["-C", a.repo, "worktree", "list", "--porcelain"]).splitlines()
+        main = listed[0][len("worktree "):] if listed else os.path.abspath(a.repo)
+        a.worktree = os.path.join(main, ".claude", "worktrees", branch.replace("/", "-"))
     if a.worktree:
         a.worktree = os.path.abspath(a.worktree)
-    git = ["git", "-C", a.repo]
     if checkout:
+        require_memory()
         run(git + ["fetch", "-q", "origin"])
     if a.pr is not None:
         out = run(["gh", "pr", "view", str(a.pr), "--json", "headRefName,isCrossRepository",
@@ -169,10 +197,7 @@ def main(argv):
             sys.exit(2)
     if a.new is not None:
         # --no-track: the start is origin/main, which must not become the upstream.
-        if a.worktree:
-            run(git + ["worktree", "add", "-q", "--no-track", "-b", branch, a.worktree, a.base])
-        else:
-            run(git + ["checkout", "-q", "--no-track", "-b", branch, a.base])
+        run(git + ["worktree", "add", "-q", "--no-track", "-b", branch, a.worktree, a.base])
     elif checkout:
         ref = "origin/" + a.head
         if a.worktree:

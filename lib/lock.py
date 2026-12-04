@@ -28,6 +28,22 @@ def acquire(fd, wait=None):
     return False
 
 
+def held(path):
+    """True when an open of path other than this probe holds its lock: another
+    process's, or another descriptor in this one. False for a missing path."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except FileNotFoundError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return False
+    except BlockingIOError:
+        return True
+    finally:
+        os.close(fd)
+
+
 @contextlib.contextmanager
 def locked(path, flags=os.O_RDWR | os.O_CREAT, mode=0o644):
     """Open path with flags, hold an exclusive lock, yield the descriptor,

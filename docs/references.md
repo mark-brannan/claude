@@ -97,7 +97,7 @@ The user's, name neutralised.
   - Idea: kanban is the pull signal that stops overproduction (Ohno).
     Visualise work, limit work in progress, manage flow (Anderson).
   - Maps to: the WIP limit of two to three sessions, the review band, and
-    grind pausing dispatch when the band is full.
+    grind pausing dispatch at a PR cap when the order sets one.
 - **Imai, M. (1986).** *Kaizen: The Key to Japan's Competitive Success.*
   McGraw-Hill.
   [archive.org](https://archive.org/details/kaizen00masa)
@@ -304,9 +304,9 @@ The user's, name neutralised.
     anything happen". A mechanism is a complete process: build a tool, drive
     its adoption, inspect the results and course-correct; a virtuous cycle,
     not a reminder.
-  - Maps to: "forbid a command with a guard, not prose". A standing order is
-    the intention; the hook that fires on the action is the mechanism, and the
-    decision-load counters are its inspection.
+  - Maps to: "a guard where a check can decide, prose where it must weigh".
+    A standing order is the intention; the hook that fires on the action is
+    the mechanism, and the decision-load counters are its inspection.
 - **Bryar, C. and Carr, B. (2021).** *Working Backwards.* St. Martin's Press,
   ch. 1, "Building Blocks". Companion interview: "How to Build an Invention
   Machine", *First Round Review*, 19 February 2021.

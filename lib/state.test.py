@@ -338,30 +338,6 @@ class LockTest(Base):
         self.hold(os.getpid())
         self.assertFalse(self.state.state_lock(self.LOCK))
 
-    def test_wait_gives_up_past_its_budget(self):
-        # state_lock_wait is the portable `flock -w`: it gives up on a live
-        # holder after its budget, and takes a lock freed while it waits.
-        self.hold(os.getpid())
-        self.assertFalse(self.state.state_lock_wait(self.LOCK, 0))
-
-    def test_wait_takes_a_lock_freed_mid_wait(self):
-        self.hold(os.getpid())
-        t = threading.Timer(0.5, shutil.rmtree, (self.LOCK,))
-        t.start()
-        self.assertTrue(self.state.state_lock_wait(self.LOCK, 5))
-        t.join()
-        self.assertIn(f"pid={os.getpid()}\n", Path(self.LOCK, "meta").read_text())
-
-    def test_push_locked_refuses_a_held_lock_and_runs_then_releases_a_free_one(self):
-        self.state.state_push_lock = lambda repo=None: self.LOCK
-        self.hold(os.getpid())
-        orig = self.state.state_lock_wait
-        with mock.patch.object(self.state, "state_lock_wait", lambda d, secs: orig(d, 0)):
-            self.assertEqual(self.state.push_locked("exit 0")[0], 1)
-        shutil.rmtree(self.LOCK)
-        self.assertEqual(self.state.push_locked("exit 3"), (3, ""))
-        self.assertFalse(os.path.exists(self.LOCK), "the lock is released after the command")
-
     def test_stale_dead_pid_same_host_is_reclaimed(self):
         self.hold(999999999)
         self.assertTrue(self.state.state_lock(self.LOCK))
@@ -387,24 +363,107 @@ class LockTest(Base):
         os.makedirs(self.LOCK)
         self.assertFalse(self.state.state_lock(self.LOCK))
 
+
+import lock as lock_lib  # noqa: E402
+
+# A process that holds a path's lock until killed; it prints once it holds it.
+HOLDER = ("import sys, time; sys.path.insert(0, sys.argv[1]); import lock\n"
+          "with lock.locked(sys.argv[2]):\n    print('held', flush=True); time.sleep(60)\n")
+# Exit 0 when another open holds the path's lock.
+HELD = "import sys; sys.path.insert(0, sys.argv[1]); import lock; sys.exit(0 if lock.held(sys.argv[2]) else 1)"
+
+
+def free(path):
+    return not lock_lib.held(str(path))
+
+
+class PushLockTest(Base):
+    """The push lock is a flock on a file in each clone's git dir."""
+
+    def clone(self, name):
+        repo = self.T / name
+        subprocess.run(["git", "clone", "-q", str(self.origin), str(repo)], env={**os.environ, **GITENV},
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+        return repo
+
+    def setUp(self):
+        super().setUp()
+        self.origin = self.T / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(self.origin)], check=True)
+        self.A, self.B = self.clone("a"), self.clone("b")
+        self.holders = []
+
+    def tearDown(self):
+        self.state.push_lock_release()
+        for p in self.holders:
+            p.kill()
+            p.wait()
+        super().tearDown()
+
+    def hold(self, repo):
+        p = subprocess.Popen([sys.executable, "-c", HOLDER, str(LIB.parent), self.state.state_push_lock(str(repo))],
+                             stdout=subprocess.PIPE, text=True)
+        self.holders.append(p)
+        self.assertEqual(p.stdout.readline().strip(), "held")
+        return p
+
     def test_push_lock_lives_in_the_state_repos_clone(self):
         # One clone, one lock, whatever TMPDIR each actor runs under.
-        repo = self.T / "repo"
-        (repo / ".git").mkdir(parents=True)
-        os.environ["CLAUDE_STATE_REPO"] = str(repo)
+        os.environ["CLAUDE_STATE_REPO"] = str(self.A)
         os.environ["TMPDIR"] = str(self.T / "elsewhere")
-        self.assertEqual(self.state.state_push_lock(), f"{repo}/.git/claude-state-push.lock.d")
-        self.assertEqual(self.state.push_locked("test -d \"$CLAUDE_STATE_REPO/.git/claude-state-push.lock.d\""),
-                         (0, ""), "push_locked holds the clone's lock while it runs")
-        self.assertFalse((repo / ".git" / "claude-state-push.lock.d").exists(), "and releases it")
+        lock = self.A / ".git" / "claude-state-push.lock"
+        self.assertEqual(self.state.state_push_lock(), str(lock))
+        os.environ["HELD"] = HELD
+        probe = f'{sys.executable} -c "$HELD" "{LIB.parent}" "$CLAUDE_STATE_REPO/.git/claude-state-push.lock"'
+        self.assertEqual(self.state.push_locked(probe), (0, ""),
+                         "push_locked holds the clone's lock while it runs")
+        self.assertTrue(free(lock), "and releases it")
+
+    def test_push_locked_refuses_a_held_lock_and_runs_once_it_is_free(self):
+        os.environ["CLAUDE_STATE_REPO"] = str(self.A)
+        p = self.hold(self.A)
+        orig = self.state.push_lock_take
+        with mock.patch.object(self.state, "push_lock_take", lambda secs, repo=None: orig(0, repo)):
+            self.assertEqual(self.state.push_locked("exit 0")[0], 1)
+        p.kill()
+        p.wait()
+        self.assertEqual(self.state.push_locked("exit 3"), (3, ""))
+        self.assertTrue(free(self.state.state_push_lock()), "the lock is released after the command")
+
+    def test_two_clones_hold_their_own_locks(self):
+        self.hold(self.A)
+        self.assertFalse(self.state.push_lock_take(0, str(self.A)), "A's lock is held")
+        self.assertTrue(self.state.push_lock_take(0, str(self.B)), "B's is not A's")
+
+    def test_a_killed_holder_frees_the_lock_at_once(self):
+        # No pid or host to read and no reclaim to race: the kernel drops it.
+        p = self.hold(self.A)
+        p.kill()
+        p.wait()
+        self.assertTrue(self.state.push_lock_take(0, str(self.A)))
+        self.assertFalse(free(self.state.state_push_lock(str(self.A))), "and this process holds it now")
+
+    def test_a_held_lock_freed_mid_wait_is_taken(self):
+        p = self.hold(self.A)
+        t = threading.Timer(0.5, p.kill)
+        t.start()
+        self.assertTrue(self.state.push_lock_take(5, str(self.A)))
+        t.join()
+
+    def test_one_process_takes_it_once_and_release_frees_it(self):
+        self.assertTrue(self.state.push_lock_take(0, str(self.A)))
+        self.assertFalse(self.state.push_lock_take(0, str(self.A)), "a second take in one process is refused")
+        self.state.push_lock_release()
+        self.assertTrue(free(self.state.state_push_lock(str(self.A))))
+        self.assertTrue((self.A / ".git" / "claude-state-push.lock").exists(), "the file stays")
 
     def test_push_lock_falls_back_to_tmpdir_with_no_state_repo(self):
         if any(os.path.isdir(d + "/.git") for d in CLOUD):
             self.skipTest("a cloud path holds a state repo here")
         os.environ["TMPDIR"] = str(self.T)
-        self.assertEqual(self.state.state_push_lock(), f"{self.T}/claude-state-push.lock.d")
+        self.assertEqual(self.state.state_push_lock(), f"{self.T}/claude-state-push.lock")
         os.environ.pop("TMPDIR")
-        self.assertEqual(self.state.state_push_lock(), "/tmp/claude-state-push.lock.d")
+        self.assertEqual(self.state.state_push_lock(), "/tmp/claude-state-push.lock")
 
 
 class DayDecisionsTest(Base):
@@ -465,6 +524,45 @@ class DayDecisionsTest(Base):
     def test_no_store_no_lock(self):
         self.hold()
         self.assertEqual(self.day("sess-r", 3, 0, 41300, 10800), (0, 0))
+
+    BROKEN = {
+        "truncated": '{"last_prompt": 41000, "sessions": {"sess-a": {"total": 6, "ju',
+        "conflict markers": ('{\n  "sessions": {\n<<<<<<< HEAD\n    "sess-a": {"total": 6, "junk": 1}\n'
+                             '=======\n    "sess-b": {"total": 2, "junk": 0}\n>>>>>>> origin/main\n  }\n}\n'),
+        "empty": "",
+        "not an object": "[1, 2]",
+        "sessions not an object": '{"last_prompt": 41000, "sessions": [6]}',
+        "not utf-8": b"\xff\xfe{",
+        "last_prompt a string": '{"last_prompt": "41000", "sessions": {}}',
+        "a session entry with a string total": '{"last_prompt": 41000, "sessions": {"sess-a": {"total": "6"}}}',
+    }
+
+    def write_broken(self, body):
+        self.DAYF.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(body, bytes):
+            self.DAYF.write_bytes(body)
+        else:
+            self.DAYF.write_text(body)
+
+    def test_a_broken_store_is_replaced_by_the_next_write(self):
+        for name, body in self.BROKEN.items():
+            with self.subTest(name):
+                self.write_broken(body)
+                self.assertEqual(self.day("sess-t", 3, 1, 41500, 10800), (3, 1), "only this session counts")
+                self.assertEqual(json.loads(self.DAYF.read_text())["sessions"], {"sess-t": {"total": 3, "junk": 1}},
+                                 "the store is a JSON object again")
+
+    def test_a_broken_store_reads_as_zero_while_the_lock_is_held(self):
+        self.hold()
+        for name, body in self.BROKEN.items():
+            with self.subTest(name):
+                self.write_broken(body)
+                self.assertEqual(self.day("sess-u", 3, 1, 41600, 10800), (0, 0))
+
+    def test_a_session_entry_that_is_not_an_object_is_skipped(self):
+        self.write_broken('{"last_prompt": 41000, "sessions": {"sess-a": 6, "sess-b": {"total": 2, "junk": 1}}}')
+        self.hold()
+        self.assertEqual(self.day("sess-v", 3, 1, 41100, 10800), (2, 1))
 
     def test_no_metrics_dir_raises(self):
         bad = self.T / "bad-repo"

@@ -115,6 +115,24 @@ history is complete. Board cards start when the item store did.
 | Decisions pushed per day, by type | scoping, inline, gate counts | Which decisions reach me, and when? |
 | Board cards waiting on the user | open cards per day owned `human-ruling` and `human-click` | What do I owe the board? |
 
+### Decision flow (tab: Decisions & friction)
+
+The human's decisions against the machine's. A ruling is a board card owned
+`human-ruling`: opened when it takes that owner, answered when it closes under
+it, at an agora when a sitting log (`log/*-agora*.md`) within two days names
+it. A pencil call is one entry on a repo's `decisions` branch
+(`agent-decision`). The ratio has no wanted direction: a shift is a prompt to
+look, not a verdict.
+
+| Chart | Formula | Question |
+|---|---|---|
+| Rulings waiting, daily; dotted: agora sittings | open `human-ruling` cards per day, a vertical per sitting | Is the backlog growing, and does a sitting step it down? |
+| Rulings per week: answered vs opened | answered at an agora, answered elsewhere (bars); opened (line) | Am I keeping up? |
+| Your decisions per week, by where they happen | session questions (`dec_total`), curia roll entries, rulings at an agora, rulings elsewhere | Where do I actually decide? |
+| Pencil calls per week, by repo | pencil entries by stamp week; four biggest repos named | Where does the machine decide? |
+| Pencil calls per decision of yours, weekly | pencil calls / the four channels above | Is the human/machine mix shifting? |
+| By repo: last 28 days vs the 28 before | pencil calls, rulings opened and answered, pencil per answer | Where is it shifting? |
+
 ### Typing (tab: Your time)
 
 | Chart | Formula | Question |
@@ -161,3 +179,7 @@ A colour added for a model or a session statistic is the same in every chart, le
 - Session day is UTC; the user's day is not.
 - "Rulings waiting" counts `human-ruling` only; `human-click` appears only in
   the chart.
+- Does merging a PR count as reading its `## Pencil:` list? Decision flow
+  counts no pencil call as seen; no `read-from` mark exists yet.
+- Are session questions decisions? They are what reaches the user, not what
+  the user settled.

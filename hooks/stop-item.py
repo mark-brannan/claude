@@ -9,8 +9,9 @@ Which item, in order:
   1. one this session holds a live claim on (`work-item list`, holder column);
      the newest if several. A session that mints and then claims another
      writes onto the claimed one (pencil).
-  2. the one this session minted: its id is the session's start second plus
-     its eight hex, so every Stop names the same id without a lookup file.
+  2. the one this session minted, found by its log lines: its first line is
+     this session's and so is a `stop` line, which every mint writes. Its
+     id is `card-id new`'s (lib/ids.py), so nothing else names it.
   3. one this session's Stop already wrote onto (a `stop` line from it): a
      claim since released, or its PR's item, so the session still has one id
      per life.
@@ -29,8 +30,10 @@ What it writes (pencil):
     sees, with one link line: the PR when there is one, else the session's
     checkpoint log in the state repo. Never rewritten. Later Stops log only
     `stop`, with `home=` when the PR changed.
-  - a claimed item keeps its brief; it gets one `stop` line on its first
-    Stop, and `home=` the PR only while it has no home of its own.
+  - a claimed item keeps its brief; it gets a `stop` line on its first
+    Stop and again on a later Stop once its last is a quarter of the lapse
+    old, so a reader on another machine sees the claim live, and `home=`
+    the PR only while it has no home of its own.
 
 Fails open: prints one outcome line for the checkpoint and exits 0, whatever
 happens. A refused mint is never retried under another id. lib/ is found
@@ -41,9 +44,11 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 import lib_state  # noqa: F401  (puts lib/ on sys.path)
 import gitrun
+import ids
 import when
 
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -154,8 +159,18 @@ def short_model(m):
     return next((w for w in ("opus", "sonnet", "haiku", "fable") if w in m), "-")
 
 
-def find_item(env, items, sid8, started):
-    """(id, how): how is claimed, minted or touched; (minted id, None) when none."""
+def made_by(path, sid8):
+    """Whether the item's first log line, its create, is this session's."""
+    try:
+        log = re.split(r"^## Log[ \t]*$", open(path).read(), maxsplit=1, flags=re.M)
+    except OSError:
+        return False
+    first = next((l.split() for l in log[-1].splitlines() if l.strip()), []) if len(log) == 2 else []
+    return first[1:2] == [sid8]
+
+
+def find_item(env, items, sid8):
+    """(id, how): how is claimed, minted or touched; (None, None) when none."""
     held = []
     for row in work_item(env, "list", "--all").splitlines():
         f = row.split("\t")
@@ -163,18 +178,17 @@ def find_item(env, items, sid8, started):
             held.append((f[4], f[0]))
     if held:
         return max(held)[1], "claimed"
-    start = epoch(started)
-    mint = f"{start}{sid8}" if start is not None else None
-    if mint and os.path.isfile(os.path.join(items, f"{mint}.md")):
-        return mint, "minted"
-    touched = []
+    minted, touched = [], []
     if os.path.isdir(items):
         for name in sorted(os.listdir(items)):
-            if name.endswith(".md") and stop_lines(os.path.join(items, name), sid8):
-                touched.append(name[:-3])
+            path = os.path.join(items, name)
+            if name.endswith(".md") and stop_lines(path, sid8):
+                (minted if made_by(path, sid8) else touched).append(name[:-3])
+    if minted:
+        return minted[-1], "minted"
     if touched:
         return touched[-1], "touched"
-    return mint, None
+    return None, None
 
 
 def step(a):
@@ -186,7 +200,7 @@ def step(a):
     home = pr_home(pr) or handoff_home(a.handoff)
     if home and not pr:
         pr = home_url(home)
-    item, how = find_item(env, a.items, sid8, a.started)
+    item, how = find_item(env, a.items, sid8)
 
     if how is None and home:
         homed = homed_item(env, home)
@@ -199,8 +213,7 @@ def step(a):
     if how is None:
         if not home and not continues(a.handoff):
             return "no item: no PR, and the session states no work continues"
-        if not item:
-            raise Failed("no session start time, so no id to mint under")
+        item = ids.new_item_id(time.time())
         first = first_line(a.handoff) or first_line(a.prompt)
         brief = brief_for(first, pr, checkpoint_link(a.checkpoint, a.items))
         if len(first) > 72:
@@ -209,23 +222,28 @@ def step(a):
         work_item(env, "create", "--id", item, "--owner", "agent",
                   "--repo", github_repo(a.work_root) or "-", "--model", short_model(a.model),
                   "--brief", "-", title, stdin=brief)
-        if home:
-            work_item(env, "log", item, "stop", f"home={home}")
+        # The `stop` line is how later Stops find the mint (find_item).
+        work_item(env, "log", item, "stop", *([f"home={home}"] if home else []))
         return f"{item}: minted" + (f", home={home}" if home else "")
 
     path = os.path.join(a.items, f"{item}.md")
     facts = dict(l.split("=", 1) for l in work_item(env, "fold", item).splitlines() if "=" in l)
     had = facts.get("home", "")
-    done, first = [], False
+    done, due = [], False
     if how == "minted":
         words = [f"home={home}"] if home and home != had else []
     else:
         words = [f"home={home}"] if home and had in ("", "-") else []
-        # One `stop` line per session on a claimed item, not one per Stop
-        # (pencil): a claim that only converses goes stale after
-        # WORK_ITEM_STALE_SECS (an hour). How often to write is open in the spec.
-        first = how == "claimed" and not stop_lines(path, sid8)
-    if words or first:
+        # A claimed item gets a `stop` line at the first Stop, then again once
+        # this session's newest line is a quarter of the lapse old (pencil;
+        # how often to write is open in the spec): a reader on another machine
+        # sees only these lines, so the claim lapses 45 to 60 minutes after
+        # the last Stop. how == "claimed" means the holder is this session.
+        last = epoch(facts.get("holder_last", ""))
+        lapse = int(os.environ.get("WORK_ITEM_STALE_SECS") or 3600)
+        due = how == "claimed" and (not stop_lines(path, sid8)
+                                    or (last is not None and time.time() - last >= lapse / 4))
+    if words or due:
         work_item(env, "log", item, "stop", *words)
         done += words or ["stop"]
     return f"{item} ({how}): " + (", ".join(done) if done else "unchanged")
@@ -234,7 +252,7 @@ def step(a):
 def main(argv):
     p = argparse.ArgumentParser(description="Write the session's work item.")
     for name in ("session", "items", "prompt", "pr", "checkpoint", "work-root",
-                 "repo", "model", "started", "handoff"):
+                 "repo", "model", "handoff"):
         p.add_argument(f"--{name}", default="")
     try:
         a = p.parse_args(argv)

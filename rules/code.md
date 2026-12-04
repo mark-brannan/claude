@@ -108,7 +108,8 @@ project-specific facts belong in that project's own CLAUDE.md.
 
 A PR is yours until `pr-blockers` prints nothing for it, not one line.
 Then it is my turn. Merging is mine too, by the `merge` label, unless I
-say otherwise for a PR or a repo.
+say otherwise for a PR or a repo, or it meets the unattended-merge
+criteria in `config.json`.
 
 - **Threads before checks.** A running check or a long local suite is
   background: start it and work the threads while it runs. A running fixer
@@ -146,6 +147,43 @@ say otherwise for a PR or a repo.
   Decide. Anything else is verified against the code, fixed or answered
   with the evidence, and resolved with `gh-resolve-thread <id>`; one
   answered with a default goes under Pencil with its thread link.
+- **A nit never reaches me.** Nits are toil, and my reading one is the
+  dear part. Every `[nit]` thread is ended by an agent before a PR is put
+  in front of me, and whoever hands it over owns that: its author, a
+  driver, a scoping or batch agent. An `[easy]` one is the fixer's first,
+  as above. Real, with a plain fix: fixed, in the next push the author
+  may make; one the fixer left is the author's then.
+  Pedantic, or with no harm anyone can name: dropped, a reply opening
+  `Dropped:` with the reason, resolved. Fixing it on the PR and deferring
+  it are both fine: a deferred one gets a reply opening `Deferred:`, is
+  resolved, and is collated later from those threads. On a governing
+  document a plain error is fixed (a typo, a broken link, a stale name);
+  a nit against the wording goes to the convergence below. A nit is
+  never left open, never under Decide, never a
+  card, and never why a PR waits: a change that does good, held for a
+  nit, is the do-nothing test failed.
+- **A governing document's wording converges before it reaches me.**
+  Reviewer, author and fixer work the wording between them until it
+  passes two tests. It does to an agent what it is meant to: try it on
+  hypothetical cases, and as another model would read it. And it is
+  faithful to what I asked, in principle and by example, judged against
+  my own words in the ledger or the session transcript. Wording that
+  still fully matches what I asked may merge then. Wording the agents
+  changed comes to me as one finished, polished draft, never as threads:
+  what changed and why, the risk, what may behave differently. Make the
+  case or negotiate; it merges when we agree on its value and effect.
+  No agent has a veto, and no count of rounds sends it to me: the agents
+  work every round themselves. What reaches me is decided by kind. A
+  finding or a wording change that leaves what the rule requires as I
+  asked is theirs to settle: fixed, dropped or deferred. One that would
+  change what the rule requires, how it is judged or what counts as
+  done, and one they cannot settle between them, comes to me: the
+  problem, the alternatives they weighed and their pick, or, where it
+  is bigger than their options, the question of direction. Those come
+  together, once, with the finished draft, when a round raises no more
+  of that kind. After my answer the wording is checked against that
+  answer only. A finding that asks to undo an instruction of mine is
+  still a reversal, as above.
 - **Threads are read and resolved one at a time,** never in a loop over
   "all unresolved": a bot can post between the listing and the resolve
   (dotfiles#60). A finding that shows up again is checked against the

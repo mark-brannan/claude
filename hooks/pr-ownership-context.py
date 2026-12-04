@@ -11,18 +11,17 @@ on the model noticing it, which is the failure it was meant to fix. This
 hook is the mechanical version: the text arrives because a PR-shaped tool
 call happened, not because anyone remembered.
 
-Also, on every matching call, records the PR touched (see below) so
-pr-threads-gate.py can block the Stop while review threads are still open.
+Also, on every matching Bash call, records the checkout the agent works in
+(see below) so pr-threads-gate.py can check that agent's PR at its finish.
 
 Fires once per session, on the first matching call:
   - Bash: `gh pr ...`, or `gh api ...` naming pulls / graphql / reviewThreads
   - Bash: `mergify stack push/checkout/sync`, `mergify queue ...`, or
     `mergify merge ...` -- the mergify CLI plugin creates and merges PRs
-    without ever calling gh, so a session working a PR only through it used
-    to leave the record empty and the Stop gate silently found nothing.
-    2026-09-08.
-  - Bash: `git push` or `yadm push` -- a session that only pushes a PR
-    branch never reads a source file, so code.md never loaded for it.
+    without ever calling gh.
+  - Bash: `git push` or `yadm push`, global options such as `-C <dir>`
+    allowed before `push` -- a session that only pushes a PR branch never
+    reads a source file, so code.md never loaded for it.
   - MCP:  any GitHub tool whose name mentions a pull request or a review
 The section is read live from code.md, so there is one source of truth and
 nothing here to keep in sync. If the file or the heading is missing, say so
@@ -42,34 +41,18 @@ command without running it, and used to arm the Stop gate. No plugin, a
 plugin too old to have `scan`, or a command the scanner refuses: fall back
 to the raw command (over-match, never silence).
 
-The record: one line per matching call in $TMPDIR/claude-pr-threads.<session>,
-"repo<TAB>owner/name<TAB>number<TAB>kind" when the call names a PR, else
-"cwd<TAB>path" and the gate asks gh which PR the branch there belongs to.
-The repo/number extraction works clause-by-clause on a compound Bash call
-(split on ; & |), not on the command as one string. 2026-09-08: pairing the
-first repo match and the first number match found *anywhere* in the string
-let a call that named an issue and a PR in one line (or two PRs) fabricate a
-repo#number neither clause actually queried -- the Stop gate then blocked on
-a PR that never existed. Repo and number lock in on the first clause that
-supplies both; every later clause naming that same pair can still raise
-kind, read to work, never lower it (`gh pr diff 42 -R o/r; gh pr comment 42
--R o/r` records work).
-
-dotfiles#224: kind is read or work. A bare `gh pr view/checks/diff/list`, or
-a `gh api` call that isn't a mutating HTTP method (-X/--method
-POST|PUT|PATCH|DELETE), a graphql `mutation`, or a field/body flag (-f, -F,
---field, --raw-field, --input: gh switches to POST) not overridden by
--X GET, is a read -- it goes in the
-record (so the reminder text still fires, and the call is not invisible) but
-pr-threads-gate.py does not gate the Stop on it. Everything else naming `gh
-pr` (create, edit, comment, merge, ready, review, close, reopen, ... -- an
-unrecognized subcommand defaults to work, the same fail-closed instinct as
-the gate itself) is work, and so is `gh-resolve-thread`. Reading someone
-else's PR for evidence must not put its threads on this session's Stop. A
-`cwd` line is unaffected: it resolves to the PR of the branch this session's
-worktree holds, which is gate-worthy on identity alone, whatever call
-produced it. A sub-agent's call (the payload carries agent_id) writes no
-`cwd` line: its cwd is the sub-agent's checkout, not the parent's.
+The record: an agent owns the PR whose branch it holds or pushed; naming a
+PR (a read, a comment, a resolve) is not ownership. So each matching call
+appends "cwd<TAB>dir" -- the dir a `git -C <dir> push` pushed from, else the
+call's cwd -- and the gate asks gh, at the agent's finish, which PR the
+branch there belongs to. One record per agent (lib/pr_record.py), so a
+parent never gates on a sub-agent's PR. A sub-agent's payload carries the
+parent's cwd unless the Agent tool gave it a worktree of its own, so its
+calls count only when they push, or run in its own agent-<agent_id>
+worktree: a reviewer reading the parent's PR from the parent's checkout
+holds nothing. MCP calls inject the text and record
+nothing: none of them holds or pushes a branch. Design:
+easy-grind/inputs/2026-10-22-confer-sub-agent-stop-gate.md.
 """
 import json
 import os
@@ -83,33 +66,23 @@ SP = r"[ \t\r\f\v]"  # [[:space:]] in a line: the old grep saw one line at a tim
 NOT_WORD = r"[^A-Za-z0-9_./-]"
 SCAN_WORDS = r"(^|/)(gh|gh-resolve-thread|mergify|git|yadm)$"
 SCAN_TIMEOUT = 10
+# git's global options that take the next word as their value.
+GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
 
 # What makes a Bash call PR-shaped. MULTILINE and no DOTALL: each line alone.
 BASH_MATCH = re.compile(
     rf"(^|{NOT_WORD})gh{SP}+(pr({SP}|$)|api{SP}.*(pulls|graphql|reviewThreads))"
     rf"|(^|{NOT_WORD})gh-resolve-thread({SP}|$)"
     rf"|(^|[;&|(`]){SP}*mergify{SP}+(stack{SP}+(push|checkout|sync)({SP}|$)|(queue|merge)({SP}|$))"
-    rf"|(^|[;&|(`]){SP}*(git|yadm){SP}+push({SP}|$)", re.M)
-MERGIFY = re.compile(rf"(^|[;&|(`]){SP}*mergify{SP}", re.M)
+    rf"|(^|[;&|(`]){SP}*(git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push({SP}|$)", re.M)
+# A call that pushes a branch: what a sub-agent sharing its parent's checkout still owns.
+PUSH = re.compile(rf"(^|[;&|(`]){SP}*((git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push|mergify{SP}+stack{SP}+(push|sync))"
+                  rf"({SP}|$)", re.M)
 MCP_TOOL = re.compile(r"^mcp__.*github.*__", re.S)
 MCP_PR = re.compile(r"pull_request|review", re.I)
-MCP_READ = re.compile(r"(^|_)(read|get|list|search)($|_)", re.I)
-
-REPO_FLAG = re.compile(rf"(?:^|{SP})(?:-R|--repo)[ \t\r\f\v=]+([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)")
-PR_NUM = (re.compile(rf"gh{SP}+pr{SP}+[a-z-]+{SP}+([0-9]+)"),
-          re.compile(r"pulls/([0-9]+)"),
-          re.compile(r"pull/([0-9]+)"))
-URL_REPO = re.compile(r"(?:repos|github\.com)/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls?/")
-GH_READ = re.compile(rf"(^|{NOT_WORD})gh{SP}+pr{SP}+(view|checks|diff|list)({SP}|$)")
-GH_PR = re.compile(rf"(^|{NOT_WORD})gh{SP}+pr({SP}|$)")
-MUTATING_METHOD = re.compile(rf"(^|{SP})(-X|--method)[ \t=]+(POST|PUT|PATCH|DELETE)", re.I)
-MUTATION = re.compile(rf"mutation{SP}*\(", re.I)
-# gh api turns a POST on its own once it gets a field or body flag.
-# -f/-F may carry the value attached (-fbody=x).
-FIELD_FLAG = re.compile(rf"(^|{SP})(-[fF]|--field|--raw-field|--input)")
-# graphql always POSTs its -f query; only a mutation writes.
-GRAPHQL = re.compile(rf"(^|{SP})api{SP}+graphql({SP}|$)")
-GET_METHOD = re.compile(rf"(^|{SP})(-X|--method)[ \t=]+GET\b", re.I)
+# The raw command's `git -C <dir> push`, for the no-scanner fallback.
+RAW_GIT_C = re.compile(rf"(?:^|[;&|(`]){SP}*(?:git|yadm)((?:{SP}+-[Cc]{SP}*[^ \t;&|]+)+){SP}+push(?:{SP}|$)", re.M)
+RAW_C_DIR = re.compile(rf"-C{SP}*([^ \t;&|]+)")
 
 
 def jq_str(v):
@@ -125,10 +98,31 @@ def note(text):
     hookio.emit(hookio.allow(text), ascii=False, compact=True, errors="replace")
 
 
+def git_push(words):
+    """(True, [-C dirs]) when a git/yadm segment's subcommand is push, else
+    (False, []). Global options before the subcommand are skipped."""
+    dirs, i = [], 1
+    while i < len(words):
+        w = words[i]
+        text = w.get("text", "")
+        if text in GIT_VALUE_OPTS:
+            if text == "-C" and i + 1 < len(words):
+                dirs.append(words[i + 1].get("text", ""))
+            i += 2
+        elif text.startswith("-C") and len(text) > 2 and not w.get("quoted"):
+            dirs.append(text[2:])
+            i += 1
+        elif text.startswith("-") and not w.get("quoted"):
+            i += 1
+        else:
+            return (text == "push" and not w.get("quoted")), dirs
+    return False, []
+
+
 def scanned(cmd):
-    """The command reduced to what runs, one line per segment, or None when
-    there is no scanner to ask (the caller then over-matches on the raw
-    command)."""
+    """The command reduced to what runs: one (line, [-C dirs]) per segment,
+    or None when there is no scanner to ask (the caller then over-matches on
+    the raw command)."""
     import lib_state
     root = lib_state.languette_root()
     main = os.path.join(root, "languette", "__main__.py") if root else ""
@@ -139,59 +133,35 @@ def scanned(cmd):
                            input=cmd, capture_output=True, text=True, timeout=SCAN_TIMEOUT)
         if p.returncode:
             return None
-        lines = []
+        out = []
         for seg in json.loads(p.stdout)["segments"]:
             words = seg["words"]
             c = re.sub(r".*/", "", words[0]["text"], count=1)
+            dirs = []
             if c in ("git", "yadm"):  # only a push counts
-                w = words[1] if len(words) > 1 else None
-                if not (w and not w.get("quoted") and w.get("text") == "push"):
+                push, dirs = git_push(words)
+                if not push:
                     continue
-            lines.append(re.sub(r"\n", " ", " ".join([c] + [w["text"] for w in words[1:]])))
-        return "\n".join(lines)
+                words = [words[0]] + [w for w in words[1:] if w.get("text") == "push"][:1]
+            out.append((re.sub(r"\n", " ", " ".join([c] + [w["text"] for w in words[1:]])), dirs))
+        return out
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError, AttributeError):
         return None
 
 
-def clause_kind(clause):
-    if GH_READ.search(clause):
-        return "read"
-    if GH_PR.search(clause):
-        return "work"
-    # Only a `gh api` call is left to supply a repo and number.
-    if MUTATING_METHOD.search(clause) or MUTATION.search(clause):
-        return "work"
-    if GRAPHQL.search(clause):
-        return "read"
-    if FIELD_FLAG.search(clause) and not GET_METHOD.search(clause):
-        return "work"
-    return "read"
+def raw_calls(cmd):
+    """The fallback: the raw command as one call, carrying every -C dir a
+    `git -C <dir> push` in it names, and the cwd too (over-match)."""
+    return [(cmd, RAW_C_DIR.findall(m.group(1))) for m in RAW_GIT_C.finditer(cmd)] + [(cmd, [])]
 
 
-def first(patterns, clause):
-    for p in patterns:
-        m = p.search(clause)
-        if m:
-            return m.group(1)
-    return ""
-
-
-def pr_of(cmd):
-    """(repo, number, kind) for the PR a Bash call names, or None."""
-    repo = num = kind = ""
-    for clause in (c for c in re.split(r"[;&|\n]", cmd) if c):
-        m = REPO_FLAG.search(clause)
-        c_repo = m.group(1) if m else ""
-        c_num = first(PR_NUM, clause)
-        if not c_repo:
-            c_repo = first([URL_REPO], clause)
-        if c_repo and c_num and (not repo or (c_repo == repo and c_num == num)):
-            c_kind = clause_kind(clause)
-            if not repo:
-                repo, num, kind = c_repo, c_num, c_kind
-            elif c_kind == "work":
-                kind = "work"
-    return (repo, num, kind) if repo and num else None
+def checkout(cwd, dirs):
+    """The dir a call worked in: git applies each -C in turn, relative to the last."""
+    path = cwd
+    for d in dirs:
+        d = os.path.expanduser(d)
+        path = os.path.join(path, d) if path else d
+    return os.path.normpath(path) if path else ""
 
 
 def append(record, line):
@@ -204,36 +174,10 @@ def append(record, line):
         pass
 
 
-def record_bash(cmd, ev, record):
-    # A sub-agent's tool call carries agent_id and the PARENT's session_id,
-    # so its cwd -- often a worktree of its own -- would land in the
-    # parent's record, and the parent's Stop would gate on a branch only the
-    # sub-agent holds. Seen 2026-10-20, mark-brannan/claude#188: every
-    # orchestrator turn blocked on its reviewers' PRs. The sub-agent's cwd
-    # stays out; a call naming repo and number is still recorded.
-    cwd = "" if jq_str(ev.get("agent_id")) else jq_str(ev.get("cwd"))
-    if MERGIFY.search(cmd):
-        # mergify never names owner/repo/number on the command line -- it
-        # infers the PR from the current branch, so cwd is the only handle.
-        if cwd:
-            append(record, f"cwd\t{cwd}")
-        return
-    pr = pr_of(cmd)
-    if pr:
-        append(record, "repo\t%s\t%s\t%s" % pr)
-    elif cwd:
-        append(record, f"cwd\t{cwd}")
-
-
-def record_mcp(tool, ev, record):
-    kind = "read" if MCP_READ.search(tool) else "work"
-    ti = ev.get("tool_input")
-    if not isinstance(ti, dict):
-        return
-    owner, repo = ti.get("owner"), ti.get("repo")
-    num = next((ti[k] for k in ("pullNumber", "pull_number", "number") if jq_str(ti.get(k))), None)
-    if jq_str(owner) and jq_str(repo) and num is not None:
-        append(record, f"repo\t{owner}/{repo}\t{jq_str(num)}\t{kind}")
+def own_worktree(path, agent):
+    """True when path is in the worktree the Agent tool made for this sub-agent."""
+    parts = os.path.normpath(path).split(os.sep)
+    return any(parts[i:i + 3] == [".claude", "worktrees", f"agent-{agent}"] for i in range(len(parts)))
 
 
 def rules_section(rules):
@@ -258,12 +202,13 @@ def main():
     tool = jq_str(ev.get("tool_name"))
     if not tool:
         return
+    calls = []
     if tool == "Bash":
         ti = ev.get("tool_input")
         raw = jq_str(ti.get("command")) if isinstance(ti, dict) else ""
         seen = scanned(raw)
-        cmd = raw if seen is None else seen
-        if not BASH_MATCH.search(cmd):
+        calls = [c for c in (raw_calls(raw) if seen is None else seen) if BASH_MATCH.search(c[0])]
+        if not calls:
             return
     elif MCP_TOOL.match(tool):
         if not MCP_PR.search(tool):
@@ -271,17 +216,26 @@ def main():
     else:
         return
 
-    # The record is what the Stop gate runs on; the text below fires once.
+    # The record is what the gate runs on at this agent's finish; the text below fires once.
     sid = jq_str(ev.get("session_id"))
-    tag = ""
     if sid:
-        tag = re.sub(rb"[^A-Za-z0-9_-]", b"_", sid.encode("utf-8")).decode()
+        import pr_record  # lib/, on sys.path once lib_state is in
+        tag = pr_record.safe(sid)
         tmp = os.environ.get("TMPDIR") or "/tmp"
-        record = os.path.join(tmp, f"claude-pr-threads.{tag}")
-        if tool == "Bash":
-            record_bash(cmd, ev, record)
-        else:
-            record_mcp(tool, ev, record)
+        agent = jq_str(ev.get("agent_id"))
+        record = pr_record.path(sid, agent)
+        cwd = jq_str(ev.get("cwd"))
+        owned = {}
+        for line, dirs in calls:
+            path = checkout(cwd, dirs)
+            if dirs and path and not os.path.isdir(path):
+                if agent and not own_worktree(cwd, agent):
+                    continue  # the parent's Stop covers the parent's checkout
+                path = cwd  # an unexpanded $VAR in -C: the scanner sees the word, not the shell's value
+            if path and (not agent or PUSH.search(line) or own_worktree(path, agent)):
+                owned[path] = True
+        for path in owned:
+            append(record, f"cwd\t{path}")
         # The marker lives in tmp on purpose: it dies with the machine (cloud
         # VM) or the reboot, and must never land in a state repo.
         marker = os.path.join(tmp, f"claude-pr-ownership-context.{tag}")

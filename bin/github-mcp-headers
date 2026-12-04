@@ -9,7 +9,7 @@ set -euo pipefail
 # MCP server posts reads as the App. A failed mint fails here, never falls back
 # to the user. Claude Code re-runs this helper on a 401 or 403 and retries the
 # call, so the one-hour token renews mid-session. AGENT_BOT_OFF=1 keeps the PAT.
-if [ -z "${AGENT_BOT_OFF:-}" ] && [ -e "${AGENT_BOT_SECRETS:-$HOME/.config/secrets/agent-bot.env}" ]; then
+if case ${AGENT_BOT_OFF:-} in ''|0) true ;; *) false ;; esac && [ -e "${AGENT_BOT_SECRETS:-$HOME/.config/secrets/agent-bot.env}" ]; then
   tok=$("$(dirname "$0")/gh-agent" auth token) || tok=""
   [ -n "$tok" ] || { echo "github-mcp-headers: the agent App's token mint failed" >&2; exit 1; }
   printf '{"Authorization":"Bearer %s"}\n' "$tok"; exit 0

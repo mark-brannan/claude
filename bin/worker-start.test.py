@@ -7,7 +7,8 @@
 # the run with its code; --item logs `dispatched` last and never fails it;
 # --issue alone only prints the issue; with --worktree a repo in the SETUP
 # table (keyed by its origin's owner/name) gets links, excludes or npm ci,
-# unless --no-setup. A real git repo with a local "origin"; gh and npm are stubs.
+# unless --no-setup; under the memory floor (a faked /proc/meminfo) a
+# checkout is refused with the numbers, an issue read is not. A real git repo with a local "origin"; gh and npm are stubs.
 import contextlib
 import importlib.machinery
 import importlib.util
@@ -38,6 +39,19 @@ exit 0
 '''
 
 
+def fake_proc(tmp, avail_gb=8.0, swapfree_gb=4.0):
+    """A faked /proc ($CLAUDE_PROC) under <tmp>, its meminfo 14 GB RAM and 4 GB swap,
+    and this checkout's lib/ linked beside a copy of the tool in tmp/<dir>."""
+    proc = Path(tmp) / "proc"
+    proc.mkdir(exist_ok=True)
+    (proc / "meminfo").write_text(
+        "MemTotal:       14680064 kB\nMemAvailable:   %d kB\nSwapTotal:       4194304 kB\nSwapFree:       %d kB\n"
+        % (round(avail_gb * 1048576), round(swapfree_gb * 1048576)))
+    if not (Path(tmp) / "lib").exists():
+        (Path(tmp) / "lib").symlink_to(TOOL.parent.parent / "lib")
+    return proc
+
+
 def sh(*cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, text=True, capture_output=True).stdout
 
@@ -59,7 +73,9 @@ class WorkerStart(unittest.TestCase):
         (bindir / "npm").write_text(NPM)
         (bindir / "npm").chmod(0o755)
         self.log = self.tmp / "gh.log"
-        self.env = dict(os.environ, PATH="%s:%s" % (bindir, os.environ["PATH"]), GH_LOG=str(self.log))
+        self.proc = fake_proc(self.tmp)
+        self.env = dict(os.environ, PATH="%s:%s" % (bindir, os.environ["PATH"]), GH_LOG=str(self.log),
+                        CLAUDE_PROC=str(self.proc))
 
     def run_tool(self, *args, cwd=None):
         return subprocess.run([sys.executable, str(TOOL), "-C", str(self.repo), *args],
@@ -74,7 +90,8 @@ class WorkerStart(unittest.TestCase):
     def test_new_cuts_claude_branch_and_reads_issue(self):
         r = self.run_tool("--new", "fix-x", "--issue", "7")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.branch(), "claude/fix-x")
+        self.assertEqual(self.branch(self.repo / ".claude/worktrees/claude-fix-x"), "claude/fix-x")
+        self.assertEqual(self.branch(), "main")
         self.assertEqual(self.gh_calls(), ["gh issue view 7 --comments"])
         self.assertIn("$ git -C", r.stdout)
 
@@ -84,6 +101,22 @@ class WorkerStart(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.branch(wt), "claude/fix-y")
         self.assertEqual(self.branch(), "main")
+
+    def test_new_without_worktree_makes_one_and_leaves_the_main_checkout(self):
+        for slug, name in (("fix-d", "claude-fix-d"), ("team/fix-e", "team-fix-e")):
+            r = self.run_tool("--new", slug)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(self.branch(self.repo / ".claude/worktrees" / name),
+                             slug if "/" in slug else "claude/" + slug)
+        self.assertEqual(self.branch(), "main")
+
+    def test_new_from_inside_a_worktree_still_uses_the_main_checkouts(self):
+        wt = self.tmp / "wt"
+        self.assertEqual(self.run_tool("--new", "fix-p", "--worktree", str(wt)).returncode, 0)
+        r = subprocess.run([sys.executable, str(TOOL), "-C", str(wt), "--new", "fix-q"],
+                           env=self.env, text=True, capture_output=True)
+        self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+        self.assertEqual(self.branch(self.repo / ".claude/worktrees/claude-fix-q"), "claude/fix-q")
 
     def test_head_checks_out_remote_branch(self):
         r = self.run_tool("--head", "feature")
@@ -111,10 +144,10 @@ class WorkerStart(unittest.TestCase):
         self.assertEqual(Path(str(self.log) + ".pwd").read_text().split(), [str(self.repo.resolve())])
 
     def test_new_branch_has_no_upstream(self):
-        for wt in (None, self.tmp / "wt"):
-            r = self.run_tool("--new", "fix-u%s" % bool(wt), *(["--worktree", str(wt)] if wt else []))
+        for wt in (self.repo / ".claude/worktrees/claude-fix-uFalse", self.tmp / "wt"):
+            r = self.run_tool("--new", "fix-u%s" % (wt == self.tmp / "wt"), *(["--worktree", str(wt)] if wt.parent == self.tmp else []))
             self.assertEqual(r.returncode, 0, r.stderr)
-            u = subprocess.run(["git", "-C", str(wt or self.repo), "rev-parse", "--abbrev-ref", "@{upstream}"],
+            u = subprocess.run(["git", "-C", str(wt), "rev-parse", "--abbrev-ref", "@{upstream}"],
                                capture_output=True)
             self.assertNotEqual(u.returncode, 0)
 
@@ -123,6 +156,22 @@ class WorkerStart(unittest.TestCase):
             r = self.run_tool(*args)
             self.assertEqual(r.returncode, 2, args)
             self.assertNotIn("fetch", r.stdout, args)
+
+    def test_under_the_memory_floor_a_checkout_is_refused_before_the_fetch(self):
+        fake_proc(self.tmp, 1.4, 0.2)
+        r = self.run_tool("--new", "fix-m", "--issue", "7")
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr, "worker-start: 1.4 GB available + 0.2 GB swap, "
+                                   "under the 3.0 GB floor; not starting\n")
+        self.assertEqual(r.stdout, "")
+        self.assertEqual(self.branch(), "main")
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_under_the_memory_floor_an_issue_read_still_runs(self):
+        fake_proc(self.tmp, 1.4, 0.2)
+        r = self.run_tool("--issue", "7")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.gh_calls(), ["gh issue view 7 --comments"])
 
     def test_failing_step_stops_the_run(self):
         r = self.run_tool("--new", "fix-z", "--base", "origin/nope", "--issue", "7")
@@ -149,13 +198,13 @@ class WorkerStart(unittest.TestCase):
         r = self.with_work_item('echo "$*" >> "$GH_LOG.item"')
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(Path(str(self.log) + ".item").read_text(), "log abc123 dispatched\n")
-        self.assertEqual(self.branch(), "claude/fix-i")
+        self.assertEqual(self.branch(self.repo / ".claude/worktrees/claude-fix-i"), "claude/fix-i")
 
     def test_item_that_fails_to_log_still_starts(self):
         r = self.with_work_item("echo boom >&2; exit 1")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("work item abc123 not logged: boom", r.stderr)
-        self.assertEqual(self.branch(), "claude/fix-i")
+        self.assertEqual(self.branch(self.repo / ".claude/worktrees/claude-fix-i"), "claude/fix-i")
 
     def test_item_with_no_work_item_beside_still_starts(self):
         beside = self.tmp / "alone"
@@ -201,7 +250,9 @@ class Setup(unittest.TestCase):
             (bindir / name).write_text(body)
             (bindir / name).chmod(0o755)
         self.log = self.tmp / "gh.log"
-        self.env = dict(os.environ, PATH="%s:%s" % (bindir, os.environ["PATH"]), GH_LOG=str(self.log))
+        self.proc = fake_proc(self.tmp)
+        self.env = dict(os.environ, PATH="%s:%s" % (bindir, os.environ["PATH"]), GH_LOG=str(self.log),
+                        CLAUDE_PROC=str(self.proc))
         self.exclude = self.repo / ".git" / "info" / "exclude"
 
     def fake_origin(self, url):
@@ -264,13 +315,14 @@ class Setup(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.tmp / "w1" / "downloads"))
         self.assertFalse(self.exclude.exists() and "node_modules" in self.exclude.read_text())
 
-    def test_setup_needs_a_worktree(self):
+    def test_setup_runs_for_the_default_worktree(self):
         self.fake_origin("https://github.com/mark-brannan/portolani.git")
         r = subprocess.run([sys.executable, str(TOOL), "-C", str(self.repo), "--new", "w1"],
                            env=self.env, text=True, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
+        wt = self.repo / ".claude" / "worktrees" / "claude-w1"
+        self.assertEqual(os.readlink(wt / "node_modules"), str(self.repo / "node_modules"))
         self.assertFalse((self.repo / "node_modules").is_symlink())
-        self.assertEqual(self.npm_calls(), [])
 
     def test_unknown_repo_gets_nothing_and_says_nothing(self):
         self.fake_origin("https://github.com/someone/else.git")

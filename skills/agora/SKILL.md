@@ -182,13 +182,22 @@ a PR or comments on an issue just to record a private ruling.
    path: the card, the brief and the ruling's log line (`work-item`
    writes only edit files). Never `git add state/` or `-A`, and the
    commit takes the same pathspec, or it sweeps up what other sessions
-   staged. Under the Stop hook's push lock, in one Bash call:
+   staged. The commit under the Stop hook's push lock, then the push by
+   the Stop hook's own pull-and-push, one Bash call each:
 
    ```bash
    python3 ~/.claude/lib/state.py push_locked 'd=$(python3 ~/.claude/lib/state.py state_repo) && cd "$d" \
-     && git add -- <paths> && git commit -q -m "State: agora session <sid8> (<date>)" -- <paths> \
-     && git pull -q --rebase --autostash && git push -q origin HEAD'
+     && git add -- <paths> && git commit -q -m "State: agora session <sid8> (<date>)" -- <paths>'
    ```
+
+   ```bash
+   ~/.claude/bin/state-push
+   ```
+
+   A pull that stops on a conflict is backed out and the push says
+   `NOT pushed`; the commit stays on main. If it says the lock is held or
+   `NOT pushed`, run it once more at the end of the sitting; a commit it
+   leaves goes with the next Stop.
 
    A held edit trips every other session's kanban-gate until Stop.
 5. Discard the subagent. Next item.

@@ -11,6 +11,9 @@
 # handoff`. Refused (exit 1) when the item cannot be found or read, or is not
 # open: a taken item already has its session. The item is taken before the
 # launch, so a second run starts nothing, and reopened if the launch fails.
+# Refused too when the claude CLI is logged out (driver-start's
+# require_login), after --body is written: the item stays open with the
+# hand-off in it, for a `/pickup` by hand or a second run after the login.
 #
 # The session runs in the main worktree of the git repo at --cwd (default:
 # here), never in a linked worktree that its own session may be about to
@@ -104,7 +107,8 @@ def main():
     if not os.path.isdir(a.cwd):
         die("no such directory: %s" % a.cwd, 2)
     a.item = a.item or own_item()
-    # refuse before --body rewrites anything: a refused run leaves the item as it was
+    # refuse before --body rewrites anything, except for room: a no-room run keeps
+    # the written hand-off and leaves the item open
     facts = item_facts(a.item)
     if facts["status"] != "open":
         die("%s is %s, not open: it already has its session" % (a.item, facts["status"] or "unmarked"))
@@ -120,11 +124,19 @@ def main():
 
     cwd = main_worktree(a.cwd)
     name = session_name(a.item, a.title or facts["title"], facts["where"])
+    try:  # bin/dispatch-room, the shared launch check; absent or crashed (no line), it refuses nothing
+        room = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "dispatch-room")],
+                              capture_output=True, text=True)
+    except OSError:
+        room = None
+    if room is not None and room.returncode == 1 and room.stdout.strip():
+        die("%s; the hand-off is written, start it when there is room" % room.stdout.strip())
     cmd = ["claude", "--bg", "--remote-control", name, "-n", name]
     for key in ("model", "effort"):
         if facts[key]:
             cmd += ["--" + key, facts[key]]
     cmd.append("/pickup %s" % a.item)
+    ds.require_login()
     t = subprocess.run([PICKUP_LIST, "take", a.item], text=True, capture_output=True)
     if t.returncode:
         die("cannot take %s: %s" % (a.item, t.stderr.strip() or "pickup-list failed"))

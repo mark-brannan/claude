@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 # Open review threads are checked when an agent finishes with a PR: easy-grind/inputs/2026-10-22-confer-sub-agent-stop-gate.md
-"""Stop: block the end of a turn while a PR this session touched still has an
-unresolved review thread, or conflicts with its base branch.
+"""Stop and SubagentStop: block an agent's finish while a PR it owns still
+has an unresolved review thread, or conflicts with its base branch.
 
 Why: the PR ownership rules say review threads are mine to reply to AND
 resolve, and pr-ownership-context.py puts that text in front of the session.
 Text is not a gate. 2026-09-07, colregs-engine#25: a session twice reported
 "all comments resolved" while a thread stayed open, with the rules in
 context both times. So the check moves from the model's memory to here:
-when the session tries to end its turn, re-fetch every touched PR's threads
-over GraphQL and refuse the stop if any is open or the fetch failed. The
-reason names each thread by id so the session can read it and resolve it,
-one at a time, or say plainly in its final message which ones stay open and
-why.
+when an agent tries to finish, re-fetch every owned PR's threads over
+GraphQL and refuse the stop if any is open or the fetch failed. The reason
+names each thread by id so the agent can read it and resolve it, one at a
+time, or say plainly in its final message which ones stay open and why.
 
-Reads the record pr-ownership-context.py appends to on each PR-shaped call
-(repo + number, or the cwd whose branch gh resolves to a PR). No record ->
-nothing to do, exit 0 -- most turns never touch a PR.
+One check per agent, at its own finish, on its own record: the main
+session's at Stop, a sub-agent's at SubagentStop (the payload's agent_id
+names its record). An agent owns the PR whose branch it holds or pushed;
+pr-ownership-context.py records the checkout of each PR-shaped call as a
+"cwd" line, and the PR is whatever gh says the branch there belongs to. A
+parent never gates on a sub-agent's PR. Late threads, opened after an agent
+has finished, are a fresh session's work. No record -> nothing to do, exit
+0 -- most turns never touch a PR.
 
 Blocks at most once per turn: the harness sets stop_hook_active on the
 retry, and a second block would just loop against a thread only the user
@@ -37,15 +41,6 @@ second, independent `gh repo view` confirms a 404; every other outcome,
 repo-view failures included, falls through to the failed-closed case. That
 confirming call runs inside the concurrent fetch job that saw the NOT_FOUND,
 so N missing repos still cost one timeout window between them, not one each.
-
-EXCEPTION, dotfiles#224: a "repo" record line carries a third field, read or
-work, written by pr-ownership-context.py (kind is empty on an older or
-hand-written record, which this gate treats as work). A read -- `gh pr
-view/checks/diff/list`, or a non-mutating `gh api` call -- is never fetched
-and never gates the Stop; a session working four PRs must not inherit a
-fifth PR's open threads because it ran `gh pr view` on it for evidence.
-"cwd" lines are unaffected: the PR they resolve to is the one whose head
-branch this session's worktree holds, which gates on identity alone.
 """
 import json
 import os
@@ -85,6 +80,10 @@ FIX_STEPS = (
     "contract, ~/.claude/skills/pickup/SKILL.md section 6 (merge the base in, resolve, never linearize "
     "afterwards), not reported as green. Never say a PR is ready while this check names it. Then end the turn "
     "again; this gate does not fire twice in one turn.")
+
+
+DETACHED_NOTE = ("If your worktree's HEAD is now detached (a sub-agent's branch is released as it finishes), "
+                 "`git switch <branch>` there takes it back before you commit.")
 
 
 class Blocked(Exception):
@@ -181,23 +180,20 @@ def graphql(repo, num, query):
 
 
 def touched_prs(record, budget):
-    """Every distinct PR the record names, as sorted (owner/name, number)
-    pairs. A cwd line resolves through gh to whatever PR its branch has; no
-    PR there is fine. A read never gates the Stop (dotfiles#224). The cwd
-    lines share budget seconds between them; past it the gate blocks as
-    unverified rather than drop a PR it could not look up."""
+    """Every distinct PR the record's checkouts hold, as sorted (owner/name,
+    number) pairs. A cwd line resolves through gh to whatever PR its branch
+    has; no PR there is fine. Any other line (an older recorder's PR-by-name)
+    is not ownership and is skipped. The cwd lines share budget seconds
+    between them; past it the gate blocks as unverified rather than drop a
+    PR it could not look up."""
     deadline = time.monotonic() + budget if budget else None
     with open(record, "rb") as f:
         lines = sorted(set(f.read().decode("utf-8", "replace").splitlines()))
     prs = set()
     for line in lines:
-        fields = re.split(r"\t+", line.strip("\t"), maxsplit=3)
-        kind, a, b, c = (fields + ["", "", "", ""])[:4]
-        if kind == "repo":
-            if c == "read":
-                continue
-            prs.add((a, b))
-        elif kind == "cwd" and os.path.isdir(a):
+        fields = re.split(r"\t+", line.strip("\t"), maxsplit=2)
+        kind, a = (fields + ["", ""])[:2]
+        if kind == "cwd" and os.path.isdir(a):
             for url in branch_pr_urls(a, deadline):
                 m = PR_URL.match(url)
                 if m:
@@ -249,8 +245,10 @@ def fetch(work, i, repo, num, limit):
     UNKNOWN, the re-asked MERGE_QUERY reply text: it runs here, in the pool,
     so N PRs still cost one fetch window plus one recheck, not N rechecks."""
     base = os.path.join(work, str(i))
-    rc = bounded(graphql(repo, num, THREADS_QUERY), base + ".out", limit)
-    out = read_text(base + ".out")
+    # stderr after the reply: a line gh prints first must not hide the JSON from first_json.
+    with open(base + ".err", "wb") as err:
+        rc = bounded(graphql(repo, num, THREADS_QUERY), base + ".out", limit, err)
+    out = "\n".join(t for t in (read_text(base + ".out"), read_text(base + ".err")) if t)
     view = None
     if not_found_on_repository(first_json(out)):
         vrc = bounded(["gh", "repo", "view", repo], base + ".view.out", limit)
@@ -319,11 +317,11 @@ def check(prs):
                                "it -- an access problem, not a missing repo; not dropped")
                 elif re.search(r"HTTP 404|Could not resolve to a Repository", view_out, re.I):
                     dropped += (f"\n- {repo}#{num}: repository not found over GraphQL (NOT_FOUND), confirmed 404 by "
-                                "`gh repo view` -- dropped; this record was never a PR this session worked")
+                                "`gh repo view` -- dropped; this record was never a PR this agent worked")
                 else:
                     # Unconfirmed failure proves nothing -- failed-closed, not dropped.
                     failed += (f"\n- {repo}#{num}: repository NOT_FOUND over GraphQL, and `gh repo view` failed "
-                               f"without confirming it is gone ({view_out.split(chr(10))[0]}) -- unverified, not dropped")
+                               f"without confirming it is gone ({view_out.split(chr(10))[-1]}) -- unverified, not dropped")
                 continue
             if rc != 0:
                 failed += f"\n- {repo}#{num}: {first_lines(out, 3)}"
@@ -361,8 +359,9 @@ def verdict(ev):
     sid = jq_str(ev.get("session_id"))
     if not sid:
         return None
-    tag = re.sub(rb"[^A-Za-z0-9_-]", b"_", sid.encode("utf-8")).decode()
-    record = os.path.join(tmpdir(), f"claude-pr-threads.{tag}")
+    import pr_record  # lib/, on sys.path once lib_state is in
+    agent = jq_str(ev.get("agent_id"))  # SubagentStop: the finishing sub-agent's own record
+    record = pr_record.path(sid, agent)
     try:
         if os.path.getsize(record) == 0:
             return None
@@ -383,10 +382,10 @@ def verdict(ev):
         return hookio.block(str(b))
     if not (open_ or stale or failed):
         if dropped:
-            return {"systemMessage": f"{HOOK}: dropped from this session's PR record (repository not found over "
-                                     f"GraphQL; never a PR this session worked):{dropped}"}
+            return {"systemMessage": f"{HOOK}: dropped from this agent's PR record (repository not found over "
+                                     f"GraphQL; never a PR this agent worked):{dropped}"}
         return None
-    msg = f"{HOOK}: this turn cannot end yet. Live GraphQL re-check of the PR(s) this session worked:"
+    msg = f"{HOOK}: this turn cannot end yet. Live GraphQL re-check of the PR(s) this agent holds or pushed:"
     if open_:
         msg += "\n" + open_
     if stale:
@@ -394,8 +393,10 @@ def verdict(ev):
     if failed:
         msg += "\n\nCould not verify:" + failed
     if dropped:
-        msg += "\n\nDropped (repository not found over GraphQL; never a PR this session worked):" + dropped
-    return hookio.block(msg + "\n\n" + FIX_STEPS)
+        msg += "\n\nDropped (repository not found over GraphQL; never a PR this agent worked):" + dropped
+    # release-subagent-branch.py runs beside this at SubagentStop and may have detached the worktree.
+    tail = "\n" + DETACHED_NOTE if agent else ""
+    return hookio.block(msg + "\n\n" + FIX_STEPS + tail)
 
 
 def main():
