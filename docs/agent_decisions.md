@@ -1109,3 +1109,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t105356z
 - prt: a release PR is one labelled 'autorelease: pending' or with a release-please-- head branch, whoever opened it. Undo: match releases another way ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t105411z
+- prt: prt clean's default scope is every repo, the same as the plan's. Undo: keep clean on the checkout's project ([#534](https://github.com/mark-brannan/claude/pull/534))
