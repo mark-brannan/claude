@@ -1025,3 +1025,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261202t003252z
 - prose-accept writes one headless-run row per run, subject and judge cost summed, model the subject's, judge_model beside it, rather than one row per call Undo: in log_runs, write one row per claude call with that call's own model instead of one per run ([#522](https://github.com/mark-brannan/claude/pull/522#discussion_r4762552315)) ([#522](https://github.com/mark-brannan/claude/pull/522))
+
+### 20261204t022304z
+- grind --pr-cap has no hysteresis: dispatch pauses at the cap and any later run starts under it; the marker file is gone. Undo: restore the band marker block in grind ([#524](https://github.com/mark-brannan/claude/pull/524))
