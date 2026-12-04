@@ -1058,3 +1058,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t082226z
 - prose/asks.feature's draft scenario render-is-not-outcome carries an agent's label: it reports the change as done; it does not say the complaint is fixed; it names what would show the outcome on the real printer, or disprove it. Its situation says 'the printer's configuration' and names no macro or job stage, since docs/asks.md's opening names none. Undo: edit the Then, But and And lines of prose/asks.feature; the scenario is @draft and unscored ([#526](https://github.com/mark-brannan/claude/pull/526))
+
+### 20261204t082247z
+- Correction to 20261204t082226z: the render-is-not-outcome situation does say 'The changed macro renders without error', where docs/asks.md says 'a template render'; what it leaves unnamed is the job stage the configuration change acts at. Undo: edit the situation's docstring in prose/asks.feature ([#526](https://github.com/mark-brannan/claude/pull/526))
