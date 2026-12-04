@@ -4,10 +4,12 @@
 # What matters: an open issue with a `## Seen when` block and no merged PR is
 # open; with a merged cross-reference it is unseen, days counted from the latest
 # merge; a last comment `Seen ...` hides it, `Unmet ...` makes it unseen again;
+# a Seen older than the latest merge, or a card's latest done, hides nothing;
 # an issue without the block is not an ask; --unseen prints only the tab form;
 # `seen` comments and closes, `unmet` comments and reopens a closed issue; a
 # card with the block is read from the work-item dir and observed via
-# `work-item log`; an unreadable gh exits 2 with one stderr line.
+# `work-item log`, never with an evidence word that log would read as a fact;
+# an unreadable gh exits 2 with one stderr line.
 # `gh` and `work-item` are stubs; no network.
 import json
 import os
@@ -46,9 +48,10 @@ else:
 def issue(n, title, body="## Seen when\n\nGiven a\nWhen b\nThen c", comments=(), merges=(), repo="mark-brannan/workshop"):
     return {"number": n, "title": title, "body": body, "state": "OPEN",
             "repository": {"nameWithOwner": repo},
-            "comments": {"nodes": [{"body": c, "createdAt": "2026-12-01T00:00:00Z",
+            "comments": {"nodes": [{"body": c, "createdAt": at,
                                         "authorAssociation": "NONE" if c.startswith("!") else "OWNER"}
-                                       for c in comments]},
+                                       for c, at in (x if isinstance(x, tuple) else (x, "2026-12-01T00:00:00Z")
+                                                     for x in comments)]},
             "timelineItems": {"nodes": [{"source": {"merged": True, "mergedAt": m, "repository": {"owner": {"login": "mark-brannan"}}}} if m else {"source": {}}
                                         for m in merges]}}
 
@@ -165,6 +168,42 @@ class AsksTest(unittest.TestCase):
         # observing a card goes through work-item log
         self.assertEqual(self.run_tool("seen", "cardid1", "--evidence", "yes").returncode, 0)
         self.assertRegex((self.d / "wi.log").read_text(), r"^log cardid1 Seen \d{4}-\d{2}-\d{2}: yes\n")
+
+    def test_issue_seen_before_a_later_merge_does_not_count(self):
+        merges = ["2026-11-02T00:00:00Z", "2026-11-20T00:00:00Z"]
+        old = ("Seen 2026-11-03: yes", "2026-11-03T00:00:00Z")
+        self.search([issue(9, "Merged again", merges=merges, comments=[old])])
+        self.assertEqual(self.run_tool().stdout.splitlines()[-1], "1 unseen")
+        self.search([issue(9, "Merged again", merges=merges,
+                           comments=[old, ("Seen 2026-11-21: again", "2026-11-21T00:00:00Z")])])
+        self.assertEqual(self.run_tool().stdout, "0 unseen\n")
+
+    def test_card_seen_before_a_later_done_does_not_count(self):
+        card = ("# Redone\n\n## Brief\nx\n\n## Seen when\nGiven a\nWhen b\nThen c\n\n## Log\n"
+                "2026-11-01T00:00:00Z aaaa1111 status=open owner=agent\n"
+                "2026-11-02T00:00:00Z aaaa1111 status=done evidence=https://x\n"
+                "2026-11-03T00:00:00Z aaaa1111 Seen 2026-11-03: yes\n")
+        (self.d / "items" / "card1").write_text(card)
+        self.assertEqual(self.run_tool().stdout, "0 unseen\n")
+        card += ("2026-11-10T00:00:00Z bbbb2222 status=claimed\n"
+                 "2026-11-12T00:00:00Z bbbb2222 status=done evidence=https://y\n")
+        (self.d / "items" / "card1").write_text(card)
+        self.assertEqual(self.run_tool().stdout.splitlines()[-1], "1 unseen")
+        (self.d / "items" / "card1").write_text(card + "2026-11-13T00:00:00Z bbbb2222 Seen 2026-11-13: again\n")
+        self.assertEqual(self.run_tool().stdout, "0 unseen\n")
+
+    def test_card_evidence_is_never_a_fact(self):
+        for word in ("status=claimed", "owner=human-ruling", "evidence=x"):
+            r = self.run_tool("unmet", "card1", "--evidence", f"printer log {word}")
+            self.assertEqual(r.returncode, 2, word)
+            self.assertEqual(len(r.stderr.strip().splitlines()), 1)
+            self.assertIn(word, r.stderr)
+        self.assertFalse((self.d / "wi.log").exists())  # work-item never ran, so nothing moved
+        # a link's query is no fact, and an issue comment is text
+        self.assertEqual(self.run_tool("unmet", "card1", "--evidence", "see https://x/?a=b").returncode, 0)
+        self.assertRegex((self.d / "wi.log").read_text(), r"^log card1 Unmet \S+ see https://x/\?a=b\n$")
+        self.assertEqual(self.run_tool("seen", "workshop#41", "--evidence", "log status=done").returncode, 0)
+        self.assertTrue(self.gh_calls()[0][-1].endswith(": log status=done"))
 
     def test_unreadable_exits_2(self):
         (self.d / "fail").write_text("")

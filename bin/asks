@@ -6,7 +6,8 @@
 # A view over work items that carry a `## Seen when` block (docs/asks.md).
 # An ask is an open GitHub issue of the user's (owner mark-brannan) or a card in
 # the state repo (read through `work-item`). Done = a merged PR refers to the
-# issue, or a card's `status=done`; it stays open until someone sees it met.
+# issue, or a card's `status=done`. An issue stays open until `asks seen`
+# closes it; a card's status is the agent's, and `asks seen` only logs a line.
 #
 #   open    no merged PR yet
 #   unseen  done, no observation since, or the last observation is Unmet
@@ -14,13 +15,15 @@
 #
 # Observations, newest wins: an issue comment, or a card log line, whose first
 # line starts `Seen YYYY-MM-DD: <evidence>` or `Unmet YYYY-MM-DD: <evidence>`.
+# One older than the latest merge, or the card's latest done, does not count.
 #
 # `asks` prints one line per open or unseen ask, then `N unseen`. `--unseen`
 # is the machine form: one tab-separated line per unseen ask,
 # `<owner/repo>#<n>\t<days since merge>\t<title>`, nothing else on stdout.
 # `--repo` narrows to one repo (cards are left out).
 # `seen` comments and closes the issue (completed); `unmet` comments and
-# reopens it if closed. On a card each logs one line via `work-item log`.
+# reopens it if closed. On a card each logs one line via `work-item log`,
+# which reads a word `k=v` as a fact: evidence with such a word is refused.
 # Item ids: `owner/repo#n`, bare `repo#n` meaning owner mark-brannan, or a
 # card's work-item id.
 #
@@ -127,10 +130,12 @@ def issue_asks(repo):
             if (pr.get("merged") and pr.get("mergedAt")
                     and owner == n["repository"]["nameWithOwner"].split("/")[0]):  # a stranger's PR can cross-reference
                 merges.append(parse_time(pr["mergedAt"]))
+        merged = max(merges) if merges else None
         kind = observation(c["body"] for c in n["comments"]["nodes"]
-                           if c.get("authorAssociation") in TRUSTED)  # the repos are public
+                           if c.get("authorAssociation") in TRUSTED  # the repos are public
+                           and not (merged and parse_time(c["createdAt"]) <= merged))  # it answers an older merge
         out.append({"id": f"{n['repository']['nameWithOwner']}#{n['number']}", "title": n["title"],
-                    "merged": max(merges) if merges else None, "obs": kind})
+                    "merged": merged, "obs": kind})
     return out
 
 
@@ -166,7 +171,7 @@ def card_asks():
             if rest.startswith("status="):
                 status = rest.split()[0][len("status="):]
                 if status == "done":
-                    merged = parse_time(ts)
+                    merged, obs_texts = parse_time(ts), []  # what was seen before answers an older done
             elif OBS.match(rest):
                 obs_texts.append(rest)
         if status in ("closed",):
@@ -228,6 +233,9 @@ def observe(kind, ref, evidence, now):
                 gh("issue", "reopen", n, "-R", repo)
         print(f"{ref}: {line}")
         return
+    fact = next((w for w in evidence.split() if re.match(r"\w+=", w)), None)
+    if fact:
+        die(f"evidence word `{fact}` would read as a card fact in the log; write it without the `=`")
     p = run([work_item(), "log", ref, *line.split()])
     if p.returncode != 0:
         die(f"work-item log {ref}: {(p.stderr or p.stdout).strip()}")
