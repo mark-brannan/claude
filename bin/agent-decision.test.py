@@ -41,6 +41,15 @@ printf '{"result": %s}' "$(python3 -c 'import json,sys; print(json.dumps(open(sy
 OLD = "# Agent decisions\n\nmain's old header\n\n### 20261001t000000z\n- seeded call ([#5](https://github.com/o/r/pull/5))\n"
 
 
+def fake_proc(root, avail_gb, swap_gb):
+    """A faked /proc for bin/dispatch-room ($CLAUDE_PROC), so no test reads the live box."""
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "meminfo").write_text("MemTotal: %d kB\nMemAvailable: %d kB\nSwapTotal: %d kB\nSwapFree: %d kB\n"
+                                  % (64 << 20, avail_gb << 20, 16 << 20, swap_gb << 20))
+    (root / "loadavg").write_text("0.00 0.00 0.00 1/100 1\n")
+    return str(root)
+
+
 def git(*args, cwd=None, env=None):
     return subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout
 
@@ -63,6 +72,7 @@ class AgentDecisionTest(unittest.TestCase):
                     "GIT_COMMITTER_EMAIL": "t@t", "PATH": f"{self.bin}:{os.environ['PATH']}",
                     "GH_STUB": str(self.stub), "CLAUDE_STATE_REPO": str(self.state),
                     "CLAUDE_STUB": str(t / "verdict"), "CLAUDE_SEEN": str(self.seen),
+                    "CLAUDE_PROC": fake_proc(t / "proc", 32, 8),
                     # no background gc or maintenance writing into .git while the tempdir is removed
                     "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "gc.auto", "GIT_CONFIG_VALUE_0": "0",
                     "GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false"}
@@ -407,6 +417,17 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.pr()
         self.assertEqual(self.run_ad("a call with no record").returncode, 0)
         self.assertEqual(self.seen.read_text().count("Call:"), 1, "the judge ran again with nothing to read")
+
+    def test_no_room_refuses_with_the_reason_and_runs_no_judge(self):
+        self.pr(issues=[3])
+        self.said("repos/o/r/issues/3")
+        self.verdict('{"verdict":"consistent","source":"","quote":""}')
+        self.env["CLAUDE_PROC"] = fake_proc(Path(self.tmp.name) / "full", 0, 0)
+        p = self.run_ad("a call with a record")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("under the", p.stderr)
+        self.assertFalse(self.seen.exists(), "the judge ran on a box with no room")
+        self.no_decisions_branch()
 
     def stub_claude(self, script):
         (self.bin / "claude").write_text("#!/bin/sh\ncat > \"$CLAUDE_SEEN\"\n" + script)

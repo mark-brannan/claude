@@ -249,6 +249,15 @@
             "statusMessage": "Loading the PR ownership rules"
           }
         ]
+      },
+      {
+        "matcher": "Agent|Task|Workflow|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/dispatch-room-gate.py\"; [ -f \"$h\" ] && python3 \"$h\" || true"
+          }
+        ]
       }
     ],
     "Stop": [

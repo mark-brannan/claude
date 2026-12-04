@@ -98,6 +98,14 @@ class DispatchRoomTest(unittest.TestCase):
         self.assertTrue(r.stdout.startswith("no room: "), r.stdout)
         self.assertIn("under the %.1f GB floor" % floor, r.stdout)
 
+    def test_the_tool_refuses_on_the_thrash_floor_first(self):
+        floor = config.get("memory.floor_gb")
+        p = fake_proc(Path(self.tmp.name) / "proc", 1.0, 0.0, swapfree_gb=max(floor - 1.5, 0))
+        r = subprocess.run([sys.executable, TOOL], capture_output=True, text=True,
+                           env=dict(os.environ, CLAUDE_PROC=p))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("GB swap, under the %.1f GB floor; not starting" % floor, r.stdout)
+
     def test_an_argument_is_a_usage_error(self):
         r = subprocess.run([sys.executable, TOOL, "--now"], capture_output=True, text=True)
         self.assertEqual(r.returncode, 2)
