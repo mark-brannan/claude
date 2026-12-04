@@ -16,8 +16,19 @@
 # --merge enforces the criteria; clean removes only the prt-* worktrees
 # nothing claims.
 # `gh` is a stub serving fixtures; every call it gets is logged.
+#
+# A run of prt is the whole program, executed in this process (run_prt), and
+# its own gh calls are answered by the stub as a function. Run as a program,
+# one prt costs a Python start plus one per gh call, and the suite makes
+# about 150 runs and 1,900 gh calls: 50 s of process starts. The tools prt
+# starts (claim-stamp, work-item, gh-agent, git) are still real processes and
+# find the stub on PATH. PRT_TEST_SPAWN=1 runs every prt as the program
+# instead, and test_00 holds the two ways to the same answer on every run.
 import importlib.machinery
 import importlib.util
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import re
@@ -25,8 +36,10 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PRT = Path(__file__).resolve().parent / "prt"
 CS = Path(__file__).resolve().parent.parent / "hooks" / "claim-stamp.py"
@@ -34,93 +47,131 @@ SID = "abcdef12-0000-0000-0000-000000000000"
 REPO = "o/r"
 
 STUB = r'''#!/usr/bin/env python3
-import json, os, re, subprocess, sys
-S = os.environ["PRT_STUB"]
-a = sys.argv[1:]
-open(S + "/calls", "a").write(" ".join(a) + "\n")
-if a[:2] == ["pr", "comment"]:
-    open(S + "/comment-env", "a").write(os.environ.get("AGENT_BOT_OFF", "") + "\n")
-def arg(flag):
-    return a[a.index(flag) + 1] if flag in a else None
-def fixture(name, default):
-    p = os.path.join(S, name)
-    return open(p).read() if os.path.exists(p) else default
-def emit(data):
-    prog = arg("--jq")
-    if prog is None:
-        print(data)
-    else:
-        print(subprocess.run(["jq", "-r", prog], input=data, capture_output=True, text=True).stdout, end="")
-if a[:2] == ["repo", "view"]:
-    if "repositoryTopics" in a:
-        print(json.dumps({"repositoryTopics": [{"name": t} for t in os.environ.get("STUB_TOPICS", "").split()]}))
-    else:
-        print(json.dumps({"nameWithOwner": os.environ.get("STUB_REPO", "x/y")}))
-elif a[:2] == ["repo", "list"]:
-    print(fixture("topic-" + arg("--topic") + ".json", "[]") if "--topic" in a else fixture("repos.json", "[]"))
-elif a[:2] == ["repo", "clone"]:
-    subprocess.run(["git", "init", "-q", a[3]], check=True)
-elif a[:2] == ["search", "prs"]:
-    print(fixture("search.json", "[]"))
-elif a[:2] == ["api", "user"]:
-    print("o")
-elif a[:2] == ["api", "graphql"]:
-    if os.environ.get("STUB_GRAPHQL_FAIL"):
-        print(os.environ["STUB_GRAPHQL_FAIL"], file=sys.stderr)
-        sys.exit(1)
-    q = next((x for x in a if x.startswith("query=")), "")
-    if "checkSuites" in q:  # pr-blockers' head_runs, which read_form reuses
-        oid = next(x[4:] for x in a if x.startswith("oid="))
-        print(fixture("runs-" + oid + ".json", '{"data":{"repository":{"callers":null,"object":null}}}'))
-        sys.exit(0)
-    if "pullRequest(number" in q and "reviewThreads(" in q:  # pr-blockers: no open threads
-        print('{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}')
-        sys.exit(0)
-    if "pullRequest(number" in q and "commits(" in q:  # pr-blockers: commit signatures
-        n = next(x[2:] for x in a if x.startswith("n="))
-        print(fixture("commits-pr-" + n + ".json", '{"data":{"repository":{"pullRequest":{"commits":{"nodes":[]}}}}}'))
-        sys.exit(0)
-    name = next(x[5:] for x in a if x.startswith("name="))
-    print(fixture("graphql-" + name + ".json", ""))
-elif a[0] == "api" and re.match(r"repos/o/\w+/(pulls|commits)", a[1]):
-    # The REST and CCR routes prt falls back to; fixtures are named by route.
-    m = re.match(r"repos/o/(\w+)/(pulls|commits)(?:/(\w+))?(?:/([\w-]+(?:/\w+)?))?", a[1].split("?")[0])
-    repo, kind, ident, tail = m.groups()
-    if "page=" in a[1] and "page=1" not in a[1]:
-        print("[]")
-    elif kind == "pulls" and ident == "comments":
-        print(fixture("rest-comment-" + tail + ".json", "{}"))
-    else:
-        key = "-".join(x.replace("/", "-") for x in (kind, repo, ident, tail) if x)
-        print(fixture("rest-" + key + ".json", '{"check_runs": []}' if tail == "check-runs" else
-                      '{"state": "pending", "statuses": []}' if tail == "status" else "[]"))
-elif a[0] == "api" and "/compare/" in a[1]:
-    base = a[1].split("/compare/")[1].split("...")[0]
-    emit(fixture("compare-" + base + ".json",
-                 '{"behind_by": %s, "files": []}' % os.environ.get("PRT_FAKE_BEHIND", "0")))
-elif a[0] == "api" and "/contents/" in a[1]:  # a visual repo has .github/show-dont-tell.yml
-    repo = a[1].split("/")[2]
-    if not os.path.exists(os.path.join(S, "visual-" + repo)):
-        print("gh: Not Found (HTTP 404)", file=sys.stderr)
-        sys.exit(1)
-    emit('{"path": ".github/show-dont-tell.yml"}')
-elif a[0] == "api" and a[1].endswith("/events"):
-    emit(fixture("events-" + a[1].split("/")[-2] + ".json", "[]"))
-elif a[0] == "api" and "-X" in a:
-    path = next(x for x in a if x.startswith("repos/"))
-    if arg("-X") == "POST" and path.endswith("/comments"):
-        sys.stdin.read()
-        emit('{"id": 777}')
-elif a[0] == "api" and a[1].endswith("/comments"):
-    emit(fixture("comments-" + a[1].split("/")[-2] + ".json", "[]"))
-elif a[:2] == ["pr", "comment"]:
+# A stand-in for gh: gh(args) answers one call from the fixtures in $PRT_STUB.
+# On PATH it is a program, for the tools prt starts; the tests also load it
+# as a module and call gh() directly, which starts no process.
+import json, os, subprocess, sys
+import re
+RUN = subprocess.run  # the real one, whatever a test patches later
+
+
+class Leave(Exception):
     pass
-elif a[:2] == ["pr", "view"]:
-    print(fixture("view-" + a[2] + ".json", json.dumps({
-        "mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE", "headRefName": "b", "statusCheckRollup": [],
-        "headRefOid": "%040d" % int(a[2]), "baseRefOid": "b" * 40, "isCrossRepository": False})))
-else:
-    sys.exit(1)
+
+
+def gh(a):
+    # Return (exit code, stdout, stderr) for the gh arguments a.
+    S = os.environ["PRT_STUB"]
+    out, err = [], []
+    def print(*words, file=out, end="\n"):
+        file.append(" ".join(map(str, words)) + end)
+    def leave(code):
+        raise Leave(code)
+    try:
+        code = answer(a, S, print, leave, err) or 0
+    except Leave as e:
+        code = e.args[0]
+    return code, "".join(out), "".join(err)
+
+
+def answer(a, S, print, leave, err):
+    def note(name, line):
+        with open(os.path.join(S, name), "a") as f:
+            f.write(line + "\n")
+    note("calls", " ".join(a))
+    if a[:2] == ["pr", "comment"]:
+        note("comment-env", os.environ.get("AGENT_BOT_OFF", ""))
+    def arg(flag):
+        return a[a.index(flag) + 1] if flag in a else None
+    def fixture(name, default):
+        p = os.path.join(S, name)
+        if not os.path.exists(p):
+            return default
+        with open(p) as f:
+            return f.read()
+    def emit(data):
+        prog = arg("--jq")
+        if prog is None:
+            print(data)
+        else:
+            print(RUN(["jq", "-r", prog], input=data, capture_output=True, text=True).stdout, end="")
+    if a[:2] == ["repo", "view"]:
+        if "repositoryTopics" in a:
+            print(json.dumps({"repositoryTopics": [{"name": t} for t in os.environ.get("STUB_TOPICS", "").split()]}))
+        else:
+            print(json.dumps({"nameWithOwner": os.environ.get("STUB_REPO", "x/y")}))
+    elif a[:2] == ["repo", "list"]:
+        print(fixture("topic-" + arg("--topic") + ".json", "[]") if "--topic" in a else fixture("repos.json", "[]"))
+    elif a[:2] == ["repo", "clone"]:
+        RUN(["git", "init", "-q", a[3]], check=True)
+    elif a[:2] == ["search", "prs"]:
+        print(fixture("search.json", "[]"))
+    elif a[:2] == ["api", "user"]:
+        print("o")
+    elif a[:2] == ["api", "graphql"]:
+        if os.environ.get("STUB_GRAPHQL_FAIL"):
+            print(os.environ["STUB_GRAPHQL_FAIL"], file=err)
+            leave(1)
+        q = next((x for x in a if x.startswith("query=")), "")
+        if "checkSuites" in q:  # pr-blockers' head_runs, which read_form reuses
+            oid = next(x[4:] for x in a if x.startswith("oid="))
+            print(fixture("runs-" + oid + ".json", '{"data":{"repository":{"callers":null,"object":null}}}'))
+            leave(0)
+        if "pullRequest(number" in q and "reviewThreads(" in q:  # pr-blockers: no open threads
+            print('{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}')
+            leave(0)
+        if "pullRequest(number" in q and "commits(" in q:  # pr-blockers: commit signatures
+            n = next(x[2:] for x in a if x.startswith("n="))
+            print(fixture("commits-pr-" + n + ".json", '{"data":{"repository":{"pullRequest":{"commits":{"nodes":[]}}}}}'))
+            leave(0)
+        name = next(x[5:] for x in a if x.startswith("name="))
+        print(fixture("graphql-" + name + ".json", ""))
+    elif a[0] == "api" and re.match(r"repos/o/\w+/(pulls|commits)", a[1]):
+        # The REST and CCR routes prt falls back to; fixtures are named by route.
+        m = re.match(r"repos/o/(\w+)/(pulls|commits)(?:/(\w+))?(?:/([\w-]+(?:/\w+)?))?", a[1].split("?")[0])
+        repo, kind, ident, tail = m.groups()
+        if "page=" in a[1] and "page=1" not in a[1]:
+            print("[]")
+        elif kind == "pulls" and ident == "comments":
+            print(fixture("rest-comment-" + tail + ".json", "{}"))
+        else:
+            key = "-".join(x.replace("/", "-") for x in (kind, repo, ident, tail) if x)
+            print(fixture("rest-" + key + ".json", '{"check_runs": []}' if tail == "check-runs" else
+                          '{"state": "pending", "statuses": []}' if tail == "status" else "[]"))
+    elif a[0] == "api" and "/compare/" in a[1]:
+        base = a[1].split("/compare/")[1].split("...")[0]
+        emit(fixture("compare-" + base + ".json",
+                     '{"behind_by": %s, "files": []}' % os.environ.get("PRT_FAKE_BEHIND", "0")))
+    elif a[0] == "api" and "/contents/" in a[1]:  # a visual repo has .github/show-dont-tell.yml
+        repo = a[1].split("/")[2]
+        if not os.path.exists(os.path.join(S, "visual-" + repo)):
+            print("gh: Not Found (HTTP 404)", file=err)
+            leave(1)
+        emit('{"path": ".github/show-dont-tell.yml"}')
+    elif a[0] == "api" and a[1].endswith("/events"):
+        emit(fixture("events-" + a[1].split("/")[-2] + ".json", "[]"))
+    elif a[0] == "api" and "-X" in a:
+        path = next(x for x in a if x.startswith("repos/"))
+        if arg("-X") == "POST" and path.endswith("/comments"):
+            emit('{"id": 777}')
+    elif a[0] == "api" and a[1].endswith("/comments"):
+        emit(fixture("comments-" + a[1].split("/")[-2] + ".json", "[]"))
+    elif a[:2] == ["pr", "comment"]:
+        pass
+    elif a[:2] == ["pr", "view"]:
+        print(fixture("view-" + a[2] + ".json", json.dumps({
+            "mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE", "headRefName": "b", "statusCheckRollup": [],
+            "headRefOid": "%040d" % int(a[2]), "baseRefOid": "b" * 40, "isCrossRepository": False})))
+    else:
+        leave(1)
+
+
+
+if __name__ == "__main__":
+    code, out, err = gh(sys.argv[1:])
+    sys.stdout.write(out)
+    sys.stderr.write(err)
+    sys.exit(code)
 '''
 
 
@@ -247,6 +298,62 @@ def page(nodes):
         "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}})
 
 
+ROOT = PRT.parent.parent
+PRT_CODE = compile(PRT.read_text(), str(PRT), "exec")
+GH = types.ModuleType("gh_stub")
+exec(compile(STUB, "gh_stub", "exec"), GH.__dict__)
+RUN = subprocess.run
+
+
+def run_or_stub(cmd, *args, **kw):
+    """subprocess.run for a prt executed in this process: a bare gh call is
+    answered by the stub as a function, anything else really runs."""
+    if not args and cmd and cmd[0] == "gh" and not {"env", "cwd"} & set(kw):
+        code, out, err = GH.gh([str(x) for x in cmd[1:]])
+        if kw.get("check") and code:
+            raise subprocess.CalledProcessError(code, cmd, out, err)
+        return subprocess.CompletedProcess(cmd, code, out, err)
+    return RUN(cmd, *args, **kw)
+
+
+def run_prt(args, env, stdin=None):
+    """Run prt once and return (exit code, stdout, stderr).
+
+    The program is executed here as __main__ in a fresh module, under env,
+    and what it loaded from this checkout is forgotten afterwards, so no run
+    sees another's module state or the tests' own copy of a lib module: the
+    same start a new process gives it."""
+    args = [str(a) for a in args]
+    if os.environ.get("PRT_TEST_SPAWN"):
+        p = RUN([sys.executable, str(PRT), *args], env=env, input=stdin, capture_output=True, text=True)
+        return p.returncode, p.stdout, p.stderr
+    out, err = io.StringIO(), io.StringIO()
+    main = types.ModuleType("__main__")
+    main.__file__ = str(PRT)
+    def ours(name):
+        return name != "__main__" and str(getattr(sys.modules[name], "__file__", None) or "").startswith(str(ROOT))
+
+    held = {name: sys.modules.pop(name) for name in list(sys.modules) if ours(name)}
+    path, code = list(sys.path), 0
+    with (mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", [str(PRT), *args]),
+          mock.patch.object(sys, "stdin", io.StringIO(stdin or "")), mock.patch("subprocess.run", run_or_stub),
+          contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
+        try:
+            exec(PRT_CODE, main.__dict__)
+        except SystemExit as e:
+            code = e.code
+            if not isinstance(code, int):  # sys.exit(None) is 0; sys.exit("words") prints them and is 1
+                err.write("" if code is None else f"{code}\n")
+                code = 0 if code is None else 1
+        finally:
+            sys.path[:] = path
+            for name in list(sys.modules):
+                if ours(name):
+                    del sys.modules[name]
+            sys.modules.update(held)
+    return code, out.getvalue(), err.getvalue()
+
+
 def load_prt():
     """prt as a module, its claim read switched off, for the unit tests."""
     loader = importlib.machinery.SourceFileLoader("prt_mod", str(PRT))
@@ -293,10 +400,9 @@ class PrtTest(unittest.TestCase):
 
     def prt(self, *args, stdin=None, code=0, env=None):
         """Run prt in the test environment, check its exit code, and return stdout."""
-        p = subprocess.run([sys.executable, str(PRT), *args], env={**self.env, **(env or {})},
-                           input=stdin, capture_output=True, text=True)
-        self.assertEqual(p.returncode, code, p.stdout + p.stderr)
-        return p.stdout
+        rc, out, err = run_prt(args, {**self.env, **(env or {})}, stdin)
+        self.assertEqual(rc, code, out + err)
+        return out
 
     def plan(self, *args, env=None, by_ref=False):
         """Return the JSON plan's PRs, by number or by owner/repo#n."""
@@ -311,6 +417,19 @@ class PrtTest(unittest.TestCase):
         """Return logged gh calls that post, clone, or use an explicit HTTP method."""
         return [c for c in self.calls() if c.startswith(("pr comment", "repo clone"))
                 or " -X " in f" {c} "]
+
+    def test_00_the_program_and_the_in_process_run_answer_alike(self):
+        """What run_prt stands in for: prt as a program, its gh the stub on PATH."""
+        reached = False
+        for args in ([*FIXES, "--dry-run", "--json", "--run", "prt-same"], ["queue", f"https://github.com/{REPO}/pull/1"],
+                     [*FIXES, "--dry-run", "--cap", "fifteen"], ["--help"]):
+            with mock.patch.dict(os.environ, {"PRT_TEST_SPAWN": "1"}):
+                program = run_prt(args, self.env)
+            (self.T / "stub" / "calls").unlink(missing_ok=True)
+            here = run_prt(args, self.env)
+            self.assertEqual(here, program, args)
+            reached = reached or bool(self.calls())
+        self.assertTrue(reached, "no in-process run reached the stub")
 
     def test_01_dry_run_plans_a_next_step_for_every_pr_and_writes_nothing(self):
         out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json"))
@@ -413,14 +532,12 @@ class PrtTest(unittest.TestCase):
         for bad in ("fifteen", "15", -1, 1.5, True, [3]):
             env = self.config("prt-config-bad.json", {"limits": {"prt": {"pr_cap": bad, "budget_usd": 60, "pr_budget_usd": 5}},
                                                       "unattended_merge": um})
-            p = subprocess.run([sys.executable, str(PRT), *FIXES, "--dry-run"],
-                               env={**self.env, **env}, capture_output=True, text=True)
-            self.assertEqual((p.returncode, p.stdout), (2, ""), (bad, p.stderr))
-            self.assertIn("limits.prt.pr_cap", p.stderr)
-            self.assertIn("is not a count of PRs", p.stderr)
-        p = subprocess.run([sys.executable, str(PRT), *FIXES, "--dry-run", "--cap", "fifteen"],
-                           env={**self.env, **env}, capture_output=True, text=True)
-        self.assertEqual((p.returncode, p.stdout, p.stderr), (2, "", "prt: --cap fifteen is not a count of PRs\n"))
+            rc, out, err = run_prt([*FIXES, "--dry-run"], {**self.env, **env})
+            self.assertEqual((rc, out), (2, ""), (bad, err))
+            self.assertIn("limits.prt.pr_cap", err)
+            self.assertIn("is not a count of PRs", err)
+        self.assertEqual(run_prt([*FIXES, "--dry-run", "--cap", "fifteen"], {**self.env, **env}),
+                         (2, "", "prt: --cap fifteen is not a count of PRs\n"))
         self.assertEqual(len(self.fixing(self.plan(*FIXES, "--dry-run", "--cap", "2", env=env))), 2)
 
     def test_02c_missing_or_malformed_budget_and_criteria_refuse_with_exit_2(self):
@@ -448,10 +565,9 @@ class PrtTest(unittest.TestCase):
             for cmd in ([*FIXES, "--dry-run"], ["queue", f"{REPO}#9"]):
                 if cmd[0] == "queue" and "budget" in said:
                     continue  # queue spends nothing, so it never reads the budget
-                p = subprocess.run([sys.executable, str(PRT), *cmd], env={**self.env, **env},
-                                   capture_output=True, text=True)
-                self.assertEqual((p.returncode, p.stdout), (2, ""), (data, cmd, p.stderr))
-                self.assertIn(said, p.stderr)
+                rc, out, err = run_prt(cmd, {**self.env, **env})
+                self.assertEqual((rc, out), (2, ""), (data, cmd, err))
+                self.assertIn(said, err)
         # the flag is the way past a budget config cannot give
         env = self.config("prt-config-bad.json", {"limits": {"prt": {"pr_budget_usd": 5}}, "unattended_merge": um})
         self.assertEqual(self.fixing(self.plan(*FIXES, "--dry-run", "--budget", "60", env=env)), [6, 11, 15])
