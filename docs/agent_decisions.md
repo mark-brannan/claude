@@ -1040,3 +1040,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t022435z
 - /shift estimates an item at grind's measured mean per model from its session files, else half its soft cap; the repo set is Claude's cards' repos plus local checkouts, since worklist has no all-repos flag. Undo: edit the Estimate paragraph in skills/shift/SKILL.md ([#524](https://github.com/mark-brannan/claude/pull/524))
+
+### 20261204t023818z
+- asks record lives in the private state repo, one file per ask, not a file in the work's own repo an ask is not a work item; its bearing on work-item acceptance is left open the standing-orders line is drafted in the design doc and lands with the tool only an ask the session cannot witness gets a record the design doc's example uses invented words Undo: edit docs/asks.md on the PR before merge ([#525](https://github.com/mark-brannan/claude/pull/525))
