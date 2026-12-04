@@ -1061,3 +1061,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t082247z
 - Correction to 20261204t082226z: the render-is-not-outcome situation does say 'The changed macro renders without error', where docs/asks.md says 'a template render'; what it leaves unnamed is the job stage the configuration change acts at. Undo: edit the situation's docstring in prose/asks.feature ([#526](https://github.com/mark-brannan/claude/pull/526))
+
+### 20261204t082344z
+- delete-remote-branches does not refuse an insteadOf or pushInsteadOf rewrite of origin's URL: setting one needs write access to the box's git config, which already allows arbitrary code. Undo: refuse when such a key exists, at the cost of any box that rewrites https to ssh ([#523](https://github.com/mark-brannan/claude/pull/523#discussion_r4793243142)) ([#523](https://github.com/mark-brannan/claude/pull/523))
