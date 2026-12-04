@@ -172,15 +172,18 @@ criteria in `config.json`.
   changed comes to me as one finished, polished draft, never as threads:
   what changed and why, the risk, what may behave differently. Make the
   case or negotiate; it merges when we agree on its value and effect.
-  No agent has a veto. What they cannot settle, or a problem with what
-  I asked, comes with that draft: the problem, the alternatives they
-  weighed and their pick, or, where it is bigger than their options,
-  the question of direction. It comes once. Before it does, review runs
-  until a round raises nothing new, so every question arrives together;
-  after my answer the wording is checked against that answer only, and
-  anything new found then is deferred like a nit, never a fresh round
-  with me. A change to what the rule requires is not wording: it is a
-  reversal or a Decide line, as above.
+  No agent has a veto, and no count of rounds sends it to me: the agents
+  work every round themselves. What reaches me is decided by kind. A
+  finding or a wording change that leaves what the rule requires as I
+  asked is theirs to settle: fixed, dropped or deferred. One that would
+  change what the rule requires, how it is judged or what counts as
+  done, and one they cannot settle between them, comes to me: the
+  problem, the alternatives they weighed and their pick, or, where it
+  is bigger than their options, the question of direction. Those come
+  together, once, with the finished draft, when a round raises no more
+  of that kind. After my answer the wording is checked against that
+  answer only. A finding that asks to undo an instruction of mine is
+  still a reversal, as above.
 - **Threads are read and resolved one at a time,** never in a loop over
   "all unresolved": a bot can post between the listing and the resolve
   (dotfiles#60). A finding that shows up again is checked against the
