@@ -123,7 +123,7 @@ Drafted here, added as its own change:
 
 ## Open
 
-- **When the end is named:** must an ask or a trial say what ends it before it starts, or may it start vague and name the end later?
+- **When the end is named:** must an ask or trial say what ends it before it starts, or may that come later?
 - **The work-item spec:** is an observation of the `Then` what closes an item with the block?
 - **A tool's evidence:** does it close the item alone, or need the user's word beside it?
 - **How long seen lasts:** is one observation enough for what fails some of the time?
