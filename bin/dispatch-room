@@ -29,8 +29,8 @@ def main(argv):
     if argv:
         print("usage: dispatch-room", file=sys.stderr)
         return 2
-    why = memfloor.refusal()
-    print(why or memfloor.dispatch_room()[1])
+    why, line = memfloor.check()
+    print(line)
     return 1 if why else 0
 
 

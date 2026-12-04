@@ -181,6 +181,7 @@ bin/pr-label-audit
 bin/npm-publish-bg
 bin/prt
 bin/pr-blockers
+bin/dispatch-room
 "
 
 # --- what is wholly owned by this installer -------------------------------

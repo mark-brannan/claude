@@ -70,20 +70,27 @@ def gb(kb):
     return kb / KB_PER_GB
 
 
-def refusal():
-    """Why a session launch is refused, or None when there is room or nothing
-    could be read. Two tests, either refuses: available RAM plus free swap
-    under memory.floor_gb (the box would thrash), then dispatch_room() (free
-    RAM without swap, and load per core), so a box already deep in swap is
-    refused at launch and not only by a runner that remembers to ask."""
+def check():
+    """(why, line) from one reading: why a session launch is refused, or None
+    when there is room or nothing could be read; line is what to print. Two
+    tests, either refuses: available RAM plus free swap under memory.floor_gb
+    (the box would thrash), then dispatch_room() (free RAM without swap, and
+    load per core), so a box already deep in swap is refused at launch and
+    not only by a runner that remembers to ask."""
     info, floor = meminfo(), floor_gb()
     if info is not None and floor is not None:
         avail, swap = info["MemAvailable"], info.get("SwapFree", 0)
         if gb(avail + swap) < floor:
-            return "%.1f GB available + %.1f GB swap, under the %.1f GB floor; not starting" % (
+            why = "%.1f GB available + %.1f GB swap, under the %.1f GB floor; not starting" % (
                 gb(avail), gb(swap), floor)
+            return why, why
     room, line = dispatch_room()
-    return None if room else line + "; not starting"
+    return (None, line) if room else (line + "; not starting",) * 2
+
+
+def refusal():
+    """check()'s why: the refusal, or None."""
+    return check()[0]
 
 
 def row(proc=None, floor=None):
