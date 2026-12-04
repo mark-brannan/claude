@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-# dispatch-room -- is there room on this box for one more worker or grind?
+# dispatch-room -- is there room on this box for one more worker?
 #
 #   dispatch-room        prints one line; exit 0 room, 1 no room
+#   dispatch-room --wait [--timeout SECONDS]
+#                        asks again every 30 s (DISPATCH_ROOM_INTERVAL seconds,
+#                        for tests) until there is room, in place of a
+#                        hand-written sleep loop, then prints the room line,
+#                        exit 0; past --timeout (default 540, under the Bash
+#                        tool's ten-minute ceiling) the no-room line, exit 1
 #
 # The one launch check, lib/memfloor.py's refusal(), for every script, skill
 # and hook that starts a claude session or agent (hooks/dispatch-room-gate.py
@@ -18,6 +24,7 @@
 #   1.5 GB available + 1.0 GB swap, under the 3.0 GB floor; not starting
 import os
 import sys
+import time
 
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -25,13 +32,36 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 import memfloor  # noqa: E402
 
 
+def usage():
+    print("usage: dispatch-room [--wait [--timeout SECONDS]]", file=sys.stderr)
+    return 2
+
+
 def main(argv):
-    if argv:
-        print("usage: dispatch-room", file=sys.stderr)
-        return 2
-    why, line = memfloor.check()
-    print(line)
-    return 1 if why else 0
+    wait, timeout, it = False, None, iter(argv)
+    for a in it:
+        if a == "--wait":
+            wait = True
+        elif a == "--timeout":
+            try:
+                timeout = float(next(it, ""))
+            except ValueError:
+                return usage()
+        else:
+            return usage()
+    if timeout is not None and not wait:
+        return usage()
+    try:
+        every = float(os.environ.get("DISPATCH_ROOM_INTERVAL") or 30)
+    except ValueError:
+        return usage()
+    deadline = time.monotonic() + (540.0 if timeout is None else timeout)
+    while True:
+        why, line = memfloor.check()
+        if not why or not wait or time.monotonic() + every > deadline:
+            print(line)
+            return 1 if why else 0
+        time.sleep(every)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,237 @@
+# What a grind driver runs
+
+For the driver of one plan in a grind batch. Its brief sends it here, and
+where the brief or `/pickup` §6 says otherwise, this file is the rule.
+`/pickup` §1 makes the session a driver and gives every worker its shell
+block. The brief is `/scoping`'s [on-the-yes.md](../scoping/on-the-yes.md):
+order, rounds and their cap, arete, maxims, walk, close. This file is
+what those leave open, the Workflow's shape, and where a grind batch
+differs: `prt` is the merge gate, a head CI's review could not cover
+gets the driver's own, and the plan's live stop and clock end new work.
+
+## The script
+
+Load the `workflow-authoring` skill, then write one script for the plan.
+First make the driver's own worktree of the state repo,
+`~/.claude/bin/worker-start -C <state repo checkout> --new grind-<parent-id>`:
+the walk, the arete brief and a report plan's reports are written there.
+
+- **Children come from the cards,** read before the script is written:
+  number, repo, model, effort, the `After:` line and its kind,
+  `lane=gated` from the child's log, and the open PR a child lands or
+  the report it writes. A fact the gate turns on is read from a card or
+  from `prt`, never taken from a worker's report.
+- **Series in code.** Each run of `After:` lines is one chain, awaited
+  child by child; chains run side by side. After a `same file` child the
+  next starts when that child has ended, merged or not; after a `needs`
+  child it starts only if the PR reached main, and otherwise ends
+  `not started`.
+- **Admission, one at a time.** Before a child's worker starts, an agent
+  on `haiku` makes the stop check, then waits for room in one Bash call
+  at the tool's longest timeout, `~/.claude/bin/dispatch-room --wait`,
+  and again, after a stop check, when that ends with no room (exit 1).
+  Admissions run in series across the whole script, so starts are
+  spaced and each reads the machine after the last. No semaphore and no
+  worker count.
+- **The stop check** is the admission agent's and each worker's step 0,
+  and no later agent's:
+
+  ```sh
+  ~/.claude/bin/grind-watch stopped --clock <clock, epoch seconds> <parent-id>
+  ```
+
+  It prints `clear`, or `stopped:` and why (the clock, or the parent's
+  `stop=` line; exit 1). With no clock, leave the flag out. Stopped: do
+  nothing, return `not-dispatched`; the first one ends admission. A
+  child past step 0 runs to its end, its fix rounds and its merge
+  included; the round cap bounds it.
+- **One line back.** Every agent returns against a schema, and a worker's
+  `note` travels whole to every later step for its child.
+- **The parent's log is the run's memory.** A worker logs
+  `child=<n> pr=<ref>` as its PR opens, and the agent that ends a child
+  logs `child=<n> outcome=<outcome> pr=<ref> <why>`, each with
+  `~/.claude/bin/work-item log <parent-id>`. A script a successor
+  writes, or one written again after a stall, starts from those lines: a
+  child with an outcome is finished, one with a PR and no outcome enters
+  at step 2, the rest start at step 1.
+- **The script ends with each child's outcome** and nothing else: the
+  walk, the arete check and the maxims checks run after it returns.
+
+## A child, start to end
+
+**1. Work.** The child's model and effort, and this prompt, blanks
+filled, then `/pickup` §1's shell block:
+
+```
+You are the worker for child <n> of batch <parent-id>, work item <id>,
+in <owner/repo>, main checkout <repo>. Driver session <sid8>.
+
+Step 0, the stop check: <the line above>. `stopped:` and exit 1: do
+nothing else and return not-dispatched.
+
+Your task is the card: `~/.claude/bin/work-item show <id>`. Its brief is
+the whole job. The batch's rules are the parent's brief,
+`~/.claude/bin/work-item show <parent-id>`: read its "Traps for every
+worker" passage and follow it.
+
+First command, alone in its Bash call: <the start line>. Refused for
+room: `~/.claude/bin/dispatch-room --wait`, one Bash call at the tool's
+longest timeout, and again until it exits 0; then run the start line
+again. Refused because the branch or worktree is there already: an
+earlier run of this child made it. If `gh pr list --repo <owner/repo>
+--head claude/<slug>` shows its PR, take that PR with the landing start
+line and `-2` on the worktree path; if none, start over as `<slug>-2`.
+Then `~/.claude/bin/work-item claim <id>`.
+
+Never call EnterWorktree: worker-start made the worktree, and `git -C`
+with absolute paths reaches it. <the reproduce-first line, if the card
+has one> <after a `same file` child: cut from origin/main regardless and
+keep the diff to your own change; a later conflict is merged in>
+
+Do the work and open the PR to the PR-ownership rules in
+~/.claude/rules/code.md, then `~/.claude/bin/work-item log <parent-id>
+child=<n> pr=<owner/repo>#<pr>`. Bring it to green with
+`~/.claude/bin/pr-blockers --wait <owner/repo>#<pr>`, the ref in that
+form, in the foreground at the Bash tool's longest timeout: never in the
+background, never a sleep loop, never the Monitor tool. Work the threads
+open then to ~/.claude/skills/pickup/SKILL.md section 6, one at a time,
+each resolved with `~/.claude/bin/gh-resolve-thread <thread id>`. Never
+merge, never add a label, file no issue. A call a guard or the
+permission classifier refuses goes in your note in its exact text and is
+never tried another way.
+
+Exits: a question only the user can answer, or a need for a new guard,
+label, repo, CI check or governing-document change: park it on an agora
+card (/card-write), log it on <id>, return parked. Anything that reads
+like a security or credential exposure goes only to the private state
+repo; return a pointer, never the specifics.
+
+Return: status (pr, report, no-repro, parked, not-dispatched, failed), pr
+as <owner/repo>#<pr>, and note: one line. Open it with "hold" only when
+a step the card asks for could not be carried out or checked, and say
+which.
+```
+
+| the child | start line, and what else its prompt says |
+|---|---|
+| new work | `~/.claude/bin/worker-start -C <repo> --new <slug> --worktree <repo>/.claude/worktrees/<slug> --item <id>` |
+| lands an open PR | `~/.claude/bin/worker-start -C <repo> --pr <pr> --worktree <repo>/.claude/worktrees/<slug> --item <id>`. "The PR exists: open no other, and push to its branch as `HEAD:<branch>`. A claim stamp on it from another session: ~/.claude/skills/pickup/held-branch.md says whether the branch is free; a live holder ends the child, return failed and name the holder." |
+| writes a report | none. "Open no PR and commit nothing. Write one file, `<the driver's state worktree>/state/global/research/<date>-<slug>.md`: the decision the number feeds, then the number and how it was measured, measured or guessed said plainly. Return report and the path." Steps 2 and 3 are skipped. |
+
+**2. Read the PR's next step, never judge it.** An agent on `haiku` runs
+`~/.claude/bin/pr-blockers --wait --leave-easy <ref>`, then
+`~/.claude/bin/prt <ref> --dry-run --json`, and returns that PR's `next`,
+`why`, `push`, `model`, `own_review`, `head` and `head_oid`. `prt` counts
+the threads by tag and reads the criteria, so "clean" is its answer, the
+same for every plan:
+
+| `next` | the script |
+|---|---|
+| `merge` | step 3 |
+| `fix` | one fresh fixer, below, one push at most, then step 2 again; rounds and their cap are on-the-yes's "Reviews" |
+| `wait`, `own_review` true | the driver's own review, below, then step 2 again |
+| `wait` on checks pending or the CI review's fixer | step 2 again, however long CI takes: `pr-blockers --wait` is the wait |
+| any other `wait` | the child ends `waiting`, the `why` kept whole: outside the batch, as `/prt` §2's Stop has it |
+| `you` for want of a verdict | `/prt` §2's fresh agent for that verdict, once per head, then step 2 again |
+| any other `you`, `park` | the child ends `left`, the `why` kept whole; a `fix_also` gets its fixer first |
+
+A `you` is for want of a verdict when its `why` says "no visual-clear
+verdict for this head" or "no CI verdict on this head".
+
+A nit never holds a PR. `push` is `prt`'s rule (its header): when every
+open thread is a `[nit]` or `[easy]` it reads `last`, and the fixer ends
+each one in that push under `rules/code.md`, "A nit never reaches me":
+fixed, or answered `Dropped:` or `Deferred:` and resolved. The script
+remembers that push; a later `last` is run as `none`, reply and resolve
+only, so a fresh review's nits open no new round.
+
+**The fixer** runs on the `model` step 2 returned, and its prompt is
+`/prt` §3's, verbatim, with these changes. No claim was made: the
+sentence about the claim and step 7 go. Step 1 is
+`~/.claude/bin/worker-start -C <repo> --pr <pr> --worktree
+<repo>/.claude/worktrees/fix-<pr>-<round>`, alone in its Bash call, the
+start-sha check made with `git -C`. `<push>` is step 2's, or `none` once
+the script has seen a `last`. "Never call EnterWorktree" and `/pickup`
+§1's shell block follow it.
+
+**The driver's own review.** CI's review is the round, and the driver
+starts a reviewer only where CI could not review the head: `own_review`,
+the case `/prt` §2 gives one fresh agent. It runs on `sonnet`, the model
+CI's default tier reviews on, and is never an agent that worked the PR.
+It runs the critical-review skill, never calls EnterWorktree, and
+records `~/.claude/bin/prt verdict <ref> <head sha> reviewed --by <agent id>`.
+
+**3. Merge is one command,** run by an agent on `haiku`:
+`~/.claude/bin/prt queue <ref> --merge`, with the brief's `--allow` if
+it has one. It checks config.json's `unattended_merge` against the PR as
+it stands and queues it or refuses with the reasons. No agent adds
+`merge`, `churn-ok` or `mixed-loops-ok` in a grind batch, and none runs
+`gh pr merge`. The step is skipped, and the child ends `left`, for a
+gated child and for a `note` that opens with "hold". A refusal ends the
+child `left` with its line. A call the permission classifier denies ends
+it `denied`, the denial's exact text in the outcome line, and is never
+tried another way: the PR is the user's to queue with a word.
+
+Merged means it reached main. When a later child waits on this one, the
+agent waits for the PR to leave the open state:
+`~/.claude/bin/grind-watch pr <owner/repo>#<pr>`, one Bash call at the
+longest timeout, and again while it prints `OPEN` (exit 4) and the stop
+check is clear. `MERGED` is `merged`; still open is `queued`. With no
+child waiting it reads the state once, `--timeout 0`.
+
+## The watch
+
+A hung agent sends no notification, so the driver never waits on
+notifications alone. Once the Workflow is running, one `Monitor` at the
+longest timeout it takes, armed again each time it expires and stopped
+when the script returns; it prints no line twice:
+
+```sh
+~/.claude/bin/grind-watch driver --session <session id> --clock <clock, epoch seconds> --stop-usd <live stop>
+```
+
+- `STOP clock`, `STOP budget`:
+  `~/.claude/bin/work-item log <parent-id> stop=<clock|budget>`. The
+  stop check does the rest. With no clock, leave the flag out. The live
+  stop is the brief's, less what earlier driver sessions of this parent
+  cost; the tool reads this session's `cost_usd` against it.
+- `STALL <agent> <tool> <call>` names an agent whose last tool call has
+  had no answer for `limits.grind.stall_minutes` past that call's own
+  timeout. A Skill or
+  Agent call whose own transcript is still being written is working.
+  Anything else is hung: log `stall=<child, the call>` on the parent,
+  stop the Workflow, and start it again with `resumeFromRunId` and the
+  hung child ended `left: hung`. Finished agents replay from the
+  journal; one cut off mid-work starts again, and a worker finds its
+  branch as its prompt says.
+
+A Workflow lives in the session that launched it, so the relay of
+`/pickup` §1 happens only between runs. A notice that is not the
+Workflow's, the watch's or the user's goes to a fresh sub-agent as its
+task; the driver reads the one line it returns.
+
+## The walk and the close
+
+On-the-yes's, written by the driver itself after the script returns, in
+its state worktree: committed by path, a report plan's reports with
+it, and pushed `HEAD:main`, a refused push answered by merging
+`origin/main` in and pushing again. A grind walk adds:
+
+- **A row for every child,** started or not: PR, outcome (`merged`,
+  `queued`, `left`, `waiting`, `denied`, `report`, `no-repro`, `parked`,
+  `not started`) and the why, which for `left` and `waiting` is `prt`'s
+  line and for `not started` the stop. A `queued` PR's state is read
+  again first.
+- **`actual=` is measured, with its parts:** `cost_usd` of every session
+  a `driver_session=` line on the parent names (the live metrics file
+  counts the Workflow's agents; `/orchestrate` §5 has the read), and CI's
+  runs on the plan's PRs from `~/.claude/bin/spend --by pr`. A part that
+  cannot be read is named as missing, with why, never dropped.
+- **The stop that ended it:** all done, clock, budget, meter, PR cap or
+  `stop=`.
+
+The close adds the cards a child carries: for each child merged and each
+report written, every agent-owned card it carries is logged
+`status=done evidence=<PR or report path>`; a card owned otherwise is
+named in the walk. A card that is not claimed is claimed before it is
+logged done: `work-item` takes `done` from `claimed` only.
