@@ -150,8 +150,9 @@ criteria in `config.json`.
 - **A nit never reaches me.** Nits are toil, and my reading one is the
   dear part. Every `[nit]` thread is ended by an agent before a PR is put
   in front of me, and whoever hands it over owns that: its author, a
-  driver, a scoping or batch agent. Real, with a plain fix: fixed, in
-  that pass's push; one the fixer left is the author's, same pass.
+  driver, a scoping or batch agent. An `[easy]` one is the fixer's first,
+  as above. Real, with a plain fix: fixed, in the next push the author
+  may make; one the fixer left is the author's then.
   Pedantic, or with no harm anyone can name: dropped, a reply opening
   `Dropped:` with the reason, resolved. On a governing document only a
   plain error is fixed in the PR (a typo, a broken link, a stale name);
