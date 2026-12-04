@@ -1028,3 +1028,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t022304z
 - grind --pr-cap has no hysteresis: dispatch pauses at the cap and any later run starts under it; the marker file is gone. Undo: restore the band marker block in grind ([#524](https://github.com/mark-brannan/claude/pull/524))
+
+### 20261204t022326z
+- grind --pr-cap is checked mid-run too, the start count plus one per done item, so a long run stops at the cap without refetching worklist. Undo: drop the mid-run check after the cadence pause ([#524](https://github.com/mark-brannan/claude/pull/524))
