@@ -642,9 +642,10 @@ def ensure_item(f, repo):
 # ------------------------------------------------------------------ commands
 def plan(args):
     o = parse_scope(args, ("cap", "json"))
+    # --cap beats config, and config is read only without it; read before any gh call.
+    cap = limit("pr_cap") if o["cap"] is None else o["cap"]
     label, repos = resolve_scope(o)
-    # --cap beats config, and config is read only without it.
-    cap, dry = (limit("pr_cap") if o["cap"] is None else o["cap"]), o["dry"]
+    dry = o["dry"]
     run = "prt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     # One claim read per PR and one compare per worked PR, each a network
     # call: read them side by side.
