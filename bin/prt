@@ -5,10 +5,12 @@
 # one critical review per PR, its fixes worked to the fixup contract -- is
 # the prt skill's agents.
 #
-#   prt [<scope>] [--cap N]  (default limits.prt.max_prs in config.json; 0 is none) [--dry-run] [--json]
-#       the plan. Without --dry-run it also claims each worked PR, then finds
-#       or creates its work item and logs the estimate on it; a PR that is
-#       claimed already is handed off instead. --dry-run writes nothing.
+#   prt [<scope>] [--cap N] [--dry-run] [--json]
+#       the plan. --cap N caps the PRs worked this run; the default is
+#       limits.prt.max_prs in config.json, and 0 or unset is no cap. Without
+#       --dry-run it also claims each worked PR, then finds or creates its
+#       work item and logs the estimate on it; a PR that is claimed already
+#       is handed off instead. --dry-run writes nothing.
 #   <scope>: --repo o/r (repeatable) | --project <name> | --all, [--owner <login>]
 #       --project is the owner's repos with topic project-<name>, read the
 #       way worklist reads it; --all is every source, non-archived repo of the

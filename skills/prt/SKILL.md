@@ -65,9 +65,8 @@ desk whatever the review says: claude#121
 - **Desk paths:** governing files and safety mechanics; the list lives in
   `prt`. `docs/agent_decisions.md` is the agents' own pencil log and never
   counts.
-- **The cap** on worked PRs per run, across every repo in scope, is
-  `limits.prt.max_prs` in config.json; unset or 0 is no cap. `--cap N`
-  sets it for one run. Over it, smallest first, stacked ones last.
+- **The cap** on worked PRs per run is `limits.prt.max_prs` in config.json, 0 is none; `--cap N` sets one run.
+- **Over the cap**, smallest first and stacked ones last, a PR waits for the next run.
 - **The estimate** is a guess until three spends are logged, then their
   mean; the batch line says which.
 

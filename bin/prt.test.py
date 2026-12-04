@@ -286,9 +286,11 @@ class PrtTest(unittest.TestCase):
     def test_02a_default_is_no_cap_config_sets_it_and_a_flag_beats_config(self):
         cfg = self.T / "prt-config.json"
         open_ = lambda p: [n for n, f in p.items() if not f["handoff"]]
-        # the shipped config: no cap
-        out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json"))
+        # no key: no cap
+        cfg.write_text("{}")
+        out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json", env={"PRT_CONFIG": str(cfg)}))
         self.assertEqual(out["cap"], 0)
+        self.assertEqual(len(open_(self.plan("--repo", REPO, "--dry-run", env={"PRT_CONFIG": str(cfg)}))), 5)
         self.assertEqual(len(open_(self.plan("--repo", REPO, "--dry-run"))), 5)
         # config sets it
         cfg.write_text(json.dumps({"limits": {"prt": {"max_prs": 1}}}))
