@@ -5,9 +5,9 @@ launch check every script and skill shares (bin/dispatch-room prints it).
 
 Bash is denied only when the command starts claude headless or in the
 background (`claude -p`, `--print`, `--bg`), read as shell words (shlex), so
-quoted text, redirections and heredoc bodies are data; any other command
-passes. A command that will not tokenise is a launch when `claude` and a
-headless flag both appear in it. What cannot be read (/proc, config) refuses
+quoted text and redirections are data; any other command passes. A command
+that will not tokenise, or holds a heredoc, is a launch when `claude` and a
+headless flag both appear anywhere in it. What cannot be read (/proc, config) refuses
 nothing. Reads only: /proc and config.json.
 """
 import json
@@ -40,6 +40,7 @@ def segments(command):
     and heredoc bodies dropped; None when it will not tokenise."""
     lex = shlex.shlex(command.replace("\\\n", " ").replace("`", " ; "), posix=True, punctuation_chars=PUNCT)
     lex.whitespace = " \t\r"
+    lex.commenters = ""  # a comment is words, so its newline still ends the command
     lex.whitespace_split = True
     try:
         words = list(lex)
@@ -60,7 +61,8 @@ def segments(command):
         elif w in ("<<", "<<-") and i + 1 < len(words):
             heredocs.append(words[i + 1].lstrip("-"))
             i += 1
-        elif w and set(w) <= set(PUNCT) and ("<" in w or ">" in w):  # a redirection and its target
+        elif w and set(w) <= set(PUNCT) and ("<" in w or ">" in w) and not set(w) & set("()\n"):
+            # a redirection and its target; <( and >( open a command
             i += 1
         elif w and set(w) <= set(PUNCT):
             out.append(cur)
@@ -99,9 +101,10 @@ def starts_claude(words, depth=0):
 def launches_bash(command, depth=0):
     """Does this Bash command start claude headless or in the background?"""
     segs = segments(command)
-    if segs is None:
-        return bool(LOOSE_CLAUDE.search(command) and LOOSE_FLAG.search(command))
-    return any(starts_claude(seg, depth) for seg in segs)
+    if segs is None or "<<" in command.replace("<<<", ""):  # unreadable, or a heredoc: fail closed
+        if LOOSE_CLAUDE.search(command) and LOOSE_FLAG.search(command):
+            return True
+    return any(starts_claude(seg, depth) for seg in segs or [])
 
 
 def launches(event):

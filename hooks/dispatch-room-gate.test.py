@@ -51,13 +51,16 @@ class GateTest(unittest.TestCase):
                     "FOO=\"a b\" claude -p x", "claude -cp x", "claude --print=json x", "claude 2>/dev/null -p x",
                     "</dev/null claude -p x", ">log claude --bg", "claude -p x &>/dev/null",
                     "echo \"<<EOF\"\nclaude -p x", "cat <<<\"EOF\"\nclaude -p x\nEOF",
-                    "echo 'open quote\nclaude -p x", "cat <<EOF\nbody\nEOF\nclaude -p x"):
+                    "echo 'open quote\nclaude -p x", "cat <<EOF\nbody\nEOF\nclaude -p x",
+                    "true # c\nclaude -p x", "cat <(claude -p x)", "diff >(claude --bg) y",
+                    "cat <<EOF\n\"\nEOF\nclaude -p x\n\"",
+                    "cat <<EOF\nclaude -p x\nEOF"):  # a heredoc fails closed: the cost of the line above
             self.assertIsNotNone(run(bash(cmd), "no room"), cmd)
 
     def test_other_bash_passes_without_room(self):
         for cmd in ("git status", "claude --version", "grep 'claude -p' bin/grind", "ls ~/.claude -p",
                     "echo claude -p", "mkdir -p ~/.claude", "claude-foo -p", "git commit -m \"x\nclaude -p y\"",
-                    "cat <<EOF\nclaude -p x\nEOF", "echo \"a | claude -p\"", "claude --bg-color",
+                    "echo \"a | claude -p\"", "claude --bg-color",
                     "claude mcp add foo -- npx -p x"):
             self.assertIsNone(run(bash(cmd), "no room"), cmd)
 
