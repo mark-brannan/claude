@@ -1031,3 +1031,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t022326z
 - grind --pr-cap is checked mid-run too, the start count plus one per done item, so a long run stops at the cap without refetching worklist. Undo: drop the mid-run check after the cadence pause ([#524](https://github.com/mark-brannan/claude/pull/524))
+
+### 20261204t022340z
+- grind gains --until <time> (end reason pause-until) so /shift --until stops dispatch without killing a running worker. Undo: remove --until from grind and the skill ([#524](https://github.com/mark-brannan/claude/pull/524))
