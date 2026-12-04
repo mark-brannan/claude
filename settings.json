@@ -59,6 +59,8 @@
       "Bash(~/.claude/bin/post-comment *)",
       "Bash(post-comment *)",
       "Bash(worker-start *)",
+      "Bash(~/.claude/bin/delete-remote-branches *)",
+      "Bash(delete-remote-branches *)",
       "Bash(pickup-list handoff *)",
       "Bash(~/.claude/bin/gh-resolve-thread *)"
     ],
