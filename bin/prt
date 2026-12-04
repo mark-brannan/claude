@@ -47,7 +47,8 @@
 #       print the `@mergifyio queue` line with what unattended() finds
 #       against it; post it only with --merge, and only when it finds
 #       nothing. --said-yes is the user's yes to this PR in the current turn:
-#       it waives the configurable criteria and nothing else.
+#       it waives the configurable criteria but the safety paths, which take
+#       the owner's own yes on GitHub, and nothing else.
 #
 # The lock is per PR. Before anything else is written for a worked PR, prt
 # claims it (claim-stamp.py card-claim) under a sid made for that PR in this
@@ -134,7 +135,7 @@ def budget_usd():
 
 # The unattended_merge block's keys and what each may hold. A gate is
 # true (allowed), false (never) or "owner-yes" (allowed once the repo owner
-# said yes on the PR).
+# said yes on the PR, as read_yes reads it).
 GATE = (True, False, "owner-yes")
 UNATTENDED_KEYS = {"enabled": "bool", "rounds_max": "count", "pencils_block": "bool",
                    "dependency_bumps": GATE, "releases": GATE, "governing_form": GATE,
@@ -397,13 +398,13 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
       nodes {
         number title url body isDraft isCrossRepository mergeable
         autoMergeRequest { enabledBy { login } }
-        baseRefName headRefName headRefOid additions deletions
+        baseRefName baseRefOid headRefName headRefOid additions deletions
         author { login __typename }
         files(first: 100) { totalCount nodes { path } }
         labels(first: 30) { nodes { name } }
         reviewThreads(first: 100) { totalCount nodes { isResolved
           comments(first: 1) { nodes { url body author { login __typename } } } } }
-        latestOpinionatedReviews(first: 20) { nodes { state author { login __typename } } }
+        latestOpinionatedReviews(first: 20) { nodes { state commit { oid } author { login __typename } } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
     }
@@ -480,14 +481,15 @@ def rest_pr(repo, number):
         "isDraft": pr["draft"], "mergeable": {True: "MERGEABLE", False: "CONFLICTING"}.get(pr["mergeable"], "UNKNOWN"),
         "isCrossRepository": (head["repo"] or {}).get("full_name") != base["repo"]["full_name"],
         "autoMergeRequest": {"enabledBy": {"login": (auto.get("enabled_by") or {}).get("login")}} if auto else None,
-        "baseRefName": base["ref"], "headRefName": head["ref"], "headRefOid": head["sha"],
+        "baseRefName": base["ref"], "baseRefOid": base.get("sha"), "headRefName": head["ref"], "headRefOid": head["sha"],
         "additions": pr["additions"], "deletions": pr["deletions"], "author": ghrest.actor(pr["user"]),
         "files": {"totalCount": pr["changed_files"], "nodes": [{"path": f["filename"]} for f in files]},
         "labels": {"nodes": [{"name": l["name"]} for l in pr["labels"]]},
         # The CCR route is one plain array that ignores per_page (probed 2026-10-13), so
         # 100 or more may be a truncated list: that reads as unread and hands the PR off.
         "reviewThreads": {"totalCount": len(threads) + (len(threads) >= 100), "nodes": threads},
-        "latestOpinionatedReviews": {"nodes": [{"state": r["state"], "author": ghrest.actor(r["user"])}
+        "latestOpinionatedReviews": {"nodes": [{"state": r["state"], "author": ghrest.actor(r["user"]),
+                                                "commit": {"oid": r.get("commit_id")}}
                                                for r in latest.values()]},
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": rest_rollup(repo, head["sha"])}}}]},
     }
@@ -567,20 +569,10 @@ def behind_by(repo, f):
     return int(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip().isdigit() else None
 
 
-def substantive_lines(body):
-    """The `## Substantive:` lines in the PR body, as {path: verdict}: the
-    verdict's first word (form, substantive, unknown), substantive-check's format."""
-    out, on = {}, False
-    for line in (body or "").splitlines():
-        if re.match(r"^#{1,6}\s*Substantive:?\s*$", line, re.I):
-            on = True
-        elif on and re.match(r"^#{1,6}\s", line):
-            break
-        elif on:
-            m = re.match(r"^\s*[-*]\s+`?([^`:\s]+)`?:\s*(\w+)", line)
-            if m:
-                out[m[1]] = m[2].lower()
-    return out
+def safety_rx(repo):
+    """The safety paths' pattern, with the repo's own additions."""
+    extra = SAFETY_BY_REPO.get(repo.split("/")[-1])
+    return SAFETY + ("|" + extra if extra else "")
 
 
 def facts(repo, pr):
@@ -595,9 +587,12 @@ def facts(repo, pr):
     asks = [r for r in opinions if r["state"] == "CHANGES_REQUESTED"]
     owner = repo.split("/")[0].lower()
     agents = agent_logins()
-    approved = any(r["state"] == "APPROVED" and not is_bot(r["author"])
-                   and ((r["author"] or {}).get("login") or "").lower() == owner
-                   and (r["author"] or {}).get("login") not in agents for r in opinions)
+    # The repo owner's own approvals, by the commit each approved; read_yes
+    # decides whether one is still current.
+    approved = [(r.get("commit") or {}).get("oid") or "" for r in opinions
+                if r["state"] == "APPROVED" and not is_bot(r["author"])
+                and ((r["author"] or {}).get("login") or "").lower() == owner
+                and (r["author"] or {}).get("login") not in agents]
     rollup = ((pr["commits"]["nodes"] or [{}])[0].get("commit") or {}).get("statusCheckRollup") or {}
     ci = {"SUCCESS": "green", "FAILURE": "red", "ERROR": "red", "PENDING": "pending",
           "EXPECTED": "pending"}.get(rollup.get("state"), "no checks")
@@ -607,10 +602,7 @@ def facts(repo, pr):
     desk = [name for name, rx, _ in DESK if any(re.search(rx, p) for p in desk_paths)]
     if pr["files"]["totalCount"] > len(paths):
         desk.append("files unread")
-    safety = SAFETY
-    extra = SAFETY_BY_REPO.get(repo.split("/")[-1])
-    if extra:
-        safety += "|" + extra
+    safety = safety_rx(repo)
     login = (pr["author"] or {}).get("login") or ""
     bot_author = is_bot(pr["author"]) and login not in agents
     release = "autorelease: pending" in labels or pr["headRefName"].startswith("release-please--")
@@ -627,8 +619,8 @@ def facts(repo, pr):
          "pencils": len(pencils), "depends_on": depends, "desk": desk,
          "governing": [p for p in desk_paths if any(re.search(rx, p) for _, rx, g in DESK if g)],
          "safety": [p for p in paths if re.search(safety, p)],
-         "verdicts": substantive_lines(pr["body"]),
-         "owner_yes": approved or "merge" in labels,
+         "base_oid": pr.get("baseRefOid") or "", "approved_at": approved,
+         "owner_yes": False, "yes_stale": "", "ci_form": False,
          "labels": sorted(labels), "behind": None, "draft": pr["isDraft"],
          "fork": pr["isCrossRepository"], "author": login, "bot_author": bot_author,
          "release": release,
@@ -679,10 +671,86 @@ def read_blockers(f):
     return f
 
 
+def guarded(f, path):
+    """A governing or safety path: one a stale yes must not carry past."""
+    return (not re.search(NOT_DESK, path) and any(re.search(rx, path) for _, rx, g in DESK if g)) \
+        or re.search(safety_rx(f["repo"]), path) is not None
+
+
+def changed_since(repo, a, b):
+    """The paths changed from commit a to commit b (the compare API), or None unread."""
+    p = sh(["gh", "api", f"repos/{repo}/compare/{a}...{b}", "--jq",
+            "[.files[] | .filename, (.previous_filename // empty)]"], check=False)
+    try:
+        return json.loads(p.stdout) if p.returncode == 0 else None
+    except ValueError:
+        return None
+
+
+def merge_labeller(f):
+    """(login, type) of whoever last put the merge label on, from the PR's events; ('', '') unread."""
+    p = sh(["gh", "api", f"repos/{f['repo']}/issues/{f['number']}/events", "--paginate", "--jq",
+            '.[] | select(.event == "labeled" and .label.name == "merge") | "\\(.actor.login) \\(.actor.type)"'],
+           check=False)
+    last = (p.stdout.strip().splitlines() or [""])[-1].split() if p.returncode == 0 else []
+    return (last[0], last[1]) if len(last) == 2 else ("", "")
+
+
+def read_yes(f):
+    """Whether the repo owner's yes on the PR is current. An approval counts
+    when it is the owner's own and either approved the head or nothing
+    governing or safety-related changed since the commit it approved; the
+    merge label counts when the owner's own login put it on."""
+    owner, stale = f["repo"].split("/")[0].lower(), []
+    for oid in f["approved_at"]:
+        changed = [] if oid == f["head_oid"] else changed_since(f["repo"], oid, f["head_oid"]) if oid else None
+        hit = ["an unread compare"] if changed is None else [p for p in changed if guarded(f, p)]
+        if not hit:
+            f["owner_yes"] = True
+            return f
+        stale.append(hit[0])
+    if "merge" in f["labels"]:
+        login, kind = merge_labeller(f)
+        if login.lower() == owner and kind == "User" and login not in agent_logins():
+            f["owner_yes"] = True
+            return f
+        stale.append(None)
+        f["yes_stale"] = f"merge label put on by {login or 'an unread actor'}, not the owner"
+    if stale and stale[0]:
+        f["yes_stale"] = f"approval predates a change to {stale[0]}"
+    return f
+
+
+def read_form(f):
+    """Whether CI's substantive check found the PR form only, on this head.
+    The verdict is the review triage job's notice on the head commit's check
+    run, read the way pr-blockers --ci-review reads it: from a workflow the
+    base branch calls, by github-actions, on a PR that edits no workflow file.
+    Anything else, or anything unread, is not form."""
+    if f["fork"] or not f["base_oid"]:
+        return f
+    pb = pr_blockers()
+    owner, name, n = parse_ref(f["ref"])
+    try:
+        if pb.touches_workflows(owner, name, str(n), f["head_oid"]):
+            return f
+        callers, runs = pb.head_runs(owner, name, f["head_oid"], f["base_oid"])
+    except (Exception, SystemExit):
+        return f
+    triage = [r for r in runs if pb.is_triage(r, callers) and not pb.is_pending(r)]
+    verdicts = [(r.get("startedAt") or "", r["workflow"], m) for r in triage
+                for m in [pb.VERDICT.match(x or "") for x in r.get("notices") or []] if m]
+    if len({v[1] for v in verdicts}) == 1:
+        m = sorted(verdicts, key=lambda v: v[0])[-1][2]
+        f["ci_form"] = m[2].strip().startswith("substantive-check: form only")
+    return f
+
+
 def unattended(f, um, said_yes=False):
     """Every reason the PR may NOT merge unattended; empty means it may.
-    The first block is always required; the rest is config's unattended_merge,
-    which the user's yes in the current turn (said_yes) waives."""
+    The first block is always required. The rest is config's unattended_merge;
+    the user's yes in the current turn (said_yes) waives all of it but the
+    safety paths, which take the owner's own yes on GitHub (read_yes)."""
     no = []
     if f["draft"]:
         no.append("draft")
@@ -709,14 +777,18 @@ def unattended(f, um, said_yes=False):
         no.append("files unread: more than 100")
     if f["bot_author"] and not (f["dependency"] or f["release"]):
         no.append("bot-authored: it regenerates its own branch")
-    if said_yes:
-        return no
 
     def gate(value, what):
         if value is True or (value == "owner-yes" and f["owner_yes"]):
             return
-        no.append(what + (": the user's yes on the PR (an approving review or the merge label)"
-                          if value == "owner-yes" else ": never unattended"))
+        no.append(what + (": never unattended" if value is False else
+                          f": {f['yes_stale']}" if f["yes_stale"] else
+                          ": no yes from the owner on the PR (their approval of the head, or their merge label)"))
+    # Safety paths take the owner's yes on GitHub; the user's word in a session does not waive them.
+    if f["safety"]:
+        gate(um["safety_paths"], "safety path: " + " ".join(f["safety"]))
+    if said_yes:
+        return no
     if not um["enabled"]:
         no.append("unattended merge is off in config")
     if um["pencils_block"] and f["pencils"]:
@@ -726,13 +798,12 @@ def unattended(f, um, said_yes=False):
     if f["dependency"]:
         gate(um["dependency_bumps"], "dependency bump")
     if f["governing"]:
-        # A missing or unknown verdict counts as substantive.
-        if all(f["verdicts"].get(p) == "form" for p in f["governing"]):
-            gate(um["governing_form"], "governing path, form only: " + " ".join(f["governing"]))
+        # Only CI's verdict on this head is read; no verdict counts as substantive.
+        if f["ci_form"]:
+            gate(um["governing_form"], "governing path, form only by CI: " + " ".join(f["governing"]))
         else:
-            gate(um["governing_substantive"], "governing path, substantive: " + " ".join(f["governing"]))
-    if f["safety"]:
-        gate(um["safety_paths"], "safety path: " + " ".join(f["safety"]))
+            gate(um["governing_substantive"], "governing path, substantive or no CI verdict on this head: "
+                 + " ".join(f["governing"]))
     return no
 
 
@@ -920,9 +991,14 @@ def carded_urls():
 
 
 def read_all(f, cards):
-    """The reads past facts() a PR needs for its next step: pr-blockers and the cards."""
+    """The reads past facts() a PR needs for its next step: pr-blockers, the
+    cards, the owner's yes and CI's substantive verdict."""
     read_blockers(f)
     f["carded"] = any(links(f["url"], r) for r in cards)
+    if f["approved_at"] or "merge" in f["labels"]:
+        read_yes(f)
+    if f["governing"]:
+        read_form(f)
     return f
 
 

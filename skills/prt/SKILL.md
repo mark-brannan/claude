@@ -130,8 +130,8 @@ under sid <sid>; you release that claim at the end.
    A bot finding against the substance of a governing document (a design
    doc, a decisions file, an ADR, a curia, a rules file, CLAUDE.md, the
    standing orders) is never an edit: you do not change the document.
-   Where the user has said yes on the PR (an approving review from the
-   repo owner's own login, or the `merge` label: <owner-yes>), a bot
+   Where the user has said yes on the PR (the repo owner's own approval
+   that is still current, or the owner's own `merge` label: <owner-yes>), a bot
    thread against wording they approved is declined on the thread,
    citing the approval, resolved, and listed under `reversed:`. Without
    that yes, write a Decide line and leave the thread open. Typos and
@@ -224,9 +224,12 @@ Waiting on something outside this run (1)
 only reasons are config's paths: clean, nothing open.
 
 **When the user answers** in the session: a yes to a "Yours to merge" or
-release row runs `prt queue <ref> --merge --said-yes`; an answer to a
-question goes to a fixer for that PR as its instruction, then the PR
-rejoins the rounds.
+release row runs `prt queue <ref> --merge --said-yes`. `--said-yes` is
+passed only on the user's word in the current turn, naming that PR. It
+never opens a safety path (hooks, settings, permissions, a repo's own
+list): those take the owner's approval or `merge` label on GitHub, so
+ask for that instead. An answer to a question goes to a fixer for that PR
+as its instruction, then the PR rejoins the rounds.
 
 ## Never
 

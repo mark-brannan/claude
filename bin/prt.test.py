@@ -68,6 +68,10 @@ elif a[:2] == ["api", "graphql"]:
         print(os.environ["STUB_GRAPHQL_FAIL"], file=sys.stderr)
         sys.exit(1)
     q = next((x for x in a if x.startswith("query=")), "")
+    if "checkSuites" in q:  # pr-blockers' head_runs, which read_form reuses
+        oid = next(x[4:] for x in a if x.startswith("oid="))
+        print(fixture("runs-" + oid + ".json", '{"data":{"repository":{"callers":null,"object":null}}}'))
+        sys.exit(0)
     if "pullRequest(number" in q and "reviewThreads(" in q:  # pr-blockers: no open threads
         print('{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}')
         sys.exit(0)
@@ -90,7 +94,11 @@ elif a[0] == "api" and re.match(r"repos/o/\w+/(pulls|commits)", a[1]):
         print(fixture("rest-" + key + ".json", '{"check_runs": []}' if tail == "check-runs" else
                       '{"state": "pending", "statuses": []}' if tail == "status" else "[]"))
 elif a[0] == "api" and "/compare/" in a[1]:
-    print(os.environ.get("PRT_FAKE_BEHIND", "0"))
+    base = a[1].split("/compare/")[1].split("...")[0]
+    emit(fixture("compare-" + base + ".json",
+                 '{"behind_by": %s, "files": []}' % os.environ.get("PRT_FAKE_BEHIND", "0")))
+elif a[0] == "api" and a[1].endswith("/events"):
+    emit(fixture("events-" + a[1].split("/")[-2] + ".json", "[]"))
 elif a[0] == "api" and "-X" in a:
     path = next(x for x in a if x.startswith("repos/"))
     if arg("-X") == "POST" and path.endswith("/comments"):
@@ -116,7 +124,7 @@ def node(n, paths=("bin/x",), labels=(), threads=(), body="", mergeable="MERGEAB
     return {"number": n, "title": f"pr {n}", "url": f"https://github.com/{repo}/pull/{n}",
             "body": body, "isDraft": draft, "isCrossRepository": False, "mergeable": mergeable,
             "autoMergeRequest": auto,
-            "baseRefName": "main", "headRefName": head or f"b{n}", "headRefOid": f"{n:040d}",
+            "baseRefName": "main", "baseRefOid": "b" * 40, "headRefName": head or f"b{n}", "headRefOid": f"{n:040d}",
             "additions": lines, "deletions": 0, "author": author or {"login": "me", "__typename": "User"},
             "files": {"totalCount": len(paths), "nodes": [{"path": p} for p in paths]},
             "labels": {"nodes": [{"name": l} for l in labels]},
@@ -124,7 +132,9 @@ def node(n, paths=("bin/x",), labels=(), threads=(), body="", mergeable="MERGEAB
                               "nodes": [{"isResolved": False, "comments": {"nodes": [
                                   {"url": f"https://github.com/{repo}/pull/{n}#t", "body": b, "author": a}]}}
                                   for a, b in threads]},
-            "latestOpinionatedReviews": {"nodes": [{"state": s, "author": a} for s, a in reviews]},
+            # a review is (state, author) on the head, or (state, author, the commit it reviewed)
+            "latestOpinionatedReviews": {"nodes": [{"state": r[0], "author": r[1], "commit": {
+                "oid": r[2] if len(r) > 2 else f"{n:040d}"}} for r in reviews]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": ci}}}]}}
 
 
@@ -134,7 +144,21 @@ HUMAN = {"login": "me", "__typename": "User"}
 OWNER = {"login": "o", "__typename": "User"}
 DEPENDABOT = {"login": "dependabot", "__typename": "Bot"}
 ACTIONS = {"login": "github-actions", "__typename": "Bot"}
-FORM = "## Substantive:\n- skills/x/decided.md: form\n"
+FORM = "## Substantive:\n- skills/x/decided.md: form\n- skills/x/decided.md: form\n"
+CALLER = ".github/workflows/review.yml"
+
+
+def ci_runs(verdict, workflow=CALLER, app="github-actions"):
+    """head_runs' GraphQL reply: a base-branch caller of the shared review, and a triage notice."""
+    uses = "jobs:\n  review:\n    uses: mark-brannan/.github/.github/workflows/claude-review.yml@main\n"
+    return json.dumps({"data": {"repository": {
+        "callers": {"entries": [{"path": CALLER, "object": {"text": uses}}]},
+        "object": {"checkSuites": {"pageInfo": {"hasNextPage": False}, "nodes": [{
+            "app": {"slug": app}, "workflowRun": {"file": {"path": workflow}},
+            "checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": [{
+                "name": "review / triage", "status": "COMPLETED", "conclusion": "SUCCESS",
+                "startedAt": "2026-01-01T00:00:00Z",
+                "annotations": {"nodes": [{"message": f"review triage: {verdict}"}]}}]}}]}}}}})
 PRS = [
     node(1, lines=5),
     node(2, paths=("hooks/a.sh",), lines=20),
@@ -145,13 +169,13 @@ PRS = [
     node(7, auto={"enabledBy": {"login": "me"}}),
     node(8, thread_total=101),
     node(9, paths=("docs/agent_decisions.md",), lines=11),
-    node(10, paths=("skills/x/decided.md",), lines=12),
+    node(10, paths=("skills/x/decided.md",), lines=12, body=FORM),
     node(11, mergeable="CONFLICTING", lines=13),
     node(12, draft=True),
     node(13, labels=("autorelease: pending",), author=ACTIONS, head="release-please--branches--main"),
     node(14, labels=("dependencies",), author=DEPENDABOT),
     node(15, labels=("fixup-hard",), lines=14),
-    node(16, paths=("skills/x/decided.md",), body=FORM),
+    node(16, paths=("skills/x/decided.md",)),
     node(17, paths=("CLAUDE.md",), labels=("merge",)),
     node(18, threads=((CLAUDE, "🤖 [should] [judgment] which way?"),)),
     node(19, ci="PENDING"),
@@ -188,7 +212,7 @@ def rest_fixtures(stub, repo, nodes):
             "number": k, "title": n["title"], "html_url": n["url"], "body": n["body"], "draft": n["isDraft"],
             "mergeable": {"MERGEABLE": True, "CONFLICTING": False}.get(n["mergeable"]),
             "mergeable_state": "dirty" if n["mergeable"] == "CONFLICTING" else "clean",
-            "base": {"ref": n["baseRefName"], "repo": {"full_name": repo}},
+            "base": {"ref": n["baseRefName"], "sha": n["baseRefOid"], "repo": {"full_name": repo}},
             "head": {"ref": n["headRefName"], "sha": sha, "repo": {"full_name": repo}},
             "auto_merge": auto and {"enabled_by": auto["enabledBy"]},
             "additions": n["additions"], "deletions": n["deletions"], "user": user(n["author"]),
@@ -233,6 +257,7 @@ class PrtTest(unittest.TestCase):
         (T / "bin" / "gh").chmod(0o755)
         (T / "stub" / "graphql-r.json").write_text(page(PRS))
         (T / "stub" / "graphql-s.json").write_text(page([node(1, repo="o/s", lines=3)]))
+        (T / "stub" / f"runs-{16:040d}.json").write_text(ci_runs("default (substantive-check: form only)"))
         (T / "stub" / "topic-project-p.json").write_text(json.dumps([{"name": "r"}, {"name": "s"}]))
         stamp = f"<!-- claim-stamp sid=99999999 epoch={int(time.time())} machine=host-1 -->"
         (T / "stub" / "comments-5.json").write_text(json.dumps([{"id": 1, "body": stamp}]))
@@ -285,7 +310,7 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(p[7]["why"], "auto-merge armed by me")
         self.assertIn("threads unread", p[8]["why"])
         self.assertIn("safety path: hooks/a.sh", p[2]["why"])
-        self.assertIn("governing path, substantive: skills/x/decided.md", p[10]["why"])
+        self.assertIn("governing path, substantive or no CI verdict on this head: skills/x/decided.md", p[10]["why"])
         self.assertEqual(p[9]["desk"], [])
         self.assertEqual(p[12]["why"], "draft")
         self.assertEqual(p[13]["why"], "release PR")
@@ -318,9 +343,10 @@ class PrtTest(unittest.TestCase):
         want = self.plan("--repo", REPO, "--dry-run")
         refused = "GitHub GraphQL is not available from Claude Code sessions; use the REST API (HTTP 403)"
         got = self.plan("--repo", REPO, "--dry-run", env={"STUB_GRAPHQL_FAIL": refused})
-        # #8 fakes a GraphQL page cap that the CCR route does not have. pr-blockers'
-        # own lines differ only by the threads the GraphQL stub does not serve it.
-        same = lambda p: {n: {k: v for k, v in f.items() if k != "blockers"} for n, f in p.items() if n != 8}
+        # #8 fakes a GraphQL page cap that the CCR route does not have, and #16's CI
+        # verdict is served on the GraphQL route only. pr-blockers' own lines differ
+        # only by the threads the GraphQL stub does not serve it.
+        same = lambda p: {n: {k: v for k, v in f.items() if k != "blockers"} for n, f in p.items() if n not in (8, 16)}
         self.assertEqual(same(got), same(want))
         self.assertEqual(got[6]["bot_threads"], 1)
         self.assertEqual(got[4]["human_threads"], 1)
@@ -557,16 +583,59 @@ class PrtTest(unittest.TestCase):
         self.prt("queue", f"{REPO}#3", "--merge", "--said-yes", code=1)
         self.prt("queue", f"{REPO}#1", "--merge", "--said-yes", code=1)
         self.assertEqual(self.writes()[before:], [])
+        # A safety path takes the owner's yes on GitHub; the user's word in a session is not enough.
+        out = self.prt("queue", f"https://github.com/{REPO}/pull/2", "--merge", "--said-yes", code=1)
         self.prt("queue", f"{REPO}#9", "--merge")
-        self.prt("queue", f"https://github.com/{REPO}/pull/2", "--merge", "--said-yes")
+        self.prt("queue", f"https://github.com/{REPO}/pull/10", "--merge", "--said-yes")
         self.assertEqual(self.writes()[before:], [f"pr comment 9 --repo {REPO} --body @mergifyio queue",
-                                                  f"pr comment 2 --repo {REPO} --body @mergifyio queue"])
+                                                  f"pr comment 10 --repo {REPO} --body @mergifyio queue"])
         self.assertEqual((self.T / "stub" / "comment-env").read_text().splitlines()[-1], "1",
                          "the queue post goes as the user (AGENT_BOT_OFF=1): Mergify refuses the App")
         # pencils_block true makes a Pencil line a reason again.
         env = self.config("pencils.json", dict(CONFIG, unattended_merge=dict(CONFIG["unattended_merge"],
                                                                              pencils_block=True)))
         self.assertIn("Pencil line(s)", self.prt("queue", f"{REPO}#6", env=env))
+
+    def test_08a_the_merge_label_is_a_yes_only_from_the_owner(self):
+        """#17 touches CLAUDE.md with no CI verdict: its merge label opens the gate only if the owner put it on."""
+        before = len(self.writes())
+        events = self.T / "stub" / "events-17.json"
+        for actor, ok in (({"login": "agent", "type": "Bot"}, False), ({"login": "me", "type": "User"}, False),
+                          ({"login": "o", "type": "User"}, True)):
+            events.write_text(json.dumps([{"event": "labeled", "label": {"name": "merge"}, "actor": actor}]))
+            out = self.prt("queue", f"{REPO}#17")
+            self.assertEqual("refused" not in out, ok, (actor, out))
+            if not ok:
+                self.assertIn(f"merge label put on by {actor['login']}, not the owner", out)
+        # the last labeled event is the one that counts
+        events.write_text(json.dumps([
+            {"event": "labeled", "label": {"name": "merge"}, "actor": {"login": "o", "type": "User"}},
+            {"event": "unlabeled", "label": {"name": "merge"}, "actor": {"login": "o", "type": "User"}},
+            {"event": "labeled", "label": {"name": "merge"}, "actor": {"login": "agent", "type": "Bot"}}]))
+        self.assertIn("not the owner", self.prt("queue", f"{REPO}#17"))
+        events.unlink()
+        self.assertEqual(self.writes()[before:], [])
+
+    def test_08d_ci_verdict_is_read_only_from_the_head_and_a_base_caller(self):
+        stub = self.T / "stub" / f"runs-{16:040d}.json"
+        keep = stub.read_text()
+        try:
+            self.assertNotIn("refused", self.prt("queue", f"{REPO}#16"))
+            for bad in (ci_runs("deep (substantive-check: substantive (criteria 2))"),
+                        ci_runs("default (substantive-check: form only)", workflow=".github/workflows/mine.yml"),
+                        ci_runs("default (substantive-check: form only)", app="some-app")):
+                stub.write_text(bad)
+                self.assertIn("no CI verdict on this head", self.prt("queue", f"{REPO}#16"))
+            stub.write_text(keep)
+            # a PR that edits a workflow file runs its own copy of the review: its verdict is not read
+            files = self.T / "stub" / "rest-pulls-r-16-files.json"
+            files.write_text(json.dumps([{"filename": ".github/workflows/review.yml"}]))
+            try:
+                self.assertIn("no CI verdict on this head", self.prt("queue", f"{REPO}#16"))
+            finally:
+                files.unlink()
+        finally:
+            stub.write_text(keep)
 
     def test_08b_queue_names_what_pr_blockers_finds(self):
         stub = self.T / "stub" / "commits-pr-9.json"
@@ -707,33 +776,62 @@ class PrtTest(unittest.TestCase):
         mod = load_prt()
         um = CONFIG["unattended_merge"]
 
-        def no(cfg=None, said_yes=False, **kw):
-            return mod.unattended(mod.facts("o/r", node(1, **kw)), dict(um, **(cfg or {})), said_yes)
+        changed, labeller = [], ("o", "User")
+        mod.changed_since = lambda repo, a, b: list(changed)
+        mod.merge_labeller = lambda f: labeller
+
+        def no(cfg=None, said_yes=False, ci_form=False, **kw):
+            f = mod.read_yes(mod.facts("o/r", node(1, **kw)))
+            f["ci_form"] = ci_form
+            return mod.unattended(f, dict(um, **(cfg or {})), said_yes)
 
         self.assertEqual(no(), [])
         self.assertEqual(no({"enabled": False}), ["unattended merge is off in config"])
         self.assertEqual(no({"enabled": False}, said_yes=True), [])
         gov = {"paths": ("CLAUDE.md", "bin/x")}
-        # governing: form merges on governing_form; substantive, unknown or missing on governing_substantive
-        self.assertEqual(no(body="## Substantive:\n- CLAUDE.md: form\n- bin/x: substantive (5): x\n", **gov), [])
-        self.assertEqual(no({"governing_form": False}, body="## Substantive:\n- CLAUDE.md: form\n", **gov),
-                         ["governing path, form only: CLAUDE.md: never unattended"])
-        for body in ("", "## Substantive:\n- CLAUDE.md: unknown\n", "## Substantive:\n- CLAUDE.md: substantive (2): y\n"):
+        # governing: only CI's verdict on the head is read; the body's own lines never open the gate
+        self.assertEqual(no(ci_form=True, **gov), [])
+        self.assertEqual(no({"governing_form": False}, ci_form=True, **gov),
+                         ["governing path, form only by CI: CLAUDE.md: never unattended"])
+        for body in ("", "## Substantive:\n- CLAUDE.md: form\n", "## Substantive:\n- CLAUDE.md: form\n- CLAUDE.md: form\n"):
             self.assertEqual(len(no(body=body, **gov)), 1, body)
-            self.assertIn("substantive: CLAUDE.md", no(body=body, **gov)[0])
+            self.assertIn("substantive or no CI verdict on this head: CLAUDE.md", no(body=body, **gov)[0])
             self.assertEqual(no({"governing_substantive": True}, body=body, **gov), [])
-        # owner-yes: the repo owner's own approval or the merge label, never a bot's or another login's
+        self.assertEqual(no(said_yes=True, **gov), [], "the user's yes waives governing paths")
+        # owner-yes: the owner's own approval of the head, or of an older commit with nothing guarded since
         self.assertEqual(no(reviews=(("APPROVED", OWNER),), **gov), [])
-        self.assertEqual(no(labels=("merge",), **gov), [])
+        old = ("APPROVED", OWNER, "a" * 40)
+        changed[:] = ["bin/y", "README.md"]
+        self.assertEqual(no(reviews=(old,), **gov), [])
+        changed[:] = ["bin/y", "docs/z.md"]
+        self.assertEqual(no(reviews=(old,), **gov), ["governing path, substantive or no CI verdict on this head: "
+                                                     "CLAUDE.md: approval predates a change to docs/z.md"])
+        changed[:] = ["hooks/q.sh"]
+        self.assertIn("approval predates a change to hooks/q.sh", no(reviews=(old,), **gov)[0])
+        mod.changed_since = lambda repo, a, b: None
+        self.assertIn("approval predates a change to an unread compare", no(reviews=(old,), **gov)[0])
+        mod.changed_since = lambda repo, a, b: list(changed)
+        changed[:] = []
         for who in ({"login": "o", "__typename": "Bot"}, {"login": "o[bot]", "__typename": "Bot"},
                     HUMAN, {"login": "agent", "__typename": "User"}):
             self.assertEqual(len(no(reviews=(("APPROVED", who),), **gov)), 1, who)
         self.assertEqual(len(no(reviews=(("COMMENTED", OWNER),), **gov)), 1)
-        # safety paths
+        # the merge label counts only when the owner's own login put it on
+        self.assertEqual(no(labels=("merge",), **gov), [])
+        for who in (("agent", "Bot"), ("agent[bot]", "Bot"), ("me", "User"), ("o", "Bot"), ("", "")):
+            labeller = who
+            got = no(labels=("merge",), **gov)
+            self.assertEqual(len(got), 1, who)
+            self.assertIn("not the owner", got[0])
+        labeller = ("O", "User")
+        self.assertEqual(no(labels=("merge",), **gov), [])
+        # safety paths: the owner's yes on GitHub, never the user's word in the session
         self.assertIn("safety path: hooks/a.sh", no(paths=("hooks/a.sh",))[0])
         self.assertEqual(no(paths=("hooks/a.sh",), reviews=(("APPROVED", OWNER),)), [])
         self.assertEqual(no({"safety_paths": True}, paths=("hooks/a.sh",)), [])
-        self.assertEqual(no(paths=("hooks/a.sh",), said_yes=True), [])
+        self.assertEqual(len(no(paths=("hooks/a.sh",), said_yes=True)), 1)
+        self.assertEqual(len(no(paths=("languette/scan.py",), said_yes=True)), 0, "o/r has no languette list")
+        self.assertEqual(no(paths=("hooks/a.sh",), reviews=(("APPROVED", OWNER),), said_yes=True), [])
         # pencils
         pencil = "## Pencil:\n- **risk** · a default\n"
         self.assertEqual(no(body=pencil), [])
@@ -764,9 +862,9 @@ class PrtTest(unittest.TestCase):
         mod = load_prt()
         um = CONFIG["unattended_merge"]
 
-        def step(blockers=(), rounds=0, retries=0, claims=(), **kw):
+        def step(blockers=(), rounds=0, retries=0, claims=(), ci_form=False, **kw):
             f = mod.facts("o/r", node(1, **kw))
-            f.update(blockers=list(blockers), rounds=rounds, retries=retries, claims=list(claims))
+            f.update(blockers=list(blockers), rounds=rounds, retries=retries, claims=list(claims), ci_form=ci_form)
             return mod.next_step(f, um)
 
         churn = "check failing: churn / churn (failure); fix: read its log"
@@ -803,7 +901,8 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(step(labels=("fixup-hard",), rounds=3)[0], "park")
         # clean, but a path the criteria leave to the user
         self.assertEqual(step(paths=("CLAUDE.md",))[0], "you")
-        self.assertEqual(step(paths=("CLAUDE.md",), body="## Substantive:\n- CLAUDE.md: form\n")[0], "merge")
+        self.assertEqual(step(paths=("CLAUDE.md",), body="## Substantive:\n- CLAUDE.md: form\n")[0], "you")
+        self.assertEqual(step(paths=("CLAUDE.md",), ci_form=True)[0], "merge")
 
 
     def test_11_fixer_prompt_turns_a_bot_finding_on_a_governing_doc_into_a_decide(self):
