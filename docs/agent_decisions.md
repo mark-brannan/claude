@@ -1118,3 +1118,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t110444z
 - The hand-off item names the handoff skill's steps as the mechanism, and the closing-message item and the handoff skill description are reworded to match it; the skill keeps disable-model-invocation. Undo: revert the three reworded lines on the PR ([#538](https://github.com/mark-brannan/claude/pull/538))
+
+### 20261204t111402z
+- prt parks a PR that still has work once its logged spend over all runs reaches limits.prt.pr_budget_usd, set at 5, the same as limits.grind.item_budget_usd; a clean PR past it still goes to the gate. Undo: edit limits.prt.pr_budget_usd in config.json ([#534](https://github.com/mark-brannan/claude/pull/534))
