@@ -216,6 +216,12 @@ eq "a real rebuke counts" '1' "$(fric "no, that's not what I asked for")"
 eq "a task-notification is not a rebuke" '0' "$(fric "<task-notification>no, that's not what I asked for</task-notification>")"
 eq "an agent-message is not a rebuke" '0' "$(fric "<agent-message from=x>no, that's not what I asked for</agent-message>")"
 eq "a system-reminder is not a rebuke" '0' "$(fric "<system-reminder>no, that's not what I asked for</system-reminder>")"
+eq "a cross-session-message is not a rebuke" '0' "$(fric '<cross-session-message from="x">no, that is NOT what I asked for, you idiot</cross-session-message>')"
+eq "another session's message is not a rebuke" '0' "$(fric $'Another Claude session sent a message:\nno, that is NOT what I asked for, you idiot')"
+eq "a skill body is not a rebuke" '0' "$(fric $'Base directory for this skill: /x\nNEVER MUST ALWAYS, no, that is not what I asked for')"
+eq "a sub-agent hand-back is not a rebuke" '0' "$(fric $'[Subagent hand-back] you idiot, NEVER MUST ALWAYS')"
+eq "a task-notification then a reminder is not a rebuke" '0' "$(fric $'<task-notification>\nsummary\n</task-notification>\n<system-reminder>\nHIGH SSRF IDOR\n</system-reminder>')"
+eq "a rebuke that mentions a hand-back mid-text still counts" '1' "$(fric "no, that is not what I asked for, the [Subagent hand-back] was wrong")"
 
 # Rebukes the 2026-10 sample showed going uncounted. Each is a real phrasing
 # (shortened) and must count; the calm lines beside them must not.

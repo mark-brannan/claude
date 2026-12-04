@@ -11,14 +11,18 @@
 import "prices" as $prices {search: "../lib/claude_costing"};
 
 # An enqueue is the user's own prompt unless the harness queued it for them:
-# a sub-agent hand-back (<task-notification>, <agent-message>) or injected
-# system content (<system-reminder>). Those are not the user speaking, so they
-# are neither friction nor a human turn on the decision timeline.
+# a sub-agent hand-back (<task-notification>, <agent-message>), a message from
+# another session (<cross-session-message>, "Another Claude session sent a
+# message"), a skill body ("Base directory for this skill:") or injected system
+# content (<system-reminder>). Those are not the user speaking, so they are
+# neither friction nor a human turn on the decision timeline. An enqueue carries
+# no origin field, so the harness's own wrapper at the start of the text is the
+# only signal there is; what the user pastes (<pasted_content>) is not one.
 # A non-string content is not a prompt, so `test` never sees one.
 def user_prompt:
   ((.content // "")
    | if type == "string"
-     then test("^\\s*<(task-notification|agent-message|system-reminder)\\b") | not
+     then test("^\\s*(<(task-notification|agent-message|cross-session-message|system-reminder)\\b|Another Claude session sent a message|Base directory for this skill:|\\[Subagent hand-back\\])") | not
      else false end);
 
 def lastline: split("\n") | map(select(test("\\S"))) | last // "";
