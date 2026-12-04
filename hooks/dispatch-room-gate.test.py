@@ -43,11 +43,19 @@ class GateTest(unittest.TestCase):
                     "FOO=1 claude -p hi", "env FOO=1 claude -p hi", "timeout 60 nohup claude --bg -n x",
                     "for f in x; do claude -p \"$f\"; done", "echo `claude -p hi`",
                     "\"$HOME/.local/bin/claude\" -p hi", "bash -c \"claude -p hi\"", "sh -c 'claude --bg -n x'",
-                    "ls | xargs claude -p"):
+                    "ls | xargs claude -p", "claude \\\n  -p x", "claude --model opus \\\n  -p x",
+                    "claude --append-system-prompt \"a b; c\" -p x", "xargs -I{} claude -p {}",
+                    "xargs -n1 claude -p", "timeout -k 5 300 claude -p x", "env -u X claude -p x",
+                    "bash -lc 'claude -p x'", "if claude -p x; then :; fi", "while claude -p x; do :; done",
+                    "{ claude -p x; }", "! claude -p x", "time claude -p x", "sudo claude -p x",
+                    "FOO=\"a b\" claude -p x", "claude -cp x", "claude --print=json x"):
             self.assertIsNotNone(run(bash(cmd), "no room"), cmd)
 
     def test_other_bash_passes_without_room(self):
-        for cmd in ("git status", "claude --version", "grep 'claude -p' bin/grind", "ls ~/.claude -p"):
+        for cmd in ("git status", "claude --version", "grep 'claude -p' bin/grind", "ls ~/.claude -p",
+                    "echo claude -p", "mkdir -p ~/.claude", "claude-foo -p", "git commit -m \"x\nclaude -p y\"",
+                    "cat <<EOF\nclaude -p x\nEOF", "echo \"a | claude -p\"", "claude --bg-color",
+                    "claude mcp add foo -- npx -p x"):
             self.assertIsNone(run(bash(cmd), "no room"), cmd)
 
     def test_other_tools_pass(self):
