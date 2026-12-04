@@ -195,7 +195,7 @@ off=$cache/off
 if [ "$(sj 'has("ended")')" = true ]; then
   reason=$(sj '.ended.reason // ""'); ex=$(sj '.ended.exit // "?"'); at=$(sj '.ended.at // "?"')
   case $reason in
-    pause-budget|pause-outlier|pause-cadence|pause-band|queue-exhausted) row 1 ended PASS "$reason, exit $ex, at $at" ;;
+    pause-budget|pause-outlier|pause-cadence|pause-band|pause-until|queue-exhausted) row 1 ended PASS "$reason, exit $ex, at $at" ;;
     signal|error) row 1 ended FAIL "ended by $reason, exit $ex, at $at" ;;
     *) row 1 ended FAIL "ended.reason '$reason' is not one grind writes" ;;
   esac

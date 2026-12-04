@@ -160,6 +160,8 @@ mk ended-cadence '.ended.reason = "pause-cadence"'
 expect ended-cadence 1 PASS 'a cadence pause is a clean end'
 mk ended-band '.ended.reason = "pause-band"'
 expect ended-band 1 PASS 'a review-band pause is a clean end'
+mk ended-until '.ended.reason = "pause-until"'
+expect ended-until 1 PASS 'an --until pause is a clean end'
 mk ended-odd '.ended.reason = "finished"'
 expect ended-odd 1 FAIL 'a reason grind never writes'
 
