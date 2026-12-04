@@ -1142,3 +1142,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t131438z
 - streams state lives in a streams folder beside the pickup items in the state repo streams page serves on port 8377 streams kind and loop vocabularies are constants in the tool streams reads a pickup item once, when first seen ([#545](https://github.com/mark-brannan/claude/pull/545))
+
+### 20261204t143440z
+- Left spend-gate and takeover-notice on their own stdin reads: spend-gate traces malformed input that hookio.read hides; takeover-notice keeps to json, os, sys by its docstring ([#546](https://github.com/mark-brannan/claude/pull/546))
