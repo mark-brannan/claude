@@ -39,7 +39,8 @@
 #                                         never ran
 #   prt cost <agent-id|transcript>        an agent's measured spend
 #   prt spent <o/r#n> <agent-id|transcript> --run <id>
-#       log that spend on the PR's work item, the store's own cost line, and
+#       log that spend on the PR's work item (made if it has none), the
+#       store's own cost line, and
 #       the review's row in metrics/critical-review/ (lib/critical_review.py)
 #   prt decide <o/r#n> -                  a review's Decide line on stdin
 #                                         becomes a Needs-ruling card
@@ -401,10 +402,10 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
         baseRefName baseRefOid headRefName headRefOid additions deletions
         author { login __typename }
         files(first: 100) { totalCount nodes { path } }
-        labels(first: 30) { nodes { name } }
+        labels(first: 30) { totalCount nodes { name } }
         reviewThreads(first: 100) { totalCount nodes { isResolved
           comments(first: 1) { nodes { url body author { login __typename } } } } }
-        latestOpinionatedReviews(first: 20) { nodes { state commit { oid } author { login __typename } } }
+        latestOpinionatedReviews(first: 20) { totalCount nodes { state commit { oid } author { login __typename } } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
     }
@@ -484,13 +485,13 @@ def rest_pr(repo, number):
         "baseRefName": base["ref"], "baseRefOid": base.get("sha"), "headRefName": head["ref"], "headRefOid": head["sha"],
         "additions": pr["additions"], "deletions": pr["deletions"], "author": ghrest.actor(pr["user"]),
         "files": {"totalCount": pr["changed_files"], "nodes": [{"path": f["filename"]} for f in files]},
-        "labels": {"nodes": [{"name": l["name"]} for l in pr["labels"]]},
+        "labels": {"totalCount": len(pr["labels"]), "nodes": [{"name": l["name"]} for l in pr["labels"]]},
         # The CCR route is one plain array that ignores per_page (probed 2026-10-13), so
         # 100 or more may be a truncated list: that reads as unread and hands the PR off.
         "reviewThreads": {"totalCount": len(threads) + (len(threads) >= 100), "nodes": threads},
-        "latestOpinionatedReviews": {"nodes": [{"state": r["state"], "author": ghrest.actor(r["user"]),
-                                                "commit": {"oid": r.get("commit_id")}}
-                                               for r in latest.values()]},
+        "latestOpinionatedReviews": {"totalCount": len(latest), "nodes": [
+            {"state": r["state"], "author": ghrest.actor(r["user"]), "commit": {"oid": r.get("commit_id")}}
+            for r in latest.values()]},
         "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": rest_rollup(repo, head["sha"])}}}]},
     }
 
@@ -616,6 +617,7 @@ def facts(repo, pr):
          "judgment_threads": sum(bool(JUDGMENT.search(c.get("body") or "")) for c in first),
          "threads_unread": pr["reviewThreads"]["totalCount"] > len(pr["reviewThreads"]["nodes"]),
          "changes_requested": [((r["author"] or {}).get("login") or "?") for r in asks],
+         "human_asks": [((r["author"] or {}).get("login") or "?") for r in asks if not is_bot(r["author"])],
          "pencils": len(pencils), "depends_on": depends, "desk": desk,
          "governing": [p for p in desk_paths if any(re.search(rx, p) for _, rx, g in DESK if g)],
          "safety": [p for p in paths if re.search(safety, p)],
@@ -629,7 +631,11 @@ def facts(repo, pr):
          "auto_merge": ("auto-merge armed" + (f" by {((auto.get('enabledBy') or {}).get('login') or '')}"
                                               if (auto.get("enabledBy") or {}).get("login") else ""))
          if auto else "",
-         "claims": [], "blockers": [], "carded": False, "rounds": 0, "retries": 0}
+         "claims": [], "blockers": [], "carded": False, "rounds": 0, "retries": 0,
+         # A list GitHub cut short is unread, never complete: a hidden label or review may be the one that counts.
+         "unread": [what for what, conn in (("labels", pr["labels"]), ("reviews", pr["latestOpinionatedReviews"]))
+                    if (conn.get("totalCount") if isinstance(conn.get("totalCount"), int) else -1)
+                    != len(conn["nodes"])]}
     # The review score: how much a reviewer's eyes are worth here. Conflict
     # and red CI are not in it; they put the PR in the fixer-first band.
     f["fix_first"] = f["conflicting"] or ci == "red"
@@ -659,6 +665,31 @@ def pr_blockers():
     return _blockers
 
 
+def unread_facts(repo, pr, err):
+    """The stand-in for a PR whose reply was not the shape facts() reads: it
+    merges nothing and says what could not be read."""
+    n = pr.get("number") if isinstance(pr, dict) else None
+    f = {"ref": f"{repo}#{n}", "repo": repo, "number": n, "url": f"https://github.com/{repo}/pull/{n}",
+         "title": "?", "head": "?", "base": "?", "head_oid": "", "start_sha": "", "sid": None,
+         "lines": 0, "files": 0, "conflicting": False, "ci": "unread", "bot_threads": 0,
+         "human_threads": 0, "judgment_threads": 0, "threads_unread": True, "changes_requested": [],
+         "human_asks": [], "pencils": 0, "depends_on": [], "desk": ["files unread"], "governing": [],
+         "safety": [], "base_oid": "", "approved_at": [], "owner_yes": False, "yes_stale": "",
+         "ci_form": False, "labels": [], "behind": None, "draft": False, "fork": False, "author": "",
+         "bot_author": False, "release": False, "dependency": False, "auto_merge": "", "claims": [],
+         "blockers": [], "carded": False, "rounds": 0, "retries": 0,
+         "unread": [f"the PR ({type(err).__name__}: {err})"], "fix_first": False, "score": 0,
+         "rating": "low", "model": "sonnet"}
+    return f
+
+
+def facts_or_unread(repo, pr):
+    try:
+        return facts(repo, pr)
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
+        return unread_facts(repo, pr, e)
+
+
 def read_blockers(f):
     """pr-blockers --leave-easy on the PR: its lines, or None when it could
     not read the PR."""
@@ -680,13 +711,17 @@ def guarded(f, path):
 def changed_since(repo, a, b):
     """(status, paths) of the compare API from commit a to commit b, or None
     unread. status is `identical` or `ahead` only when a is an ancestor of b."""
-    p = sh(["gh", "api", f"repos/{repo}/compare/{a}...{b}", "--jq",
-            "{status, files: [.files[]? | .filename, (.previous_filename // empty)]}"], check=False)
+    p = sh(["gh", "api", f"repos/{repo}/compare/{a}...{b}", "--jq", "{status, files}"], check=False)
     try:
         d = json.loads(p.stdout) if p.returncode == 0 else None
-        return (d.get("status"), d["files"]) if isinstance(d, dict) and isinstance(d.get("files"), list) else None
     except ValueError:
         return None
+    files = d.get("files") if isinstance(d, dict) else None
+    # The API gives at most 300 files: 300 or more may be a list cut short.
+    if not isinstance(files, list) or len(files) >= 300 or not all(
+            isinstance(x, dict) and isinstance(x.get("filename"), str) for x in files):
+        return None
+    return d.get("status"), [p for x in files for p in (x["filename"], x.get("previous_filename")) if p]
 
 
 def merge_labeller(f):
@@ -744,12 +779,15 @@ def read_form(f):
         callers, runs = pb.head_runs(owner, name, f["head_oid"], f["base_oid"])
     except (Exception, SystemExit):
         return f
-    triage = [r for r in runs if pb.is_triage(r, callers) and not pb.is_pending(r)]
-    verdicts = [(r.get("startedAt") or "", r["workflow"], m) for r in triage
-                for m in [pb.VERDICT.match(x or "") for x in r.get("notices") or []] if m]
-    if len({v[1] for v in verdicts}) == 1:
-        m = sorted(verdicts, key=lambda v: v[0])[-1][2]
-        f["ci_form"] = m[2].strip().startswith("substantive-check: form only")
+    try:
+        triage = [r for r in runs if pb.is_triage(r, callers) and not pb.is_pending(r)]
+        verdicts = [(r.get("startedAt") or "", r["workflow"], m) for r in triage
+                    for m in [pb.VERDICT.match(x or "") for x in r.get("notices") or []] if m]
+        if len({v[1] for v in verdicts}) == 1:
+            m = sorted(verdicts, key=lambda v: v[0])[-1][2]
+            f["ci_form"] = m[2].strip().startswith("substantive-check: form only")
+    except (Exception, SystemExit):
+        f["ci_form"] = False
     return f
 
 
@@ -758,7 +796,7 @@ def unattended(f, um, said_yes=False):
     The first block is always required. The rest is config's unattended_merge;
     the user's yes in the current turn (said_yes) waives all of it but the
     safety paths, which take the owner's own yes on GitHub (read_yes)."""
-    no = []
+    no = [what + " unread" for what in f["unread"]]
     if f["draft"]:
         no.append("draft")
     if f["fork"]:
@@ -779,6 +817,8 @@ def unattended(f, um, said_yes=False):
         no.extend(f["blockers"])
     if f["carded"]:
         no.append("a Needs-decision card waits on it")
+    elif f["carded"] is None:
+        no.append("Needs-decision cards unread: no work-item store")
     no.extend(f["claims"])
     if "files unread" in f["desk"]:
         no.append("files unread: more than 100")
@@ -838,12 +878,14 @@ def next_step(f, um):
         return "you", "bot-authored: it regenerates its own branch"
     if "blocked" in f["labels"]:
         return "you", "labelled blocked"
+    if f["unread"]:
+        return "you", ", ".join(f["unread"]) + " unread"
     if f["threads_unread"]:
         return "you", "threads unread: more than 100"
     if f["human_threads"]:
         return "you", f"{f['human_threads']} unresolved thread(s) from a non-bot account"
-    if any(not r.endswith("[bot]") for r in f["changes_requested"]):
-        return "you", "changes requested by " + ", ".join(f["changes_requested"])
+    if f["human_asks"]:
+        return "you", "changes requested by " + ", ".join(f["human_asks"])
     if f["judgment_threads"]:
         return "you", f"{f['judgment_threads']} Decide thread(s) open"
     guards = sorted({LABEL_GUARDS.match(l)[1] for l in lines if LABEL_GUARDS.match(l)})
@@ -993,15 +1035,20 @@ def ledger(run):
 
 
 def carded_urls():
-    """The Needs-decision cards' lines, for links() against a PR's URL."""
+    """The Needs-decision cards' lines, for links() against a PR's URL; None
+    when the store is not there, since an empty listing would read as no cards."""
+    if not items_dir().is_dir():
+        return None
     return [r for r in work_item("list").splitlines() if r.split("\t")[1:2] == ["human-ruling"]]
 
 
 def read_all(f, cards):
     """The reads past facts() a PR needs for its next step: pr-blockers, the
     cards, the owner's yes and CI's substantive verdict."""
+    if f["unread"] and f["ci"] == "unread":
+        return f
     read_blockers(f)
-    f["carded"] = any(links(f["url"], r) for r in cards)
+    f["carded"] = None if cards is None else any(links(f["url"], r) for r in cards)
     if f["approved_at"] or "merge" in f["labels"]:
         read_yes(f)
     if f["governing"]:
@@ -1028,7 +1075,7 @@ def plan(args):
     pool = ThreadPoolExecutor(8)
     nodes = [(r, pr) for r in repos for pr in open_prs(r)
              if not named or f"{r}#{pr['number']}".lower() in named]
-    prs = list(pool.map(lambda rp: facts(*rp), nodes))
+    prs = list(pool.map(lambda rp: facts_or_unread(*rp), nodes))
     cards = carded_urls()
     pr_blockers()  # load once, before the threads race on it
     list(pool.map(lambda f: read_all(f, cards), prs))
@@ -1168,7 +1215,7 @@ def render(out, work):
         print()
         for f in work:
             print(f"{f['ref']}: item {f['item']} ({f['item_was']}), estimate logged · sid {f['sid']}"
-                  f" · model {f['model']} · branch {f['head']} · start {f['start_sha']} · clone {f['clone']}")
+                  f" · model {f['model']} · owner-yes {'yes' if f['owner_yes'] else 'no'} · branch {f['head']} · start {f['start_sha']} · clone {f['clone']}")
 
 
 def clean(args):
@@ -1263,9 +1310,10 @@ def spent(args):
         die("spent takes <o/r#n> <agent-id|transcript> --run <id>")
     parse_ref(args[0])
     usd, tokens = cost(args[1:])
-    i = home_item(args[0])
-    if not i:
-        refuse(f"no work item has home={args[0]}; run prt without --dry-run first")
+    # A digest's PR may have no item yet: make it, so the run's ledger counts the spend.
+    owner, name, n = parse_ref(args[0])
+    i, _ = ensure_item({"ref": args[0], "title": args[0],
+                        "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
     cr = critical_review()
     row = cr.agent_row(agent_transcript(args[1]), args[0], run)
     known = [f"{k}={row[k]}" for k in ("model", "effort") if row[k]]
@@ -1326,7 +1374,7 @@ def queue(args):
     pr = next((p for p in open_prs(repo) if p["number"] == n), None)
     if not pr:
         refuse(f"{args[0]} is not an open pull request")
-    f = read_all(facts(repo, pr), carded_urls())
+    f = read_all(facts_or_unread(repo, pr), carded_urls())
     no = unattended(f, um, said_yes)
     line = f"{pr['url']}  @mergifyio queue"
     if not merge:

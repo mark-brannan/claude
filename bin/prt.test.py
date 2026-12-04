@@ -20,6 +20,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -117,7 +118,7 @@ else:
 
 def node(n, paths=("bin/x",), labels=(), threads=(), body="", mergeable="MERGEABLE", ci="SUCCESS",
          lines=10, repo=REPO, auto=None, thread_total=None, draft=False, author=None, head=None,
-         reviews=()):
+         reviews=(), label_total=None, review_total=None):
     """Build a GraphQL pull-request fixture with configurable triage signals.
     A thread is an author, or (author, first comment body)."""
     threads = [t if isinstance(t, tuple) else (t, "") for t in threads]
@@ -127,13 +128,15 @@ def node(n, paths=("bin/x",), labels=(), threads=(), body="", mergeable="MERGEAB
             "baseRefName": "main", "baseRefOid": "b" * 40, "headRefName": head or f"b{n}", "headRefOid": f"{n:040d}",
             "additions": lines, "deletions": 0, "author": author or {"login": "me", "__typename": "User"},
             "files": {"totalCount": len(paths), "nodes": [{"path": p} for p in paths]},
-            "labels": {"nodes": [{"name": l} for l in labels]},
+            "labels": {"totalCount": len(labels) if label_total is None else label_total,
+                       "nodes": [{"name": l} for l in labels]},
             "reviewThreads": {"totalCount": len(threads) if thread_total is None else thread_total,
                               "nodes": [{"isResolved": False, "comments": {"nodes": [
                                   {"url": f"https://github.com/{repo}/pull/{n}#t", "body": b, "author": a}]}}
                                   for a, b in threads]},
             # a review is (state, author) on the head, or (state, author, the commit it reviewed)
-            "latestOpinionatedReviews": {"nodes": [{"state": r[0], "author": r[1], "commit": {
+            "latestOpinionatedReviews": {"totalCount": len(reviews) if review_total is None else review_total,
+                                         "nodes": [{"state": r[0], "author": r[1], "commit": {
                 "oid": r[2] if len(r) > 2 else f"{n:040d}"}} for r in reviews]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": ci}}}]}}
 
@@ -677,7 +680,6 @@ class PrtTest(unittest.TestCase):
         self.prt("spent", f"{REPO}#11", "a1", "--run", "prt-x")
         text = "".join(f.read_text() for f in (self.T / "items").glob("*.md"))
         self.assertIn("cost tokens=1000000 usd=2.0 by=prt run=prt-x model=claude-sonnet effort=high", text)
-        self.prt("spent", f"{REPO}#4", "a1", "--run", "prt-x", code=1)
         rows = (self.T / "home" / ".claude" / "state" / "global" / "metrics" / "critical-review"
                 / SID[:2] / f"{SID}.jsonl").read_text().splitlines()
         self.assertEqual(len(rows), 1, "a second spent for one agent replaces its row")
@@ -688,6 +690,10 @@ class PrtTest(unittest.TestCase):
                           "by": "prt", "run": "prt-x", "model": "claude-sonnet", "effort": "high",
                           "input_tokens": 1000000, "usd": 2.0, "turns": 1})
         self.assertEqual([row[k] for k in ("fixed", "look_at", "pencil", "decide")], [1, 0, 2, 0])
+        # A digest's PR has no item yet: spent makes one, so the run's ledger counts it.
+        self.prt("spent", f"{REPO}#4", "a1", "--run", "prt-y")
+        self.assertIn("cost tokens=1000000 usd=2.0 by=prt run=prt-y",
+                      "".join(f.read_text() for f in (self.T / "items").glob("*.md")))
         # The estimate still reads the cost line with model= and effort= on it.
         spec = importlib.util.spec_from_loader("prt", importlib.machinery.SourceFileLoader("prt", str(PRT)))
         prt = importlib.util.module_from_spec(spec)
@@ -695,7 +701,7 @@ class PrtTest(unittest.TestCase):
         old = os.environ.get("WORK_ITEM_DIR")
         os.environ["WORK_ITEM_DIR"] = self.env["WORK_ITEM_DIR"]
         try:
-            self.assertEqual(prt.measured_means(), {"opus": (0.0, 0), "sonnet": (2.0, 2)})
+            self.assertEqual(prt.measured_means(), {"opus": (0.0, 0), "sonnet": (2.0, 3)})
             f = {"model": "opus", "conflicting": False, "ci": "green", "bot_threads": 0}
             means = {"opus": (10.0, 3), "sonnet": (2.0, 5)}
             self.assertEqual(prt.estimate(f, means, 5.0), 10.0, "an opus mean takes no price factor")
@@ -867,6 +873,88 @@ class PrtTest(unittest.TestCase):
         f["blockers"] = None
         self.assertIn("pr-blockers could not read the PR", mod.unattended(f, um, True)[0])
 
+    def test_14_every_read_the_gate_uses_fails_closed(self):
+        """A failed call, a missing key, a list cut short or an odd type leaves the PR not merge, saying what."""
+        import types
+        mod = load_prt()
+        um = CONFIG["unattended_merge"]
+
+        def step(pr, **extra):
+            f = mod.facts_or_unread("o/r", pr)
+            f.update(extra)
+            return mod.next_step(f, um)
+
+        self.assertEqual(step(node(1))[0], "merge")
+        # the PR's own lists, cut short: files, threads, labels, reviews
+        self.assertEqual(step(node(1, paths=("bin/x",)) | {"files": {"totalCount": 101, "nodes": [{"path": "bin/x"}]}})[0], "you")
+        self.assertEqual(step(node(1, thread_total=101)), ("you", "threads unread: more than 100"))
+        self.assertEqual(step(node(1, label_total=31)), ("you", "labels unread"))
+        self.assertEqual(step(node(1, review_total=21)), ("you", "reviews unread"))
+        no_total = node(1)
+        del no_total["labels"]["totalCount"]
+        self.assertEqual(step(no_total), ("you", "labels unread"))
+        # a missing key or an odd type anywhere in the PR's reply
+        for broken in ("files", "labels", "reviewThreads", "author", "latestOpinionatedReviews"):
+            pr = node(1)
+            del pr[broken]
+            got = step(pr)
+            self.assertEqual(got[0], "you", broken)
+            self.assertIn("the PR (KeyError", got[1])
+        pr = node(1)
+        pr["labels"] = "merge"
+        self.assertEqual(step(pr)[0], "you")
+        # the check rollup missing or unknown is not green
+        for rollup in (None, {}, {"state": "WEIRD"}):
+            pr = node(1)
+            pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"] = rollup
+            self.assertNotEqual(step(pr)[0], "merge", rollup)
+        # pr-blockers unread, a claim unread, the card store unread
+        self.assertEqual(step(node(1), blockers=None, blockers_err="unreadable")[0], "wait")
+        self.assertEqual(step(node(1), claims=["unverified: claim-stamp gave no answer"])[0], "wait")
+        self.assertEqual(step(node(1), carded=None),
+                         ("you", "Needs-decision cards unread: no work-item store"))
+
+        # the compare: failed, not JSON, files missing or of an odd shape, or 300 or more
+        def reply(rc, out):
+            mod.sh = lambda args, stdin=None, check=True: types.SimpleNamespace(returncode=rc, stdout=out, stderr="")
+            return mod.changed_since("o/r", "a", "b")
+        good = {"status": "ahead", "files": [{"filename": "x", "previous_filename": "y"}]}
+        self.assertEqual(reply(0, json.dumps(good)), ("ahead", ["x", "y"]))
+        for rc, out in ((1, json.dumps(good)), (0, "not json"), (0, '{"status": "ahead"}'),
+                        (0, '{"status": "ahead", "files": null}'), (0, '{"status": "ahead", "files": {}}'),
+                        (0, '{"status": "ahead", "files": [{"name": "x"}]}'), (0, "[]"),
+                        (0, json.dumps({"status": "ahead", "files": [{"filename": "x"}] * 300}))):
+            self.assertIsNone(reply(rc, out), out[:60])
+        # the label events: a failed read is no owner's label
+        mod.sh = lambda args, stdin=None, check=True: types.SimpleNamespace(returncode=1, stdout="", stderr="x")
+        f = mod.read_yes(mod.facts("o/r", node(1, paths=("CLAUDE.md",), labels=("merge",))))
+        self.assertFalse(f["owner_yes"])
+        self.assertIn("not the owner", f["yes_stale"])
+        # the verdict source: a failed read or an odd reply is no verdict
+        f = mod.facts("o/r", node(1, paths=("CLAUDE.md",)))
+
+        class Broken:
+            VERDICT = re.compile(r"review triage: (skip|default|deep) \((.*)\)\s*$", re.S)
+
+            def touches_workflows(self, *a):
+                return False
+
+            def head_runs(self, *a):
+                raise SystemExit(2)
+
+            def is_triage(self, r, callers):
+                return True
+
+            def is_pending(self, r):
+                return False
+        mod.pr_blockers = lambda: Broken()
+        self.assertFalse(mod.read_form(f)["ci_form"])
+        Broken.head_runs = lambda self, *a: ({"w"}, [{"workflow": "w", "notices": [7]}])
+        self.assertFalse(mod.read_form(f)["ci_form"])
+        Broken.head_runs = lambda self, *a: ({"w"}, [{"workflow": "w", "notices": None}])
+        self.assertFalse(mod.read_form(f)["ci_form"])
+        self.assertEqual(mod.next_step(f, um)[0], "you")
+
     def test_13_next_step_across_the_signals(self):
         mod = load_prt()
         um = CONFIG["unattended_merge"]
@@ -899,6 +987,9 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(step(threads=((CLAUDE, "🤖 [should] [judgment] which?"),)),
                          ("you", "1 Decide thread(s) open"))
         self.assertEqual(step(reviews=(("CHANGES_REQUESTED", HUMAN),)), ("you", "changes requested by me"))
+        # a bot's changes-requested review is no person's: it blocks the merge, not the fixer
+        self.assertEqual(step(reviews=(("CHANGES_REQUESTED", BOT),), threads=(BOT,)), ("fix", "answer bot threads"))
+        self.assertEqual(step(reviews=(("CHANGES_REQUESTED", BOT),))[0], "you")
         self.assertEqual(step(draft=True), ("you", "draft"))
         self.assertEqual(step(labels=("autorelease: pending",)), ("you", "release PR"))
         self.assertEqual(step(author=DEPENDABOT, ci="FAILURE")[0], "you")

@@ -57,8 +57,13 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
 - **fix**: one fixer (§3) per PR, in the background, as many at once as
   `~/.claude/bin/dispatch-room` allows; ask it before each start, and on
   no room the next waits for one to end.
-- **you** with no ready question: one digest agent (§4), read-only.
-- **wait** and **park**: nothing this round.
+- **you** whose `why` is a thread, a changes-requested review or a
+  Decide thread: one digest agent (§4), read-only, once per PR per run.
+  Any other `you` (a release, a draft, a fork, a path the criteria leave
+  to the user) gets none: its row is already its digest.
+- **wait** on checks pending or the CI review's fixer: `pr-blockers
+  --wait <ref>` in the background, as below. **park** and any other
+  **wait**: nothing this round.
 
 The criteria live in `config.json`'s `unattended_merge` block; `prt`
 reads them and this skill never restates them. Rounds and the budget
@@ -68,13 +73,14 @@ spend; the rest read `wait: budget`.
 
 **When a fixer reports,** log its spend (§5), then wait on that PR in the
 background with `~/.claude/bin/pr-blockers --wait <ref>`; never a sleep
-loop, never polling. When the wait ends, plan again with `--run <run id>`
+loop, never polling. When any wait ends, plan again with `--run <run id>`
 and act on the new `next`: a PR that came back clean is `merge` now; one
 with new bot threads is `fix` again until its rounds run out.
 
 **Stop** when the budget is spent, or every PR is in an end state:
 merged or queued, `you`, `park`, or `wait` on something outside the run
-(another session's claim, the merge label, a budget stop). Then §6.
+(another session's claim, the merge label, auto-merge, a budget stop).
+A PR waiting on its checks or the CI fixer is still in the run. Then §6.
 
 ## 3. The fixer
 
@@ -83,7 +89,7 @@ makes its own worktree, since the guard-worktrees hook lets an agent work
 only in one it made. The launch lines carry what the prompt needs:
 
 ```
-mark-brannan/claude#531: item 1791… (found), estimate logged · sid 3f9c… · model sonnet · branch claude/x · start 8aa7d35… · clone ~/claude
+mark-brannan/claude#531: item 1791… (found), estimate logged · sid 3f9c… · model sonnet · owner-yes no · branch claude/x · start 8aa7d35… · clone ~/claude
 ```
 
 The claim is the only lock; each agent releases its own as its last step.
@@ -167,8 +173,7 @@ reversed:
 ```
 ````
 
-`<owner-yes>` is `yes` when the plan's JSON has `owner_yes` true for the
-PR, else `no`.
+`<owner-yes>` is the launch line's `owner-yes`.
 
 ## 4. The digest
 
@@ -184,8 +189,9 @@ list as the fixer's instruction, not to the user.
 ## 5. As each agent reports
 
 - **Spend**, one line on the PR's item, which the budget reads:
-  `~/.claude/bin/prt spent <ref> <agent-id> --run <run id>`. A digest on
-  a PR with no item yet is counted in the summary's total only.
+  `~/.claude/bin/prt spent <ref> <agent-id> --run <run id>`, a digest's
+  too; it makes the PR's item if it has none. The summary's spent figure
+  is the plan's `spent`, read from these lines, never a sum kept here.
 - **Each Decide line** becomes a Needs-ruling card, so nothing is lost if
   the user leaves; its line carries the recommended answer as `default:`:
 
