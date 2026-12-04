@@ -1148,3 +1148,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t143446z
 - Left worker-start and handoff-start without lib/ on their path, so a start-up tool gains no import failure ([#546](https://github.com/mark-brannan/claude/pull/546))
+
+### 20261204t161231z
+- The watch tool is named bin/grind-watch with subcommands batch, driver, stopped and pr; it keeps its seen lines in ~/.cache/grind-watch; settings.json allows grind-watch and dispatch-room with arguments Undo: rename bin/grind-watch and its mentions in skills/grind; remove the two allow lines in settings.json ([#548](https://github.com/mark-brannan/claude/pull/548))
