@@ -365,7 +365,7 @@ Hooks handle the mechanics unprompted.
   option.
 - **Reversible is not toil.** A cheap undo never makes a change toil. A
   new convention that changes a governing variable is loop two, by the
-  double-loop test: propose it on a PR, don't build it. Its undo is not the
+  double-loop test: propose it, don't build it. Its undo is not the
   revert; it is everything routed, filed or forgotten under it
   meanwhile, and that does not come back.
 - **Screen a change before weighing its exit** (the 10 CFR 50.59 screen
