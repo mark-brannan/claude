@@ -158,10 +158,22 @@ criteria in `config.json`.
   it are both fine: a deferred one gets a reply opening `Deferred:`, is
   resolved, and is collated later from those threads. On a governing
   document a plain error is fixed (a typo, a broken link, a stale name);
-  any other nit is fixed only where the fix cannot shift the meaning,
-  and deferred otherwise. A nit is never left open, never under Decide, never a
+  a nit against the wording goes to the convergence below. A nit is
+  never left open, never under Decide, never a
   card, and never why a PR waits: a change that does good, held for a
   nit, is the do-nothing test failed.
+- **A governing document's wording converges before it reaches me.**
+  Reviewer, author and fixer work the wording between them until it
+  passes two tests. It does to an agent what it is meant to: try it on
+  hypothetical cases, and as another model would read it. And it is
+  faithful to what I asked, in principle and by example, judged against
+  my own words in the ledger or the session transcript. Wording that
+  still fully matches what I asked may merge then. Wording the agents
+  changed comes to me as one finished, polished draft, never as threads:
+  what changed and why, the risk, what may behave differently. Make the
+  case or negotiate; it merges when we agree on its value and effect. A
+  change to what the rule requires is not wording: it is a reversal or
+  a Decide line, as above.
 - **Threads are read and resolved one at a time,** never in a loop over
   "all unresolved": a bot can post between the listing and the resolve
   (dotfiles#60). A finding that shows up again is checked against the

@@ -65,10 +65,11 @@ that way is not posted, on a thread or in the summary; if it matters, it
 is a `[should]` and names the harm. A governing document is the
 exception, both ways. A plain error in one (a typo, a broken link, a
 stale name) is `[nit] [easy]` like any other. Any other nit on one is
-posted without `[easy]` and without a suggestion fence: say what reads
-wrong and never offer replacement wording, which shifts meaning in ways
-neither of us sees. Post it knowing it may be fixed here or deferred
-to a later fix-up of that document, and holds nothing either way. A nit that a
+posted without `[easy]` and may offer wording. Judge the text, and any
+wording you offer, by the two tests the PR-ownership rules name: what
+it does to an agent, on hypothetical cases and as another model would
+read it, and whether it stays faithful to what the user asked. It
+holds nothing: the author works it toward a converged draft. A nit that a
 thread on this PR already ended as `Dropped:` or `Deferred:` is never
 raised again, in any wording: read the resolved threads first.
 A finding tells the reader something the PR page does not already show:
@@ -151,7 +152,7 @@ it): you do not change the design doc, decisions file, ADR, curia, rules
 file, CLAUDE.md or standing orders on a bot's word. It becomes a Decide
 line and the thread stays open. Typos and broken links in one are yours.
 A `[nit]` against one is never a Decide line: a plain error in it is
-fixed, any other nit is fixed or deferred the way the PR-ownership rules say.
+fixed, a nit against the wording converges the way the PR-ownership rules say.
 Find what the record says (the decisions file, the issue, the PR body,
 the curia) before you reply, and write the line in those words:
 
