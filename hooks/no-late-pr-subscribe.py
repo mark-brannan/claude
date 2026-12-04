@@ -9,9 +9,9 @@ at 150k pays that 150k back on every comment, every check, for the life of
 the PR. Past the threshold the fire-and-forget path is strictly cheaper:
 push, open the PR, end the turn, archive the chat, pick the PR up fresh.
 
-This is the enforcement half of the "Babysitting a PR is cheap; polling for
-it is not" rule in ~/.claude/rules/code.md, which was prose-only and so was
-only followed when it happened to be in context.
+This is the enforcement half of the "Watching a PR" section of
+~/.claude/rules/code.md, which was prose-only and so was only followed when
+it happened to be in context.
 
 The threshold is a fraction of the window, not a fixed 100k, because a fixed
 number means different things on different plans: 100k is 50% of the default

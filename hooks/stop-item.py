@@ -132,10 +132,16 @@ def handoff_home(handoff):
     return pr_home(m[1]) if m else ""
 
 
+FINISHED = ("done", "closed")
+
+
 def homed_item(env, home):
-    """(id, status) of the newest item homed at <home>, in any status, or None."""
+    """(id, status) of the item homed at <home> that a Stop writes onto, or
+    None: the newest one still live, else the newest of the finished ones, so
+    a later done item never hides an earlier one that is still open."""
     rows = [r.split("\t")[:2] for r in work_item(env, "by-home", "--all", home).splitlines() if r.strip()]
-    return max(rows) if rows else None
+    live = [r for r in rows if r[1] not in FINISHED]
+    return max(live or rows) if rows else None
 
 
 def stop_lines(path, sid8):
@@ -206,7 +212,7 @@ def step(a):
         homed = homed_item(env, home)
         if homed:
             hid, status = homed
-            if status in ("done", "closed"):  # one item per PR, never a second
+            if status in FINISHED:  # one item per PR, never a second
                 return f"{hid} (homed, {status}): unchanged"
             work_item(env, "log", hid, "stop")
             return f"{hid} (homed): stop"
