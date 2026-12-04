@@ -93,7 +93,7 @@ def run(argv, cwd=None, timeout=None):
 
 def git(root, *args):
     import gitrun  # lib/, on sys.path once lib_state is imported
-    p = gitrun.run("-C", root, *args, errors="surrogateescape")
+    p = gitrun.exact("-C", root, *args)
     return p.returncode == 0, p.stdout.strip()
 
 
