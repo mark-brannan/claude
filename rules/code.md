@@ -108,7 +108,8 @@ project-specific facts belong in that project's own CLAUDE.md.
 
 A PR is yours until `pr-blockers` prints nothing for it, not one line.
 Then it is my turn. Merging is mine too, by the `merge` label, unless I
-say otherwise for a PR or a repo.
+say otherwise for a PR or a repo, or it meets the unattended-merge
+criteria in `config.json`.
 
 - **Threads before checks.** A running check or a long local suite is
   background: start it and work the threads while it runs. A running fixer

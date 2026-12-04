@@ -1,22 +1,38 @@
 #!/usr/bin/env python3
 # prt -- PR triage, the mechanical half. Reads every open pull request in
-# scope and prints the plan, grouped by repo: per PR its state, score,
-# intended action, model and estimate, then the batch. The judgment half --
-# one critical review per PR, its fixes worked to the fixup contract -- is
-# the prt skill's agents.
+# scope and prints the plan, grouped by repo: per PR its state, score, its
+# next step and why, model and estimate, then the batch. The judgment half --
+# fixers, digests of what needs the user, the summary -- is the prt skill's.
 #
-#   prt [<scope>] [--cap N] [--dry-run] [--json]
-#       the plan. --cap N caps the PRs worked this run; the default is
-#       limits.prt.pr_cap in config.json, and 0 or unset is no cap. A value
-#       there that is not a count of PRs refuses the run (exit 2). Without
-#       --dry-run it also claims each worked PR, then finds or creates its
-#       work item and logs the estimate on it; a PR that is claimed already
-#       is handed off instead. --dry-run writes nothing.
+#   prt [<scope>] [<ref>...] [--run <id>] [--cap N] [--budget USD] [--dry-run] [--json]
+#       the plan. Each PR gets one `next`, from its signals alone:
+#         merge  meets the unattended-merge criteria now (unattended(), which
+#                reads config.json's unattended_merge block)
+#         fix    an agent can move it: a conflict, a red check, bot threads,
+#                unsigned commits, or a fixup-hard PR's one retry on opus
+#         wait   nothing to do this round: checks pending, the CI review's
+#                fixer running, the merge label on, auto-merge armed, a live
+#                claim, over the cap, or past the budget
+#         you    needs the user: a human thread, changes requested, a Decide
+#                thread, a release, a red check only the user's label clears,
+#                a draft, a fork, or a path the criteria leave to the user
+#         park   its rounds are used up (unattended_merge.rounds_max, counted
+#                from the `prt estimate` lines on its item), or a fixup-hard
+#                retry gave up too
+#       Without --dry-run it claims each `fix` PR, then finds or creates its
+#       work item and logs the round's estimate on it. --run <id> continues a
+#       run for a later round. A round claims `fix` PRs only while the run's
+#       logged spend plus their estimates fit the budget (--budget, else
+#       limits.prt.budget_usd); the rest wait. --cap N caps the PRs claimed in
+#       a round (default limits.prt.pr_cap, 0 is none). A config value that
+#       is missing or malformed refuses the run (exit 2). --dry-run writes
+#       nothing.
 #   <scope>: --repo o/r (repeatable) | --project <name> | --all, [--owner <login>]
-#       --project is the owner's repos with topic project-<name>, read the
-#       way worklist reads it; --all is every source, non-archived repo of the
-#       owner with an open PR. With no scope flag: the checkout's project,
-#       else the checkout's repo alone.
+#       With no scope flag, every source, non-archived repo of the owner with
+#       an open PR, as --all. --project is the owner's repos with topic
+#       project-<name>, read the way worklist reads it.
+#   <ref>: owner/repo#n or a PR URL. Named PRs are the whole scope: every
+#       other PR is left out of the plan.
 #   prt clean [<scope>] [--dry-run]       remove each prt-* worktree whose PR
 #                                         no live claim holds, then prune
 #   prt release <o/r#n> <sid>             drop the claim of an agent that
@@ -27,8 +43,11 @@
 #       the review's row in metrics/critical-review/ (lib/critical_review.py)
 #   prt decide <o/r#n> -                  a review's Decide line on stdin
 #                                         becomes a Needs-ruling card
-#   prt queue <o/r#n> [--merge]           print the `@mergifyio queue` line;
-#                                         post it only with --merge
+#   prt queue <o/r#n> [--merge] [--said-yes]
+#       print the `@mergifyio queue` line with what unattended() finds
+#       against it; post it only with --merge, and only when it finds
+#       nothing. --said-yes is the user's yes to this PR in the current turn:
+#       it waives the configurable criteria and nothing else.
 #
 # The lock is per PR. Before anything else is written for a worked PR, prt
 # claims it (claim-stamp.py card-claim) under a sid made for that PR in this
@@ -44,6 +63,7 @@
 #
 # Never `gh pr merge`. Exit 1 refused, 2 usage. Python 3 stdlib only.
 import glob
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -70,26 +90,74 @@ except ImportError:
 HERE = Path(__file__).resolve().parent
 
 
-def limit(key):
-    """limits.prt.<key>, a count, read through lib/config.py (PRT_CONFIG names
-    another file first, for tests). A key that is absent or null is 0: off. A
-    config.json that cannot be read, or a value that is not a count, is a
-    usage error: a cap that cannot be read is never taken as no cap."""
-    places = ((os.environ["PRT_CONFIG"],) if os.environ.get("PRT_CONFIG") else ()) + tuple(config.PLACES)
-    name = f"limits.prt.{key}"
+def places():
+    """Where config.json is read, through lib/config.py; PRT_CONFIG names
+    another file first, for tests."""
+    return ((os.environ["PRT_CONFIG"],) if os.environ.get("PRT_CONFIG") else ()) + tuple(config.PLACES)
+
+
+def setting(name, way_out):
+    """The value at a dotted key, or None when absent; an unreadable config
+    is a usage error naming the way out."""
     try:
-        config.load(places)
+        config.load(places())
     except config.ConfigError as e:
-        die(f"{name} cannot be read ({e}): fix config.json, or pass --cap N")
+        die(f"{name} cannot be read ({e}): fix config.json{way_out}")
     try:
-        v = config.get(name, places)
+        return config.get(name, places())
     except config.ConfigError:
-        return 0
+        return None
+
+
+def limit(key):
+    """limits.prt.<key>, a count. A key that is absent or null is 0: off. A
+    value that is not a count is a usage error: a cap that cannot be read is
+    never taken as no cap."""
+    name = f"limits.prt.{key}"
+    v = setting(name, ", or pass --cap N")
     if v is None:
         return 0
     if isinstance(v, bool) or not isinstance(v, int) or v < 0:
         die(f"{name} {json.dumps(v)} is not a count of PRs: fix config.json, or pass --cap N")
     return v
+
+
+def budget_usd():
+    """limits.prt.budget_usd, dollars a run may spend. Absent is a usage
+    error, not no budget: the stop is the tool's to enforce."""
+    v = setting("limits.prt.budget_usd", ", or pass --budget USD")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+        die(f"limits.prt.budget_usd {json.dumps(v)} is not a dollar amount: fix config.json, "
+            "or pass --budget USD")
+    return float(v)
+
+
+# The unattended_merge block's keys and what each may hold. A gate is
+# true (allowed), false (never) or "owner-yes" (allowed once the repo owner
+# said yes on the PR).
+GATE = (True, False, "owner-yes")
+UNATTENDED_KEYS = {"enabled": "bool", "rounds_max": "count", "pencils_block": "bool",
+                   "dependency_bumps": GATE, "releases": GATE, "governing_form": GATE,
+                   "governing_substantive": GATE, "safety_paths": GATE}
+
+
+def unattended_config():
+    """config.json's unattended_merge block, every key checked. Missing or
+    malformed is a usage error: a merge criterion that cannot be read is
+    never taken as permission."""
+    um = setting("unattended_merge", "")
+    if not isinstance(um, dict):
+        die("unattended_merge is missing from config.json")
+    for k, kind in UNATTENDED_KEYS.items():
+        v = um.get(k)
+        ok = (isinstance(v, bool) if kind == "bool" else
+              (isinstance(v, int) and not isinstance(v, bool) and v >= 1) if kind == "count" else
+              any(v is g or (isinstance(g, str) and v == g) for g in kind))
+        if not ok:
+            die(f"unattended_merge.{k} {json.dumps(v)} is not one of "
+                + ("true, false" if kind == "bool" else "a count of 1 or more" if kind == "count"
+                   else 'true, false, "owner-yes"') + ": fix config.json")
+    return um
 
 
 # Guesses until three runs are measured; then the mean of the logged spend.
@@ -115,6 +183,12 @@ SAFETY = r"(^|/)hooks/|(^|/)settings(\.local)?\.json$|permission"
 # Safety paths a repo adds, keyed by its name: the code whose slip lets a
 # dangerous thing through.
 SAFETY_BY_REPO = {"languette": r"^languette/(guards/|(scan|run)\.py$)"}
+# A red check whose remedy is a label only the user puts on: the churn and
+# mixed-loops guards, called directly or through a reusable workflow.
+LABEL_GUARDS = re.compile(r"^check failing: (?:.+ / )?(churn|mixed-loops)\b")
+# critical-review's tag on a Decide thread.
+JUDGMENT = re.compile(r"\[judgment\]")
+DEPENDENCY_BOTS = {"dependabot", "renovate"}
 
 
 class Exit(Exception):
@@ -160,11 +234,23 @@ def gh_json(*args):
     return json.loads(sh(["gh", *args]).stdout or "null")
 
 
-def parse_ref(ref):
-    m = re.fullmatch(r"([\w.-]+)/([\w.-]+)#(\d+)", ref or "")
+REF = re.compile(r"([\w.-]+)/([\w.-]+)#(\d+)|https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)/?")
+
+
+def ref_of(s):
+    """(owner, repo, n) from owner/repo#n or a PR URL, else None."""
+    m = REF.fullmatch(s or "")
     if not m:
+        return None
+    g = m.groups()
+    return (g[0], g[1], int(g[2])) if g[0] else (g[3], g[4], int(g[5]))
+
+
+def parse_ref(ref):
+    r = ref_of(ref)
+    if not r:
         die(f"not owner/repo#n: {ref}")
-    return m[1], m[2], int(m[3])
+    return r
 
 
 def cwd_repo():
@@ -176,19 +262,6 @@ def cwd_repo():
 
 
 # ------------------------------------------------------------------ the scope
-def project_of(repo):
-    """The project a repo belongs to: its project-<name> topic, else ''."""
-    p = sh(["gh", "repo", "view", repo, "--json", "repositoryTopics"], check=False)
-    try:
-        topics = json.loads(p.stdout).get("repositoryTopics") or [] if p.returncode == 0 else []
-    except (ValueError, AttributeError):
-        topics = []
-    for t in topics:
-        if (t.get("name") or "").startswith("project-"):
-            return t["name"][len("project-"):]
-    return ""
-
-
 def project_repos(owner, project):
     """The owner's repos carrying topic project-<name>, as worklist reads them."""
     rows = gh_json("repo", "list", owner, "--topic", f"project-{project}", "--limit", "100",
@@ -208,10 +281,24 @@ def all_repos(owner):
 
 def parse_scope(args, flags=()):
     o = {"repos": [], "project": "", "all": False, "owner": "", "cap": None, "dry": False,
-         "json": False}
+         "json": False, "refs": [], "run": "", "budget": None}
     while args:
         a = args.pop(0)
-        if a == "--repo" and args:
+        if "refs" in flags and ref_of(a):
+            ow, name, n = ref_of(a)
+            o["refs"].append(f"{ow}/{name}#{n}")
+        elif a == "--run" and "run" in flags and args:
+            if not re.fullmatch(r"prt-[\w.-]+", args[0]):
+                die(f"--run {args[0]} is not a prt run id")
+            o["run"] = args.pop(0)
+        elif a == "--budget" and "budget" in flags and args:
+            try:
+                o["budget"] = float(args.pop(0))
+            except ValueError:
+                o["budget"] = -1.0
+            if not o["budget"] > 0:
+                die("--budget is not a dollar amount")
+        elif a == "--repo" and args:
             o["repos"].append(args.pop(0))
         elif a == "--project" and args:
             o["project"] = args.pop(0)
@@ -237,12 +324,16 @@ def parse_scope(args, flags=()):
 
 def resolve_scope(o):
     """(label, repos): the repos in scope, in order, and how to name them."""
-    here = cwd_repo()
-    owner = (o["owner"] or (o["repos"][0].split("/")[0] if o["repos"] else "")
-             or here.split("/")[0])
-    if not owner and (o["project"] or o["all"]):
-        owner = sh(["gh", "api", "user", "--jq", ".login"]).stdout.strip()
-    repos, label = list(o["repos"]), []
+    refs = o.get("refs") or []
+    named = [r.split("#")[0] for r in refs]
+    # Named PRs, a named repo or a flag scope it; with none of them, every repo.
+    every = o["all"] or not (o["repos"] or o["project"] or refs)
+    owner = (o["owner"] or ((o["repos"] or named)[0].split("/")[0] if o["repos"] or named else ""))
+    if not owner and (o["project"] or every):
+        owner = cwd_repo().split("/")[0] or sh(["gh", "api", "user", "--jq", ".login"]).stdout.strip()
+    repos, label = list(o["repos"]) + named, []
+    if refs:
+        label.append(", ".join(refs))
     if o["repos"]:
         label.append(", ".join(o["repos"]))
     if o["project"]:
@@ -251,17 +342,9 @@ def resolve_scope(o):
             refuse(f"no repo of {owner} carries topic project-{o['project']}")
         repos += found
         label.append(f"project {o['project']}")
-    if o["all"]:
+    if every:
         repos += all_repos(owner)
         label.append(f"every repo of {owner}")
-    if not (o["repos"] or o["project"] or o["all"]):
-        # The default is the checkout's project, not the checkout: a session
-        # in one repo of a project triages the project.
-        if not here:
-            die("no scope: pass --repo, --project or --all, or run from a checkout")
-        project = project_of(here)
-        repos = (project_repos(owner, project) if project else []) or [here]
-        label.append(f"project {project}" if project and repos != [here] else here)
     repos = list(dict.fromkeys(repos))
     if not repos:
         refuse("nothing in scope: no repo has an open PR")
@@ -319,7 +402,7 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
         files(first: 100) { totalCount nodes { path } }
         labels(first: 30) { nodes { name } }
         reviewThreads(first: 100) { totalCount nodes { isResolved
-          comments(first: 1) { nodes { url author { login __typename } } } } }
+          comments(first: 1) { nodes { url body author { login __typename } } } } }
         latestOpinionatedReviews(first: 20) { nodes { state author { login __typename } } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
@@ -389,7 +472,7 @@ def rest_pr(repo, number):
         first = []
         if not t["resolved"] and t["comment_ids"]:
             c = rest(f"repos/{repo}/pulls/comments/{t['comment_ids'][0]}")
-            first = [{"url": c["html_url"], "author": ghrest.actor(c["user"])}]
+            first = [{"url": c["html_url"], "body": c.get("body") or "", "author": ghrest.actor(c["user"])}]
         threads.append({"isResolved": t["resolved"], "comments": {"nodes": first}})
     auto = pr.get("auto_merge")
     return {
@@ -484,14 +567,37 @@ def behind_by(repo, f):
     return int(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip().isdigit() else None
 
 
+def substantive_lines(body):
+    """The `## Substantive:` lines in the PR body, as {path: verdict}: the
+    verdict's first word (form, substantive, unknown), substantive-check's format."""
+    out, on = {}, False
+    for line in (body or "").splitlines():
+        if re.match(r"^#{1,6}\s*Substantive:?\s*$", line, re.I):
+            on = True
+        elif on and re.match(r"^#{1,6}\s", line):
+            break
+        elif on:
+            m = re.match(r"^\s*[-*]\s+`?([^`:\s]+)`?:\s*(\w+)", line)
+            if m:
+                out[m[1]] = m[2].lower()
+    return out
+
+
 def facts(repo, pr):
-    """One PR's facts, score and hand-off reason; no judgment past the signals."""
+    """One PR's signals and score; no judgment past the signals. Its `next`
+    is next_step's, once pr-blockers and the store are read."""
     paths = [n["path"] for n in pr["files"]["nodes"]]
     labels = {n["name"] for n in pr["labels"]["nodes"]}
     threads = [t for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]]
-    human = [t for t in threads if not is_bot((t["comments"]["nodes"] or [{}])[0].get("author"))]
-    asks = [r for r in pr["latestOpinionatedReviews"]["nodes"]
-            if r["state"] == "CHANGES_REQUESTED" and not is_bot(r["author"])]
+    first = [(t["comments"]["nodes"] or [{}])[0] for t in threads]
+    human = [c for c in first if not is_bot(c.get("author"))]
+    opinions = pr["latestOpinionatedReviews"]["nodes"]
+    asks = [r for r in opinions if r["state"] == "CHANGES_REQUESTED"]
+    owner = repo.split("/")[0].lower()
+    agents = agent_logins()
+    approved = any(r["state"] == "APPROVED" and not is_bot(r["author"])
+                   and ((r["author"] or {}).get("login") or "").lower() == owner
+                   and (r["author"] or {}).get("login") not in agents for r in opinions)
     rollup = ((pr["commits"]["nodes"] or [{}])[0].get("commit") or {}).get("statusCheckRollup") or {}
     ci = {"SUCCESS": "green", "FAILURE": "red", "ERROR": "red", "PENDING": "pending",
           "EXPECTED": "pending"}.get(rollup.get("state"), "no checks")
@@ -501,52 +607,197 @@ def facts(repo, pr):
     desk = [name for name, rx, _ in DESK if any(re.search(rx, p) for p in desk_paths)]
     if pr["files"]["totalCount"] > len(paths):
         desk.append("files unread")
+    safety = SAFETY
+    extra = SAFETY_BY_REPO.get(repo.split("/")[-1])
+    if extra:
+        safety += "|" + extra
+    login = (pr["author"] or {}).get("login") or ""
+    bot_author = is_bot(pr["author"]) and login not in agents
+    release = "autorelease: pending" in labels or pr["headRefName"].startswith("release-please--")
+    auto = pr.get("autoMergeRequest")
     f = {"ref": f"{repo}#{pr['number']}", "repo": repo, "number": pr["number"], "url": pr["url"],
          "title": pr["title"], "head": pr["headRefName"], "base": pr["baseRefName"],
          "head_oid": pr["headRefOid"], "start_sha": pr["headRefOid"], "sid": None,
          "lines": pr["additions"] + pr["deletions"], "files": len(paths),
          "conflicting": pr["mergeable"] == "CONFLICTING", "ci": ci,
          "bot_threads": len(threads) - len(human), "human_threads": len(human),
+         "judgment_threads": sum(bool(JUDGMENT.search(c.get("body") or "")) for c in first),
+         "threads_unread": pr["reviewThreads"]["totalCount"] > len(pr["reviewThreads"]["nodes"]),
+         "changes_requested": [((r["author"] or {}).get("login") or "?") for r in asks],
          "pencils": len(pencils), "depends_on": depends, "desk": desk,
-         "labels": sorted(labels), "behind": None}
+         "governing": [p for p in desk_paths if any(re.search(rx, p) for _, rx, g in DESK if g)],
+         "safety": [p for p in paths if re.search(safety, p)],
+         "verdicts": substantive_lines(pr["body"]),
+         "owner_yes": approved or "merge" in labels,
+         "labels": sorted(labels), "behind": None, "draft": pr["isDraft"],
+         "fork": pr["isCrossRepository"], "author": login, "bot_author": bot_author,
+         "release": release,
+         "dependency": bot_author and not release and (
+             "dependencies" in labels or login.removeprefix("app/").removesuffix("[bot]") in DEPENDENCY_BOTS),
+         "auto_merge": ("auto-merge armed" + (f" by {((auto.get('enabledBy') or {}).get('login') or '')}"
+                                              if (auto.get("enabledBy") or {}).get("login") else ""))
+         if auto else "",
+         "claims": [], "blockers": [], "carded": False, "rounds": 0, "retries": 0}
     # The review score: how much a reviewer's eyes are worth here. Conflict
     # and red CI are not in it; they put the PR in the fixer-first band.
-    safety = SAFETY
-    extra = SAFETY_BY_REPO.get(repo.split("/")[-1])
-    if extra:
-        safety += "|" + extra
     f["fix_first"] = f["conflicting"] or ci == "red"
     f["score"] = (min(3, f["lines"] // 150) + (f["files"] > 5)
                   + 3 * any(n in GOVERNING for n in desk)
-                  + 2 * any(re.search(safety, p) for p in paths)
+                  + 2 * bool(f["safety"])
                   + (f["bot_threads"] > 0) + min(2, f["pencils"]) + bool(depends))
     f["rating"] = "low" if f["score"] <= 2 else "medium" if f["score"] <= 5 else "high"
-    f["model"] = "opus" if f["rating"] == "high" else "sonnet"
-    why = ""
-    if pr["isDraft"]:
-        why = "draft"
-    elif is_bot(pr["author"]) and (pr["author"] or {}).get("login") not in agent_logins():
-        why = "bot-authored: it regenerates its own branch"
-    elif pr["isCrossRepository"]:
-        why = "head is in a fork"
-    elif "blocked" in labels:
-        why = "labelled blocked"
-    elif pr.get("autoMergeRequest"):
-        by = ((pr["autoMergeRequest"].get("enabledBy") or {}).get("login") or "")
-        why = "auto-merge armed" + (f" by {by}" if by else "")
-    elif "fixup-hard" in labels:
-        why = "labelled fixup-hard: a fixer already gave up"
-    elif pr["reviewThreads"]["totalCount"] > len(pr["reviewThreads"]["nodes"]):
-        why = f"threads unread: {pr['reviewThreads']['totalCount']}, read only the first 100"
-    elif human:
-        why = f"{len(human)} unresolved thread(s) from a non-bot account"
-    elif asks:
-        why = "changes requested"
-    else:
-        held = claims(pr["url"])
-        why = "; ".join(held)
-    f["handoff"] = why
+    f["model"] = "opus" if f["rating"] == "high" or "fixup-hard" in labels else "sonnet"
+    if not (f["draft"] or f["fork"]):
+        f["claims"] = claims(pr["url"])
     return f
+
+
+_blockers = None
+
+
+def pr_blockers():
+    """bin/pr-blockers as a module, loaded once: its reads and its lines are
+    the one detector of pending checks and the CI fixer."""
+    global _blockers
+    if _blockers is None:
+        loader = importlib.machinery.SourceFileLoader("pr_blockers", str(tool("bin/pr-blockers")))
+        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("pr_blockers", loader))
+        loader.exec_module(mod)
+        _blockers = mod
+    return _blockers
+
+
+def read_blockers(f):
+    """pr-blockers --leave-easy on the PR: its lines, or None when it could
+    not read the PR."""
+    owner, name, n = parse_ref(f["ref"])
+    lines, rc = pr_blockers().attempt((owner, name, str(n)), leave_easy=True)
+    if rc:
+        f["blockers"], f["blockers_err"] = None, "not open" if rc == 3 else "unreadable"
+    else:
+        f["blockers"] = lines
+    return f
+
+
+def unattended(f, um, said_yes=False):
+    """Every reason the PR may NOT merge unattended; empty means it may.
+    The first block is always required; the rest is config's unattended_merge,
+    which the user's yes in the current turn (said_yes) waives."""
+    no = []
+    if f["draft"]:
+        no.append("draft")
+    if f["fork"]:
+        no.append("head is in a fork")
+    if "blocked" in f["labels"]:
+        no.append("labelled blocked")
+    if f["ci"] != "green" or f["conflicting"]:
+        no.append("not green and mergeable")
+    if f["threads_unread"]:
+        no.append("threads unread: more than 100")
+    if f["bot_threads"] or f["human_threads"]:
+        no.append(f"{f['bot_threads'] + f['human_threads']} unresolved thread(s)")
+    if f["changes_requested"]:
+        no.append("changes requested by " + ", ".join(f["changes_requested"]))
+    if f["blockers"] is None:
+        no.append("pr-blockers could not read the PR: " + f.get("blockers_err", "failed"))
+    else:
+        no.extend(f["blockers"])
+    if f["carded"]:
+        no.append("a Needs-decision card waits on it")
+    no.extend(f["claims"])
+    if "files unread" in f["desk"]:
+        no.append("files unread: more than 100")
+    if f["bot_author"] and not (f["dependency"] or f["release"]):
+        no.append("bot-authored: it regenerates its own branch")
+    if said_yes:
+        return no
+
+    def gate(value, what):
+        if value is True or (value == "owner-yes" and f["owner_yes"]):
+            return
+        no.append(what + (": the user's yes on the PR (an approving review or the merge label)"
+                          if value == "owner-yes" else ": never unattended"))
+    if not um["enabled"]:
+        no.append("unattended merge is off in config")
+    if um["pencils_block"] and f["pencils"]:
+        no.append(f"{f['pencils']} Pencil line(s) stand on the user's silence")
+    if f["release"]:
+        gate(um["releases"], "release PR")
+    if f["dependency"]:
+        gate(um["dependency_bumps"], "dependency bump")
+    if f["governing"]:
+        # A missing or unknown verdict counts as substantive.
+        if all(f["verdicts"].get(p) == "form" for p in f["governing"]):
+            gate(um["governing_form"], "governing path, form only: " + " ".join(f["governing"]))
+        else:
+            gate(um["governing_substantive"], "governing path, substantive: " + " ".join(f["governing"]))
+    if f["safety"]:
+        gate(um["safety_paths"], "safety path: " + " ".join(f["safety"]))
+    return no
+
+
+def fix_work(f):
+    """What a fixer can move: its actions, in the order a fixer takes them."""
+    lines = f["blockers"] or []
+    failing = [l for l in lines if l.startswith("check failing:") and not LABEL_GUARDS.match(l)]
+    return ((["resolve conflicts"] if f["conflicting"] else [])
+            + (["fix checks"] if failing or (f["ci"] == "red" and not any(LABEL_GUARDS.match(l) for l in lines)) else [])
+            + (["answer bot threads"] if f["bot_threads"] else [])
+            + (["re-sign commits"] if any(l.startswith("unsigned commit") for l in lines) else []))
+
+
+def next_step(f, um):
+    """(next, why): merge, fix, wait, you or park, from the signals alone."""
+    lines = f["blockers"] or []
+    rounds, most = f["rounds"], um["rounds_max"]
+    if f["draft"]:
+        return "you", "draft"
+    if f["fork"]:
+        return "you", "head is in a fork"
+    if f["release"]:
+        return "you", "release PR"
+    if f["bot_author"] and not f["dependency"]:
+        return "you", "bot-authored: it regenerates its own branch"
+    if "blocked" in f["labels"]:
+        return "you", "labelled blocked"
+    if f["threads_unread"]:
+        return "you", "threads unread: more than 100"
+    if f["human_threads"]:
+        return "you", f"{f['human_threads']} unresolved thread(s) from a non-bot account"
+    if any(not r.endswith("[bot]") for r in f["changes_requested"]):
+        return "you", "changes requested by " + ", ".join(f["changes_requested"])
+    if f["judgment_threads"]:
+        return "you", f"{f['judgment_threads']} Decide thread(s) open"
+    guards = sorted({LABEL_GUARDS.match(l)[1] for l in lines if LABEL_GUARDS.match(l)})
+    if guards:
+        return "you", "red " + ", ".join(guards) + ": only the user's label clears it"
+    if f["auto_merge"]:
+        return "wait", f["auto_merge"]
+    if f["claims"]:
+        return "wait", "; ".join(f["claims"])
+    if f["blockers"] is None:
+        return "wait", "pr-blockers could not read the PR: " + f.get("blockers_err", "failed")
+    if any(l.startswith(pr_blockers().FIXERS) for l in lines):
+        return "wait", "the CI review's fixer job is running"
+    work = fix_work(f)
+    if f["dependency"] and work:
+        return "you", "dependency bump: " + ", ".join(work) + "; the bot regenerates its branch"
+    if "fixup-hard" in f["labels"]:
+        if f["retries"]:
+            return "park", "fixup-hard: the retry on the stronger model gave up too"
+        if rounds >= most:
+            return "park", f"fixup-hard, {rounds} of {most} rounds used"
+        return "fix", "fixup-hard: one retry on the stronger model"
+    if work:
+        if rounds >= most:
+            return "park", f"{rounds} of {most} rounds used; still: " + ", ".join(work)
+        return "fix", ", ".join(work)
+    if f["ci"] == "pending" or any(l.startswith(pr_blockers().WAITING) for l in lines):
+        return "wait", "checks pending"
+    if "merge" in f["labels"]:
+        return "wait", "merge label on: the queue has it"
+    no = unattended(f, um)
+    return ("merge", "meets the unattended-merge criteria") if not no else ("you", "; ".join(no))
 
 
 def score_cell(f):
@@ -641,37 +892,91 @@ def ensure_item(f, repo):
     return i, "created"
 
 
+def ledger(run):
+    """One read of the store: per PR ref its rounds (the `prt estimate` lines
+    on its items) and its fixup-hard retries (those lines marked
+    retry=fixup-hard), and the dollars run has logged as spent."""
+    rounds, retries, spent_usd = {}, {}, 0.0
+    for p in glob.glob(str(items_dir() / "*.md")):
+        try:
+            text = Path(p).read_text()
+        except OSError:
+            continue
+        homes = re.findall(r"(?m)\shome=(\S+)\s*$", text)
+        est = re.findall(r"(?m)^\S+ \S+ prt estimate .*$", text)
+        if homes:
+            ref = homes[-1]
+            rounds[ref] = rounds.get(ref, 0) + len(est)
+            retries[ref] = retries.get(ref, 0) + sum("retry=fixup-hard" in l for l in est)
+        for m in re.finditer(r"(?m)^\S+ \S+ cost (?=.*\bby=prt\b)(?=.*\brun=(\S+)).*\busd=([0-9.]+)", text):
+            if m[1] == run:
+                spent_usd += float(m[2])
+    return rounds, retries, round(spent_usd, 2)
+
+
+def carded_urls():
+    """The Needs-decision cards' lines, for links() against a PR's URL."""
+    return [r for r in work_item("list").splitlines() if r.split("\t")[1:2] == ["human-ruling"]]
+
+
+def read_all(f, cards):
+    """The reads past facts() a PR needs for its next step: pr-blockers and the cards."""
+    read_blockers(f)
+    f["carded"] = any(links(f["url"], r) for r in cards)
+    return f
+
+
 # ------------------------------------------------------------------ commands
+NEXTS = ("merge", "fix", "wait", "you", "park")
+
+
 def plan(args):
-    o = parse_scope(args, ("cap", "json"))
-    # --cap beats config, and config is read only without it; read before any gh call.
+    o = parse_scope(args, ("cap", "json", "refs", "run", "budget"))
+    # Flags beat config, and config is read only without them; read before any gh call.
     cap = limit("pr_cap") if o["cap"] is None else o["cap"]
+    budget = budget_usd() if o["budget"] is None else o["budget"]
+    um = unattended_config()
     label, repos = resolve_scope(o)
     dry = o["dry"]
-    run = "prt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    # One claim read per PR and one compare per worked PR, each a network
-    # call: read them side by side.
+    run = o["run"] or "prt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    named = {r.lower() for r in o["refs"]}
+    # Claim reads, pr-blockers and compares are each a network call per PR:
+    # read them side by side.
     pool = ThreadPoolExecutor(8)
-    prs = list(pool.map(lambda rp: facts(*rp), [(r, pr) for r in repos for pr in open_prs(r)]))
-    work = [f for f in prs if not f["handoff"]]
-    work.sort(key=lambda f: (bool(f["depends_on"]), f["lines"], f["number"], f["repo"]))
-    if cap > 0:  # 0 is no cap
-        for k, f in enumerate(work):
-            if k >= cap:
-                f["handoff"] = f"over the cap of {cap}"
-        work = work[:cap]
+    nodes = [(r, pr) for r in repos for pr in open_prs(r)
+             if not named or f"{r}#{pr['number']}".lower() in named]
+    prs = list(pool.map(lambda rp: facts(*rp), nodes))
+    cards = carded_urls()
+    list(pool.map(lambda f: read_all(f, cards), prs))
+    rounds, retries, spent_usd = ledger(run)
+    for f in prs:
+        f["rounds"], f["retries"] = rounds.get(f["ref"], 0), retries.get(f["ref"], 0)
+        f["next"], f["why"] = next_step(f, um)
+        f["est_usd"] = None
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
         f["clone"] = str(clones[f["repo"]][0])
     factor = claude_costing.rates("opus")["output"] / claude_costing.rates("sonnet")["output"]
     means = measured_means()
+    work = [f for f in prs if f["next"] == "fix"]
+    work.sort(key=lambda f: (bool(f["depends_on"]), f["lines"], f["number"], f["repo"]))
+    for f in work:
+        f["est_usd"] = estimate(f, means, factor)
+    # The cap, then the budget: what this round claims fits what the run has left.
+    room, kept = budget - spent_usd, []
+    for f in work:
+        if cap > 0 and len(kept) >= cap:  # 0 is no cap
+            f["next"], f["why"] = "wait", f"over the cap of {cap}: {f['why']}"
+        elif f["est_usd"] > room:
+            f["next"], f["why"] = "wait", f"budget: ${spent_usd:.2f} spent of ${budget:.2f}: {f['why']}"
+        else:
+            room -= f["est_usd"]
+            kept.append(f)
+    work = kept
     for f, behind in zip(work, pool.map(lambda f: behind_by(f["repo"], f), work)):
         f["behind"] = behind
         # Behind is shown, never an action: the queue updates it (fixup contract, pickup skill section 6).
-        f["actions"] = (["resolve conflicts"] if f["conflicting"] else []) + \
-            (["fix checks"] if f["ci"] == "red" else []) + \
-            (["answer bot threads"] if f["bot_threads"] else []) + ["review"]
-        f["est_usd"] = estimate(f, means, factor)
+        f["actions"] = fix_work(f) or ["retry fixup-hard"]
     if not dry:
         work = launch(run, work, pool)
     total = round(sum(f["est_usd"] for f in work), 2)
@@ -681,15 +986,17 @@ def plan(args):
     source = (f"measured: per-model mean of logged prt spends ({counts})" if used and not guessed
               else f"guess: ${REVIEW_USD:.2f} a review, ${FIX_USD:.2f} a fix, opus x{factor:g}"
               + (f"; measured for {counts}" if counts else ""))
-    order = {id(f): k for k, f in enumerate(work)}
+    rank = {n: k for k, n in enumerate(NEXTS)}
     groups = []
     for r in repos:
         mine = [f for f in prs if f["repo"] == r]
-        mine.sort(key=lambda f: (id(f) not in order, order.get(id(f), 0), f["number"]))
+        mine.sort(key=lambda f: (rank[f["next"]], f["number"]))
         groups.append({"repo": r, "clone": str(clones[r][0]),
                        "cloned": (Path(clones[r][0]) / ".git").is_dir(), "prs": mine})
     out = {"scope": label, "run": run, "cap": cap, "dry_run": dry, "repos": groups,
-           "batch": {"worked": len(work), "est_usd": total, "source": source}}
+           "next": {n: sum(f["next"] == n for f in prs) for n in NEXTS},
+           "batch": {"worked": len(work), "est_usd": total, "source": source,
+                     "budget_usd": budget, "spent_usd": spent_usd}}
     if o["json"]:
         print(json.dumps(out, indent=1))
     else:
@@ -698,16 +1005,20 @@ def plan(args):
 
 
 def launch(run, work, pool):
-    """The writes, per worked PR: its repo's clone, then the claim, then the
-    work item and its estimate line. A PR that cannot be claimed is handed
-    off and nothing is written for it. Returns the PRs still worked."""
+    """The writes, per `fix` PR: its repo's clone, then the claim, then the
+    work item and the round's estimate line. A PR that cannot be claimed
+    waits and nothing is written for it. Returns the PRs still worked."""
     cloned = {r: ensure_clone(r) for r in dict.fromkeys(f["repo"] for f in work)}
+
+    def off(f, why):
+        f["next"], f["why"] = "wait", why
+
     for f in work:
         path, err = cloned[f["repo"]]
         if path:
             f["clone"] = path
         else:
-            f["handoff"] = f"no clone of {f['repo']}: {err}"
+            off(f, f"no clone of {f['repo']}: {err}")
 
     def claim(f):
         sid = uuid.uuid4().hex
@@ -715,23 +1026,23 @@ def launch(run, work, pool):
         if p.returncode == 0:
             f["sid"] = sid
         else:
-            tail = ((p.stderr or p.stdout).strip().splitlines() or ["card-claim failed"])[-1]
-            f["handoff"] = "claimed: " + tail
-    list(pool.map(claim, [f for f in work if not f["handoff"]]))
+            off(f, "claimed: " + ((p.stderr or p.stdout).strip().splitlines() or ["card-claim failed"])[-1])
+    list(pool.map(claim, [f for f in work if f["next"] == "fix"]))
     for f in work:
-        if f["handoff"]:
+        if f["next"] != "fix":
             continue
         try:
             f["item"], f["item_was"] = ensure_item(f, f["repo"])
             work_item("log", f["item"], "prt", "estimate", f"usd={f['est_usd']:.2f}",
-                      f"score={f['score']}", f"run={run}")
+                      f"score={f['score']}", f"run={run}",
+                      *(["retry=fixup-hard"] if "fixup-hard" in f["labels"] else []))
         except Exception as e:
             # A store error must not leave the claim held for an hour: release it
-            # and hand this PR off; the others go on.
+            # and let this PR wait; the others go on.
             claim_stamp("card-release", f["url"], f["sid"])
             f["sid"] = None
-            f["handoff"] = f"store write failed, claim released: {e}"
-    return [f for f in work if not f["handoff"]]
+            off(f, f"store write failed, claim released: {e}")
+    return [f for f in work if f["next"] == "fix"]
 
 
 def render(out, work):
@@ -746,20 +1057,16 @@ def render(out, work):
     def pr(f):
         return (f["repo"].split("/")[1] if many else "") + f"#{f['number']}"
 
-    rows = [("PR", "state", "score", "action", "model", "est")]
+    rows = [("PR", "state", "score", "next", "why", "model", "est")]
     heads = {}
     for g in groups:
         if not g["prs"]:
             continue
         heads[len(rows)] = f"{g['repo']} · clone {g['clone']}" + ("" if g["cloned"] else " (cloned at launch)")
         for f in g["prs"]:
-            if f["handoff"]:
-                act = ("next run: " if f["handoff"].startswith("over the cap") else "hand off: ")
-                rows.append((pr(f), "-", score_cell(f), act + f["handoff"], "-", "-"))
-            else:
-                act = ", ".join(f["actions"]) + (" · desk: " + " ".join(f["desk"]) if f["desk"] else "")
-                rows.append((pr(f), state_of(f), score_cell(f), act,
-                             f["model"], f"${f['est_usd']:.2f}"))
+            fixing = f["next"] == "fix"
+            rows.append((pr(f), state_of(f), score_cell(f), f["next"], f["why"],
+                         f["model"] if fixing else "-", f"${f['est_usd']:.2f}" if fixing else "-"))
     w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for k, r in enumerate(rows):
         if k in heads:
@@ -769,16 +1076,15 @@ def render(out, work):
     idle = [g["repo"] for g in groups if not g["prs"]]
     if idle:
         print("no open PRs: " + ", ".join(idle))
+    print("next: " + " · ".join(f"{n} {c}" for n, c in out["next"].items()))
     b = out["batch"]
-    print(f"batch: {b['worked']} reviews, est ${b['est_usd']:.2f} ({b['source']})")
-    desk = [pr(f) for f in work if f["desk"]]
-    if desk:
-        print("desk whatever the review says: " + " ".join(desk))
+    print(f"batch: {b['worked']} fixers, est ${b['est_usd']:.2f} ({b['source']}) · "
+          f"spent ${b['spent_usd']:.2f} of ${b['budget_usd']:.2f}")
     if not out["dry_run"] and work:
         print()
         for f in work:
             print(f"{f['ref']}: item {f['item']} ({f['item_was']}), estimate logged · sid {f['sid']}"
-                  f" · branch {f['head']} · start {f['start_sha']} · clone {f['clone']}")
+                  f" · model {f['model']} · branch {f['head']} · start {f['start_sha']} · clone {f['clone']}")
 
 
 def clean(args):
@@ -926,36 +1232,18 @@ def decide(args):
 
 
 def queue(args):
-    merge = "--merge" in args
-    args = [a for a in args if a != "--merge"]
+    merge, said_yes = "--merge" in args, "--said-yes" in args
+    args = [a for a in args if a not in ("--merge", "--said-yes")]
     if len(args) != 1:
-        die("queue takes <o/r#n> [--merge]")
+        die("queue takes <o/r#n> [--merge] [--said-yes]")
     owner, name, n = parse_ref(args[0])
+    um = unattended_config()
     repo = f"{owner}/{name}"
     pr = next((p for p in open_prs(repo) if p["number"] == n), None)
     if not pr:
         refuse(f"{args[0]} is not an open pull request")
-    f = facts(repo, pr)
-    no = []
-    if f["handoff"]:
-        no.append(f["handoff"])
-    if f["desk"]:
-        no.append("desk path: " + " ".join(f["desk"]))
-    if f["bot_threads"]:
-        no.append(f"{f['bot_threads']} unresolved bot thread(s)")
-    if f["pencils"]:
-        no.append(f"{f['pencils']} Pencil line(s) stand on the user's silence")
-    if f["ci"] != "green" or f["conflicting"]:
-        no.append("not green and mergeable")
-    blocked = sh([sys.executable, tool("bin/pr-blockers"), args[0]], check=False)
-    if blocked.returncode == 0:
-        pass
-    elif blocked.returncode == 1 and blocked.stdout.strip():
-        no.extend(blocked.stdout.strip().splitlines())
-    else:
-        no.append("pr-blockers could not read the PR: " + ((blocked.stderr.strip().splitlines() or ["failed"])[-1]))
-    if any(r.split("\t")[1:2] == ["human-ruling"] and links(pr["url"], r) for r in work_item("list").splitlines()):
-        no.append("a Needs-decision card waits on it")
+    f = read_all(facts(repo, pr), carded_urls())
+    no = unattended(f, um, said_yes)
     line = f"{pr['url']}  @mergifyio queue"
     if not merge:
         print(line + ("  (would be refused: " + "; ".join(no) + ")" if no else ""))
@@ -965,7 +1253,7 @@ def queue(args):
     # As the user, not the agent App: Mergify refuses a command from a sender
     # without write access, and arming a merge stays the user's.
     sh(["env", "AGENT_BOT_OFF=1", "gh", "pr", "comment", str(n), "--repo", repo, "--body", "@mergifyio queue"])
-    print(f"queued {args[0]}")
+    print(f"queued {repo}#{n}")
     return 0
 
 

@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 # Tests for prt. Run: python3 bin/prt.test.py
 #
-# What matters: a dry run writes nothing and posts nothing; a PR another
-# session, run or human holds is handed off, and so is one whose claim could
-# not be read; a governing path goes to the desk, the agents' own pencil log
-# does not; the cap holds; a launch claims each worked PR before writing
-# anything for it, and a PR it cannot claim gets nothing written; a second
-# run finds the first one's PRs claimed; the scope is a repo, a project, or
-# the checkout's project by default; a Decide line becomes one Needs-ruling
-# card, and pull/1 is not pull/12; spend is priced from the agent's
-# transcript and recorded as one critical-review row; the queue line is only printed unless --merge, and --merge
-# refuses a desk PR; clean removes only the prt-* worktrees nothing claims.
+# What matters: a dry run writes nothing and posts nothing; every PR gets
+# one next step (merge, fix, wait, you, park) from its signals; unattended()
+# reads every unattended_merge value and the always-required checks hold
+# whatever config or the user's yes says; a PR another session holds waits,
+# and so does one whose claim could not be read; the cap and the budget
+# hold, counting what a continued run already spent; rounds run out into
+# park, and so does a fixup-hard retry that gave up; missing or malformed
+# config exits 2; a launch claims each fix PR before writing anything for
+# it; the scope is every repo by default, and named PRs are the whole scope;
+# a Decide line becomes one Needs-ruling card, and pull/1 is not pull/12;
+# spend is priced from the agent's transcript and recorded as one
+# critical-review row; the queue line is only printed unless --merge, and
+# --merge enforces the criteria; clean removes only the prt-* worktrees
+# nothing claims.
 # `gh` is a stub serving fixtures; every call it gets is logged.
 import importlib.machinery
 import importlib.util
@@ -104,25 +108,33 @@ else:
 
 
 def node(n, paths=("bin/x",), labels=(), threads=(), body="", mergeable="MERGEABLE", ci="SUCCESS",
-         lines=10, repo=REPO, auto=None, thread_total=None):
-    """Build a GraphQL pull-request fixture with configurable triage signals."""
+         lines=10, repo=REPO, auto=None, thread_total=None, draft=False, author=None, head=None,
+         reviews=()):
+    """Build a GraphQL pull-request fixture with configurable triage signals.
+    A thread is an author, or (author, first comment body)."""
+    threads = [t if isinstance(t, tuple) else (t, "") for t in threads]
     return {"number": n, "title": f"pr {n}", "url": f"https://github.com/{repo}/pull/{n}",
-            "body": body, "isDraft": False, "isCrossRepository": False, "mergeable": mergeable,
+            "body": body, "isDraft": draft, "isCrossRepository": False, "mergeable": mergeable,
             "autoMergeRequest": auto,
-            "baseRefName": "main", "headRefName": f"b{n}", "headRefOid": f"{n:040d}",
-            "additions": lines, "deletions": 0, "author": {"login": "me", "__typename": "User"},
+            "baseRefName": "main", "headRefName": head or f"b{n}", "headRefOid": f"{n:040d}",
+            "additions": lines, "deletions": 0, "author": author or {"login": "me", "__typename": "User"},
             "files": {"totalCount": len(paths), "nodes": [{"path": p} for p in paths]},
             "labels": {"nodes": [{"name": l} for l in labels]},
             "reviewThreads": {"totalCount": len(threads) if thread_total is None else thread_total,
                               "nodes": [{"isResolved": False, "comments": {"nodes": [
-                                  {"url": f"https://github.com/{repo}/pull/{n}#t", "author": a}]}}
-                                  for a in threads]},
-            "latestOpinionatedReviews": {"nodes": []},
+                                  {"url": f"https://github.com/{repo}/pull/{n}#t", "body": b, "author": a}]}}
+                                  for a, b in threads]},
+            "latestOpinionatedReviews": {"nodes": [{"state": s, "author": a} for s, a in reviews]},
             "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": ci}}}]}}
 
 
 BOT = {"login": "coderabbitai", "__typename": "Bot"}
+CLAUDE = {"login": "claude", "__typename": "Bot"}
 HUMAN = {"login": "me", "__typename": "User"}
+OWNER = {"login": "o", "__typename": "User"}
+DEPENDABOT = {"login": "dependabot", "__typename": "Bot"}
+ACTIONS = {"login": "github-actions", "__typename": "Bot"}
+FORM = "## Substantive:\n- skills/x/decided.md: form\n"
 PRS = [
     node(1, lines=5),
     node(2, paths=("hooks/a.sh",), lines=20),
@@ -134,15 +146,33 @@ PRS = [
     node(8, thread_total=101),
     node(9, paths=("docs/agent_decisions.md",), lines=11),
     node(10, paths=("skills/x/decided.md",), lines=12),
+    node(11, mergeable="CONFLICTING", lines=13),
+    node(12, draft=True),
+    node(13, labels=("autorelease: pending",), author=ACTIONS, head="release-please--branches--main"),
+    node(14, labels=("dependencies",), author=DEPENDABOT),
+    node(15, labels=("fixup-hard",), lines=14),
+    node(16, paths=("skills/x/decided.md",), body=FORM),
+    node(17, paths=("CLAUDE.md",), labels=("merge",)),
+    node(18, threads=((CLAUDE, "🤖 [should] [judgment] which way?"),)),
+    node(19, ci="PENDING"),
 ]
+# What each fixture PR's next step is under the default config.
+NEXT = {1: "merge", 2: "you", 3: "you", 4: "you", 5: "wait", 6: "fix", 7: "wait", 8: "you", 9: "merge",
+        10: "you", 11: "fix", 12: "you", 13: "you", 14: "merge", 15: "fix", 16: "merge", 17: "wait",
+        18: "you", 19: "wait"}
+FIXES = (f"{REPO}#6", f"{REPO}#11", f"{REPO}#15")
+CONFIG = {"limits": {"prt": {"pr_cap": 0, "budget_usd": 60}},
+          "unattended_merge": {"enabled": True, "rounds_max": 3, "pencils_block": False,
+                               "dependency_bumps": True, "releases": False, "governing_form": True,
+                               "governing_substantive": "owner-yes", "safety_paths": "owner-yes"}}
 
 
 def rest_fixtures(stub, repo, nodes):
     """Write the REST/CCR shape of GraphQL fixture nodes, route by route."""
     name = repo.split("/")[1]
-    rollup = {"SUCCESS": [{"status": "completed", "conclusion": "success"}],
-              "FAILURE": [{"status": "completed", "conclusion": "failure"}],
-              "PENDING": [{"status": "in_progress", "conclusion": None}]}
+    rollup = {"SUCCESS": [{"name": "build", "status": "completed", "conclusion": "success"}],
+              "FAILURE": [{"name": "build", "status": "completed", "conclusion": "failure"}],
+              "PENDING": [{"name": "build", "status": "in_progress", "conclusion": None}]}
 
     def put(key, data):
         (stub / f"rest-{key}.json").write_text(json.dumps(data))
@@ -157,6 +187,7 @@ def rest_fixtures(stub, repo, nodes):
         put(f"pulls-{name}-{k}", {
             "number": k, "title": n["title"], "html_url": n["url"], "body": n["body"], "draft": n["isDraft"],
             "mergeable": {"MERGEABLE": True, "CONFLICTING": False}.get(n["mergeable"]),
+            "mergeable_state": "dirty" if n["mergeable"] == "CONFLICTING" else "clean",
             "base": {"ref": n["baseRefName"], "repo": {"full_name": repo}},
             "head": {"ref": n["headRefName"], "sha": sha, "repo": {"full_name": repo}},
             "auto_merge": auto and {"enabled_by": auto["enabledBy"]},
@@ -170,7 +201,7 @@ def rest_fixtures(stub, repo, nodes):
             for i in range(len(threads))])
         for i, t in enumerate(threads):
             c = t["comments"]["nodes"][0]
-            put(f"comment-{k * 100 + i}", {"html_url": c["url"], "user": user(c["author"])})
+            put(f"comment-{k * 100 + i}", {"html_url": c["url"], "body": c["body"], "user": user(c["author"])})
         state = n["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"]
         put(f"commits-{name}-{sha}-check-runs", {"check_runs": rollup[state]})
 
@@ -178,6 +209,16 @@ def rest_fixtures(stub, repo, nodes):
 def page(nodes):
     return json.dumps({"data": {"repository": {"pullRequests": {
         "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}}})
+
+
+def load_prt():
+    """prt as a module, its claim read switched off, for the unit tests."""
+    loader = importlib.machinery.SourceFileLoader("prt_mod", str(PRT))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("prt_mod", loader))
+    loader.exec_module(mod)
+    mod.claims = lambda url: []
+    mod._agent = {"agent[bot]", "agent", "app/agent"}
+    return mod
 
 
 class PrtTest(unittest.TestCase):
@@ -203,7 +244,10 @@ class PrtTest(unittest.TestCase):
                    "TMPDIR": str(T / "tmp"), "XDG_CACHE_HOME": str(T / "cache"),
                    # every run reads this fixture, never the checkout's config.json
                    "PRT_CONFIG": str(T / "config.json")}
-        (T / "config.json").write_text("{}")
+        (T / "config.json").write_text(json.dumps(CONFIG))
+        (T / "stub" / "search.json").write_text(json.dumps(
+            [{"repository": {"nameWithOwner": r}} for r in ("o/r", "o/s", "o/r")]))
+        (T / "stub" / "repos.json").write_text(json.dumps([{"nameWithOwner": r} for r in ("o/r", "o/s", "o/t")]))
 
     @classmethod
     def tearDownClass(cls):
@@ -231,29 +275,42 @@ class PrtTest(unittest.TestCase):
         return [c for c in self.calls() if c.startswith(("pr comment", "repo clone"))
                 or " -X " in f" {c} "]
 
-    def test_01_dry_run_plans_and_writes_nothing(self):
-        p = self.plan("--repo", REPO, "--dry-run")
-        self.assertEqual(p[3]["handoff"], "labelled blocked")
-        self.assertIn("non-bot", p[4]["handoff"])
-        self.assertIn("claimed by 99999999", p[5]["handoff"])
-        self.assertEqual(p[7]["handoff"], "auto-merge armed by me")
-        self.assertIn("threads unread", p[8]["handoff"])
-        self.assertEqual(p[2]["desk"], ["hooks/"])
+    def test_01_dry_run_plans_a_next_step_for_every_pr_and_writes_nothing(self):
+        out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json"))
+        p = {f["number"]: f for g in out["repos"] for f in g["prs"]}
+        self.assertEqual({n: f["next"] for n, f in p.items()}, NEXT)
+        self.assertEqual(p[3]["why"], "labelled blocked")
+        self.assertIn("non-bot", p[4]["why"])
+        self.assertIn("claimed by 99999999", p[5]["why"])
+        self.assertEqual(p[7]["why"], "auto-merge armed by me")
+        self.assertIn("threads unread", p[8]["why"])
+        self.assertIn("safety path: hooks/a.sh", p[2]["why"])
+        self.assertIn("governing path, substantive: skills/x/decided.md", p[10]["why"])
         self.assertEqual(p[9]["desk"], [])
-        self.assertEqual(p[10]["desk"], ["decided.md"])
-        self.assertEqual(p[1]["handoff"], "")
+        self.assertEqual(p[12]["why"], "draft")
+        self.assertEqual(p[13]["why"], "release PR")
+        self.assertIn("Decide thread", p[18]["why"])
+        self.assertEqual(p[19]["why"], "checks pending")
+        self.assertIn("merge label", p[17]["why"])
+        self.assertEqual((p[15]["why"], p[15]["model"]), ("fixup-hard: one retry on the stronger model", "opus"))
         self.assertEqual(p[1]["start_sha"], f"{1:040d}")
         self.assertIsNone(p[1]["sid"])
         self.assertIn("answer bot threads", p[6]["actions"])
+        self.assertIn("resolve conflicts", p[11]["actions"])
         self.assertEqual(p[6]["pencils"], 1)
+        self.assertIsNone(p[1]["est_usd"])
         self.assertEqual(list((self.T / "items").iterdir()), [])
         self.assertEqual(self.writes(), [])
+        self.assertEqual(out["next"], {"merge": 4, "fix": 3, "wait": 4, "you": 8, "park": 0})
+        self.assertEqual(out["batch"]["worked"], 3)
+        text = self.prt("--repo", REPO, "--dry-run")
+        self.assertIn("next: merge 4 · fix 3 · wait 4 · you 8 · park 0", text)
 
     def test_01a_behind_is_shown_never_an_action(self):
         """The fixup contract (pickup skill, section 6): the queue updates a merely-behind branch."""
-        p = self.plan("--repo", REPO, "--dry-run", env={"PRT_FAKE_BEHIND": "3"})
-        self.assertEqual(p[1]["behind"], 3)
-        self.assertNotIn("update", p[1]["actions"])
+        p = self.plan(*FIXES, "--dry-run", env={"PRT_FAKE_BEHIND": "3"})
+        self.assertEqual(p[6]["behind"], 3)
+        self.assertNotIn("update", p[6]["actions"])
 
     def test_01b_without_graphql_the_rest_path_plans_the_same(self):
         """Cloud sessions refuse GraphQL; REST plus the CCR threads must give the same plan."""
@@ -261,130 +318,201 @@ class PrtTest(unittest.TestCase):
         want = self.plan("--repo", REPO, "--dry-run")
         refused = "GitHub GraphQL is not available from Claude Code sessions; use the REST API (HTTP 403)"
         got = self.plan("--repo", REPO, "--dry-run", env={"STUB_GRAPHQL_FAIL": refused})
-        # #8 fakes a GraphQL page cap that the CCR route does not have.
-        self.assertEqual({n: f for n, f in got.items() if n != 8}, {n: f for n, f in want.items() if n != 8})
+        # #8 fakes a GraphQL page cap that the CCR route does not have. pr-blockers'
+        # own lines differ only by the threads the GraphQL stub does not serve it.
+        same = lambda p: {n: {k: v for k, v in f.items() if k != "blockers"} for n, f in p.items() if n != 8}
+        self.assertEqual(same(got), same(want))
         self.assertEqual(got[6]["bot_threads"], 1)
         self.assertEqual(got[4]["human_threads"], 1)
         self.assertEqual(got[1]["ci"], "green")
         self.assertEqual(self.writes(), [])
 
     def test_01d_a_full_ccr_thread_list_reads_as_unread(self):
-        """The CCR route does not page, so 100 threads may be a truncated list: hand off."""
+        """The CCR route does not page, so 100 threads may be a truncated list: the user's."""
         rest_fixtures(self.T / "stub", REPO, PRS)
         (self.T / "stub" / "rest-pulls-r-1-ccr-review_threads.json").write_text(json.dumps(
             [{"resolved": True, "outdated": False, "path": "x", "line": 1, "comment_ids": [i]} for i in range(100)]))
         refused = "GitHub GraphQL is not available from Claude Code sessions; use the REST API (HTTP 403)"
-        got = self.plan("--repo", REPO, "--dry-run", env={"STUB_GRAPHQL_FAIL": refused})
-        self.assertIn("threads unread", got[1]["handoff"])
+        got = self.plan(f"{REPO}#1", "--dry-run", env={"STUB_GRAPHQL_FAIL": refused})
+        self.assertIn("threads unread", got[1]["why"])
+        (self.T / "stub" / "rest-pulls-r-1-ccr-review_threads.json").write_text("[]")
 
     def test_01c_any_other_graphql_failure_is_not_a_fallback(self):
         out = self.prt("--repo", REPO, "--dry-run", env={"STUB_GRAPHQL_FAIL": "HTTP 502 bad gateway"}, code=1)
         self.assertEqual(out, "")
 
     def test_02_cap_holds_smallest_first(self):
-        p = self.plan("--repo", REPO, "--dry-run", "--cap", "1")
-        self.assertEqual([n for n, f in p.items() if not f["handoff"]], [1])
-        self.assertIn("over the cap", p[2]["handoff"])
+        p = self.plan(*FIXES, "--dry-run", "--cap", "1")
+        self.assertEqual([n for n, f in p.items() if f["next"] == "fix"], [11])
+        self.assertTrue(p[6]["why"].startswith("over the cap of 1: "), p[6]["why"])
+        self.assertEqual(p[6]["next"], "wait")
+
+    def fixing(self, p):
+        return sorted(n for n, f in p.items() if f["next"] == "fix")
+
+    def config(self, name, data):
+        cfg = self.T / name
+        cfg.write_text(json.dumps(data))
+        return {"PRT_CONFIG": str(cfg)}
 
     def test_02a_default_is_no_cap_config_sets_it_and_a_flag_beats_config(self):
-        cfg = self.T / "prt-config.json"
-        open_ = lambda p: [n for n, f in p.items() if not f["handoff"]]
-        # no key: no cap
-        cfg.write_text("{}")
-        out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json", env={"PRT_CONFIG": str(cfg)}))
+        env = self.config("prt-config.json", CONFIG)
+        out = json.loads(self.prt(*FIXES, "--dry-run", "--json", env=env))
         self.assertEqual(out["cap"], 0)
-        self.assertEqual(len(open_(self.plan("--repo", REPO, "--dry-run", env={"PRT_CONFIG": str(cfg)}))), 5)
-        # config sets it
-        cfg.write_text(json.dumps({"limits": {"prt": {"pr_cap": 1}}}))
-        env = {"PRT_CONFIG": str(cfg)}
-        p = self.plan("--repo", REPO, "--dry-run", env=env)
-        self.assertEqual(open_(p), [1])
-        self.assertIn("over the cap of 1", p[2]["handoff"])
-        # a flag beats config
-        self.assertEqual(len(open_(self.plan("--repo", REPO, "--dry-run", "--cap", "2", env=env))), 2)
+        self.assertEqual(self.fixing(self.plan(*FIXES, "--dry-run", env=env)), [6, 11, 15])
+        env = self.config("prt-config.json", dict(CONFIG, limits={"prt": {"pr_cap": 1, "budget_usd": 60}}))
+        p = self.plan(*FIXES, "--dry-run", env=env)
+        self.assertEqual(self.fixing(p), [11])
+        self.assertIn("over the cap of 1", p[6]["why"])
+        self.assertEqual(len(self.fixing(self.plan(*FIXES, "--dry-run", "--cap", "2", env=env))), 2)
 
     def test_02b_a_cap_that_cannot_be_read_refuses_and_an_absent_one_is_no_cap(self):
-        cfg = self.T / "prt-config-bad.json"
-        env = {"PRT_CONFIG": str(cfg)}
-        # absent at any level, or null: no cap, and no crash
-        for absent in ({"limits": None}, {"limits": {"prt": None}}, {"limits": {"prt": {"pr_cap": None}}}):
-            cfg.write_text(json.dumps(absent))
-            out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json", env=env))
+        um = CONFIG["unattended_merge"]
+        for absent in ({"prt": {"budget_usd": 60}}, {"prt": {"pr_cap": None, "budget_usd": 60}}):
+            env = self.config("prt-config-bad.json", {"limits": absent, "unattended_merge": um})
+            out = json.loads(self.prt(*FIXES, "--dry-run", "--json", env=env))
             self.assertEqual(out["cap"], 0, absent)
-        # there and not a count: a usage error, never no cap
         for bad in ("fifteen", "15", -1, 1.5, True, [3]):
-            cfg.write_text(json.dumps({"limits": {"prt": {"pr_cap": bad}}}))
-            p = subprocess.run([sys.executable, str(PRT), "--repo", REPO, "--dry-run"],
+            env = self.config("prt-config-bad.json", {"limits": {"prt": {"pr_cap": bad, "budget_usd": 60}},
+                                                      "unattended_merge": um})
+            p = subprocess.run([sys.executable, str(PRT), *FIXES, "--dry-run"],
                                env={**self.env, **env}, capture_output=True, text=True)
             self.assertEqual((p.returncode, p.stdout), (2, ""), (bad, p.stderr))
             self.assertIn("limits.prt.pr_cap", p.stderr)
             self.assertIn("is not a count of PRs", p.stderr)
-        # the flag's own bad value is said in the same words, before config is read
-        p = subprocess.run([sys.executable, str(PRT), "--repo", REPO, "--dry-run", "--cap", "fifteen"],
+        p = subprocess.run([sys.executable, str(PRT), *FIXES, "--dry-run", "--cap", "fifteen"],
                            env={**self.env, **env}, capture_output=True, text=True)
         self.assertEqual((p.returncode, p.stdout, p.stderr), (2, "", "prt: --cap fifteen is not a count of PRs\n"))
-        # the flag is the way through: config is not read with --cap
-        self.assertEqual(len([f for f in self.plan("--repo", REPO, "--dry-run", "--cap", "2", env=env).values()
-                              if not f["handoff"]]), 2)
+        self.assertEqual(len(self.fixing(self.plan(*FIXES, "--dry-run", "--cap", "2", env=env))), 2)
 
-    def test_03_a_claim_read_that_says_nothing_hands_off(self):
-        p = self.plan("--repo", REPO, "--dry-run", env={"CLAUDE_CLAIM_STAMP": "off"})
-        self.assertEqual(p[1]["handoff"], "unverified: claim-stamp gave no answer")
+    def test_02c_missing_or_malformed_budget_and_criteria_refuse_with_exit_2(self):
+        um = CONFIG["unattended_merge"]
+        cases = [
+            ({"limits": {"prt": {}}, "unattended_merge": um}, "limits.prt.budget_usd"),
+            ({"limits": {"prt": {"budget_usd": "60"}}, "unattended_merge": um}, "limits.prt.budget_usd"),
+            ({"limits": {"prt": {"budget_usd": 0}}, "unattended_merge": um}, "limits.prt.budget_usd"),
+            ({"limits": {"prt": {"budget_usd": 60}}}, "unattended_merge is missing"),
+            ({"limits": {"prt": {"budget_usd": 60}}, "unattended_merge": dict(um, safety_paths="maybe")},
+             "unattended_merge.safety_paths"),
+            ({"limits": {"prt": {"budget_usd": 60}}, "unattended_merge": dict(um, rounds_max=0)},
+             "unattended_merge.rounds_max"),
+            ({"limits": {"prt": {"budget_usd": 60}}, "unattended_merge": dict(um, pencils_block="no")},
+             "unattended_merge.pencils_block"),
+        ]
+        for data, said in cases:
+            env = self.config("prt-config-bad.json", data)
+            for cmd in ([*FIXES, "--dry-run"], ["queue", f"{REPO}#9"]):
+                if cmd[0] == "queue" and "budget" in said:
+                    continue  # queue spends nothing, so it never reads the budget
+                p = subprocess.run([sys.executable, str(PRT), *cmd], env={**self.env, **env},
+                                   capture_output=True, text=True)
+                self.assertEqual((p.returncode, p.stdout), (2, ""), (data, cmd, p.stderr))
+                self.assertIn(said, p.stderr)
+        # the flag is the way past a budget config cannot give
+        env = self.config("prt-config-bad.json", {"limits": {"prt": {}}, "unattended_merge": um})
+        self.assertEqual(self.fixing(self.plan(*FIXES, "--dry-run", "--budget", "60", env=env)), [6, 11, 15])
 
-    def test_04_project_scope_and_the_default(self):
+    def test_02d_the_budget_stop_claims_only_what_fits(self):
+        # A fix is guessed at $1.75 on sonnet: $2 fits one, smallest first.
+        p = self.plan(*FIXES, "--dry-run", "--budget", "2")
+        self.assertEqual(self.fixing(p), [11])
+        self.assertTrue(p[6]["why"].startswith("budget: $0.00 spent of $2.00"), p[6]["why"])
+        self.assertEqual(p[6]["next"], "wait")
+        # A continued run counts what it already logged as spent.
+        items = self.T / "budget-items"
+        items.mkdir(exist_ok=True)
+        (items / "a.md").write_text("## Log\n2026-01-01T00:00:00Z s cost tokens=1 usd=59.0 by=prt run=prt-x\n"
+                                    "2026-01-01T00:00:00Z s cost tokens=1 usd=50.0 by=prt run=prt-other\n")
+        env = {"WORK_ITEM_DIR": str(items)}
+        out = json.loads(self.prt(*FIXES, "--dry-run", "--json", "--run", "prt-x", env=env))
+        self.assertEqual(out["batch"]["spent_usd"], 59.0)
+        self.assertEqual(out["next"]["fix"], 0)
+        out = json.loads(self.prt(*FIXES, "--dry-run", "--json", "--run", "prt-y", env=env))
+        self.assertEqual((out["run"], out["batch"]["spent_usd"], out["next"]["fix"]), ("prt-y", 0.0, 3))
+        self.prt(*FIXES, "--dry-run", "--run", "x;y", code=2)
+        self.prt(*FIXES, "--dry-run", "--budget", "lots", code=2)
+
+    def test_02e_rounds_run_out_and_a_fixup_hard_retry_parks(self):
+        items = self.T / "round-items"
+        items.mkdir(exist_ok=True)
+        est = "2026-01-01T00:00:00Z s prt estimate usd=1.75 score=1 run=prt-a\n"
+        (items / "six.md").write_text(f"## Log\n2026-01-01T00:00:00Z s stop home={REPO}#6\n" + est * 3)
+        (items / "eleven.md").write_text(f"## Log\n2026-01-01T00:00:00Z s stop home={REPO}#11\n" + est * 2)
+        (items / "fifteen.md").write_text(f"## Log\n2026-01-01T00:00:00Z s stop home={REPO}#15\n"
+                                          + est.strip() + " retry=fixup-hard\n")
+        p = self.plan(*FIXES, "--dry-run", env={"WORK_ITEM_DIR": str(items)})
+        self.assertEqual((p[6]["next"], p[6]["rounds"]), ("park", 3))
+        self.assertIn("3 of 3 rounds used; still: answer bot threads", p[6]["why"])
+        self.assertEqual((p[11]["next"], p[11]["rounds"]), ("fix", 2))
+        self.assertEqual(p[15]["next"], "park")
+        self.assertIn("retry on the stronger model gave up too", p[15]["why"])
+
+    def test_03_a_claim_read_that_says_nothing_waits(self):
+        p = self.plan(*FIXES, "--dry-run", env={"CLAUDE_CLAIM_STAMP": "off"})
+        self.assertEqual((p[6]["next"], p[6]["why"]), ("wait", "unverified: claim-stamp gave no answer"))
+
+    def test_04_scope_bare_is_every_repo_and_named_prs_are_the_whole_job(self):
         out = self.prt("--project", "p", "--owner", "o", "--dry-run")
         self.assertIn(" in 2 repos", out.splitlines()[0])
         self.assertIn("  s#1 ", out)
         self.assertIn("  r#1 ", out)
         self.assertLess(out.index("o/r · clone"), out.index("o/s · clone"))
         self.assertIn("(cloned at launch)", out)
-        # Which repos, not whose claims: the claim reads are switched off.
         quick = {"STUB_REPO": REPO, "CLAUDE_CLAIM_STAMP": "off"}
-        both = self.plan("--dry-run", by_ref=True, env={**quick, "STUB_TOPICS": "project-p"})
-        self.assertEqual(sorted({f["repo"] for f in both.values()}), ["o/r", "o/s"])
-        alone = self.plan("--dry-run", by_ref=True, env=quick)
-        self.assertEqual({f["repo"] for f in alone.values()}, {"o/r"})
+        # No scope flag: every repo of the owner with an open PR, whatever the checkout.
+        bare = json.loads(self.prt("--dry-run", "--json", env=quick))
+        self.assertEqual([g["repo"] for g in bare["repos"]], ["o/r", "o/s"])
+        self.assertEqual(bare["scope"], "every repo of o")
+        # Named PRs, as refs or URLs, are the scope: nothing else is planned.
+        named = self.plan("--dry-run", f"{REPO}#6", "https://github.com/o/s/pull/1", by_ref=True, env=quick)
+        self.assertEqual(sorted(named), ["o/r#6", "o/s#1"])
+        one = json.loads(self.prt(f"{REPO}#11", "--dry-run", "--json", env=quick))
+        self.assertEqual([g["repo"] for g in one["repos"]], [REPO])
+        self.assertEqual([f["number"] for g in one["repos"] for f in g["prs"]], [11])
         self.assertEqual(self.writes(), [])
 
     def test_05_launch_claims_first_and_a_second_run_finds_them_claimed(self):
-        subprocess.run([sys.executable, str(CS), "card-claim", f"https://github.com/{REPO}/pull/1", "f" * 32],
+        subprocess.run([sys.executable, str(CS), "card-claim", f"https://github.com/{REPO}/pull/6", "f" * 32],
                        env=self.env, check=True, capture_output=True)
         before = len(self.writes())
-        first = self.plan("--repo", REPO)
-        self.assertTrue(first[1]["handoff"].startswith("claimed: "), first[1]["handoff"])
-        self.assertIsNone(first[1]["sid"])
-        worked = sorted(n for n, f in first.items() if not f["handoff"])
-        self.assertEqual(worked, [2, 6, 9, 10])
+        first = self.plan(*FIXES)
+        self.assertEqual(first[6]["next"], "wait")
+        self.assertIn("ffffffff", first[6]["why"])
+        self.assertIsNone(first[6]["sid"])
+        worked = self.fixing(first)
+        self.assertEqual(worked, [11, 15])
         for n in worked:
             self.assertRegex(first[n]["sid"], r"^[0-9a-f]{32}$")
             self.assertEqual(first[n]["start_sha"], f"{n:040d}")
             self.assertEqual(first[n]["clone"], str(self.T / "cache" / "prt" / "o" / "r"))
-        self.assertEqual(len({first[n]["sid"][:8] for n in worked}), len(worked))
         posted = [c for c in self.writes()[before:] if "/comments" in c]
         self.assertEqual(sorted(int(c.split("issues/")[1].split("/")[0]) for c in posted), worked)
-        second = self.plan("--repo", REPO)
-        self.assertTrue(all(f["handoff"] for f in second.values()))
-        self.assertTrue(second[2]["handoff"].startswith("claimed: "))
+        second = self.plan(*FIXES)
+        self.assertEqual(self.fixing(second), [])
+        self.assertIn("claimed", second[11]["why"])
         items = sorted((self.T / "items").glob("*.md"))
         homes = [l.split("home=")[1].strip() for f in items for l in f.read_text().splitlines()
                  if "home=" in l]
         self.assertEqual(sorted(homes), sorted(f"{REPO}#{n}" for n in worked))
-        for f in items:
-            self.assertEqual(f.read_text().count("prt estimate usd="), 1)
-        self.prt("release", f"{REPO}#2", first[2]["sid"])
-        self.assertEqual(self.plan("--repo", REPO, "--dry-run")[2]["handoff"], "")
-        # A store error releases the claim just taken instead of holding it for 2h.
+        text = "".join(f.read_text() for f in items)
+        self.assertEqual(text.count("prt estimate usd="), 2)
+        self.assertEqual(text.count("retry=fixup-hard"), 1, "only the fixup-hard PR's round is its retry")
+        self.prt("release", f"{REPO}#11", first[11]["sid"])
+        again = self.plan(*FIXES, "--dry-run")
+        self.assertEqual((again[11]["next"], again[11]["rounds"]), ("fix", 1))
+        # A store error releases the claim just taken instead of holding it for an hour.
         frozen = [self.T / "items", *(self.T / "items").glob("*.md")]
         for f in frozen:
             f.chmod(0o500 if f.is_dir() else 0o400)
         try:
-            third = self.plan("--repo", REPO)
+            third = self.plan(*FIXES)
         finally:
             for f in frozen:
                 f.chmod(0o700 if f.is_dir() else 0o600)
-        self.assertTrue(third[2]["handoff"].startswith("store write failed, claim released"), third[2]["handoff"])
-        self.assertIsNone(third[2]["sid"])
-        self.assertEqual(self.plan("--repo", REPO, "--dry-run")[2]["handoff"], "")
+        self.assertTrue(third[11]["why"].startswith("store write failed, claim released"), third[11]["why"])
+        self.assertIsNone(third[11]["sid"])
+        self.assertEqual(self.plan(*FIXES, "--dry-run")[11]["next"], "fix")
+        self.prt("release", f"{REPO}#15", first[15]["sid"])
 
     def test_06_decide_makes_one_ruling_card(self):
         line = (f"- **direction** · Ship it? default: yes · undo: a revert · risk: none much · "
@@ -415,41 +543,53 @@ class PrtTest(unittest.TestCase):
             self.assertEqual(self.prt("decide", f"{REPO}#1", "-", stdin=linked).strip(),
                              f"{card} (exists)")
 
-    def test_08_queue_prints_unless_merge_and_refuses_the_desk(self):
+    def test_08_queue_prints_unless_merge_and_enforces_the_criteria(self):
         before = len(self.writes())
-        out = self.prt("queue", f"{REPO}#1")
+        out = self.prt("queue", f"{REPO}#9")
         self.assertIn("@mergifyio queue", out)
-        self.assertIn("Pencil line(s)", self.prt("queue", f"{REPO}#6"))
-        self.prt("queue", f"{REPO}#6", "--merge", code=1)
-        self.prt("queue", f"{REPO}#2", "--merge", code=1)
-        self.assertEqual(self.writes()[before:], [])
-        self.prt("queue", f"{REPO}#5", "--merge", code=1)
+        self.assertNotIn("refused", out)
+        self.assertIn("unresolved thread", self.prt("queue", f"{REPO}#6"))
+        self.assertNotIn("Pencil", self.prt("queue", f"{REPO}#6"), "pencils_block false: pencils do not block")
+        for n in (6, 2, 10, 5, 3):
+            self.prt("queue", f"{REPO}#{n}", "--merge", code=1)
         self.prt("queue", f"{REPO}#1", "--merge", code=1)  # test_07 carded #1
+        # The user's yes waives the paths, never the always-required checks.
+        self.prt("queue", f"{REPO}#3", "--merge", "--said-yes", code=1)
+        self.prt("queue", f"{REPO}#1", "--merge", "--said-yes", code=1)
         self.assertEqual(self.writes()[before:], [])
         self.prt("queue", f"{REPO}#9", "--merge")
-        self.assertEqual(self.writes()[before:], [f"pr comment 9 --repo {REPO} --body @mergifyio queue"])
+        self.prt("queue", f"https://github.com/{REPO}/pull/2", "--merge", "--said-yes")
+        self.assertEqual(self.writes()[before:], [f"pr comment 9 --repo {REPO} --body @mergifyio queue",
+                                                  f"pr comment 2 --repo {REPO} --body @mergifyio queue"])
         self.assertEqual((self.T / "stub" / "comment-env").read_text().splitlines()[-1], "1",
                          "the queue post goes as the user (AGENT_BOT_OFF=1): Mergify refuses the App")
+        # pencils_block true makes a Pencil line a reason again.
+        env = self.config("pencils.json", dict(CONFIG, unattended_merge=dict(CONFIG["unattended_merge"],
+                                                                             pencils_block=True)))
+        self.assertIn("Pencil line(s)", self.prt("queue", f"{REPO}#6", env=env))
 
     def test_08b_queue_names_what_pr_blockers_finds(self):
-        stub = self.T / "stub" / "commits-pr-1.json"
+        stub = self.T / "stub" / "commits-pr-9.json"
         stub.write_text(json.dumps({"data": {"repository": {"pullRequest": {"commits": {"nodes": [{"commit": {
             "oid": "d" * 40, "author": {"name": "x", "user": {"login": "coderabbitai[bot]"}},
             "signature": None}}]}}}}}))
         try:
-            out = self.prt("queue", f"{REPO}#1")
+            out = self.prt("queue", f"{REPO}#9")
             self.assertIn("unsigned commit ddddddd by coderabbitai[bot]", out)
             self.assertIn("state.py branch_brief", out)
+            p = self.plan(f"{REPO}#9", "--dry-run")
+            self.assertEqual((p[9]["next"], p[9]["why"]), ("fix", "re-sign commits"))
         finally:
             stub.unlink()
-        self.assertNotIn("unsigned", self.prt("queue", f"{REPO}#1"))
+        self.assertNotIn("unsigned", self.prt("queue", f"{REPO}#9"))
 
     def test_08c_queue_refuses_when_pr_blockers_cannot_read_the_pr(self):
-        stub = self.T / "stub" / "commits-pr-1.json"
+        stub = self.T / "stub" / "commits-pr-9.json"
         stub.write_text("not json")  # pr-blockers dies on it; that must not read as "no blockers"
         try:
-            self.assertIn("pr-blockers could not read the PR", self.prt("queue", f"{REPO}#1"))
-            self.prt("queue", f"{REPO}#1", "--merge", code=1)
+            self.assertIn("pr-blockers could not read the PR", self.prt("queue", f"{REPO}#9"))
+            self.prt("queue", f"{REPO}#9", "--merge", code=1)
+            self.assertEqual(self.plan(f"{REPO}#9", "--dry-run")[9]["next"], "wait")
         finally:
             stub.unlink()
 
@@ -464,8 +604,8 @@ class PrtTest(unittest.TestCase):
                                          "**Pencil**\n- **risk** · a\n- **direction** · b\n\n**Decide**\n"}]}})
             + "\n")
         self.assertEqual(self.prt("cost", "a1").split()[0], "$2.0000")
-        self.prt("spent", f"{REPO}#2", "a1", "--run", "prt-x")
-        self.prt("spent", f"{REPO}#2", "a1", "--run", "prt-x")
+        self.prt("spent", f"{REPO}#11", "a1", "--run", "prt-x")
+        self.prt("spent", f"{REPO}#11", "a1", "--run", "prt-x")
         text = "".join(f.read_text() for f in (self.T / "items").glob("*.md"))
         self.assertIn("cost tokens=1000000 usd=2.0 by=prt run=prt-x model=claude-sonnet effort=high", text)
         self.prt("spent", f"{REPO}#4", "a1", "--run", "prt-x", code=1)
@@ -475,7 +615,7 @@ class PrtTest(unittest.TestCase):
         row = json.loads(rows[0])
         self.assertEqual({k: row[k] for k in ("session_id", "review_id", "pr", "pr_guessed", "by", "run",
                                                "model", "effort", "input_tokens", "usd", "turns")},
-                         {"session_id": SID, "review_id": "agent-a1", "pr": f"{REPO}#2", "pr_guessed": False,
+                         {"session_id": SID, "review_id": "agent-a1", "pr": f"{REPO}#11", "pr_guessed": False,
                           "by": "prt", "run": "prt-x", "model": "claude-sonnet", "effort": "high",
                           "input_tokens": 1000000, "usd": 2.0, "turns": 1})
         self.assertEqual([row[k] for k in ("fixed", "look_at", "pencil", "decide")], [1, 0, 2, 0])
@@ -525,23 +665,17 @@ class PrtTest(unittest.TestCase):
 
     def test_11_score_bands(self):
         """Conflict and red CI make a PR fix-first, not higher scored; paths weigh by kind."""
-        loader = importlib.machinery.SourceFileLoader("prt_mod", str(PRT))
-        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("prt_mod", loader))
-        loader.exec_module(mod)
-        mod.claims = lambda url: []
+        mod = load_prt()
 
         def of(repo, **kw):
-            pr = node(1, repo=repo, **kw)
-            pr.update(commits=pr["commits"], mergeable=kw.get("mergeable", "MERGEABLE"))
-            pr["files"]["nodes"] = [{"path": p} for p in kw.get("paths", ("bin/x",))]
-            return mod.facts(repo, pr)
+            return mod.facts(repo, node(1, repo=repo, **kw))
 
         plain = of("o/r")
         self.assertEqual((plain["score"], plain["fix_first"]), (0, False))
         red = of("o/r", ci="FAILURE", mergeable="CONFLICTING")
         self.assertEqual((red["score"], red["fix_first"]), (0, True))
         hard = of("o/r", labels=("fixup-hard",))
-        self.assertEqual(hard["score"], 0)
+        self.assertEqual((hard["score"], hard["model"]), (0, "opus"))
         guards = ("languette/guards/x.py",)
         self.assertEqual(of("o/languette", paths=guards)["score"], 2)
         self.assertEqual(of("o/r", paths=guards)["score"], 0)
@@ -553,26 +687,123 @@ class PrtTest(unittest.TestCase):
 
     def test_11_agent_app_pr_is_worked_not_skipped(self):
         """A PR the agent App opened is an agent's, not a regenerating bot's."""
-        loader = importlib.machinery.SourceFileLoader("prt_mod", str(PRT))
-        mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("prt_mod", loader))
-        loader.exec_module(mod)
-        mod.claims = lambda url: []
-        mod._agent = {"agent[bot]", "agent", "app/agent"}
+        mod = load_prt()
+        um = CONFIG["unattended_merge"]
 
-        def why(login):
-            pr = node(1, repo="o/r")
-            pr.update(commits=pr["commits"], mergeable="MERGEABLE", author={"login": login, "__typename": "Bot"})
-            pr["files"]["nodes"] = [{"path": "bin/x"}]
-            return mod.facts("o/r", pr)["handoff"]
+        def step(login):
+            f = mod.facts("o/r", node(1, author={"login": login, "__typename": "Bot"}))
+            return mod.next_step(f, um)
 
-        self.assertEqual(why("agent"), "")
-        self.assertEqual(why("agent[bot]"), "")
-        skipped = "bot-authored: it regenerates its own branch"
-        # Other bots, and look-alikes of the App's login, stay skipped.
-        for other in ("renovate", "dependabot[bot]", "app/dependabot", "agent-x[bot]",
-                      "xagent[bot]", "agent[bot]x", "Agent[bot]", "agent [bot]"):
-            self.assertEqual(why(other), skipped, other)
-        self.assertEqual(why("app/agent"), "")
+        self.assertEqual(step("agent"), ("merge", "meets the unattended-merge criteria"))
+        self.assertEqual(step("agent[bot]")[0], "merge")
+        self.assertEqual(step("app/agent")[0], "merge")
+        skipped = ("you", "bot-authored: it regenerates its own branch")
+        for other in ("coderabbitai", "agent-x[bot]", "xagent[bot]", "agent[bot]x", "Agent[bot]", "agent [bot]"):
+            self.assertEqual(step(other), skipped, other)
+        for dep in ("dependabot[bot]", "app/dependabot", "renovate"):
+            self.assertEqual(step(dep)[0], "merge", dep)
+
+    def test_12_unattended_reads_every_config_value(self):
+        mod = load_prt()
+        um = CONFIG["unattended_merge"]
+
+        def no(cfg=None, said_yes=False, **kw):
+            return mod.unattended(mod.facts("o/r", node(1, **kw)), dict(um, **(cfg or {})), said_yes)
+
+        self.assertEqual(no(), [])
+        self.assertEqual(no({"enabled": False}), ["unattended merge is off in config"])
+        self.assertEqual(no({"enabled": False}, said_yes=True), [])
+        gov = {"paths": ("CLAUDE.md", "bin/x")}
+        # governing: form merges on governing_form; substantive, unknown or missing on governing_substantive
+        self.assertEqual(no(body="## Substantive:\n- CLAUDE.md: form\n- bin/x: substantive (5): x\n", **gov), [])
+        self.assertEqual(no({"governing_form": False}, body="## Substantive:\n- CLAUDE.md: form\n", **gov),
+                         ["governing path, form only: CLAUDE.md: never unattended"])
+        for body in ("", "## Substantive:\n- CLAUDE.md: unknown\n", "## Substantive:\n- CLAUDE.md: substantive (2): y\n"):
+            self.assertEqual(len(no(body=body, **gov)), 1, body)
+            self.assertIn("substantive: CLAUDE.md", no(body=body, **gov)[0])
+            self.assertEqual(no({"governing_substantive": True}, body=body, **gov), [])
+        # owner-yes: the repo owner's own approval or the merge label, never a bot's or another login's
+        self.assertEqual(no(reviews=(("APPROVED", OWNER),), **gov), [])
+        self.assertEqual(no(labels=("merge",), **gov), [])
+        for who in ({"login": "o", "__typename": "Bot"}, {"login": "o[bot]", "__typename": "Bot"},
+                    HUMAN, {"login": "agent", "__typename": "User"}):
+            self.assertEqual(len(no(reviews=(("APPROVED", who),), **gov)), 1, who)
+        self.assertEqual(len(no(reviews=(("COMMENTED", OWNER),), **gov)), 1)
+        # safety paths
+        self.assertIn("safety path: hooks/a.sh", no(paths=("hooks/a.sh",))[0])
+        self.assertEqual(no(paths=("hooks/a.sh",), reviews=(("APPROVED", OWNER),)), [])
+        self.assertEqual(no({"safety_paths": True}, paths=("hooks/a.sh",)), [])
+        self.assertEqual(no(paths=("hooks/a.sh",), said_yes=True), [])
+        # pencils
+        pencil = "## Pencil:\n- **risk** · a default\n"
+        self.assertEqual(no(body=pencil), [])
+        self.assertEqual(no({"pencils_block": True}, body=pencil), ["1 Pencil line(s) stand on the user's silence"])
+        # dependency bump and release
+        dep = {"author": DEPENDABOT, "labels": ("dependencies",)}
+        self.assertEqual(no(**dep), [])
+        self.assertEqual(no({"dependency_bumps": False}, **dep), ["dependency bump: never unattended"])
+        rel = {"author": ACTIONS, "labels": ("autorelease: pending",)}
+        self.assertEqual(no(**rel), ["release PR: never unattended"])
+        self.assertEqual(no({"releases": True}, **rel), [])
+        self.assertEqual(no(said_yes=True, **rel), [])
+        # always required, whatever config or the user's yes says
+        for kw in ({"draft": True}, {"labels": ("blocked",)}, {"ci": "FAILURE"}, {"ci": "PENDING"},
+                   {"mergeable": "CONFLICTING"}, {"threads": (BOT,)}, {"threads": (HUMAN,)},
+                   {"reviews": (("CHANGES_REQUESTED", HUMAN),)}, {"author": BOT}):
+            self.assertTrue(no(said_yes=True, **kw), kw)
+        f = mod.facts("o/r", node(1))
+        f["carded"] = True
+        self.assertEqual(mod.unattended(f, um, True), ["a Needs-decision card waits on it"])
+        f = mod.facts("o/r", node(1))
+        f["blockers"] = ["check failing: x (failure); fix: y"]
+        self.assertEqual(mod.unattended(f, um, True), f["blockers"])
+        f["blockers"] = None
+        self.assertIn("pr-blockers could not read the PR", mod.unattended(f, um, True)[0])
+
+    def test_13_next_step_across_the_signals(self):
+        mod = load_prt()
+        um = CONFIG["unattended_merge"]
+
+        def step(blockers=(), rounds=0, retries=0, claims=(), **kw):
+            f = mod.facts("o/r", node(1, **kw))
+            f.update(blockers=list(blockers), rounds=rounds, retries=retries, claims=list(claims))
+            return mod.next_step(f, um)
+
+        churn = "check failing: churn / churn (failure); fix: read its log"
+        mixed = "check failing: mixed-loops (failure); fix: read its log"
+        build = "check failing: build (failure); fix: read its log"
+        fixer = "fixer's: [easy] review thread at x:1 u; fix: none of yours while review / fixer runs"
+        pending = "check pending: build; fix: wait for it"
+        self.assertEqual(step(), ("merge", "meets the unattended-merge criteria"))
+        self.assertEqual(step(blockers=(churn,), ci="FAILURE"),
+                         ("you", "red churn: only the user's label clears it"))
+        self.assertEqual(step(blockers=(mixed, build), ci="FAILURE")[0], "you")
+        self.assertEqual(step(blockers=(build,), ci="FAILURE"), ("fix", "fix checks"))
+        self.assertEqual(step(ci="FAILURE"), ("fix", "fix checks"))
+        self.assertEqual(step(mergeable="CONFLICTING", threads=(BOT,)),
+                         ("fix", "resolve conflicts, answer bot threads"))
+        self.assertEqual(step(blockers=(fixer,), threads=(BOT,)), ("wait", "the CI review's fixer job is running"))
+        self.assertEqual(step(blockers=(pending,)), ("wait", "checks pending"))
+        self.assertEqual(step(ci="PENDING"), ("wait", "checks pending"))
+        self.assertEqual(step(blockers=(pending,), threads=(BOT,)), ("fix", "answer bot threads"))
+        self.assertEqual(step(labels=("merge",)), ("wait", "merge label on: the queue has it"))
+        self.assertEqual(step(auto={"enabledBy": {"login": "me"}}), ("wait", "auto-merge armed by me"))
+        self.assertEqual(step(claims=("claimed by 1234 5m ago",)), ("wait", "claimed by 1234 5m ago"))
+        self.assertEqual(step(threads=((CLAUDE, "🤖 [should] [judgment] which?"),)),
+                         ("you", "1 Decide thread(s) open"))
+        self.assertEqual(step(reviews=(("CHANGES_REQUESTED", HUMAN),)), ("you", "changes requested by me"))
+        self.assertEqual(step(draft=True), ("you", "draft"))
+        self.assertEqual(step(labels=("autorelease: pending",)), ("you", "release PR"))
+        self.assertEqual(step(author=DEPENDABOT, ci="FAILURE")[0], "you")
+        # rounds and the fixup-hard retry
+        self.assertEqual(step(threads=(BOT,), rounds=2), ("fix", "answer bot threads"))
+        self.assertEqual(step(threads=(BOT,), rounds=3)[0], "park")
+        self.assertEqual(step(labels=("fixup-hard",)), ("fix", "fixup-hard: one retry on the stronger model"))
+        self.assertEqual(step(labels=("fixup-hard",), retries=1)[0], "park")
+        self.assertEqual(step(labels=("fixup-hard",), rounds=3)[0], "park")
+        # clean, but a path the criteria leave to the user
+        self.assertEqual(step(paths=("CLAUDE.md",))[0], "you")
+        self.assertEqual(step(paths=("CLAUDE.md",), body="## Substantive:\n- CLAUDE.md: form\n")[0], "merge")
 
 
     def test_11_fixer_prompt_turns_a_bot_finding_on_a_governing_doc_into_a_decide(self):
