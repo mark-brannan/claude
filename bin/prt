@@ -678,11 +678,13 @@ def guarded(f, path):
 
 
 def changed_since(repo, a, b):
-    """The paths changed from commit a to commit b (the compare API), or None unread."""
+    """(status, paths) of the compare API from commit a to commit b, or None
+    unread. status is `identical` or `ahead` only when a is an ancestor of b."""
     p = sh(["gh", "api", f"repos/{repo}/compare/{a}...{b}", "--jq",
-            "[.files[] | .filename, (.previous_filename // empty)]"], check=False)
+            "{status, files: [.files[]? | .filename, (.previous_filename // empty)]}"], check=False)
     try:
-        return json.loads(p.stdout) if p.returncode == 0 else None
+        d = json.loads(p.stdout) if p.returncode == 0 else None
+        return (d.get("status"), d["files"]) if isinstance(d, dict) and isinstance(d.get("files"), list) else None
     except ValueError:
         return None
 
@@ -698,17 +700,22 @@ def merge_labeller(f):
 
 def read_yes(f):
     """Whether the repo owner's yes on the PR is current. An approval counts
-    when it is the owner's own and either approved the head or nothing
-    governing or safety-related changed since the commit it approved; the
-    merge label counts when the owner's own login put it on."""
+    when it is the owner's own and either approved the head, or approved an
+    ancestor of the head with nothing governing or safety-related changed
+    since; the merge label counts when the owner's own login put it on."""
     owner, stale = f["repo"].split("/")[0].lower(), []
     for oid in f["approved_at"]:
-        changed = [] if oid == f["head_oid"] else changed_since(f["repo"], oid, f["head_oid"]) if oid else None
-        hit = ["an unread compare"] if changed is None else [p for p in changed if guarded(f, p)]
+        got = ("identical", []) if oid == f["head_oid"] else changed_since(f["repo"], oid, f["head_oid"]) if oid else None
+        # The compare is a merge-base diff: only an approved commit on the head's
+        # history (identical, or the head ahead of it) may carry the yes forward.
+        if got is None or got[0] not in ("identical", "ahead"):
+            stale.append("approval is not on this branch's history")
+            continue
+        hit = [p for p in got[1] if guarded(f, p)]
         if not hit:
             f["owner_yes"] = True
             return f
-        stale.append(hit[0])
+        stale.append(f"approval predates a change to {hit[0]}")
     if "merge" in f["labels"]:
         login, kind = merge_labeller(f)
         if login.lower() == owner and kind == "User" and login not in agent_logins():
@@ -717,7 +724,7 @@ def read_yes(f):
         stale.append(None)
         f["yes_stale"] = f"merge label put on by {login or 'an unread actor'}, not the owner"
     if stale and stale[0]:
-        f["yes_stale"] = f"approval predates a change to {stale[0]}"
+        f["yes_stale"] = stale[0]
     return f
 
 

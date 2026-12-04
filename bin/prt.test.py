@@ -777,7 +777,8 @@ class PrtTest(unittest.TestCase):
         um = CONFIG["unattended_merge"]
 
         changed, labeller = [], ("o", "User")
-        mod.changed_since = lambda repo, a, b: list(changed)
+        status = ["ahead"]
+        mod.changed_since = lambda repo, a, b: (status[0], list(changed))
         mod.merge_labeller = lambda f: labeller
 
         def no(cfg=None, said_yes=False, ci_form=False, **kw):
@@ -808,10 +809,18 @@ class PrtTest(unittest.TestCase):
                                                      "CLAUDE.md: approval predates a change to docs/z.md"])
         changed[:] = ["hooks/q.sh"]
         self.assertIn("approval predates a change to hooks/q.sh", no(reviews=(old,), **gov)[0])
-        mod.changed_since = lambda repo, a, b: None
-        self.assertIn("approval predates a change to an unread compare", no(reviews=(old,), **gov)[0])
-        mod.changed_since = lambda repo, a, b: list(changed)
+        # only an approved commit on the head's history counts: identical or ahead
         changed[:] = []
+        for st, ok in (("identical", True), ("ahead", True), ("diverged", False), ("behind", False)):
+            status[0] = st
+            got = no(reviews=(old,), **gov)
+            self.assertEqual(got == [], ok, st)
+            if not ok:
+                self.assertIn("approval is not on this branch's history", got[0])
+        status[0] = "ahead"
+        mod.changed_since = lambda repo, a, b: None
+        self.assertIn("approval is not on this branch's history", no(reviews=(old,), **gov)[0])
+        mod.changed_since = lambda repo, a, b: (status[0], list(changed))
         for who in ({"login": "o", "__typename": "Bot"}, {"login": "o[bot]", "__typename": "Bot"},
                     HUMAN, {"login": "agent", "__typename": "User"}):
             self.assertEqual(len(no(reviews=(("APPROVED", who),), **gov)), 1, who)
