@@ -5,7 +5,7 @@
   },
   "announce": {
     "ha_url": "http://192.168.0.142",
-    "targets": ["media_player.kitchen_echo", "media_player.living_room", "media_player.bedroom_echo",
+    "targets": ["media_player.kitchen_echo", "media_player.bedroom_echo",
                 "media_player.workshop_dot_2", "media_player.mark_s_echo_studio",
                 "media_player.my_echo_show", "media_player.mark_s_li_l_echo_show"]
   },
