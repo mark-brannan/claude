@@ -1,7 +1,7 @@
 ---
 name: handoff
 disable-model-invocation: true
-description: The user's own /handoff, typed by the user only — push the branch, write the hand-off into this session's pickup item and launch a background session that runs /pickup on it, all in one turn. The agent cannot invoke it and never runs handoff-start on its own. Not for a curia sitting (that is /lastword).
+description: The user's /handoff, or a hand-off the user asks for in any wording — push the branch, write the hand-off into this session's pickup item and launch a background session that runs /pickup on it, all in one turn. Never run unasked: an agent starts no session and runs handoff-start only on the user's ask in the current turn. Not for a curia sitting (that is /lastword).
 ---
 
 # Hand off
