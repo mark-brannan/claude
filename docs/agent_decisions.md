@@ -1103,3 +1103,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t105326z
 - prt: when pr-blockers cannot read a PR, its next step is wait, not merge. Undo: send an unreadable PR to the user ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t105342z
+- prt: only the merge label reads as already queued; a PR queued by an @mergifyio comment is planned again. Undo: detect a queue comment ([#534](https://github.com/mark-brannan/claude/pull/534))
