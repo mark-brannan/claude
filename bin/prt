@@ -539,24 +539,31 @@ def state_of(f):
 
 
 # ------------------------------------------------------------- the estimate
-def measured_mean():
-    """The mean of every `cost ... by=prt` line in the store, with its count."""
+def family(model):
+    """The price family a logged model name belongs to: opus, else sonnet."""
+    return "opus" if "opus" in model else "sonnet"
+
+
+def measured_means():
+    """Per family, the mean of the `cost ... by=prt` lines that name a model, with its count.
+    A line with no model= is skipped: it cannot be told apart, and a mix is what this avoids."""
     d = items_dir()
-    usd = []
+    usd = {"opus": [], "sonnet": []}
     for p in glob.glob(str(d / "*.md")):
         try:
             text = Path(p).read_text()
         except OSError:
             continue
-        for m in re.finditer(r"(?m)^\S+ \S+ cost (?=.*\bby=prt\b).*\busd=([0-9.]+)", text):
-            usd.append(float(m[1]))
-    return (sum(usd) / len(usd), len(usd)) if usd else (0.0, 0)
+        for m in re.finditer(r"(?m)^\S+ \S+ cost (?=.*\bby=prt\b)(?=.*\bmodel=(\S+)).*\busd=([0-9.]+)", text):
+            usd[family(m[1])].append(float(m[2]))
+    return {k: (sum(v) / len(v), len(v)) if v else (0.0, 0) for k, v in usd.items()}
 
 
-def estimate(f, mean, n, factor):
+def estimate(f, means, factor):
+    mean, n = means[f["model"]]
     scale = factor if f["model"] == "opus" else 1.0
     if n >= 3:
-        return round(mean * scale, 2)
+        return round(mean, 2)  # a mean of this model's own spends needs no price factor
     fix = f["conflicting"] or f["ci"] == "red" or f["bot_threads"] > 0
     return round((REVIEW_USD + (FIX_USD if fix else 0)) * scale, 2)
 
@@ -625,19 +632,23 @@ def plan(args):
     for f in prs:
         f["clone"] = str(clones[f["repo"]][0])
     factor = claude_costing.rates("opus")["output"] / claude_costing.rates("sonnet")["output"]
-    mean, n = measured_mean()
+    means = measured_means()
     for f, behind in zip(work, pool.map(lambda f: behind_by(f["repo"], f), work)):
         f["behind"] = behind
         # Behind is shown, never an action: the queue updates it (fixup contract, pickup skill section 6).
         f["actions"] = (["resolve conflicts"] if f["conflicting"] else []) + \
             (["fix checks"] if f["ci"] == "red" else []) + \
             (["answer bot threads"] if f["bot_threads"] else []) + ["review"]
-        f["est_usd"] = estimate(f, mean, n, factor)
+        f["est_usd"] = estimate(f, means, factor)
     if not dry:
         work = launch(run, work, pool)
     total = round(sum(f["est_usd"] for f in work), 2)
-    source = (f"measured: mean of {n} logged prt spends" if n >= 3
-              else f"guess: ${REVIEW_USD:.2f} a review, ${FIX_USD:.2f} a fix, opus x{factor:g}")
+    used = {f["model"] for f in work}
+    counts = ", ".join(f"{m} {means[m][1]}" for m in sorted(used) if means[m][1] >= 3)
+    guessed = sorted(m for m in used if means[m][1] < 3)
+    source = (f"measured: per-model mean of logged prt spends ({counts})" if used and not guessed
+              else f"guess: ${REVIEW_USD:.2f} a review, ${FIX_USD:.2f} a fix, opus x{factor:g}"
+              + (f"; measured for {counts}" if counts else ""))
     order = {id(f): k for k, f in enumerate(work)}
     groups = []
     for r in repos:

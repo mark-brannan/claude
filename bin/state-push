@@ -7,6 +7,10 @@ this (dotfiles' ~/.config/jobs): when the clone is ahead of origin, it takes the
 push lock and runs the Stop hook's own pull-and-push. Silent and offline
 when there is nothing to push. Exit 0 pushed or nothing to do, 1 the push
 failed, 2 no state repo.
+
+STATE_PUSH_SECS (default 100) is the run's whole budget, lock wait and every
+git step together; keep it under the job's cap, so a step ends on its own
+rather than being killed mid-pull.
 """
 import os
 import signal
@@ -40,13 +44,22 @@ def main():
     os.chdir(SR)
     if not ahead():
         return 0
-    with state.push_lock() as held:
+    try:
+        budget = int(os.environ.get("STATE_PUSH_SECS") or 100)
+    except ValueError:
+        budget = 100
+    hook.set_deadline(budget)
+    # A Stop that holds the lock may push; wait a third of the budget at most.
+    # Not a failed push, so exit 0, but said: a one-shot caller runs it again.
+    with state.push_lock(max(0, budget // 3)) as held:
         if not held:
-            return 0  # a Stop holds it, and pushes
+            print(f"state-push: {ahead()} commit(s) left; the push lock is held", file=sys.stderr)
+            return 0
         n = ahead()
         if not n:
             return 0
-        ok = hook.pull_and_push(SR, cloud=False)
+        # A cloud clone sits on the harness's branch; the Stop's cloud path lands it on main.
+        ok = hook.pull_and_push(SR, cloud=os.environ.get("CLAUDE_CODE_REMOTE") == "true")
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
     print(f"{stamp} state-push: {n} commit(s) {'pushed' if ok else 'NOT pushed'}")
     return 0 if ok else 1

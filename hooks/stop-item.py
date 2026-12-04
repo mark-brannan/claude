@@ -30,8 +30,10 @@ What it writes (pencil):
     sees, with one link line: the PR when there is one, else the session's
     checkpoint log in the state repo. Never rewritten. Later Stops log only
     `stop`, with `home=` when the PR changed.
-  - a claimed item keeps its brief; it gets one `stop` line on its first
-    Stop, and `home=` the PR only while it has no home of its own.
+  - a claimed item keeps its brief; it gets a `stop` line on its first
+    Stop and again on a later Stop once its last is a quarter of the lapse
+    old, so a reader on another machine sees the claim live, and `home=`
+    the PR only while it has no home of its own.
 
 Fails open: prints one outcome line for the checkpoint and exits 0, whatever
 happens. A refused mint is never retried under another id. lib/ is found
@@ -227,16 +229,21 @@ def step(a):
     path = os.path.join(a.items, f"{item}.md")
     facts = dict(l.split("=", 1) for l in work_item(env, "fold", item).splitlines() if "=" in l)
     had = facts.get("home", "")
-    done, first = [], False
+    done, due = [], False
     if how == "minted":
         words = [f"home={home}"] if home and home != had else []
     else:
         words = [f"home={home}"] if home and had in ("", "-") else []
-        # One `stop` line per session on a claimed item, not one per Stop
-        # (pencil): a claim that only converses goes stale after
-        # WORK_ITEM_STALE_SECS (an hour). How often to write is open in the spec.
-        first = how == "claimed" and not stop_lines(path, sid8)
-    if words or first:
+        # A claimed item gets a `stop` line at the first Stop, then again once
+        # this session's newest line is a quarter of the lapse old (pencil;
+        # how often to write is open in the spec): a reader on another machine
+        # sees only these lines, so the claim lapses 45 to 60 minutes after
+        # the last Stop. how == "claimed" means the holder is this session.
+        last = epoch(facts.get("holder_last", ""))
+        lapse = int(os.environ.get("WORK_ITEM_STALE_SECS") or 3600)
+        due = how == "claimed" and (not stop_lines(path, sid8)
+                                    or (last is not None and time.time() - last >= lapse / 4))
+    if words or due:
         work_item(env, "log", item, "stop", *words)
         done += words or ["stop"]
     return f"{item} ({how}): " + (", ".join(done) if done else "unchanged")
