@@ -1085,3 +1085,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t101554z
 - prt: a dependency bump with work to do is next=you, since the bot regenerates its branch; only a green, clean one is merge. Undo: make a dependency bump with work fix ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t101609z
+- prt: a live claim on a PR is an always-required reason against an unattended merge, beside the brief's list. Undo: drop claims from unattended() ([#534](https://github.com/mark-brannan/claude/pull/534))
