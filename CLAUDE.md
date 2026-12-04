@@ -274,7 +274,9 @@ Hooks handle the mechanics unprompted.
   → drop; important and urgent → suggest a parallel session or subagent.
   Never a new workstream mid-session yet do not 'card' the 'small stuff'
   that must be fixed now in service of the goal.  If it is yours to do, bias for action and do it now.
-- **New sessions open from `worklist`.** WIP limit ~2–3.
+- **New sessions open from `worklist`.** No WIP limit by count: the only
+  limit on sessions running at once, mine or background, is what this
+  machine can carry, set in config.
 - **Ask early or not at all.** Front-load questions; inline only when the
   answer blocks the task; card the rest for batch review at wrap-up. Work
   unblocked and around obstacles. At a one-way door, asking is one
