@@ -96,7 +96,7 @@ The user's, name neutralised.
   [routledge](https://www.routledge.com/Toyota-Production-System-Beyond-Large-Scale-Production/Ohno/p/book/9780915299140)
   - Idea: kanban is the pull signal that stops overproduction (Ohno).
     Visualise work, limit work in progress, manage flow (Anderson).
-  - Maps to: the WIP limit of two to three sessions, the review band, and
+  - Maps to: the machine-load limit on sessions, the review band, and
     grind pausing dispatch when the band is full.
 - **Imai, M. (1986).** *Kaizen: The Key to Japan's Competitive Success.*
   McGraw-Hill.
