@@ -947,6 +947,7 @@ def plan(args):
              if not named or f"{r}#{pr['number']}".lower() in named]
     prs = list(pool.map(lambda rp: facts(*rp), nodes))
     cards = carded_urls()
+    pr_blockers()  # load once, before the threads race on it
     list(pool.map(lambda f: read_all(f, cards), prs))
     rounds, retries, spent_usd = ledger(run)
     for f in prs:
