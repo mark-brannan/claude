@@ -1097,3 +1097,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t101647z
 - prt: a fixup-hard retry is the estimate line marked retry=fixup-hard; a second one parks the PR, and a fixer that clears the problem removes the fixup-hard label. Undo: count retries another way ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t101701z
+- prt: --said-yes waives every configurable unattended_merge value, enabled and dependency_bumps included. Undo: narrow --said-yes to paths, release and pencils ([#534](https://github.com/mark-brannan/claude/pull/534))
