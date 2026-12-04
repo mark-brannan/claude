@@ -1079,3 +1079,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t085354z
 - prt exits 2 on a limits.prt.pr_cap that is present and is not a whole number of PRs, 0 or more, and on a config.json that cannot be read in any of its places, rather than run with no cap: a cap lifted without a word is the unsafe direction, and grind refuses a bad budget the same way. Undo: return 0 from limit() in bin/prt ([#529](https://github.com/mark-brannan/claude/pull/529))
+
+### 20261204t085402z
+- prt reads a null at limits, limits.prt or limits.prt.pr_cap as an absent key: no cap, where the reader it replaces crashed on the first. Undo: refuse them in limit() in bin/prt ([#529](https://github.com/mark-brannan/claude/pull/529))
