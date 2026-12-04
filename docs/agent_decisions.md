@@ -1124,3 +1124,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t111426z
 - prt's governing entries match document files only (.md, .mdx, .txt, .rst), with rules/ and docs/ at the repo root or under .claude/; a repo's src/rules/ code and scripts or pictures under docs/ are no longer governing documents, and neither is docs/ nested deeper in a repo. Undo: restore the (^|/)rules/ and (^|/)docs/ patterns in bin/prt's DESK ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t111437z
+- prt reads a review thread's severity from the leading tags of its first comment only; an untagged bot thread counts as neither nit nor easy, so it keeps pushes open; after the last push a conflict or red check still gets one push, and only nit/easy threads are reply-only. Undo: change push_mode and tags_of in bin/prt ([#534](https://github.com/mark-brannan/claude/pull/534))
