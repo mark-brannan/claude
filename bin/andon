@@ -24,8 +24,9 @@
 #        key, then ssh to the printer and POST from there. The direct port
 #        drops a call now and then (2026-12-04), so each path is tried twice.
 #
-# Env (tests): ANDON_STATE dir; ANDON_K2_DIRECT, ANDON_K2_PROXY base URLs;
-# ANDON_K2_SSH host, empty to skip; ANDON_K2_KEYFILE.
+# Env (tests only): ANDON_STATE dir; ANDON_K2_DIRECT, ANDON_K2_PROXY, honoured
+# only at http://127.0.0.1:<port>; ANDON_K2_SSH empty skips ssh; ANDON_K2_KEYFILE
+# only with a local proxy. Nothing in the env can send the key or ssh elsewhere.
 import json
 import os
 import subprocess
@@ -37,10 +38,20 @@ from pathlib import Path
 HOME = Path.home()
 STATE = Path(os.environ.get("ANDON_STATE", HOME / ".local/state/andon"))
 K2_HOST = "192.168.0.190"
-K2_DIRECT = os.environ.get("ANDON_K2_DIRECT", f"http://{K2_HOST}:7125")
-K2_PROXY = os.environ.get("ANDON_K2_PROXY", f"http://{K2_HOST}:4408")
-K2_SSH = os.environ.get("ANDON_K2_SSH", f"root@{K2_HOST}")
-K2_KEYFILE = Path(os.environ.get("ANDON_K2_KEYFILE", HOME / ".config/secrets/k2plus_api_key.env"))
+
+
+def local_only(name, default):
+    """An override may only point at this box (tests): an allowlisted command never sends the key elsewhere."""
+    v = os.environ.get(name)
+    return v if v is not None and v.startswith("http://127.0.0.1:") else default
+
+
+K2_DIRECT = local_only("ANDON_K2_DIRECT", f"http://{K2_HOST}:7125")
+K2_PROXY = local_only("ANDON_K2_PROXY", f"http://{K2_HOST}:4408")
+K2_SSH = "" if os.environ.get("ANDON_K2_SSH") == "" else f"root@{K2_HOST}"  # tests may only turn ssh off
+K2_KEYFILE = HOME / ".config/secrets/k2plus_api_key.env"
+if K2_PROXY.startswith("http://127.0.0.1:"):
+    K2_KEYFILE = Path(os.environ.get("ANDON_K2_KEYFILE", K2_KEYFILE))
 TIMEOUT = 5
 
 
@@ -63,7 +74,7 @@ def http(base, path, post=False, key=None):
 
 
 def ssh(script):
-    cmd = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={TIMEOUT}", "-o", "LogLevel=ERROR", K2_SSH,
+    cmd = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={TIMEOUT}", "-o", "LogLevel=ERROR", "--", K2_SSH,
            "python3", "-c", script]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT * 3)
     if r.returncode:
