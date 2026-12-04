@@ -16,10 +16,11 @@ limits.dispatch.mem_available_floor_gb, and the 1-minute load per core
 against limits.dispatch.load_per_core_ceiling. bin/dispatch-room prints
 refusal(), the one launch check every launcher shares.
 
-What cannot be read refuses nothing: a test with no /proc reading (not
-Linux) or no limit in config.json is skipped, and refusal() is None when
-every test is skipped or passes; no /proc/meminfo, and row() is None.
-Stdlib only.
+What cannot be read refuses nothing: a test whose reading fails (no
+/proc/meminfo off Linux; no load average, though load1() falls back to
+os.getloadavg() there) or whose limit is absent from config.json is
+skipped, and refusal() is None when every test is skipped or passes; no
+/proc/meminfo, and row() is None. Stdlib only.
 """
 import os
 import re
