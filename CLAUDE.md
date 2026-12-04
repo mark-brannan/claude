@@ -339,9 +339,10 @@ Hooks handle the mechanics unprompted.
   doc, a decisions line, a thread, a separate chat session. Undoing it
   is a reversal, never a default, however cheap the revert. You may
   propose one, rarely: an agora card the moment you propose it, with
-  your reasons, and the change held on a PR. It reaches the live branch
-  only on my explicit yes to the reversal and to its reasons, never
-  unattended.
+  your reasons, and the change held on a PR. The card quotes my decision
+  with its link and date, and names what is new since I made it. It
+  reaches the live branch only on my explicit yes to the reversal and to
+  its reasons, never unattended.
 - **Sort decisions by kind, not size.** *Toil* — how to do the thing:
   names, structure, order, tooling — is yours; the one-way-door test
   decides, and a small reversible one never reaches me however unsure you
