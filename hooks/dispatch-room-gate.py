@@ -17,8 +17,9 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 
 SPAWN_TOOLS = {"Agent", "Task", "Workflow"}
-CLAUDE_LAUNCH = re.compile(r"(?:^|[;&|(\n])\s*(?:(?:exec|nohup|env|timeout\s+\S+|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*"
-                           r"(?:\S*/)?claude\s+(?:[^;&|\n]*\s)?(?:-p|--print|--bg)\b")
+CLAUDE_LAUNCH = re.compile(r"(?:^|[;&|(`\n])[ \t]*(?:(?:exec|nohup|env|do|then|else|timeout[ \t]+[^\s;&|]+"
+                           r"|[A-Za-z_][A-Za-z0-9_]*=[^\s;&|]*)[ \t]+)*"
+                           r"(?:[^\s;&|]*/)?claude(?:[ \t]+[^\s;&|]+)*?[ \t]+(?:-p|--print|--bg)\b")
 
 
 def launches(event):

@@ -40,7 +40,8 @@ class GateTest(unittest.TestCase):
     def test_headless_claude_in_bash_denied_without_room(self):
         for cmd in ("claude -p 'hi'", "cd x && claude --model sonnet -p hi", "nohup claude --bg -n x",
                     "echo hi | claude --print", "cd x\nclaude -p hi", "/usr/local/bin/claude -p hi",
-                    "FOO=1 claude -p hi", "env FOO=1 claude -p hi", "timeout 60 nohup claude --bg -n x"):
+                    "FOO=1 claude -p hi", "env FOO=1 claude -p hi", "timeout 60 nohup claude --bg -n x",
+                    "for f in x; do claude -p \"$f\"; done", "echo `claude -p hi`"):
             self.assertIsNotNone(run(bash(cmd), "no room"), cmd)
 
     def test_other_bash_passes_without_room(self):
