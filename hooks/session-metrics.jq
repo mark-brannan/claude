@@ -15,10 +15,10 @@ import "prices" as $prices {search: "../lib/claude_costing"};
 # hand-back]"), a message from another session (<cross-session-message>,
 # "Another Claude session sent a message"), a skill body ("Base directory for
 # this skill:") or injected system content (<system-reminder>). Those are not
-# the user speaking, so they are
-# neither friction nor a human turn on the decision timeline. An enqueue carries
-# no origin field, so the harness's own wrapper at the start of the text is the
-# only signal there is; what the user pastes (<pasted_content>) is not one.
+# the user speaking, so they are neither friction nor a human turn on the
+# decision timeline. An enqueue carries no origin field, so the harness's own
+# wrapper at the start of the text is the only signal there is; what the user
+# pastes (<pasted_content>) is not one.
 # A non-string content is not a prompt, so `test` never sees one.
 def user_prompt:
   ((.content // "")
