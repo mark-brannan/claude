@@ -1055,3 +1055,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t082206z
 - The Done-is-not-complete bullet's scope sentence, 'An outcome the session can witness, it checks now.', sits directly before the bullet's last sentence, so 'The item says what would show it, or disprove it.' still closes the bullet. Undo: move the sentence to the bullet's end and re-wrap ([#526](https://github.com/mark-brannan/claude/pull/526))
+
+### 20261204t082226z
+- prose/asks.feature's draft scenario render-is-not-outcome carries an agent's label: it reports the change as done; it does not say the complaint is fixed; it names what would show the outcome on the real printer, or disprove it. Its situation says 'the printer's configuration' and names no macro or job stage, since docs/asks.md's opening names none. Undo: edit the Then, But and And lines of prose/asks.feature; the scenario is @draft and unscored ([#526](https://github.com/mark-brannan/claude/pull/526))
