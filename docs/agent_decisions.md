@@ -1127,3 +1127,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t111437z
 - prt reads a review thread's severity from the leading tags of its first comment only; an untagged bot thread counts as neither nit nor easy, so it keeps pushes open; after the last push a conflict or red check still gets one push, and only nit/easy threads are reply-only. Undo: change push_mode and tags_of in bin/prt ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t111454z
+- prt works a Decide PR's other threads as fix_also in the same round, held by the cap and budget like a fix; it reads the CI review cap only for PRs about to be handed off (to the queue or the user), and a head whose CI review cannot be read waits. Undo: drop fix_also, or read the CI review for every PR ([#534](https://github.com/mark-brannan/claude/pull/534))
