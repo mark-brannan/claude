@@ -33,8 +33,13 @@ CS = Path(__file__).resolve().parent.parent / "hooks" / "claim-stamp.py"
 SID = "abcdef12-0000-0000-0000-000000000000"
 REPO = "o/r"
 
-STUB = r'''#!/usr/bin/env python3
-import json, os, re, subprocess, sys
+# The stub runs once per gh call, about 2,000 times a suite, so its start-up
+# is most of the suite's CPU: it starts isolated and without site, and the
+# hot routes import nothing past os and sys (json, re and subprocess each
+# cost about as much again as the bare interpreter). --jq spawns jq
+# directly, its stderr dropped and its exit status ignored, as before.
+STUB = r'''#!/usr/bin/env -S python3 -I -S
+import os, sys
 S = os.environ["PRT_STUB"]
 a = sys.argv[1:]
 open(S + "/calls", "a").write(" ".join(a) + "\n")
@@ -50,8 +55,17 @@ def emit(data):
     if prog is None:
         print(data)
     else:
-        print(subprocess.run(["jq", "-r", prog], input=data, capture_output=True, text=True).stdout, end="")
+        tmp = os.path.join(S, "jq-in-%d" % os.getpid())
+        fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o600)
+        os.unlink(tmp)
+        os.write(fd, data.encode())
+        os.lseek(fd, 0, os.SEEK_SET)
+        sys.stdout.flush()
+        pid = os.posix_spawnp("jq", ["jq", "-r", prog], os.environ, file_actions=[
+            (os.POSIX_SPAWN_DUP2, fd, 0), (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0)])
+        os.waitpid(pid, 0)
 if a[:2] == ["repo", "view"]:
+    import json
     if "repositoryTopics" in a:
         print(json.dumps({"repositoryTopics": [{"name": t} for t in os.environ.get("STUB_TOPICS", "").split()]}))
     else:
@@ -59,6 +73,7 @@ if a[:2] == ["repo", "view"]:
 elif a[:2] == ["repo", "list"]:
     print(fixture("topic-" + arg("--topic") + ".json", "[]") if "--topic" in a else fixture("repos.json", "[]"))
 elif a[:2] == ["repo", "clone"]:
+    import subprocess
     subprocess.run(["git", "init", "-q", a[3]], check=True)
 elif a[:2] == ["search", "prs"]:
     print(fixture("search.json", "[]"))
@@ -82,7 +97,8 @@ elif a[:2] == ["api", "graphql"]:
         sys.exit(0)
     name = next(x[5:] for x in a if x.startswith("name="))
     print(fixture("graphql-" + name + ".json", ""))
-elif a[0] == "api" and re.match(r"repos/o/\w+/(pulls|commits)", a[1]):
+elif a[0] == "api" and a[1].startswith("repos/o/") and a[1].split("?")[0].split("/")[3:4] in (["pulls"], ["commits"]):
+    import re
     # The REST and CCR routes prt falls back to; fixtures are named by route.
     m = re.match(r"repos/o/(\w+)/(pulls|commits)(?:/(\w+))?(?:/([\w-]+(?:/\w+)?))?", a[1].split("?")[0])
     repo, kind, ident, tail = m.groups()
@@ -116,9 +132,9 @@ elif a[0] == "api" and a[1].endswith("/comments"):
 elif a[:2] == ["pr", "comment"]:
     pass
 elif a[:2] == ["pr", "view"]:
-    print(fixture("view-" + a[2] + ".json", json.dumps({
-        "mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE", "headRefName": "b", "statusCheckRollup": [],
-        "headRefOid": "%040d" % int(a[2]), "baseRefOid": "b" * 40, "isCrossRepository": False})))
+    print(fixture("view-" + a[2] + ".json",
+        '{"mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE", "headRefName": "b", "statusCheckRollup": [], '
+        '"headRefOid": "%040d", "baseRefOid": "%s", "isCrossRepository": false}' % (int(a[2]), "b" * 40)))
 else:
     sys.exit(1)
 '''
