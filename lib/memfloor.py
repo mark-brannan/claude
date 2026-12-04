@@ -10,7 +10,7 @@ a directory laid out like /proc (meminfo, pressure/memory), for tests and
 fixtures; it defaults to /proc.
 
 dispatch_room() is the other question, asked each time a batch runner is
-about to start one more worker or grind: is there room on this box now?
+about to start one more worker: is there room on this box now?
 Available RAM alone (no swap: a box already swapping has no room) against
 limits.dispatch.mem_available_floor_gb, and the 1-minute load per core
 against limits.dispatch.load_per_core_ceiling. bin/dispatch-room prints

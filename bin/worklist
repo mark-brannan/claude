@@ -197,7 +197,7 @@ do_fetch() {
       jq -nc --arg repo "$r" --arg c "${cause:-unknown error}" '{repo:$repo, error:$c}' >> "$tmp/recs"
     fi
   done
-  # One sub-issues call per Ready, unblocked issue, the same read grind makes.
+  # One sub-issues call per Ready, unblocked issue.
   # A parent is worked through its children, so the view must know them.
   jq -r '.repo as $r | (.data.issues.nodes // [])[] | select(([.labels.nodes[].name] | index("ready")) and ([.labels.nodes[].name] | index("blocked") | not))
     | "\($r)\t\(.number)"' "$tmp/recs" > "$tmp/ready.tsv" 2>/dev/null
@@ -279,8 +279,7 @@ find_cache() {
 # --- the bucket record ---------------------------------------------------------
 # One reader, two renderings (design note 2026-09-27): the buckets are computed
 # here, once, into a record that --json emits verbatim and render draws from.
-# grind reads the same record for its queue, so a bucket rule changed here
-# changes both what the user sees and what the executor works. The record is
+# The record is
 # the cache plus three additive keys -- buckets, bucket_counts, summary -- so a
 # caller's own `.records[]` query keeps working.
 # shellcheck disable=SC2016  # jq program, not shell
@@ -332,7 +331,7 @@ def workable: (.labels | index("ready")) and (.labels | index("blocked") | not);
 # A Ready issue with open sub-issues (or ones that could not be read) is a
 # parent line, never itself Ready: its Ready, unblocked open sub-issues are
 # the work, each in its own repo. A Ready child whose parent is not Ready
-# comes in through its own parent link. Same rule as grind.
+# comes in through its own parent link.
 | ($c.subs // {}) as $subs
 | ($rd | map(select(iref as $r | ($subs | has($r)) and ($subs[$r] == null or ($subs[$r] | map(select(.state == "open")) | length) > 0)))) as $rp
 | ([ $rp[] | iref as $p | ($subs[$p] // [])[] | select(.state == "open")
@@ -610,11 +609,11 @@ section_of() {
 # rulings | humans | claudes, group the "### <name>" heading above the card
 # ("global" when none), name the leading **bold**, link the last (url) on the
 # line, and repo the repo that does the work: the card's own `repo: owner/name`
-# field when it has one -- a card's link is often the evidence, not the fix,
-# and grind routes on repo -- else the owner/name its link names, or null.
+# field when it has one -- a card's link is often the evidence, not the fix
+# -- else the owner/name its link names, or null.
 # The section views
 # below still render from the board text; the record is what a reader other
-# than a human -- grind's card kind -- consumes.
+# than a human consumes.
 board_cards() {
   awk '
     /^## / { s = ""; g = "global"
@@ -636,7 +635,7 @@ board_cards() {
 }
 
 # side_task <board> -- one card from ## Claude's for an attended session to
-# land alongside its main work, so the queue drains without grind. Only
+# land alongside its main work. Only
 # cards with an id (a handle to re-card by); the oldest whose repo is the
 # cwd repo, else the oldest overall. An id's leading ten digits are epoch
 # seconds, so a string sort is a sort by age. Headless runs (`claude -p`)
