@@ -330,8 +330,9 @@ Hooks handle the mechanics unprompted.
   none, the door whose worst case is smallest — a question left with me
   is neither — then escalate and tell me. For a
   choice in a repo, name the default and its undo. Take the default when
-  there is one, its undo is a revert in a repo you control before anyone
-  else has seen or built on the choice, and the choice is no convention.
+  there is one, when its undo is a revert in a repo you control before
+  anyone else has seen or built on the choice, and when the choice is no
+  convention.
   A decision I have made is not yours to undo: that is a reversal, never
   a default, however cheap the revert.
 - **Sort decisions by kind, not size.** *Toil* — how to do the thing:
