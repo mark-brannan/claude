@@ -1082,3 +1082,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t085402z
 - prt reads a null at limits, limits.prt or limits.prt.pr_cap as an absent key: no cap, where the reader it replaces crashed on the first. Undo: refuse them in limit() in bin/prt ([#529](https://github.com/mark-brannan/claude/pull/529))
+
+### 20261204t101554z
+- prt: a dependency bump with work to do is next=you, since the bot regenerates its branch; only a green, clean one is merge. Undo: make a dependency bump with work fix ([#534](https://github.com/mark-brannan/claude/pull/534))
