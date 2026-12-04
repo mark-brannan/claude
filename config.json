@@ -3,12 +3,6 @@
     "github": "mark-brannan/claude_prompts_scratch",
     "search": ["/home/user", "/workspace", "~", "~/src", "~/Projects", "~/code"]
   },
-  "announce": {
-    "ha_url": "http://192.168.0.142",
-    "targets": ["media_player.kitchen_echo", "media_player.bedroom_echo",
-                "media_player.workshop_dot_2", "media_player.mark_s_echo_studio",
-                "media_player.my_echo_show", "media_player.mark_s_li_l_echo_show"]
-  },
   "clone_sync": {
     "clones": {"~/workshop": "upstream", "~/home-automation": "keep", "~/symphony": "keep"}
   },
