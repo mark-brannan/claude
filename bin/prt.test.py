@@ -1022,8 +1022,9 @@ class PrtTest(unittest.TestCase):
         def plan(env=env):
             return self.plan("--repo", V, "--dry-run", env=env)
         p = plan()
-        self.assertEqual([p[n]["rendered"] for n in (1, 2, 3)], [True, False, True])
-        self.assertEqual((p[1]["next"], p[2]["next"], p[3]["next"]), ("you", "merge", "you"))
+        # The check's "no rendered path touched" is not in any field of its run: every PR is rendered.
+        self.assertEqual([p[n]["rendered"] for n in (1, 2, 3)], [True, True, True])
+        self.assertEqual((p[1]["next"], p[2]["next"], p[3]["next"]), ("you", "you", "you"))
         self.assertIn("no visual-clear verdict for this head", p[1]["why"])
         # a clear on an older head does not count; on the head it does
         self.prt("verdict", f"{V}#1", "a" * 40, "visual-clear", "--by", "agent-v", env=env)
@@ -1049,9 +1050,7 @@ class PrtTest(unittest.TestCase):
         self.assertIn("rendered: never unattended", p[1]["why"])
         flip = self.config("visual.json", dict(CONFIG, unattended_merge=dict(um, repos={"v": {"visual": True}})))
         self.assertEqual(self.plan(f"{V}#1", "--dry-run", env=flip)[1]["next"], "merge")
-        # a check that cannot be read counts as rendered
-        (T / "stub" / f"rest-commits-v-{2:040d}-check-runs.json").write_text("not json")
-        self.assertEqual(plan()[2]["rendered"], True)
+        self.assertTrue(self.plan(f"{REPO}#1", "--dry-run")[1]["rendered"] is False, "o/r is not visual")
         # only a 404 says a repo is not visual
         import types
         mod = load_prt()

@@ -824,23 +824,11 @@ def is_visual(repo):
 
 
 def read_rendered(f):
-    """In a visual repo the PR is rendered unless the latest show-dont-tell
-    check run on its head says no rendered path was touched. A missing or
-    unreadable check counts as rendered."""
-    f["rendered"] = False
-    if f["fork"] or not is_visual(f["repo"]):
-        return f
-    f["rendered"] = True
-    try:
-        runs = [r for r in rest_pages(f"repos/{f['repo']}/commits/{f['head_oid']}/check-runs", "check_runs")
-                if (r.get("name") or "") == "show-dont-tell" or (r.get("name") or "").endswith("/ show-dont-tell")]
-        if runs:
-            last = max(runs, key=lambda r: r.get("started_at") or "")
-            out = last.get("output") or {}
-            said = f"{out.get('title') or ''} {out.get('summary') or ''}".lower()
-            f["rendered"] = "no rendered path touched" not in said
-    except (Exception, SystemExit):
-        f["rendered"] = True
+    """In a visual repo every PR is rendered. The shared show-dont-tell check
+    writes "no rendered path touched" only to its job summary, not to any
+    field of its check run a reader can trust, so it is not read: a result
+    that cannot be read counts as rendered."""
+    f["rendered"] = f["fork"] or is_visual(f["repo"])
     return f
 
 
