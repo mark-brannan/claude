@@ -319,6 +319,10 @@ class PrtTest(unittest.TestCase):
             self.assertEqual((p.returncode, p.stdout), (2, ""), (bad, p.stderr))
             self.assertIn("limits.prt.pr_cap", p.stderr)
             self.assertIn("is not a count of PRs", p.stderr)
+        # the flag's own bad value is said in the same words, before config is read
+        p = subprocess.run([sys.executable, str(PRT), "--repo", REPO, "--dry-run", "--cap", "fifteen"],
+                           env={**self.env, **env}, capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (2, "", "prt: --cap fifteen is not a count of PRs\n"))
         # the flag is the way through: config is not read with --cap
         self.assertEqual(len([f for f in self.plan("--repo", REPO, "--dry-run", "--cap", "2", env=env).values()
                               if not f["handoff"]]), 2)

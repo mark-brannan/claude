@@ -221,7 +221,9 @@ def parse_scope(args, flags=()):
             o["owner"] = args.pop(0)
         elif a == "--dry-run":
             o["dry"] = True
-        elif a == "--cap" and "cap" in flags and args and args[0].isdigit():
+        elif a == "--cap" and "cap" in flags and args:
+            if not args[0].isdigit():
+                die(f"--cap {args[0]} is not a count of PRs")
             o["cap"] = int(args.pop(0))
         elif a == "--json" and "json" in flags:
             o["json"] = True
