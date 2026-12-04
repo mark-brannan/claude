@@ -3,8 +3,9 @@
 #
 #   dispatch-room        prints one line; exit 0 room, 1 no room
 #
-# Asked by a batch runner (/shift, /orchestrate) each time it is about to
-# start another: how many run at once is this machine's load, read now, never
+# The one launch check, lib/memfloor.py's refusal(), for every script, skill
+# and hook that starts a claude session or agent (hooks/dispatch-room-gate.py
+# for the Agent and Workflow tools and a `claude -p` typed into Bash): how many run at once is this machine's load, read now, never
 # a fixed count. The limits are config.json's
 # limits.dispatch: mem_available_floor_gb (available RAM, swap not counted)
 # and load_per_core_ceiling (the 1-minute load over the core count). The
@@ -27,9 +28,9 @@ def main(argv):
     if argv:
         print("usage: dispatch-room", file=sys.stderr)
         return 2
-    room, line = memfloor.dispatch_room()
-    print(line)
-    return 0 if room else 1
+    why = memfloor.refusal()
+    print(why or memfloor.dispatch_room()[1])
+    return 1 if why else 0
 
 
 if __name__ == "__main__":

@@ -1652,6 +1652,12 @@ while [ "$i" -lt "$count" ]; do
     printf 'resume: %s\n' "$resume_cmd"
     finish pause-until
   fi
+  if [ "$dry_run" -eq 0 ] && [ -x "$self_dir/dispatch-room" ]; then
+    while ! room=$("$self_dir/dispatch-room"); do
+      info "waiting for room before the next item: $room"
+      sleep 60
+    done
+  fi
 
   if [ "$kind" = pr ]; then
     branch=$(gh pr view "$number" --repo "$repo" --json headRefName --jq .headRefName 2>/dev/null) || branch=""

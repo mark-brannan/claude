@@ -123,6 +123,13 @@ def main():
 
     cwd = main_worktree(a.cwd)
     name = session_name(a.item, a.title or facts["title"], facts["where"])
+    try:  # bin/dispatch-room, the shared launch check; absent, it refuses nothing
+        room = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "dispatch-room")],
+                              capture_output=True, text=True)
+    except OSError:
+        room = None
+    if room is not None and room.returncode == 1:
+        die("%s; the hand-off is written, start it when there is room" % room.stdout.strip())
     cmd = ["claude", "--bg", "--remote-control", name, "-n", name]
     for key in ("model", "effort"):
         if facts[key]:
