@@ -1133,3 +1133,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t120359z
 - The homed_item open-older / done-newer case is in hooks/stop-continuity.test.py: stop-item.py has no test file of its own, and its section 14 cases already live there. Undo: move the block to a new hooks/stop-item.test.py ([#542](https://github.com/mark-brannan/claude/pull/542))
+
+### 20261204t123034z
+- prt tests run prt in the test process, gh stub as a function, rather than a faster stub program Undo: PRT_TEST_SPAWN=1 runs every prt as the program; or revert the commit ([#543](https://github.com/mark-brannan/claude/pull/543))
