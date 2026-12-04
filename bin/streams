@@ -281,7 +281,8 @@ def update(st, limit=None):
     calls, cost, t0 = 0, 0.0, time.time()
     for p in files[:limit]:
         head, text, title = parse_item(p)
-        branch = (head.get("branch") or "").split(" ")[0]
+        parts = (head.get("branch") or "").split(" ")
+        branch = parts[1] if len(parts) > 1 else ""
         prompt = head.get("prompt", "")
         st["last"] = p.name
         if not prompt and not text:
