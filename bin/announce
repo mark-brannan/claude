@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+# announce: speak a short message out loud on the home's Echo devices, through
+# Home Assistant's Alexa Media Player (notify.alexa_media, type announce).
+#
+# Two tiers, set by what happens if no one hears it and how fast it grows:
+#   alarm  speaks now. A growing hazard: early sign of fire, equipment about
+#          to damage itself, anything worse each minute it is not seen.
+#   nudge  speaks after a wait (default 10 minutes) unless cancelled first.
+#          A semi-urgent wait: a session blocked on an answer, a print done.
+#          Any prompt the user types cancels every pending nudge (the
+#          UserPromptSubmit hook runs `announce cancel --quiet`): the user is
+#          back, so the wait is over.
+# No time-of-day gating. An Echo with its own Do Not Disturb on stays quiet;
+# this tool never turns that off.
+#
+# Usage: announce alarm TEXT [--to ENTITY]... [--dry-run]
+#        announce nudge TEXT [--after MINUTES] [--to ENTITY]... [--dry-run]
+#        announce cancel [ID]... [--quiet]     no ID: every pending nudge
+#        announce pending
+#        announce check TEXT                    the guidelines' screen only
+#
+# Writing the text (the screen below refuses what it can see; the rest is on
+# the writer):
+#   Length  one or two sentences, at most 30 words, 200 characters hard cap.
+#   Tone    plain and calm. What is happening, where, and the one thing to do.
+#           No jokes, no apology, no "urgent" stacked on "urgent".
+#   Ears    a guest or a neighbour may hear it. Never a secret, password,
+#           token, key, URL, email address, account or card number, file path
+#           or id; no health, money or another person's business. Say "check
+#           the screen" and put the detail there.
+#   Speech  Alexa reads it aloud: words, not markdown, symbols or abbreviations
+#           it will spell out.
+#
+# Config: config.json "announce": {"ha_url", "targets": [media_player ids]}.
+# Token: HOME_ASSISTANT_TOKEN, else ~/.config/secrets/home_assistant_token.env.
+# The token is never printed. Exit 0 sent (or dry run), 1 HA refused or
+# unreachable, 2 usage or a refused text.
+import argparse
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+NAME = "announce"
+HERE = os.path.dirname(os.path.realpath(__file__))
+CONFIG = os.environ.get("ANNOUNCE_CONFIG", os.path.join(HERE, "..", "config.json"))
+TOKEN_FILE = os.path.expanduser("~/.config/secrets/home_assistant_token.env")
+STATE = os.environ.get("ANNOUNCE_STATE", os.path.expanduser("~/.local/state/announce"))
+MAX_CHARS = 200
+MAX_WORDS = 30
+PREFIX = {"alarm": "Alert from Claude. ", "nudge": "Claude here. "}
+
+SENSITIVE = [
+    (re.compile(r"https?://|www\.|\b[\w-]+\.(com|org|net|io|dev|local)\b", re.I), "a web address"),
+    (re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.]+\b"), "an email address"),
+    (re.compile(r"\b(password|passphrase|passcode|token|secret|api key|private key|pin code)s?\b", re.I),
+     "a credential word"),
+    (re.compile(r"\b[A-Za-z0-9_+/=-]{24,}\b"), "a token-like string"),
+    (re.compile(r"\b\d[\d -]{9,}\d\b"), "a long number"),
+    (re.compile(r"(^|\s)(~|\.{0,2})/[\w./-]+"), "a file path"),
+    (re.compile(r"[`*_#|<>\[\]{}]"), "markdown or symbols"),
+]
+
+
+def screen(text):
+    """Reasons the text breaks the guidelines; empty when it may be spoken."""
+    problems = []
+    if not text.strip():
+        return ["it is empty"]
+    if len(text) > MAX_CHARS:
+        problems.append(f"{len(text)} characters, over {MAX_CHARS}")
+    words = len(text.split())
+    if words > MAX_WORDS:
+        problems.append(f"{words} words, over {MAX_WORDS}")
+    for pattern, what in SENSITIVE:
+        if pattern.search(text):
+            problems.append(f"it carries {what}")
+    return problems
+
+
+def load_config():
+    try:
+        with open(CONFIG) as f:
+            cfg = json.load(f).get("announce", {})
+    except (OSError, ValueError) as e:
+        sys.exit(f"{NAME}: cannot read {CONFIG}: {e}")
+    if not cfg.get("ha_url") or not cfg.get("targets"):
+        sys.exit(f"{NAME}: config.json has no announce.ha_url or announce.targets")
+    return cfg
+
+
+def token():
+    if os.environ.get("HOME_ASSISTANT_TOKEN"):
+        return os.environ["HOME_ASSISTANT_TOKEN"]
+    try:
+        with open(TOKEN_FILE) as f:
+            for line in f:
+                line = line.strip().removeprefix("export ").strip()
+                if line.startswith("HOME_ASSISTANT_TOKEN="):
+                    return line.split("=", 1)[1].strip().strip("'\"")
+    except OSError:
+        pass
+    print(f"{NAME}: no HOME_ASSISTANT_TOKEN (env or {TOKEN_FILE})", file=sys.stderr)
+    sys.exit(2)
+
+
+def payload(tier, text, targets):
+    return {"message": PREFIX[tier] + text, "target": list(targets), "data": {"type": "announce"}}
+
+
+def speak(cfg, body):
+    url = cfg["ha_url"].rstrip("/") + "/api/services/notify/alexa_media"
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
+        "Authorization": "Bearer " + token(), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        print(f"{NAME}: Home Assistant refused it: HTTP {e.code}", file=sys.stderr)
+    except (urllib.error.URLError, OSError) as e:
+        print(f"{NAME}: Home Assistant unreachable at {cfg['ha_url']}: {e}", file=sys.stderr)
+    return None
+
+
+def pending_dir():
+    d = os.path.join(STATE, "pending")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def pending():
+    d = pending_dir()
+    out = []
+    for name in sorted(os.listdir(d)):
+        if name.endswith(".json"):
+            try:
+                with open(os.path.join(d, name)) as f:
+                    out.append(json.load(f))
+            except (OSError, ValueError):
+                continue
+    return out
+
+
+def cancel(ids, quiet):
+    gone = []
+    for item in pending():
+        if ids and item["id"] not in ids:
+            continue
+        try:
+            os.remove(os.path.join(pending_dir(), item["id"] + ".json"))
+        except FileNotFoundError:
+            continue
+        if item.get("pid"):
+            try:
+                os.kill(item["pid"], signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+        gone.append(item["id"])
+    if not quiet:
+        print(f"cancelled {len(gone)} nudge(s)" + (": " + " ".join(gone) if gone else ""))
+    return 0
+
+
+def fire(nid):
+    """The detached half of a nudge: wait, then speak if not cancelled."""
+    path = os.path.join(pending_dir(), nid + ".json")
+    try:
+        with open(path) as f:
+            item = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    time.sleep(max(0, item["due"] - time.time()))
+    try:
+        os.remove(path)  # claim it; a cancel that wins the race leaves nothing to claim
+    except FileNotFoundError:
+        return 0
+    return 0 if speak(load_config(), item["body"]) else 1
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog=NAME)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    for tier in ("alarm", "nudge"):
+        s = sub.add_parser(tier)
+        s.add_argument("text")
+        s.add_argument("--to", action="append", metavar="ENTITY")
+        s.add_argument("--dry-run", action="store_true")
+        if tier == "nudge":
+            s.add_argument("--after", type=float, default=10, metavar="MINUTES")
+    c = sub.add_parser("cancel")
+    c.add_argument("ids", nargs="*")
+    c.add_argument("--quiet", action="store_true")
+    sub.add_parser("pending")
+    k = sub.add_parser("check")
+    k.add_argument("text")
+    f = sub.add_parser("_fire")
+    f.add_argument("id")
+    a = p.parse_args(argv)
+
+    if a.cmd == "cancel":
+        return cancel(set(a.ids), a.quiet)
+    if a.cmd == "pending":
+        for item in pending():
+            left = max(0, round((item["due"] - time.time()) / 60, 1))
+            print(f"{item['id']}  in {left} min  {item['body']['message']}")
+        return 0
+    if a.cmd == "_fire":
+        return fire(a.id)
+
+    problems = screen(a.text)
+    if problems:
+        print(f"{NAME}: not spoken: " + "; ".join(problems) + ". Guidelines: head of this tool.",
+              file=sys.stderr)
+        return 2
+    if a.cmd == "check":
+        print("ok")
+        return 0
+
+    cfg = load_config()
+    body = payload(a.cmd, a.text, a.to or cfg["targets"])
+    if a.dry_run:
+        print(json.dumps({"tier": a.cmd, "after_min": getattr(a, "after", 0), **body}))
+        return 0
+    if a.cmd == "alarm":
+        status = speak(cfg, body)
+        if status:
+            print(f"spoken on {len(body['target'])} device(s)")
+        return 0 if status else 1
+
+    nid = uuid.uuid4().hex[:8]
+    path = os.path.join(pending_dir(), nid + ".json")
+    item = {"id": nid, "due": time.time() + a.after * 60, "body": body}
+    with open(path, "w") as fh:
+        json.dump(item, fh)
+    proc = subprocess.Popen([sys.executable, os.path.realpath(__file__), "_fire", nid],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    item["pid"] = proc.pid
+    with open(path, "w") as fh:
+        json.dump(item, fh)
+    print(f"nudge {nid} in {a.after:g} min unless cancelled (any prompt cancels it)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

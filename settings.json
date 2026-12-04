@@ -469,6 +469,11 @@
           {
             "type": "command",
             "timeout": 5,
+            "command": "t=\"$HOME/.claude/bin/announce\"; [ -f \"$t\" ] && python3 \"$t\" cancel --quiet 2>/dev/null; true"
+          },
+          {
+            "type": "command",
+            "timeout": 5,
             "command": "h=\"$HOME/.claude/hooks/takeover-notice.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null; true"
           },
           {
