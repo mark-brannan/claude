@@ -91,7 +91,7 @@
 #      ones within a kind.
 #   6. Pause -- print a tally and the exact resume command, then exit 0 --
 #      when the session's soft budget is reached: the one stop that is always
-#      on (the user, 2026-12-03: "it should stop at the budget regardless").
+#      on (memory: review-band-five-to-ten).
 #      Every other stop is off unless a flag or config.json's limits.grind
 #      turns it on: every N items (--pause-every, pause_every), one item
 #      costing more than N times the running median (--outlier-pause,
@@ -296,7 +296,7 @@ command -v jq >/dev/null 2>&1 || { echo "grind: needs jq" >&2; exit 1; }
 
 # --- limits: a flag, then config.json, then off ---------------------------------
 # Every number that stops or caps a run lives in config.json's limits.grind, so
-# changing one is an edit there, never here (the user, 2026-12-03). A flag
+# changing one is an edit there, never here. A flag
 # sets one run and beats the file; a session file beats it on --resume. With
 # neither, every stop but the budget is off, and a budget with no value
 # anywhere refuses the run: the budget is the one stop always on. GRIND_CONFIG
@@ -792,8 +792,8 @@ if [ "$dry_run" -eq 0 ] && [ -n "$project" ]; then
 fi
 
 # --- --pr-cap: pause dispatch while PRs awaiting a look pile up --------------
-# Opt-in only (memory: review-band-five-to-ten, 2026-12-03): a PR count never
-# stops ordered work unless the order names one. The count is worklist's own
+# Off unless set (memory: review-band-five-to-ten): a PR count never stops
+# ordered work unless a flag or config names one. The count is worklist's own
 # buckets.awaiting_human -- the PRs its render calls "Human's turn" -- so grind
 # and worklist cannot disagree about it; each item this run ends `done` adds
 # one (a new PR, or a fixed one back in the user's court), so a long run
@@ -829,7 +829,7 @@ fi
 
 # The audit rides in on stdin beside the record, never as an argument: the
 # whole account's audit passed 128 KB, the kernel's cap on one argument, and
-# jq failed with "Argument list too long" (2026-12-03).
+# jq failed with "Argument list too long".
 # shellcheck disable=SC2016  # jq program, not shell
 items=$(printf '%s\n%s' "$record" "$audit_json" | jq -s -c --argjson repos "$repos_json" --argjson red "$red_json" --arg kinds " $kinds " --arg policy "$policy" '
   .[1] as $audit | .[0] |

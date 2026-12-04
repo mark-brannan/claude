@@ -7,8 +7,7 @@ disable-model-invocation: true
 # Shift
 
 The order is "spend X doing useful work." The budget is the stop; a count
-of PRs is not (the user, 2026-12-03: "it should stop at the budget
-regardless"). Review is a separate, later step the user paces: the shift
+of PRs is not (memory: review-band-five-to-ten). Review is a separate, later step the user paces: the shift
 ends by handing over one complete PR list, sorted so some merge unread,
 some get a glance, and the riskiest get an agent's review.
 

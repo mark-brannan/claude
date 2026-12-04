@@ -451,6 +451,16 @@ GRIND_CONFIG="$S/config.on.json" run --session-budget 100 --no-outlier-pause
 lacks 'a flag beats config' '^pause: o/alpha#20 cost'
 has 'to the end of the queue' '^done: queue exhausted'
 eq 'and the session file records the flag' 0 "$(jq -r '.outlier_pause_multiple' "$(latest_session)")"
+# A session saved with it off turns it on at --resume.
+rm -f "$S/state/grind"/*.json
+: > "$CLAUDE_LOG"
+run --session-budget 100 --pause-every 1
+sess=$(latest_session)
+reply 3.00 "done" 1
+run --resume "$(basename "$sess" .json)" --pause-every 0 --outlier-pause 2
+has '--outlier-pause on --resume turns the pause on' '^pause: o/alpha#20 cost \$3\.00, more than 2x'
+eq 'and the session file now holds it' 2 "$(jq -r '.outlier_pause_multiple' "$sess")"
+reply 1.00 "done" 1
 
 # equal-to-twice-median is not an outlier -- confirms a strict >, not >=.
 rm -f "$S/state/grind"/*.json
@@ -2072,8 +2082,8 @@ esac
 GH
 chmod +x "$S/bin/gh"
 
-# --- --pr-cap: opt-in pause while PRs awaiting a look pile up --------------------
-# memory: review-band-five-to-ten (the user, 2026-12-03): the budget is the only
+# --- --pr-cap: off unless set, a pause while PRs awaiting a look pile up -----------
+# memory: review-band-five-to-ten: the budget is the only
 # stop that is always on; a PR count stops nothing unless the order names one.
 # The count is worklist's own buckets.awaiting_human, the record grind already
 # fetches, plus one for each item this run ends done. Base sandbox ($S/repo, no

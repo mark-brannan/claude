@@ -5,7 +5,7 @@
 #
 # Asked by a batch runner (/shift, /orchestrate) each time it is about to
 # start another: how many run at once is this machine's load, read now, never
-# a fixed count (the user, 2026-12-03). The limits are config.json's
+# a fixed count. The limits are config.json's
 # limits.dispatch: mem_available_floor_gb (available RAM, swap not counted)
 # and load_per_core_ceiling (the 1-minute load over the core count). The
 # reading and the test are lib/memfloor.py's dispatch_room(). What cannot be

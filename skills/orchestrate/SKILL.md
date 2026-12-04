@@ -180,8 +180,8 @@ A nudge is one `SendMessage`, imperative, naming the number and the issue.
 
 The order is the budget. Dispatch runs until it is spent, the queue is
 empty, or the user says "no new work"; every other stop is off unless the
-order or config.json's `limits.orchestrate` sets it (the user, 2026-12-03:
-"it should stop at the budget regardless").
+order or config.json's `limits.orchestrate` sets it (memory:
+review-band-five-to-ten).
 
 - **The budget cap** is a row in the plan table before wave 1: the
   order's, else `limits.orchestrate.budget_usd`, with the worker count it
