@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+# asks [--repo <owner/repo|repo>] [--unseen]
+# asks seen  <id> --evidence <text>
+# asks unmet <id> --evidence <text>
+#
+# A view over work items that carry a `## Seen when` block (docs/asks.md).
+# An ask is an open GitHub issue of the user's (owner mark-brannan) or a card in
+# the state repo (read through `work-item`). Done = a merged PR refers to the
+# issue, or a card's `status=done`; it stays open until someone sees it met.
+#
+#   open    no merged PR yet
+#   unseen  done, no observation since, or the last observation is Unmet
+#   seen    the last observation is Seen (hidden; `asks seen` closes the issue)
+#
+# Observations, newest wins: an issue comment, or a card log line, whose first
+# line starts `Seen YYYY-MM-DD: <evidence>` or `Unmet YYYY-MM-DD: <evidence>`.
+#
+# `asks` prints one line per open or unseen ask, then `N unseen`. `--unseen`
+# is the machine form: one tab-separated line per unseen ask,
+# `<owner/repo>#<n>\t<days since merge>\t<title>`, nothing else on stdout.
+# `--repo` narrows to one repo (cards are left out).
+# `seen` comments and closes the issue (completed); `unmet` comments and
+# reopens it if closed. On a card each logs one line via `work-item log`.
+# Item ids: `owner/repo#n`, bare `repo#n` meaning owner mark-brannan, or a
+# card's work-item id.
+#
+# Exit 0 ok; 2 when items cannot be read (gh missing, unauthenticated,
+# offline), one stderr line saying why. It reports; it never blocks anything.
+# ASKS_WORK_ITEM overrides the work-item tool (tests).
+import json
+import os
+import re
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+
+OWNER = "mark-brannan"
+USAGE = ("usage: asks [--repo <owner/repo>] [--unseen]\n"
+         "       asks seen|unmet <id> --evidence <text>\n")
+OBS = re.compile(r"^(Seen|Unmet) \d{4}-\d{2}-\d{2}:")
+BLOCK = re.compile(r"^#+\s*Seen when\s*$", re.M | re.I)
+
+QUERY = """query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:50,after:$endCursor){
+pageInfo{hasNextPage endCursor}
+nodes{... on Issue{number title body state repository{nameWithOwner}
+comments(last:50){nodes{body createdAt}}
+timelineItems(itemTypes:[CROSS_REFERENCED_EVENT,CONNECTED_EVENT],last:100){nodes{
+... on CrossReferencedEvent{source{... on PullRequest{merged mergedAt}}}
+... on ConnectedEvent{subject{... on PullRequest{merged mergedAt}}}}}}}}}"""
+
+
+def die(why, code=2):
+    sys.stderr.write(f"asks: {why}\n")
+    sys.exit(code)
+
+
+def run(cmd):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True)
+    except OSError as e:
+        die(f"{cmd[0]} not available: {e.strerror}")
+    return p
+
+
+def gh(*args):
+    p = run(["gh", *args])
+    if p.returncode != 0:
+        tail = ((p.stderr or p.stdout).strip().splitlines() or ["failed"])[-1]
+        die(f"cannot read items: gh {' '.join(args[:2])}: {tail}")
+    return p.stdout
+
+
+def parse_time(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+def days_since(when, now):
+    return max(0, (now - when).days)
+
+
+def normalize(ref):
+    m = re.fullmatch(r"(?:([\w.-]+)/)?([\w.-]+)#(\d+)", ref)
+    if not m:
+        return None
+    return f"{m[1] or OWNER}/{m[2]}", m[3]
+
+
+def observation(texts):
+    """The newest observation's kind among (oldest first) texts, or None."""
+    kind = None
+    for t in texts:
+        first = (t or "").lstrip().split("\n", 1)[0]
+        m = OBS.match(first)
+        if m:
+            kind = m[1]
+    return kind
+
+
+def issue_asks(repo):
+    q = f'user:{OWNER} is:issue is:open "Seen when" in:body'
+    if repo:
+        q = f'repo:{repo} is:issue is:open "Seen when" in:body'
+    text = gh("api", "graphql", "--paginate", "-f", f"query={QUERY}", "-f", f"q={q}")
+    dec, i, pages = json.JSONDecoder(), 0, []
+    text = text.strip()
+    try:
+        while i < len(text):
+            val, i = dec.raw_decode(text, i)
+            pages.append(val)
+            while i < len(text) and text[i].isspace():
+                i += 1
+        nodes = [n for pg in pages for n in pg["data"]["search"]["nodes"]]
+    except (ValueError, KeyError, TypeError):
+        die("cannot read items: unexpected reply from gh")
+    out = []
+    for n in nodes:
+        if not n or not BLOCK.search(n.get("body") or ""):
+            continue
+        merges = []
+        for ev in n["timelineItems"]["nodes"]:
+            pr = (ev or {}).get("source") or (ev or {}).get("subject") or {}
+            if pr.get("merged") and pr.get("mergedAt"):
+                merges.append(parse_time(pr["mergedAt"]))
+        kind = observation(c["body"] for c in n["comments"]["nodes"])
+        out.append({"id": f"{n['repository']['nameWithOwner']}#{n['number']}", "title": n["title"],
+                    "merged": max(merges) if merges else None, "obs": kind})
+    return out
+
+
+def work_item():
+    return os.environ.get("ASKS_WORK_ITEM") or os.path.join(
+        os.path.dirname(os.path.realpath(__file__)), "work-item")
+
+
+def card_asks():
+    """Cards whose brief carries a `## Seen when` block; none when work-item is unavailable."""
+    p = run([work_item(), "dir"])
+    if p.returncode != 0:
+        return []
+    root = Path(p.stdout.strip())
+    if not root.is_dir():
+        return []
+    out = []
+    for f in root.iterdir():
+        try:
+            text = f.read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "Seen when" not in text or not BLOCK.search(text):
+            continue
+        head, _, log = text.partition("\n## Log\n")
+        title = head.splitlines()[0].lstrip("# ").strip() if head else f.name
+        merged, obs_texts, status = None, [], ""
+        for line in log.splitlines():
+            parts = line.split(" ", 2)
+            if len(parts) < 3:
+                continue
+            ts, rest = parts[0], parts[2]
+            if rest.startswith("status="):
+                status = rest.split()[0][len("status="):]
+                if status == "done":
+                    merged = parse_time(ts)
+            elif OBS.match(rest):
+                obs_texts.append(rest)
+        if status in ("closed",):
+            continue
+        out.append({"id": f.name, "title": title, "merged": merged if status == "done" else None,
+                    "obs": observation(obs_texts)})
+    return out
+
+
+def state(a):
+    if a["obs"] == "Seen":
+        return "seen"
+    return "unseen" if a["merged"] else "open"
+
+
+def listing(repo, machine, now):
+    asks = issue_asks(repo)
+    if not repo:
+        asks += card_asks()
+    rows, unseen = [], 0
+    for a in sorted(asks, key=lambda a: a["id"]):
+        s = state(a)
+        if s == "seen":
+            continue
+        if s == "unseen":
+            unseen += 1
+            d = days_since(a["merged"], now)
+            if machine:
+                print(f"{a['id']}\t{d}\t{a['title']}")
+            rows.append((short(a["id"]), a["title"], f"merged {d} days, unseen"))
+        elif not machine:
+            rows.append((short(a["id"]), a["title"], "open"))
+    if machine:
+        return
+    for r in rows:
+        print(f"{r[0]:<14}{r[1]}   {r[2]}")
+    print(f"{unseen} unseen")
+
+
+def short(i):
+    return i.split("/", 1)[1] if i.startswith(OWNER + "/") else i
+
+
+def observe(kind, ref, evidence, now):
+    evidence = " ".join(evidence.split())
+    if not evidence:
+        die("--evidence needs the observation", 2)
+    line = f"{kind} {now.strftime('%Y-%m-%d')}: {evidence}"
+    ref_n = normalize(ref)
+    if ref_n:
+        repo, n = ref_n
+        if kind == "Seen":
+            gh("issue", "comment", n, "-R", repo, "-b", line)
+            gh("issue", "close", n, "-R", repo, "--reason", "completed")
+        else:
+            gh("issue", "comment", n, "-R", repo, "-b", line)
+            state_ = json.loads(gh("issue", "view", n, "-R", repo, "--json", "state") or "{}").get("state")
+            if state_ == "CLOSED":
+                gh("issue", "reopen", n, "-R", repo)
+        print(f"{ref}: {line}")
+        return
+    p = run([work_item(), "log", ref, *line.split()])
+    if p.returncode != 0:
+        die(f"work-item log {ref}: {(p.stderr or p.stdout).strip()}")
+    print(f"{ref}: {line}")
+
+
+def main(argv, now=None):
+    now = now or datetime.now(timezone.utc)
+    if argv[:1] in (["seen"], ["unmet"]):
+        rest = argv[1:]
+        if len(rest) != 3 or rest[1] != "--evidence":
+            sys.stderr.write(USAGE)
+            return 2
+        observe("Seen" if argv[0] == "seen" else "Unmet", rest[0], rest[2], now)
+        return 0
+    repo, machine, i = None, False, 0
+    while i < len(argv):
+        if argv[i] == "--unseen":
+            machine = True
+        elif argv[i] == "--repo" and i + 1 < len(argv):
+            i += 1
+            repo = argv[i] if "/" in argv[i] else f"{OWNER}/{argv[i]}"
+        else:
+            sys.stderr.write(USAGE)
+            return 2
+        i += 1
+    listing(repo, machine, now)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
