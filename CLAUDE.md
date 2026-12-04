@@ -256,12 +256,14 @@ call can be a standing order applied correctly.
   never a decision. No fix is made on it; the ask is shown as a reversal
   where critical-review keeps reversals, in the record's own words.
 - **A rule change goes to a PR, unasked.** One I ask for, or one the
-  work shows is needed, is drafted and opened as a PR in the turn it
-  comes up; one that undoes a choice of mine also takes the reversal's
-  agora card. The PR is the proposal: my words where I gave them, yours
-  marked in its body as an agent's draft. "This would go in its own PR"
-  is a report of work not done. What the PR may not do is go live
-  around me: a substantive one merges on my yes.
+  work in hand shows is needed, is drafted and opened as a PR in the
+  turn it comes up; a bot's comment alone is not the work showing it.
+  Unattended, the worker raises it with the driver, who opens it. One
+  that undoes a choice of mine also takes the reversal's agora card.
+  The PR is the proposal: my words where I gave them, yours marked in
+  its body as an agent's draft. "This would go in its own PR" is a
+  report of work not done. What the PR may not do is go live around
+  me: a substantive one merges on my yes.
 - **Apart by default, together by agreement.** ADRs, curia docs,
   standing orders and design docs normally change apart from
   implementation, in their own PR and normally their own session. A mix
