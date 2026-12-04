@@ -27,6 +27,14 @@ mkdir -p "$TMPDIR"
 export GH_LOG="$S/gh.log" CLAUDE_LOG="$S/claude.log"
 : > "$GH_LOG"; : > "$CLAUDE_LOG"
 export PATH="$S/bin:$PATH"
+# grind reads its budgets and stops from config.json's limits.grind; the suite
+# runs on its own copy, the values every assertion below was written against,
+# so an edit to the real config.json never moves a test. Every stop is off.
+cat > "$S/config.json" <<'JSON'
+{"limits": {"grind": {"item_budget_usd": 5, "session_budget_usd": 20, "pr_item_budget_usd": 1.25,
+  "pr_session_budget_usd": 5, "hard_cap_multiple": 3, "pause_every": 0, "outlier_pause_multiple": 0, "pr_cap": 0}}}
+JSON
+export GRIND_CONFIG="$S/config.json"
 
 git -C "$S/repo" init -q
 git -C "$S/repo" config user.email t@example.invalid
@@ -412,25 +420,37 @@ has 'the pause line still prints' '^pause: 1 items processed this run'
 has 'ERR line after the pause' 'ERR   1 item\(s\) skipped'
 git -C "$S/repo" worktree remove -f "$S/wt5" >/dev/null 2>&1; git -C "$S/repo" branch -D grind-5 >/dev/null 2>&1
 
-# --- outlier pause: one item costs more than twice the running median -----------
+# --- outlier pause: off unless a flag or config sets its multiple ----------------
 rm -f "$S/state/grind"/*.json
 rm -f "$S/claude-replies"/*.json
 reply 1.00 "done" 1
 reply 3.00 "done" 2
 : > "$CLAUDE_LOG"
-run --session-budget 100 --pause-every 10
-has 'pauses on the outlier, not the budget' '^pause: o/alpha#20 cost \$3\.00, more than twice the running median \(\$1\.00\)'
+run --session-budget 100 --pause-every 10 --outlier-pause 2
+has 'pauses on the outlier, not the budget' '^pause: o/alpha#20 cost \$3\.00, more than 2x the running median \(\$1\.00\)'
 eq 'only the second item ran before the pause' 2 "$(calls_claude)"
+eq 'the session file records the multiple' 2 "$(jq -r '.outlier_pause_multiple' "$(latest_session)")"
 
-# --no-outlier-pause: the same costs run on to the end of the queue, and the
-# session file keeps the setting for a --resume.
+# Off by default: the same costs run on to the end of the queue.
 rm -f "$S/state/grind"/*.json
 : > "$CLAUDE_LOG"
-run --session-budget 100 --pause-every 10 --no-outlier-pause
-lacks '--no-outlier-pause runs past the outlier' '^pause: o/alpha#20 cost'
+run --session-budget 100
+lacks 'no outlier pause by default' '^pause: o/alpha#20 cost'
+has 'and no cadence pause: the whole queue' '^done: queue exhausted'
+has 'the session line says both are off' 'session \$100\.00, no cadence pause, no outlier pause'
+
+# Config turns it on; a flag turns it off again for one run.
+jq '.limits.grind.outlier_pause_multiple = 2' "$S/config.json" > "$S/config.on.json"
+rm -f "$S/state/grind"/*.json
+: > "$CLAUDE_LOG"
+GRIND_CONFIG="$S/config.on.json" run --session-budget 100
+has 'config.json sets the outlier pause' '^pause: o/alpha#20 cost \$3\.00, more than 2x'
+rm -f "$S/state/grind"/*.json
+: > "$CLAUDE_LOG"
+GRIND_CONFIG="$S/config.on.json" run --session-budget 100 --no-outlier-pause
+lacks 'a flag beats config' '^pause: o/alpha#20 cost'
 has 'to the end of the queue' '^done: queue exhausted'
-has 'the session line says so' 'pause every 10, no outlier pause'
-eq 'the session file records it' false "$(jq -r '.outlier_pause' "$(latest_session)")"
+eq 'and the session file records the flag' 0 "$(jq -r '.outlier_pause_multiple' "$(latest_session)")"
 
 # equal-to-twice-median is not an outlier -- confirms a strict >, not >=.
 rm -f "$S/state/grind"/*.json
@@ -438,7 +458,7 @@ rm -f "$S/claude-replies"/*.json
 reply 1.00 "done" 1
 reply 2.00 "done" 2
 : > "$CLAUDE_LOG"
-run --session-budget 100 --pause-every 10
+run --session-budget 100 --pause-every 10 --outlier-pause 2
 lacks 'exactly 2x median does not trip the outlier pause' '^pause: o/alpha#20 cost'
 has 'runs to completion instead' '^done: queue exhausted'
 eq 'the session file says the queue ran out, exit 0' 'queue-exhausted 0' "$(jq -r '"\(.ended.reason) \(.ended.exit)"' "$(latest_session)")"
@@ -482,6 +502,19 @@ run --dry-run --pause-every x
 eq 'a --pause-every that is not a count is a usage error' 2 "$RC"
 run --dry-run --pause-every 0
 eq '--pause-every 0 (never) is accepted' 0 "$RC"
+# Budgets come from config.json; with none anywhere the run refuses, and a
+# config value changes what the dry run prints.
+jq 'del(.limits.grind.item_budget_usd)' "$S/config.json" > "$S/config.nobudget.json"
+GRIND_CONFIG="$S/config.nobudget.json" run --dry-run
+eq 'no item budget in flag or config is a usage error' 2 "$RC"
+has 'and names the key' 'grind: no --item-budget: pass it, or set limits.grind.item_budget_usd in '
+GRIND_CONFIG="$S/config.nobudget.json" run --dry-run --item-budget 5
+eq 'a flag stands in for the missing key' 0 "$RC"
+jq '.limits.grind.item_budget_usd = 10 | .limits.grind.hard_cap_multiple = 2' "$S/config.json" > "$S/config.ten.json"
+GRIND_CONFIG="$S/config.ten.json" run --dry-run
+eq 'config sets the item budget and the hard multiple' 'soft $10.00 hard $20.00' "$(caps_of 5)"
+GRIND_CONFIG="$S/config.ten.json" run --dry-run --item-budget 4
+eq 'a flag beats config' 'soft $4.00 hard $8.00' "$(caps_of 5)"
 # an item whose cap passes what is left of the soft budget still starts while
 # spend is under it; each worker gets 3x its own soft cap, whatever is left
 rm -f "$S/state/grind"/*.json "$S/claude-replies"/*.json
@@ -2085,6 +2118,15 @@ assert 'the pause left no session file behind' bash -c '! ls "$1"/state/grind/*.
 jq -nc '[range(0;3)|{number:(100+.)}]' > "$S/awaiting-human.json"
 run --session-budget 100 --pause-every 10 --pr-cap 4
 eq 'three awaiting under --pr-cap 4 dispatches' 1 "$(calls_claude)"
+# Config sets the cap; a flag beats it for one run.
+jq '.limits.grind.pr_cap = 3' "$S/config.json" > "$S/config.cap.json"
+rm -f "$S/state/grind"/*.json
+: > "$CLAUDE_LOG"
+GRIND_CONFIG="$S/config.cap.json" run --session-budget 100
+eq 'limits.grind.pr_cap 3 pauses at three awaiting' 0 "$(calls_claude)"
+has 'and names the cap' '\(--pr-cap 3\)$'
+GRIND_CONFIG="$S/config.cap.json" run --session-budget 100 --pr-cap 0
+eq '--pr-cap 0 beats the config cap' 1 "$(calls_claude)"
 for v in x -1; do
   run --dry-run --pr-cap "$v"
   eq "--pr-cap $v is a usage error" 2 "$RC"
@@ -2126,6 +2168,13 @@ eq '--pause-every 0 works every item' 3 "$(calls_claude)"
 has 'and says the queue ran out' '^done: queue exhausted \(3 issue\)'
 has 'the session line says there is no cadence pause' 'session \$100\.00, no cadence pause'
 eq 'and records it' 0 "$(jq -r '.pause_every' "$(latest_session)")"
+# Config sets the cadence.
+jq '.limits.grind.pause_every = 2' "$S/config.json" > "$S/config.every.json"
+rm -f "$S/state/grind"/*.json
+: > "$CLAUDE_LOG"
+GRIND_CONFIG="$S/config.every.json" run --session-budget 100
+eq 'limits.grind.pause_every 2 pauses after two' 2 "$(calls_claude)"
+has 'and says so' '^pause: 2 items processed this run \(pause every 2\)'
 
 # --until: no item starts once the time has passed; a bad time is a usage error.
 rm -f "$S/state/grind"/*.json

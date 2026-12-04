@@ -21,6 +21,36 @@
   "memory": {
     "floor_gb": 3.0
   },
+  "limits": {
+    "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off. pencil lists the values no one has measured",
+    "pencil": ["grind.hard_cap_multiple", "orchestrate.budget_usd", "shift.drain_reserve_pct", "shift.ratio_min_pct", "dispatch.mem_available_floor_gb", "dispatch.load_per_core_ceiling"],
+    "grind": {
+      "item_budget_usd": 5,
+      "session_budget_usd": 20,
+      "pr_item_budget_usd": 1.25,
+      "pr_session_budget_usd": 5,
+      "hard_cap_multiple": 3,
+      "pause_every": 0,
+      "outlier_pause_multiple": 0,
+      "pr_cap": 0
+    },
+    "orchestrate": {
+      "budget_usd": 60,
+      "pr_cap": 0,
+      "context_nudge_tokens": 95000,
+      "context_cap_tokens": 110000,
+      "context_stop_tokens": 140000,
+      "opus_context_offset_tokens": 40000
+    },
+    "shift": {
+      "drain_reserve_pct": 3,
+      "ratio_min_pct": 5
+    },
+    "dispatch": {
+      "mem_available_floor_gb": 2.0,
+      "load_per_core_ceiling": 0.75
+    }
+  },
   "plan": {
     "week_usd": 2000,
     "fable_week_usd": 510,

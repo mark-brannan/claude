@@ -22,16 +22,17 @@ some get a glance, and the riskiest get an agent's review.
 |---|---|
 | `15%` | that share of the weekly meter, in dollars at this week's measured ratio |
 | `$300` | dollars, as given |
-| `drain` | everything left before the reset, less a reserve of 3% (pencil) |
+| `drain` | everything left before the reset, less the reserve in `limits.shift.drain_reserve_pct` |
 
 - `--pr-cap N` passes through to every grind: a repo pauses while N or more
-  of its PRs await the user's look. Without it, no PR count stops anything.
+  of its PRs await the user's look.
 - `--until <time>`: no item starts after it; running workers finish.
 - `--dry-run`: print the plan, spend nothing.
 
 The invocation is the order: print the plan and start in the same turn,
-no yes turn. The only stops are the budget, `--until`, `--pr-cap` when
-given, and every queue empty.
+no yes turn. The stops are the budget, every queue empty, the order's
+flags, and whatever config.json's `limits.grind` turns on; every stop but
+the budget ships off there.
 
 ## 2. Budget in dollars
 
@@ -46,8 +47,8 @@ The ratio is measured each time, from this week's numbers:
 ```
 
 divided by `percentUsed`. On 2026-12-03 that was $535.59 at 25%, $21.42 per
-1%. Say in the plan that the ratio is measured, and from what. Below 5%
-used the ratio is noise: use the last one a shift log recorded and say so.
+1%. Say in the plan that the ratio is measured, and from what. Below
+`limits.shift.ratio_min_pct` used the ratio is noise: use the last one a shift log recorded and say so.
 
 Where the meter is unavailable (the CLI, or a status other than `ok`), a
 percent or `drain` cannot be converted: say so in one line and take
@@ -79,8 +80,12 @@ sub-issues run in order goes to /orchestrate instead, as a fork sub-agent
 that reads `skills/orchestrate/SKILL.md` and works under its share as the
 budget cap. The plan names the cluster.
 
-**Load.** Say the box's cores and load. Up to half the cores' worth of
-grinds run at once (pencil); the rest start as one ends.
+**Load.** How many grinds run at once is this box's answer, read each
+time one would start: `~/.claude/bin/dispatch-room` exits 0 while
+available memory is over `limits.dispatch.mem_available_floor_gb` and the
+1-minute load per core is under `limits.dispatch.load_per_core_ceiling`.
+No room: the next grind waits for one to end, then asks again. The plan
+prints its line.
 
 The plan, printed before anything starts:
 
@@ -88,7 +93,7 @@ The plan, printed before anything starts:
 /shift 15%   weekly meter 25% used, resets Tue 08 Dec 14:00 UTC (4d 11h)
 ratio $21.42 per 1%, measured: $535.59 spent since Tue 01 Dec 14:00 UTC / 25%
 budget 15% = $321   stops: budget, every queue empty   (no --pr-cap, no --until)
-box: 16 cores, load 3.6; 8 grinds at once, the rest queue
+room: 4.0 GB available (floor 2.0), load 0.12 per core of 16 (ceiling 0.75)
 estimate: sonnet $2.10/item measured (16 items); opus at half its soft cap, pencil
 
 | repo                    | kinds                    | items | model/effort                  | est $ | share $ | runner      |
@@ -113,12 +118,11 @@ survives it.
 
 ## 4. Run
 
-Each grind repo gets one background Bash call, all in parallel (grind locks
-per repo, so two never work one):
+Each grind repo gets one background Bash call, started while
+`dispatch-room` says room (grind locks per repo, so two never work one):
 
 ```sh
-~/.claude/bin/grind --repo <r> --session-budget <share> --pause-every 0 --no-outlier-pause \
-  [--pr-cap N] [--until <time>]
+~/.claude/bin/grind --repo <r> --session-budget <share> [--pr-cap N] [--until <time>]
 ```
 
 Each end arrives as a notification; never poll. On each, read the
@@ -135,7 +139,8 @@ The shift is over when the budget is spent (shares plus pool), `--until`
 has passed, or every queue is empty. Each grind's budget is soft: it stops
 dispatching at its share and lets its last item finish, so the shift can
 end over by up to one item's hard cap per repo in flight. The `drain`
-reserve absorbs that; say the overshoot in the report.
+reserve absorbs that; say the overshoot in the report. A grind waiting
+for room when the budget is spent never starts.
 
 ## 5. Hand over
 

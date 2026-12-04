@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# dispatch-room -- is there room on this box for one more worker or grind?
+#
+#   dispatch-room        prints one line; exit 0 room, 1 no room
+#
+# Asked by a batch runner (/shift, /orchestrate) each time it is about to
+# start another: how many run at once is this machine's load, read now, never
+# a fixed count (the user, 2026-12-03). The limits are config.json's
+# limits.dispatch: mem_available_floor_gb (available RAM, swap not counted)
+# and load_per_core_ceiling (the 1-minute load over the core count). The
+# reading and the test are lib/memfloor.py's dispatch_room(). What cannot be
+# read (no /proc/meminfo off Linux, no limit in config) refuses nothing and
+# the line says so. $CLAUDE_PROC names a faked /proc, for tests.
+#
+#   room: 3.8 GB available (floor 2.0), load 0.12 per core of 16 (ceiling 0.75)
+#   no room: 1.4 GB available, under the 2.0 GB floor; load 0.12 per core of 16 (ceiling 0.75)
+import os
+import sys
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import memfloor  # noqa: E402
+
+
+def main(argv):
+    if argv:
+        print("usage: dispatch-room", file=sys.stderr)
+        return 2
+    room, line = memfloor.dispatch_room()
+    print(line)
+    return 0 if room else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
