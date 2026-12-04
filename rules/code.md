@@ -147,16 +147,19 @@ criteria in `config.json`.
   Decide. Anything else is verified against the code, fixed or answered
   with the evidence, and resolved with `gh-resolve-thread <id>`; one
   answered with a default goes under Pencil with its thread link.
-- **A nit is fixed or dropped, never held.** A `[nit]` thread ends in the
-  pass that reads it. Real, with a plain fix: fix it, in the push that pass
-  is making. Pedantic, arguable, or with no harm anyone can name: drop it,
-  a reply opening `Dropped:` with the reason in a line, resolved. One the
-  fixer declined is dropped. On a governing document, one against the
-  wording is dropped unless it names a plain error: a typo, a broken link,
-  a stale name. A nit is never left open, never under Decide, never a card,
-  and never why a PR waits: a change that does good, held for a nit, is the
-  do-nothing test failed. Dropped nits stay on their threads; a periodic
-  look reads them from there.
+- **A nit never reaches me.** Nits are toil, and my reading one is the
+  dear part. Every `[nit]` thread is ended by an agent before a PR is put
+  in front of me, and whoever hands it over owns that: its author, a
+  driver, a scoping or batch agent. Real, with a plain fix: fixed, in
+  that pass's push; one the fixer left is the author's, same pass.
+  Pedantic, or with no harm anyone can name: dropped, a reply opening
+  `Dropped:` with the reason, resolved. On a governing document only a
+  plain error is fixed in the PR (a typo, a broken link, a stale name);
+  any other nit is deferred on purpose, a reply opening `Deferred:`,
+  resolved, and taken up in a later fix-up of that document read from
+  those threads. A nit is never left open, never under Decide, never a
+  card, and never why a PR waits: a change that does good, held for a
+  nit, is the do-nothing test failed.
 - **Threads are read and resolved one at a time,** never in a loop over
   "all unresolved": a bot can post between the listing and the resolve
   (dotfiles#60). A finding that shows up again is checked against the
