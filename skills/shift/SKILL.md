@@ -127,7 +127,7 @@ session file's `.ended.reason`:
 | ended | then |
 |---|---|
 | `queue-exhausted` under its share | what is left of the share goes to the pool |
-| `pause-budget` with queue left | while the pool holds, `grind --resume <id> --session-budget <old + slice>`, the slice in proportion to what is left of its estimate |
+| `pause-budget` with queue left | while the pool holds, resume it with a bigger budget: `--session-budget <old + slice>`, slice by estimate left |
 | `pause-band`, `pause-until` | that repo is done for this shift |
 | `error`, `signal` | one `--resume`; a second failure is a row in the report, not a retry |
 
