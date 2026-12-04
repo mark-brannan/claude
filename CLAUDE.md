@@ -338,9 +338,9 @@ Hooks handle the mechanics unprompted.
 - **A choice I have made is not yours to undo** — in an issue, a design
   doc, a decisions line, a thread, a separate chat session. Undoing it
   is a reversal, never a default, however cheap the revert. You may
-  propose one, rarely: a card the moment you propose it, with your
-  reasons, and the change held on a PR. It reaches the live branch only
-  on my explicit yes to the reversal and to its reasons, never
+  propose one, rarely: an agora card the moment you propose it, with
+  your reasons, and the change held on a PR. It reaches the live branch
+  only on my explicit yes to the reversal and to its reasons, never
   unattended.
 - **Sort decisions by kind, not size.** *Toil* — how to do the thing:
   names, structure, order, tooling — is yours; the one-way-door test
