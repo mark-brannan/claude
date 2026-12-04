@@ -1115,3 +1115,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t105426z
 - prt: in a visual repo every PR is rendered, since show-dont-tell's result is not in any field of its check run. Undo: read show-dont-tell's job summary ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t110444z
+- The hand-off item names the handoff skill's steps as the mechanism, and the closing-message item and the handoff skill description are reworded to match it; the skill keeps disable-model-invocation. Undo: revert the three reworded lines on the PR ([#538](https://github.com/mark-brannan/claude/pull/538))
