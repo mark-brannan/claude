@@ -1,188 +1,109 @@
 #!/usr/bin/env python3
-# andon -- pull the cord: stop a machine now, with no dialog.
+# andon -- the cord anyone pulls, the user or an agent, to halt everything.
 #
-#   andon                       list the cords and whether each is pulled
-#   andon pull <cord>           stop it; exit 0 only when the machine says stopped
-#   andon pull <cord> --dry-run reach the machine and read its state; send nothing
-#   andon reset <cord>          clear the pulled mark (the user's word only)
+#   andon pull      halt: mark the system pulled, then pull every cord at once
+#   andon           status: pulled or not, and what each cord sees
+#   andon reset     the user's word that work may start again; clears the mark
 #
-# Stopping is the one action that must never wait on a permission prompt or a
-# classifier's guess, so `andon pull` has an allow entry in settings.json and
-# does nothing but stop. A pull tries every path to the machine in turn until
-# one is taken, then reads the machine's own state to confirm it; it never
-# starts, resumes or restarts anything.
+# Pulling does two things, and neither waits on the other:
+#   1. The mark (~/.local/state/andon/pulled: time, who, cwd). While it stands,
+#      hooks/andon-halt.py refuses every agent tool call except reads, stops and
+#      `andon` itself, in every session, sub-agents and workflows included, so
+#      nothing new starts. Anything that starts a machine reads the mark too.
+#   2. Every cord, in parallel: each executable in ~/.config/andon/cords/ is
+#      run as `<cord> stop` and must stop its thing for real (a printer's
+#      emergency stop, its watcher killed). Exit 0 means the thing confirmed it
+#      stopped. A repo adds a cord by linking its script there; a new machine
+#      gets a new cord, never a change here.
 #
-# A pull leaves a mark in ~/.local/state/andon/<cord> (time, cwd). Anything
-# that starts the machine reads it and refuses while it stands; only
-# `andon reset`, on the user's word, clears it. The cord stays pulled until a
-# human resets it.
+# `andon pull` exits 0 only when every cord confirmed; 1 otherwise, with each
+# failure named and "stop it by hand" said. A cord gets CORD_TIMEOUT seconds.
+# `<cord> status` prints one line; status gives each one that long too.
 #
-# Cords:
-#   k2   Creality K2 Plus over Moonraker: emergency_stop. Klipper shuts down,
-#        heaters and motors off, until a firmware restart.
-#        Paths: Moonraker direct (:7125), the web proxy (:4408) with the API
-#        key, then ssh to the printer and POST from there. The direct port
-#        drops a call now and then (2026-12-04), so each path is tried twice.
+# reset is the user's: the allow rule in settings.json covers `andon`,
+# `andon pull` and `andon status`, never reset, and the halt hook refuses it.
 #
-# Env (tests only): ANDON_STATE dir; ANDON_K2_DIRECT, ANDON_K2_PROXY, honoured
-# only at http://127.0.0.1:<port>; ANDON_K2_SSH empty skips ssh; ANDON_K2_KEYFILE
-# only with a local proxy. Nothing in the env can send the key or ssh elsewhere.
-import json
+# Env (tests only): ANDON_STATE, ANDON_CORDS directories.
+import concurrent.futures
+import getpass
 import os
 import subprocess
 import sys
 import time
-import urllib.parse
-import urllib.request
 from pathlib import Path
 
 HOME = Path.home()
 STATE = Path(os.environ.get("ANDON_STATE", HOME / ".local/state/andon"))
-K2_HOST = "192.168.0.190"
+CORDS = Path(os.environ.get("ANDON_CORDS", HOME / ".config/andon/cords"))
+MARK = STATE / "pulled"
+CORD_TIMEOUT = 45
 
 
-def local_only(name, default):
-    """An override may only point at this box (tests): an allowlisted command never sends the key elsewhere."""
-    v = os.environ.get(name)
-    return v if v is not None and is_local(v) else default
+def cords():
+    if not CORDS.is_dir():
+        return []
+    return sorted(p for p in CORDS.iterdir() if os.access(p, os.X_OK) and not p.name.startswith("."))
 
 
-def is_local(url):
+def run(cord, verb):
     try:
-        u = urllib.parse.urlsplit(url)
-        return (u.scheme == "http" and u.hostname == "127.0.0.1" and u.username is None
-                and u.password is None and u.port is not None and u.path in ("", "/"))
-    except ValueError:
-        return False
+        r = subprocess.run([str(cord), verb], capture_output=True, text=True, timeout=CORD_TIMEOUT)
+        out = (r.stdout.strip() or r.stderr.strip() or f"exit {r.returncode}").splitlines()
+        return cord.name, r.returncode, out[-1]
+    except subprocess.TimeoutExpired:
+        return cord.name, 124, f"no answer in {CORD_TIMEOUT} s"
+    except OSError as e:
+        return cord.name, 126, str(e)
 
 
-K2_DIRECT = local_only("ANDON_K2_DIRECT", f"http://{K2_HOST}:7125")
-K2_PROXY = local_only("ANDON_K2_PROXY", f"http://{K2_HOST}:4408")
-K2_SSH = "" if os.environ.get("ANDON_K2_SSH") == "" else f"root@{K2_HOST}"  # tests may only turn ssh off
-K2_KEYFILE = HOME / ".config/secrets/k2plus_api_key.env"
-if is_local(K2_PROXY):
-    K2_KEYFILE = Path(os.environ.get("ANDON_K2_KEYFILE", K2_KEYFILE))
-TIMEOUT = 5
+def each(verb):
+    cs = cords()
+    if not cs:
+        return []
+    with concurrent.futures.ThreadPoolExecutor(len(cs)) as ex:
+        return list(ex.map(lambda c: run(c, verb), cs))
 
 
-def k2_key():
-    try:
-        for line in K2_KEYFILE.read_text().splitlines():
-            if line.startswith("K2PLUS_API_KEY="):
-                return line.split("=", 1)[1].strip()
-    except OSError:
-        pass
-    return os.environ.get("K2PLUS_API_KEY")
+def pull():
+    STATE.mkdir(parents=True, exist_ok=True)
+    who = "agent" if os.environ.get("CLAUDECODE") else getpass.getuser()
+    MARK.write_text(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {who} {os.getcwd()}\n")
+    print("ANDON PULLED: agents halt at their next step; nothing starts until `andon reset`.")
+    results = each("stop")
+    if not results:
+        print(f"  no cords in {CORDS}: no machine was stopped")
+    bad = 0
+    for name, rc, line in results:
+        bad += rc != 0
+        print(f"  {name:12} {'STOPPED' if rc == 0 else 'NOT CONFIRMED'}  {line}")
+    if bad:
+        print(f"{bad} cord(s) not confirmed: stop them by hand now.")
+    return 1 if bad else 0
 
 
-def http(base, path, post=False, key=None):
-    headers = {"X-Api-Key": key} if key else {}
-    req = urllib.request.Request(base + path, data=b"" if post else None, headers=headers,
-                                 method="POST" if post else "GET")
-    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-        return json.load(r)["result"]
+def status():
+    if MARK.exists():
+        print(f"PULLED {MARK.read_text().strip()}  (andon reset to resume)")
+    else:
+        print("running: cord not pulled")
+    for name, rc, line in each("status"):
+        print(f"  {name:12} {line}")
+    return 0
 
 
-def ssh(script):
-    cmd = ["ssh", "-o", "BatchMode=yes", "-o", f"ConnectTimeout={TIMEOUT}", "-o", "LogLevel=ERROR", "--", K2_SSH,
-           "python3", "-c", script]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT * 3)
-    if r.returncode:
-        raise RuntimeError(r.stderr.strip() or f"ssh exit {r.returncode}")
-    return r.stdout
-
-
-SSH_STOP = ("import urllib.request as u;"
-            "u.urlopen(u.Request('http://127.0.0.1:7125/printer/emergency_stop',data=b'',method='POST'),timeout=5);"
-            "print('ok')")
-
-
-def k2_paths(dry):
-    path = "/printer/objects/query?webhooks" if dry else "/printer/emergency_stop"
-    key = k2_key()
-    yield "moonraker direct", lambda: http(K2_DIRECT, path, post=not dry)
-    if key:
-        yield "web proxy", lambda: http(K2_PROXY, path, post=not dry, key=key)
-    if K2_SSH:
-        yield "ssh", (lambda: ssh("print('ok')")) if dry else (lambda: ssh(SSH_STOP))
-
-
-def k2_state():
-    """The printer's own word: Klipper's state and message, by any path that answers."""
-    key = k2_key()
-    for base, k in ((K2_DIRECT, None), (K2_PROXY, key)):
-        if base == K2_PROXY and not key:
-            continue
-        for _ in range(2):
-            try:
-                w = http(base, "/printer/objects/query?webhooks", key=k)["status"]["webhooks"]
-                return w.get("state"), (w.get("state_message") or "").strip().splitlines()[0:1]
-            except Exception:
-                time.sleep(0.5)
-    return None, []
-
-
-CORDS = {"k2": {"what": "Creality K2 Plus: Klipper emergency stop", "paths": k2_paths,
-                "state": k2_state, "stopped": {"shutdown"}}}
-
-
-def mark(cord):
-    return STATE / cord
-
-
-def pull(cord, dry):
-    c = CORDS[cord]
-    taken = None
-    for name, call in c["paths"](dry):
-        for attempt in (1, 2):
-            try:
-                call()
-                taken = name
-                break
-            except Exception as e:
-                print(f"andon {cord}: {name} try {attempt} failed: {e}", file=sys.stderr)
-        if taken:
-            break
-    if not dry and taken:
-        STATE.mkdir(parents=True, exist_ok=True)
-        mark(cord).write_text(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {os.getcwd()}\n")
-    state, msg = c["state"]()
-    said = f"{state}" + (f" ({msg[0]})" if msg else "") if state else "no answer"
-    if dry:
-        print(f"andon {cord} dry run: reached by {taken or 'no path'}; machine says {said}; nothing sent")
-        return 0 if taken else 1
-    if not taken:
-        print(f"andon {cord}: NOT STOPPED: no path reached it. Stop it by hand now: the power switch.")
-        return 1
-    if state in c["stopped"]:
-        print(f"andon {cord}: STOPPED by {taken}; machine says {said}")
-        return 0
-    print(f"andon {cord}: stop sent by {taken}, NOT CONFIRMED: machine says {said}. Check it by eye; pull again.")
-    return 2
-
-
-def listing():
-    for cord, c in CORDS.items():
-        m = mark(cord)
-        pulled = f"PULLED {m.read_text().split()[0]}" if m.exists() else "not pulled"
-        print(f"{cord:6} {pulled:32} {c['what']}")
+def reset():
+    MARK.unlink(missing_ok=True)
+    print("andon reset: agents and machines may start again")
     return 0
 
 
 def main(argv):
-    if not argv:
-        return listing()
-    verb, rest = argv[0], argv[1:]
-    cord = rest[0] if rest else None
-    if verb not in ("pull", "reset") or cord not in CORDS:
-        print("usage: andon [pull <cord> [--dry-run] | reset <cord>]; cords: "
-              + ", ".join(CORDS), file=sys.stderr)
+    verb = argv[0] if argv else "status"
+    fn = {"pull": pull, "status": status, "reset": reset}.get(verb)
+    if not fn or len(argv) > 1:
+        print("usage: andon [pull | status | reset]", file=sys.stderr)
         return 64
-    if verb == "pull":
-        return pull(cord, "--dry-run" in rest[1:])
-    mark(cord).unlink(missing_ok=True)
-    print(f"andon {cord}: reset; nothing stops a start now")
-    return 0
+    return fn()
 
 
 if __name__ == "__main__":
