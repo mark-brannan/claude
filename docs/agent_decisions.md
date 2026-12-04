@@ -1043,3 +1043,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t023818z
 - asks record lives in the private state repo, one file per ask, not a file in the work's own repo an ask is not a work item; its bearing on work-item acceptance is left open the standing-orders line is drafted in the design doc and lands with the tool only an ask the session cannot witness gets a record the design doc's example uses invented words Undo: edit docs/asks.md on the PR before merge ([#525](https://github.com/mark-brannan/claude/pull/525))
+
+### 20261204t050020z
+- Dispatch room needs the 1-minute load under 0.75 per core, pencil: it keeps about a quarter of the cores free for the interactive session. Undo: edit limits.dispatch.load_per_core_ceiling in config.json ([#524](https://github.com/mark-brannan/claude/pull/524))
