@@ -1076,3 +1076,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t084151z
 - asks refuses card evidence that has a k=v word (exit 2, one line) and does not rewrite it, so a logged observation is always in the words given. Undo: swap the refusal in observe() of bin/asks for a rewrite of the = in those words ([#527](https://github.com/mark-brannan/claude/pull/527))
+
+### 20261204t085354z
+- prt exits 2 on a limits.prt.pr_cap that is present and is not a whole number of PRs, 0 or more, and on a config.json that cannot be read in any of its places, rather than run with no cap: a cap lifted without a word is the unsafe direction, and grind refuses a bad budget the same way. Undo: return 0 from limit() in bin/prt ([#529](https://github.com/mark-brannan/claude/pull/529))
