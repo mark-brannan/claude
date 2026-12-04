@@ -1121,3 +1121,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t111402z
 - prt parks a PR that still has work once its logged spend over all runs reaches limits.prt.pr_budget_usd, set at 5, the same as limits.grind.item_budget_usd; a clean PR past it still goes to the gate. Undo: edit limits.prt.pr_budget_usd in config.json ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t111426z
+- prt's governing entries match document files only (.md, .mdx, .txt, .rst), with rules/ and docs/ at the repo root or under .claude/; a repo's src/rules/ code and scripts or pictures under docs/ are no longer governing documents, and neither is docs/ nested deeper in a repo. Undo: restore the (^|/)rules/ and (^|/)docs/ patterns in bin/prt's DESK ([#534](https://github.com/mark-brannan/claude/pull/534))
