@@ -9,16 +9,25 @@
 #         merge  meets the unattended-merge criteria now (unattended(), which
 #                reads config.json's unattended_merge block)
 #         fix    an agent can move it: a conflict, a red check, bot threads,
-#                unsigned commits, or a fixup-hard PR's one retry on opus
+#                unsigned commits, or a fixup-hard PR's one retry on opus.
+#                From its third round with a [blocker] or [should] bot
+#                thread open, the fixer is opus. `push` says how the round
+#                may push: `last` when its bot threads are all [nit] or
+#                [easy] (the PR's last push), `none` once that push is made
+#                and such threads are all that is left (reply only), else
+#                `yes`; a new [blocker] or [should] makes it `yes` again
 #         wait   nothing to do this round: checks pending, the CI review's
 #                fixer running, the merge label on, auto-merge armed, a live
-#                claim, over the cap, or past the budget
+#                claim, over the cap, past the budget, or a head the CI
+#                review skipped at its per-PR cap (`own_review`: the run's
+#                own review of that head is due)
 #         you    needs the user: a human thread, changes requested, a Decide
 #                thread, a release, a red check only the user's label clears,
-#                a draft, a fork, or a path the criteria leave to the user
-#         park   its rounds are used up (unattended_merge.rounds_max, counted
-#                from the `prt estimate` lines on its item), or a fixup-hard
-#                retry gave up too
+#                a draft, a fork, or a path the criteria leave to the user.
+#                A Decide PR's other fix work is `fix_also`, worked as a fix
+#         park   it still has work and its logged spend over all runs (the
+#                `cost` lines on its item) reached limits.prt.pr_budget_usd,
+#                or a fixup-hard retry gave up too
 #       Without --dry-run it claims each `fix` PR, then finds or creates its
 #       work item and logs the round's estimate on it. --run <id> continues a
 #       run for a later round. A round claims `fix` PRs only while the run's
@@ -44,12 +53,14 @@
 #       the review's row in metrics/critical-review/ (lib/critical_review.py)
 #   prt decide <o/r#n> -                  a review's Decide line on stdin
 #                                         becomes a Needs-ruling card
-#   prt verdict <o/r#n> <head sha> form|substantive|visual-clear|visual-concern "<line>" --by <agent id>
+#   prt verdict <o/r#n> <head sha> form|substantive|visual-clear|visual-concern "<line>"|reviewed --by <agent id>
 #       log a read-only agent's verdict for that head on the PR's item: a
 #       substantive-check `form` opens a governing path while that sha is
 #       the head, as CI's verdict does (the PR body's own lines never do);
 #       visual-clear opens a rendered PR where the visual gate is
-#       agent-check, and visual-concern makes it the user's, with its line.
+#       agent-check, and visual-concern makes it the user's, with its line;
+#       reviewed is the run's own critical review of a head CI's review
+#       skipped at its cap.
 #   --allow <criterion> (repeatable; safety_paths, governing_substantive,
 #       releases), on the plan and on queue: that criterion is true for this
 #       run, only when the user's order for the run says so.
@@ -132,13 +143,14 @@ def limit(key):
     return v
 
 
-def budget_usd():
-    """limits.prt.budget_usd, dollars a run may spend. Absent is a usage
-    error, not no budget: the stop is the tool's to enforce."""
-    v = setting("limits.prt.budget_usd", ", or pass --budget USD")
+def dollars(key, way_out=""):
+    """limits.prt.<key>, a dollar amount: budget_usd, what a run may spend,
+    or pr_budget_usd, what one PR may spend over all runs before it parks.
+    Absent is a usage error, not no budget: the stop is the tool's to enforce."""
+    name = f"limits.prt.{key}"
+    v = setting(name, way_out)
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
-        die(f"limits.prt.budget_usd {json.dumps(v)} is not a dollar amount: fix config.json, "
-            "or pass --budget USD")
+        die(f"{name} {json.dumps(v)} is not a dollar amount: fix config.json{way_out}")
     return float(v)
 
 
@@ -148,7 +160,7 @@ def budget_usd():
 GATE = (True, False, "owner-yes")
 # A visual gate may also take a read-only agent's look at the pictures.
 VISUAL = GATE + ("agent-check",)
-UNATTENDED_KEYS = {"enabled": "bool", "rounds_max": "count", "pencils_block": "bool",
+UNATTENDED_KEYS = {"enabled": "bool", "pencils_block": "bool",
                    "dependency_bumps": GATE, "releases": GATE, "governing_form": GATE,
                    "governing_substantive": GATE, "safety_paths": GATE,
                    "visual": VISUAL, "visual_large": VISUAL}
@@ -167,12 +179,11 @@ def check_criteria(um, where, partial=False):
             continue
         v = um.get(k)
         ok = (isinstance(v, bool) if kind == "bool" else
-              (isinstance(v, int) and not isinstance(v, bool) and v >= 1) if kind == "count" else
               any(v is g or (isinstance(g, str) and v == g) for g in kind))
         if not ok:
             die(f"{where}.{k} {json.dumps(v)} is not one of "
-                + ("true, false" if kind == "bool" else "a count of 1 or more" if kind == "count"
-                   else ", ".join(json.dumps(g) for g in kind)) + ": fix config.json")
+                + ("true, false" if kind == "bool" else ", ".join(json.dumps(g) for g in kind))
+                + ": fix config.json")
 
 
 def unattended_config():
@@ -201,22 +212,21 @@ def criteria(um, repo, allow=()):
     return c
 
 
-def rounds_limit(um, f):
-    """How many fixer rounds a PR gets before it parks: the one place the bound is read."""
-    return criteria(um, f["repo"])["rounds_max"]
-
-
 # Guesses until three runs are measured; then the mean of the logged spend.
 REVIEW_USD = 0.75
 FIX_USD = 1.00  # the fixup contract's stop rule: one honest attempt or ~$1
 KINDS = ("values", "risk", "direction", "legal", "people")
 # A PR touching one of these goes to the user's desk whatever its review says.
 # The third field marks a loop-2 governing document; the rest are safety paths.
+# A governing entry matches document files only, and rules/ and docs/ only at
+# the repo root or under .claude/: a repo's src/rules/ code or a script or
+# picture under docs/ is not a governing document.
+DOC = r"\.(md|mdx|txt|rst)$"
 DESK = (
     ("CLAUDE.md", r"(^|/)CLAUDE\.md$", True),
-    ("rules/", r"(^|/)rules/", True),
-    ("docs/", r"(^|/)docs/", True),
-    ("curia", r"(^|/)curiae?/", True),
+    ("rules/", r"^(\.claude/)?rules/.*" + DOC, True),
+    ("docs/", r"^(\.claude/)?docs/.*" + DOC, True),
+    ("curia", r"(^|/)curiae?/.*" + DOC, True),
     ("decided.md", r"(^|/)decided\.md$", True),
     ("hooks/", r"(^|/)hooks/", False),
     ("settings", r"(^|/)settings(\.local)?\.json$", False),
@@ -234,6 +244,14 @@ SAFETY_BY_REPO = {"languette": r"^languette/(guards/|(scan|run)\.py$)"}
 LABEL_GUARDS = re.compile(r"^check failing: (?:.+ / )?(churn|mixed-loops)\b")
 # critical-review's tag on a Decide thread.
 JUDGMENT = re.compile(r"\[judgment\]")
+# A review thread's leading tags, `🤖 [should] [easy] ...`: only these count.
+LEAD_TAGS = re.compile(r"^[^\[\w]*((?:\[[a-z]+\]\s*)+)")
+SEVERE, LIGHT = {"blocker", "should"}, {"nit", "easy"}
+
+
+def tags_of(body):
+    m = LEAD_TAGS.match(body or "")
+    return set(re.findall(r"\[([a-z]+)\]", m[1])) if m else set()
 DEPENDENCY_BOTS = {"dependabot", "renovate"}
 
 
@@ -624,6 +642,13 @@ def safety_rx(repo):
     return SAFETY + ("|" + extra if extra else "")
 
 
+# What the store and the plan add to a PR's facts: its spend over all runs
+# and the per-PR budget, whether its last push is made, how this round may
+# push, a Decide PR's other fix work, and the CI review's cap.
+ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False, "push": "",
+                  "fix_also": [], "gated": False, "review_capped": False, "own_review": False}
+
+
 def facts(repo, pr):
     """One PR's signals and score; no judgment past the signals. Its `next`
     is next_step's, once pr-blockers and the store are read."""
@@ -632,6 +657,7 @@ def facts(repo, pr):
     threads = [t for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]]
     first = [(t["comments"]["nodes"] or [{}])[0] for t in threads]
     human = [c for c in first if not is_bot(c.get("author"))]
+    bot_tags = [tags_of(c.get("body")) for c in first if is_bot(c.get("author"))]
     opinions = pr["latestOpinionatedReviews"]["nodes"]
     asks = [r for r in opinions if r["state"] == "CHANGES_REQUESTED"]
     owner = repo.split("/")[0].lower()
@@ -663,6 +689,9 @@ def facts(repo, pr):
          "conflicting": pr["mergeable"] == "CONFLICTING", "ci": ci,
          "bot_threads": len(threads) - len(human), "human_threads": len(human),
          "judgment_threads": sum(bool(JUDGMENT.search(c.get("body") or "")) for c in first),
+         # Bot threads by their leading tags: a [blocker] or [should], or only [nit] or [easy].
+         "severe_threads": sum(bool(t & SEVERE) and "judgment" not in t for t in bot_tags),
+         "light_threads": sum(bool(t & LIGHT) and not t & (SEVERE | {"judgment"}) for t in bot_tags),
          "threads_unread": pr["reviewThreads"]["totalCount"] > len(pr["reviewThreads"]["nodes"]),
          "changes_requested": [((r["author"] or {}).get("login") or "?") for r in asks],
          "human_asks": [((r["author"] or {}).get("login") or "?") for r in asks if not is_bot(r["author"])],
@@ -679,7 +708,7 @@ def facts(repo, pr):
          "auto_merge": ("auto-merge armed" + (f" by {((auto.get('enabledBy') or {}).get('login') or '')}"
                                               if (auto.get("enabledBy") or {}).get("login") else ""))
          if auto else "",
-         "claims": [], "blockers": [], "carded": False, "rounds": 0, "retries": 0,
+         "claims": [], "blockers": [], "carded": False, "rounds": 0, "retries": 0, **ROUND_DEFAULTS,
          # A list GitHub cut short is unread, never complete: a hidden label or review may be the one that counts.
          "unread": [what for what, conn in (("labels", pr["labels"]), ("reviews", pr["latestOpinionatedReviews"]))
                     if (conn.get("totalCount") if isinstance(conn.get("totalCount"), int) else -1)
@@ -720,7 +749,8 @@ def unread_facts(repo, pr, err):
     f = {"ref": f"{repo}#{n}", "repo": repo, "number": n, "url": f"https://github.com/{repo}/pull/{n}",
          "title": "?", "head": "?", "base": "?", "head_oid": "", "start_sha": "", "sid": None,
          "lines": 0, "files": 0, "conflicting": False, "ci": "unread", "bot_threads": 0,
-         "human_threads": 0, "judgment_threads": 0, "threads_unread": True, "changes_requested": [],
+         "human_threads": 0, "judgment_threads": 0, "severe_threads": 0, "light_threads": 0,
+         "threads_unread": True, "changes_requested": [], **ROUND_DEFAULTS,
          "human_asks": [], "pencils": 0, "depends_on": [], "desk": ["files unread"], "governing": [],
          "safety": [], "base_oid": "", "approved_at": [], "owner_yes": False, "yes_stale": "",
          "ci_form": False, "labels": [], "behind": None, "draft": False, "fork": False, "author": "",
@@ -747,6 +777,29 @@ def read_blockers(f):
         f["blockers"], f["blockers_err"] = None, "not open" if rc == 3 else "unreadable"
     else:
         f["blockers"] = lines
+    return f
+
+
+# pr-blockers --ci-review's line for a head the review skipped at its per-PR cap.
+CAPPED = re.compile(r"CI review skipped head [0-9a-f]+: cap: ")
+
+
+def read_review(f):
+    """Whether CI's review skipped this head at its per-PR review cap, read
+    the way pr-blockers --ci-review reads it; None when it could not be read.
+    A fork's PR or one that edits a workflow has no trusted verdict, so no
+    cap is read for it. Other skips and verdicts are not read here."""
+    f["review_capped"] = False
+    if f["fork"] or not f["base_oid"]:
+        return f
+    pb = pr_blockers()
+    owner, name, n = parse_ref(f["ref"])
+    try:
+        if not pb.touches_workflows(owner, name, str(n), f["head_oid"]):
+            callers, runs = pb.head_runs(owner, name, f["head_oid"], f["base_oid"])
+            f["review_capped"] = any(CAPPED.match(l) for l in pb.ci_review(callers, runs, f["head_oid"]))
+    except (Exception, SystemExit):
+        f["review_capped"] = None
     return f
 
 
@@ -907,6 +960,10 @@ def unattended(f, um, said_yes=False, allow=()):
                           ": no yes from the owner on the PR (their approval of the head, or their merge label)"))
     if said_yes:
         return no
+    if f["review_capped"] is None:
+        no.append("CI review of this head unread")
+    elif f["review_capped"] and f.get("marks", {}).get("review") != "done":
+        no.append("CI review skipped this head at its cap and the run's own review has not run")
     um = criteria(um, f["repo"], allow)
     if f["safety"]:
         gate(um["safety_paths"], "safety path: " + " ".join(f["safety"]))
@@ -937,14 +994,36 @@ def fix_work(f):
     failing = [l for l in lines if l.startswith("check failing:") and not LABEL_GUARDS.match(l)]
     return ((["resolve conflicts"] if f["conflicting"] else [])
             + (["fix checks"] if failing or (f["ci"] == "red" and not any(LABEL_GUARDS.match(l) for l in lines)) else [])
-            + (["answer bot threads"] if f["bot_threads"] else [])
+            + (["answer bot threads"] if thread_work(f) else [])
             + (["re-sign commits"] if any(l.startswith("unsigned commit") for l in lines) else []))
 
 
+def thread_work(f):
+    """The bot threads a fixer works: all but the Decide threads, which wait for the user."""
+    return max(0, f["bot_threads"] - f["judgment_threads"])
+
+
+def push_mode(f):
+    """How a fix round may push. `last` when its bot threads are all [nit] or
+    [easy]: the PR's last push. `none` once that push is made and such
+    threads are all the work left: they are answered by reply. A [blocker],
+    a [should] or an untagged bot thread makes it `yes` again."""
+    if thread_work(f) > f["light_threads"]:
+        return "yes"
+    rest = [w for w in fix_work(f) if w != "answer bot threads"]
+    if f["last_push"] and f["light_threads"] and not rest:
+        return "none"
+    return "last" if f["light_threads"] or f["last_push"] else "yes"
+
+
+PUSH_WHY = {"last": "; last push: nit/easy threads only", "none": "; reply only, no push: the last push is made"}
+
+
 def next_step(f, um, allow=()):
-    """(next, why): merge, fix, wait, you or park, from the signals alone."""
-    lines = f["blockers"] or []
-    rounds, most = f["rounds"], rounds_limit(um, f)
+    """(next, why): merge, fix, wait, you or park, from the signals alone.
+    It also sets the round's push mode, a Decide PR's fix_also, and the
+    fixer model's step up."""
+    f.update(push="", fix_also=[], gated=False, own_review=False)
     if f["draft"]:
         return "you", "draft"
     if f["fork"]:
@@ -964,10 +1043,24 @@ def next_step(f, um, allow=()):
     if f["human_asks"]:
         return "you", "changes requested by " + ", ".join(f["human_asks"])
     if f["judgment_threads"]:
-        return "you", f"{f['judgment_threads']} Decide thread(s) open"
+        # The user's in the round it appears; the PR's other work is still fixed.
+        decide = f"{f['judgment_threads']} Decide thread(s) open"
+        step = work_step(f, um, allow)
+        f["gated"] = f["own_review"] = False
+        if step[0] == "fix":
+            f["fix_also"] = fix_work(f) or ["retry fixup-hard"]
+            return "you", f"{decide}; fixed meanwhile: {step[1]}"
+        return "you", decide
+    lines = f["blockers"] or []
     guards = sorted({LABEL_GUARDS.match(l)[1] for l in lines if LABEL_GUARDS.match(l)})
     if guards:
         return "you", "red " + ", ".join(guards) + ": only the user's label clears it"
+    return work_step(f, um, allow)
+
+
+def work_step(f, um, allow=()):
+    """next_step past the user's own reasons: wait, fix, park, or the gate."""
+    lines = f["blockers"] or []
     if f["auto_merge"]:
         return "wait", f["auto_merge"]
     if f["claims"]:
@@ -979,22 +1072,32 @@ def next_step(f, um, allow=()):
     work = fix_work(f)
     if f["dependency"] and work:
         return "you", "dependency bump: " + ", ".join(work) + "; the bot regenerates its branch"
-    if "fixup-hard" in f["labels"]:
-        if f["retries"]:
-            return "park", "fixup-hard: the retry on the stronger model gave up too"
-        if rounds >= most:
-            return "park", f"fixup-hard, {rounds} of {most} rounds used"
-        return "fix", "fixup-hard: one retry on the stronger model"
-    if work:
-        if rounds >= most:
-            return "park", f"{rounds} of {most} rounds used; still: " + ", ".join(work)
-        return "fix", ", ".join(work)
+    hard = "fixup-hard" in f["labels"]
+    if hard and f["retries"]:
+        return "park", "fixup-hard: the retry on the stronger model gave up too"
+    if hard or work:
+        budget, spent_usd = f["pr_budget_usd"], f["pr_spent_usd"]
+        if budget is not None and spent_usd >= budget:
+            return "park", f"spent ${spent_usd:.2f} of ${budget:.2f} over {f['rounds']} rounds"
+        if f["severe_threads"] and f["rounds"] >= 2:
+            f["model"] = "opus"  # its third round with a blocker or should still open
+        f["push"] = push_mode(f)
+        if hard:
+            return "fix", "fixup-hard: one retry on the stronger model"
+        return "fix", ", ".join(work) + PUSH_WHY.get(f["push"], "")
     if f["ci"] == "pending" or any(l.startswith(pr_blockers().WAITING) for l in lines):
         return "wait", "checks pending"
     if "merge" in f["labels"]:
         return "wait", "merge label on: the queue has it"
     if f.get("rendered") and f.get("marks", {}).get("visual") == "concern":
         return "you", f"visual concern: {f.get('visual_note') or '?'}"
+    # Clean: what follows hands the PR off, to the queue or to the user.
+    f["gated"] = True
+    if f["review_capped"] is None:
+        return "wait", "pr-blockers could not read the CI review of this head"
+    if f["review_capped"] and f.get("marks", {}).get("review") != "done":
+        f["own_review"] = True
+        return "wait", "CI review skipped this head at its cap: the run's own review is due"
     no = unattended(f, um, allow=allow)
     return ("merge", "meets the unattended-merge criteria") if not no else ("you", "; ".join(no))
 
@@ -1111,11 +1214,16 @@ def log_entries(text):
     return out
 
 
+PRT_COST = re.compile(r"cost (?=.*\bby=prt\b).*\busd=([0-9.]+).*")
+
+
 def ledger(run):
     """One read of the store: per PR ref its rounds (the `prt estimate` lines
     on its items) and its fixup-hard retries (those lines marked
-    retry=fixup-hard), and the dollars run has logged as spent."""
-    rounds, retries, spent_usd, marks = {}, {}, 0.0, {}
+    retry=fixup-hard), and the dollars run has logged as spent; then its
+    verdicts, its spend over all runs, and whether its latest round was
+    marked push=last or push=none, the last push made."""
+    rounds, retries, spent_usd, marks, pr_spent, last = {}, {}, 0.0, {}, {}, {}
     for p in glob.glob(str(items_dir() / "*.md")):
         try:
             text = Path(p).read_text()
@@ -1128,6 +1236,10 @@ def ledger(run):
             ref = homes[-1]
             rounds[ref] = rounds.get(ref, 0) + len(est)
             retries[ref] = retries.get(ref, 0) + sum("retry=fixup-hard" in e.split() for e in est)
+            pr_spent[ref] = pr_spent.get(ref, 0.0) + sum(float(m[1]) for e in entries
+                                                         for m in [PRT_COST.fullmatch(e)] if m)
+            if est:
+                last[ref] = bool({"push=last", "push=none"} & set(est[-1].split()))
             # `prt verdict` entries, the last per (kind, sha): a named check's result on one head.
             for e in entries:
                 m = re.fullmatch(r"prt verdict kind=(\S+) sha=([0-9a-f]{40}) value=(\S+)(?: by=\S+)?(?: note=(.*))?", e)
@@ -1137,7 +1249,7 @@ def ledger(run):
             m = re.fullmatch(r"cost (?=.*\bby=prt\b)(?=.*\brun=(\S+)).*\busd=([0-9.]+).*", e)
             if m and m[1] == run:
                 spent_usd += float(m[2])
-    return rounds, retries, round(spent_usd, 2), marks
+    return rounds, retries, round(spent_usd, 2), marks, pr_spent, last
 
 
 def head_marks(f, marks):
@@ -1179,7 +1291,8 @@ def plan(args):
     o = parse_scope(args, ("cap", "json", "refs", "run", "budget", "allow"))
     # Flags beat config, and config is read only without them; read before any gh call.
     cap = limit("pr_cap") if o["cap"] is None else o["cap"]
-    budget = budget_usd() if o["budget"] is None else o["budget"]
+    budget = dollars("budget_usd", ", or pass --budget USD") if o["budget"] is None else o["budget"]
+    pr_budget = dollars("pr_budget_usd")
     um = unattended_config()
     label, repos = resolve_scope(o)
     dry = o["dry"]
@@ -1194,18 +1307,26 @@ def plan(args):
     cards = carded_urls()
     pr_blockers()  # load once, before the threads race on it
     list(pool.map(lambda f: read_all(f, cards), prs))
-    rounds, retries, spent_usd, marks = ledger(run)
+    rounds, retries, spent_usd, marks, pr_spent, last = ledger(run)
     for f in prs:
         f["rounds"], f["retries"] = rounds.get(f["ref"], 0), retries.get(f["ref"], 0)
+        f.update(pr_spent_usd=round(pr_spent.get(f["ref"], 0.0), 2), pr_budget_usd=pr_budget,
+                 last_push=last.get(f["ref"], False))
         f["marks"] = head_marks(f, marks)
         f["next"], f["why"] = next_step(f, um, o["allow"])
         f["est_usd"] = None
+    # A PR about to be handed off, to the queue or to the user, has its CI
+    # review read: a head the review skipped at its cap waits for the run's own.
+    gated = [f for f in prs if f["gated"]]
+    list(pool.map(read_review, gated))
+    for f in gated:
+        f["next"], f["why"] = next_step(f, um, o["allow"])
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
         f["clone"] = str(clones[f["repo"]][0])
     factor = claude_costing.rates("opus")["output"] / claude_costing.rates("sonnet")["output"]
     means = measured_means()
-    work = [f for f in prs if f["next"] == "fix"]
+    work = [f for f in prs if worked(f)]
     work.sort(key=lambda f: (bool(f["depends_on"]), f["lines"], f["number"], f["repo"]))
     for f in work:
         f["est_usd"] = estimate(f, means, factor)
@@ -1213,9 +1334,9 @@ def plan(args):
     room, kept = budget - spent_usd, []
     for f in work:
         if cap > 0 and len(kept) >= cap:  # 0 is no cap
-            f["next"], f["why"] = "wait", f"over the cap of {cap}: {f['why']}"
+            hold(f, f"over the cap of {cap}")
         elif f["est_usd"] > room:
-            f["next"], f["why"] = "wait", f"budget: ${spent_usd:.2f} spent of ${budget:.2f}: {f['why']}"
+            hold(f, f"budget: ${spent_usd:.2f} spent of ${budget:.2f}")
         else:
             room -= f["est_usd"]
             kept.append(f)
@@ -1251,14 +1372,31 @@ def plan(args):
     return 0
 
 
+def worked(f):
+    """A fixer works it this round: a `fix` PR, or a Decide PR's other work."""
+    return f["next"] == "fix" or bool(f["fix_also"])
+
+
+def hold(f, why):
+    """Keep a PR's fix out of this round: a `fix` PR waits, saying why; a
+    Decide PR stays the user's and its fix waits."""
+    if f["next"] == "fix":
+        f["next"], f["why"] = "wait", f"{why}: {f['why']}"
+    else:
+        f["fix_also"], f["why"] = [], f"{f['why']}; its fix waits: {why}"
+
+
 def launch(run, work, pool):
-    """The writes, per `fix` PR: its repo's clone, then the claim, then the
+    """The writes, per worked PR: its repo's clone, then the claim, then the
     work item and the round's estimate line. A PR that cannot be claimed
     waits and nothing is written for it. Returns the PRs still worked."""
     cloned = {r: ensure_clone(r) for r in dict.fromkeys(f["repo"] for f in work)}
 
     def off(f, why):
-        f["next"], f["why"] = "wait", why
+        if f["next"] == "fix":
+            f["next"], f["why"] = "wait", why
+        else:
+            f["fix_also"], f["why"] = [], f"{f['why']}; its fix waits: {why}"
 
     for f in work:
         path, err = cloned[f["repo"]]
@@ -1274,22 +1412,23 @@ def launch(run, work, pool):
             f["sid"] = sid
         else:
             off(f, "claimed: " + ((p.stderr or p.stdout).strip().splitlines() or ["card-claim failed"])[-1])
-    list(pool.map(claim, [f for f in work if f["next"] == "fix"]))
+    list(pool.map(claim, [f for f in work if worked(f)]))
     for f in work:
-        if f["next"] != "fix":
+        if not worked(f):
             continue
         try:
             f["item"], f["item_was"] = ensure_item(f, f["repo"])
             work_item("log", f["item"], "prt", "estimate", f"usd={f['est_usd']:.2f}",
                       f"score={f['score']}", f"run={run}",
-                      *(["retry=fixup-hard"] if "fixup-hard" in f["labels"] else []))
+                      *(["retry=fixup-hard"] if "fixup-hard" in f["labels"] else []),
+                      *([f"push={f['push']}"] if f["push"] else []))
         except Exception as e:
             # A store error must not leave the claim held for an hour: release it
             # and let this PR wait; the others go on.
             claim_stamp("card-release", f["url"], f["sid"])
             f["sid"] = None
             off(f, f"store write failed, claim released: {e}")
-    return [f for f in work if f["next"] == "fix"]
+    return [f for f in work if worked(f)]
 
 
 def render(out, work):
@@ -1312,7 +1451,7 @@ def render(out, work):
             continue
         heads[len(rows)] = f"{g['repo']} · clone {g['clone']}" + ("" if g["cloned"] else " (cloned at launch)")
         for f in g["prs"]:
-            fixing = f["next"] == "fix"
+            fixing = worked(f) and f["est_usd"] is not None
             rows.append((pr(f), state_of(f), score_cell(f), f["next"], f["why"],
                          f["model"] if fixing else "-", f"${f['est_usd']:.2f}" if fixing else "-"))
     w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
@@ -1332,7 +1471,7 @@ def render(out, work):
         print()
         for f in work:
             print(f"{f['ref']}: item {f['item']} ({f['item_was']}), estimate logged · sid {f['sid']}"
-                  f" · model {f['model']} · owner-yes {'yes' if f['owner_yes'] else 'no'} · branch {f['head']} · start {f['start_sha']} · clone {f['clone']}")
+                  f" · model {f['model']} · push {f['push'] or 'yes'} · branch {f['head']} · start {f['start_sha']} · clone {f['clone']}")
 
 
 def clean(args):
@@ -1496,10 +1635,12 @@ def verdict(args):
     if len(args) == 4 and args[2] == "visual-concern" and args[3].strip() and "\n" not in args[3]:
         note = " ".join(args.pop().split())
     if len(args) != 3 or not re.fullmatch(r"[0-9a-f]{40}", args[1]) or args[2] not in (
-            "form", "substantive", "visual-clear", "visual-concern") or (args[2] == "visual-concern") != bool(note):
+            "form", "substantive", "visual-clear", "visual-concern", "reviewed") \
+            or (args[2] == "visual-concern") != bool(note):
         die("verdict takes <o/r#n> <head sha, 40 hex> form|substantive|visual-clear|visual-concern \"<one line>\""
-            " [--by <agent id>]")
-    kind, value = ("visual", args[2].split("-")[1]) if args[2].startswith("visual") else ("substantive", args[2])
+            "|reviewed [--by <agent id>]")
+    kind, value = (("visual", args[2].split("-")[1]) if args[2].startswith("visual") else
+                   ("review", "done") if args[2] == "reviewed" else ("substantive", args[2]))
     owner, name, n = parse_ref(args[0])
     i, _ = ensure_item({"ref": args[0], "title": args[0],
                         "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
@@ -1527,7 +1668,7 @@ def queue(args):
     pr = next((p for p in open_prs(repo) if p["number"] == n), None)
     if not pr:
         refuse(f"{args[0]} is not an open pull request")
-    f = read_all(facts_or_unread(repo, pr), carded_urls())
+    f = read_review(read_all(facts_or_unread(repo, pr), carded_urls()))
     f["marks"] = head_marks(f, ledger("")[3])
     no = unattended(f, um, said_yes, allow)
     line = f"{pr['url']}  @mergifyio queue"

@@ -116,7 +116,9 @@ elif a[0] == "api" and a[1].endswith("/comments"):
 elif a[:2] == ["pr", "comment"]:
     pass
 elif a[:2] == ["pr", "view"]:
-    print(fixture("view-" + a[2] + ".json", '{"mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE", "headRefName": "b", "statusCheckRollup": []}'))
+    print(fixture("view-" + a[2] + ".json", json.dumps({
+        "mergeStateStatus": "CLEAN", "mergeable": "MERGEABLE", "headRefName": "b", "statusCheckRollup": [],
+        "headRefOid": "%040d" % int(a[2]), "baseRefOid": "b" * 40, "isCrossRepository": False})))
 else:
     sys.exit(1)
 '''
@@ -194,8 +196,8 @@ NEXT = {1: "merge", 2: "you", 3: "you", 4: "you", 5: "wait", 6: "fix", 7: "wait"
         10: "you", 11: "fix", 12: "you", 13: "you", 14: "merge", 15: "fix", 16: "merge", 17: "wait",
         18: "you", 19: "wait"}
 FIXES = (f"{REPO}#6", f"{REPO}#11", f"{REPO}#15")
-CONFIG = {"limits": {"prt": {"pr_cap": 0, "budget_usd": 60}},
-          "unattended_merge": {"enabled": True, "rounds_max": 3, "pencils_block": False,
+CONFIG = {"limits": {"prt": {"pr_cap": 0, "budget_usd": 60, "pr_budget_usd": 5}},
+          "unattended_merge": {"enabled": True, "pencils_block": False,
                                "dependency_bumps": True, "releases": False, "governing_form": True,
                                "governing_substantive": "owner-yes", "safety_paths": "owner-yes",
                                "visual": "agent-check", "visual_large": "agent-check"}}
@@ -396,7 +398,7 @@ class PrtTest(unittest.TestCase):
         out = json.loads(self.prt(*FIXES, "--dry-run", "--json", env=env))
         self.assertEqual(out["cap"], 0)
         self.assertEqual(self.fixing(self.plan(*FIXES, "--dry-run", env=env)), [6, 11, 15])
-        env = self.config("prt-config.json", dict(CONFIG, limits={"prt": {"pr_cap": 1, "budget_usd": 60}}))
+        env = self.config("prt-config.json", dict(CONFIG, limits={"prt": {"pr_cap": 1, "budget_usd": 60, "pr_budget_usd": 5}}))
         p = self.plan(*FIXES, "--dry-run", env=env)
         self.assertEqual(self.fixing(p), [11])
         self.assertIn("over the cap of 1", p[6]["why"])
@@ -404,12 +406,12 @@ class PrtTest(unittest.TestCase):
 
     def test_02b_a_cap_that_cannot_be_read_refuses_and_an_absent_one_is_no_cap(self):
         um = CONFIG["unattended_merge"]
-        for absent in ({"prt": {"budget_usd": 60}}, {"prt": {"pr_cap": None, "budget_usd": 60}}):
+        for absent in ({"prt": {"budget_usd": 60, "pr_budget_usd": 5}}, {"prt": {"pr_cap": None, "budget_usd": 60, "pr_budget_usd": 5}}):
             env = self.config("prt-config-bad.json", {"limits": absent, "unattended_merge": um})
             out = json.loads(self.prt(*FIXES, "--dry-run", "--json", env=env))
             self.assertEqual(out["cap"], 0, absent)
         for bad in ("fifteen", "15", -1, 1.5, True, [3]):
-            env = self.config("prt-config-bad.json", {"limits": {"prt": {"pr_cap": bad, "budget_usd": 60}},
+            env = self.config("prt-config-bad.json", {"limits": {"prt": {"pr_cap": bad, "budget_usd": 60, "pr_budget_usd": 5}},
                                                       "unattended_merge": um})
             p = subprocess.run([sys.executable, str(PRT), *FIXES, "--dry-run"],
                                env={**self.env, **env}, capture_output=True, text=True)
@@ -427,12 +429,18 @@ class PrtTest(unittest.TestCase):
             ({"limits": {"prt": {}}, "unattended_merge": um}, "limits.prt.budget_usd"),
             ({"limits": {"prt": {"budget_usd": "60"}}, "unattended_merge": um}, "limits.prt.budget_usd"),
             ({"limits": {"prt": {"budget_usd": 0}}, "unattended_merge": um}, "limits.prt.budget_usd"),
-            ({"limits": {"prt": {"budget_usd": 60}}}, "unattended_merge is missing"),
-            ({"limits": {"prt": {"budget_usd": 60}}, "unattended_merge": dict(um, safety_paths="maybe")},
+            ({"limits": {"prt": {"budget_usd": 60, "pr_budget_usd": 5}}}, "unattended_merge is missing"),
+            ({"limits": {"prt": {"budget_usd": 60, "pr_budget_usd": 5}}, "unattended_merge": dict(um, safety_paths="maybe")},
              "unattended_merge.safety_paths"),
-            ({"limits": {"prt": {"budget_usd": 60}}, "unattended_merge": dict(um, rounds_max=0)},
-             "unattended_merge.rounds_max"),
-            ({"limits": {"prt": {"budget_usd": 60}}, "unattended_merge": dict(um, pencils_block="no")},
+            # the fixed count of rounds is gone: the per-PR budget is the bound
+            ({"limits": {"prt": {"budget_usd": 60, "pr_budget_usd": 5}}, "unattended_merge": dict(um, rounds_max=3)},
+             "unattended_merge.rounds_max is not a criterion"),
+            ({"limits": {"prt": {"budget_usd": 60}}, "unattended_merge": um}, "limits.prt.pr_budget_usd"),
+            ({"limits": {"prt": {"budget_usd": 60, "pr_budget_usd": "5"}}, "unattended_merge": um},
+             "limits.prt.pr_budget_usd"),
+            ({"limits": {"prt": {"budget_usd": 60, "pr_budget_usd": 0}}, "unattended_merge": um},
+             "limits.prt.pr_budget_usd"),
+            ({"limits": {"prt": {"budget_usd": 60, "pr_budget_usd": 5}}, "unattended_merge": dict(um, pencils_block="no")},
              "unattended_merge.pencils_block"),
         ]
         for data, said in cases:
@@ -445,7 +453,7 @@ class PrtTest(unittest.TestCase):
                 self.assertEqual((p.returncode, p.stdout), (2, ""), (data, cmd, p.stderr))
                 self.assertIn(said, p.stderr)
         # the flag is the way past a budget config cannot give
-        env = self.config("prt-config-bad.json", {"limits": {"prt": {}}, "unattended_merge": um})
+        env = self.config("prt-config-bad.json", {"limits": {"prt": {"pr_budget_usd": 5}}, "unattended_merge": um})
         self.assertEqual(self.fixing(self.plan(*FIXES, "--dry-run", "--budget", "60", env=env)), [6, 11, 15])
 
     def test_02d_the_budget_stop_claims_only_what_fits(self):
@@ -468,18 +476,21 @@ class PrtTest(unittest.TestCase):
         self.prt(*FIXES, "--dry-run", "--run", "x;y", code=2)
         self.prt(*FIXES, "--dry-run", "--budget", "lots", code=2)
 
-    def test_02e_rounds_run_out_and_a_fixup_hard_retry_parks(self):
+    def test_02e_the_pr_budget_and_a_fixup_hard_retry_park_and_nothing_else(self):
         items = self.T / "round-items"
         items.mkdir(exist_ok=True)
         est = "2026-01-01T00:00:00Z abcdef12 prt estimate usd=1.75 score=1 run=prt-a\n"
-        (items / "six.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#6\n" + est * 3)
-        (items / "eleven.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#11\n" + est * 2)
+        cost = "2026-01-01T00:00:00Z abcdef12 cost tokens=1 usd={} by=prt run=prt-{}\n"
+        # spend over every run counts against the PR's budget of $5
+        (items / "six.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#6\n" + est * 4
+                                      + cost.format(3.0, "a") + cost.format(2.5, "b"))
+        (items / "eleven.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#11\n" + est * 6
+                                         + cost.format(4.9, "a"))
         (items / "fifteen.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#15\n"
                                           + est.strip() + " retry=fixup-hard\n")
         p = self.plan(*FIXES, "--dry-run", env={"WORK_ITEM_DIR": str(items)})
-        self.assertEqual((p[6]["next"], p[6]["rounds"]), ("park", 3))
-        self.assertIn("3 of 3 rounds used; still: answer bot threads", p[6]["why"])
-        self.assertEqual((p[11]["next"], p[11]["rounds"]), ("fix", 2))
+        self.assertEqual((p[6]["next"], p[6]["why"]), ("park", "spent $5.50 of $5.00 over 4 rounds"))
+        self.assertEqual((p[11]["next"], p[11]["rounds"], p[11]["pr_spent_usd"]), ("fix", 6, 4.9))
         self.assertEqual(p[15]["next"], "park")
         self.assertIn("retry on the stronger model gave up too", p[15]["why"])
 
@@ -532,6 +543,7 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(sorted(homes), sorted(f"{REPO}#{n}" for n in worked))
         text = "".join(f.read_text() for f in items)
         self.assertEqual(text.count("prt estimate usd="), 2)
+        self.assertEqual(text.count("push=yes"), 2, "each round's estimate records how it may push")
         self.assertEqual(text.count("retry=fixup-hard"), 1, "only the fixup-hard PR's round is its retry")
         self.prt("release", f"{REPO}#11", first[11]["sid"])
         again = self.plan(*FIXES, "--dry-run")
@@ -962,7 +974,7 @@ class PrtTest(unittest.TestCase):
 
     def test_15_repo_entries_verdict_lines_and_allow(self):
         mod = load_prt()
-        um = dict(CONFIG["unattended_merge"], repos={"r": {"safety_paths": True, "rounds_max": 1}})
+        um = dict(CONFIG["unattended_merge"], repos={"r": {"safety_paths": True}})
 
         def step(repo, **kw):
             f = mod.facts(repo, node(1, repo=repo, **kw))
@@ -970,14 +982,9 @@ class PrtTest(unittest.TestCase):
         # a repo's entry changes the answer for that repo only
         self.assertEqual(step("o/r", paths=("hooks/a.sh",))[0], "merge")
         self.assertEqual(step("o/s", paths=("hooks/a.sh",))[0], "you")
-        f = mod.facts("o/r", node(1, threads=(BOT,)))
-        f["rounds"] = 1
-        self.assertEqual(mod.next_step(f, um)[0], "park")
-        f = mod.facts("o/s", node(1, repo="o/s", threads=(BOT,)))
-        f["rounds"] = 1
-        self.assertEqual(mod.next_step(f, um)[0], "fix")
         # a malformed entry refuses the run
-        for bad in ({"r": {"safety_paths": "maybe"}}, {"r": {"colour": True}}, {"r": True}, []):
+        for bad in ({"r": {"safety_paths": "maybe"}}, {"r": {"colour": True}}, {"r": True}, [],
+                    {"r": {"rounds_max": 1}}):
             env = self.config("repos-bad.json", dict(CONFIG, unattended_merge=dict(CONFIG["unattended_merge"], repos=bad)))
             self.prt(f"{REPO}#9", "--dry-run", env=env, code=2)
         # a verdict line opens a governing path for the head it names, never for another
@@ -1122,17 +1129,97 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(step(draft=True), ("you", "draft"))
         self.assertEqual(step(labels=("autorelease: pending",)), ("you", "release PR"))
         self.assertEqual(step(author=DEPENDABOT, ci="FAILURE")[0], "you")
-        # rounds and the fixup-hard retry
-        self.assertEqual(step(threads=(BOT,), rounds=2), ("fix", "answer bot threads"))
-        self.assertEqual(step(threads=(BOT,), rounds=3)[0], "park")
+        # the fixup-hard retry, and no count of rounds parks a PR
+        self.assertEqual(step(threads=(BOT,), rounds=9), ("fix", "answer bot threads"))
         self.assertEqual(step(labels=("fixup-hard",)), ("fix", "fixup-hard: one retry on the stronger model"))
         self.assertEqual(step(labels=("fixup-hard",), retries=1)[0], "park")
-        self.assertEqual(step(labels=("fixup-hard",), rounds=3)[0], "park")
+        self.assertEqual(step(labels=("fixup-hard",), rounds=9)[0], "fix")
         # clean, but a path the criteria leave to the user
         self.assertEqual(step(paths=("CLAUDE.md",))[0], "you")
         self.assertEqual(step(paths=("CLAUDE.md",), body="## Substantive:\n- CLAUDE.md: form\n")[0], "you")
         self.assertEqual(step(paths=("CLAUDE.md",), ci_form=True)[0], "merge")
 
+
+    def test_18_the_bound_on_fix_rounds(self):
+        mod = load_prt()
+        um = CONFIG["unattended_merge"]
+        blocker, should = (CLAUDE, "🤖 [blocker] this breaks x"), (CLAUDE, "🤖 [should] tighten y")
+        nit, judgment = (CLAUDE, "🤖 [nit] [easy] a typo"), (CLAUDE, "🤖 [should] [judgment] which way?")
+
+        def step(threads, rounds=0, spent=0.0, last=False, **kw):
+            f = mod.facts("o/r", node(1, threads=threads, **kw))
+            f.update(blockers=[], rounds=rounds, pr_spent_usd=spent, pr_budget_usd=5.0, last_push=last)
+            return mod.next_step(f, um), f
+
+        # the PR's budget reached parks, whatever the rounds
+        self.assertEqual(step((blocker,), rounds=4, spent=5.0)[0], ("park", "spent $5.00 of $5.00 over 4 rounds"))
+        # a blocker open at round 5 under budget is still fix, on the stronger model from the third round
+        (nxt, _), f = step((blocker,), rounds=5, spent=4.0)
+        self.assertEqual((nxt, f["model"], f["push"]), ("fix", "opus", "yes"))
+        self.assertEqual(step((should,), rounds=1)[1]["model"], "sonnet")
+        self.assertEqual(step((should,), rounds=2)[1]["model"], "opus")
+        # a nits-only round is the last push; after it a later nit is answered by reply, no push
+        (nxt, why), f = step((nit,), rounds=3)
+        self.assertEqual((nxt, f["push"]), ("fix", "last"))
+        self.assertIn("last push", why)
+        (nxt, why), f = step((nit,), rounds=4, last=True)
+        self.assertEqual((nxt, f["push"]), ("fix", "none"))
+        self.assertIn("no push", why)
+        # a new blocker or should reopens the rounds; an untagged bot thread is no nit
+        self.assertEqual(step((nit, should), rounds=4, last=True)[1]["push"], "yes")
+        self.assertEqual(step((BOT,))[1]["push"], "yes")
+        # only the leading tags are the thread's
+        self.assertEqual(step(((CLAUDE, "🤖 [nit] unlike the [blocker] above"),))[1]["push"], "last")
+        # a Decide thread makes the PR the user's at round 1; its other threads are still fixed
+        (nxt, why), f = step((judgment,))
+        self.assertEqual((nxt, why, f["fix_also"]), ("you", "1 Decide thread(s) open", []))
+        (nxt, why), f = step((judgment, nit))
+        self.assertEqual((nxt, f["fix_also"]), ("you", ["answer bot threads"]))
+        self.assertIn("fixed meanwhile: answer bot threads", why)
+        # the last push is read back from the round's estimate line, through the Log reader only
+        items = self.T / "push-items"
+        items.mkdir(exist_ok=True)
+        line = "2026-01-01T00:00:00Z abcdef12 prt estimate usd=1 score=1 run=prt-a push={}\n"
+        old = os.environ.get("WORK_ITEM_DIR")
+        os.environ["WORK_ITEM_DIR"] = str(items)
+        try:
+            for marks, want in ((("last",), True), (("last", "yes"), False), (("yes", "none"), True)):
+                (items / "a.md").write_text(f"## Brief\n{line.format('last')}\n## Log\n"
+                                            f"2026-01-01T00:00:00Z abcdef12 stop home=o/r#1\n"
+                                            + "".join(line.format(m) for m in marks))
+                self.assertEqual(mod.ledger("prt-a")[5].get("o/r#1"), want, marks)
+        finally:
+            os.environ.pop("WORK_ITEM_DIR") if old is None else os.environ.update(WORK_ITEM_DIR=old)
+
+    def test_19_governing_paths_match_documents_only(self):
+        mod = load_prt()
+
+        def governing(path):
+            return mod.facts("o/r", node(1, paths=(path,)))["governing"] == [path]
+        for p in ("src/rules/limits.ts", "src/rules/README.md", "docs/app.mjs", "docs/img/shot.png",
+                  "packages/x/docs/guide.md", "curia/q/notes.json"):
+            self.assertFalse(governing(p), p)
+        for p in ("rules/code.md", ".claude/rules/x.md", "docs/a.mdx", ".claude/docs/b.txt",
+                  "docs/sub/c.rst", "CLAUDE.md", "curia/q/question.md"):
+            self.assertTrue(governing(p), p)
+
+    def test_20_a_head_the_ci_review_capped_gets_the_run_s_own_review(self):
+        head = f"{41:040d}"
+        (self.T / "stub" / "graphql-c.json").write_text(page([node(41, repo="o/c")]))
+        runs = self.T / "stub" / f"runs-{head}.json"
+        runs.write_text(ci_runs("skip (cap: 3 reviews already on this PR (at most 3))"))
+        items = self.T / "cap-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        f = self.plan("o/c#41", "--dry-run", env=env)[41]
+        self.assertEqual((f["next"], f["own_review"]), ("wait", True))
+        self.assertIn("own review is due", f["why"])
+        self.assertIn("own review has not run", self.prt("queue", "o/c#41", env=env))
+        self.prt("verdict", "o/c#41", head, "reviewed", "--by", "agent-r", env=env)
+        self.assertEqual(self.plan("o/c#41", "--dry-run", env=env)[41]["next"], "merge")
+        # any other skip is not the cap: the PR is handed off as before
+        runs.write_text(ci_runs("skip (12 changed lines (at most 50), no risky path or governing document)"))
+        self.assertEqual(self.plan("o/c#41", "--dry-run")[41]["next"], "merge")
 
     def test_11_fixer_prompt_turns_a_bot_finding_on_a_governing_doc_into_a_decide(self):
         root = Path(__file__).resolve().parent.parent / "skills"
