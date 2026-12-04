@@ -334,7 +334,8 @@ Hooks handle the mechanics unprompted.
   choice in a repo: name the default and its undo; if there is a
   default, the undo is a revert in a repo you control before anyone else
   has seen or built on the choice, and the choice is no convention, take
-  the default.
+  the default. A decision I have made is not yours to undo: that is a
+  reversal, never a default, however cheap the revert.
 - **Sort decisions by kind, not size.** *Toil* — how to do the thing:
   names, structure, order, tooling — is yours; the one-way-door test
   decides, and a small reversible one never reaches me however unsure you
