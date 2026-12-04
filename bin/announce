@@ -39,7 +39,6 @@ import argparse
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import time
@@ -47,9 +46,12 @@ import urllib.error
 import urllib.request
 import uuid
 
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import config  # noqa: E402
+
 NAME = "announce"
-HERE = os.path.dirname(os.path.realpath(__file__))
-CONFIG = os.environ.get("ANNOUNCE_CONFIG", os.path.join(HERE, "..", "config.json"))
 TOKEN_FILE = os.path.expanduser("~/.config/secrets/home_assistant_token.env")
 STATE = os.environ.get("ANNOUNCE_STATE", os.path.expanduser("~/.local/state/announce"))
 MAX_CHARS = 200
@@ -84,12 +86,17 @@ def screen(text):
     return problems
 
 
+def places():
+    """Where config.json is read, through lib/config.py; ANNOUNCE_CONFIG names
+    another file first, for tests."""
+    return ((os.environ["ANNOUNCE_CONFIG"],) if os.environ.get("ANNOUNCE_CONFIG") else ()) + tuple(config.PLACES)
+
+
 def load_config():
     try:
-        with open(CONFIG) as f:
-            cfg = json.load(f).get("announce", {})
-    except (OSError, ValueError) as e:
-        sys.exit(f"{NAME}: cannot read {CONFIG}: {e}")
+        cfg = config.get("announce", places())
+    except config.ConfigError as e:
+        sys.exit(f"{NAME}: {e}")
     if not cfg.get("ha_url") or not cfg.get("targets"):
         sys.exit(f"{NAME}: config.json has no announce.ha_url or announce.targets")
     return cfg
@@ -107,7 +114,7 @@ def token():
     except OSError:
         pass
     print(f"{NAME}: no HOME_ASSISTANT_TOKEN (env or {TOKEN_FILE})", file=sys.stderr)
-    sys.exit(2)
+    sys.exit(1)
 
 
 def payload(tier, text, targets):
@@ -156,11 +163,6 @@ def cancel(ids, quiet):
             os.remove(os.path.join(pending_dir(), item["id"] + ".json"))
         except FileNotFoundError:
             continue
-        if item.get("pid"):
-            try:
-                os.kill(item["pid"], signal.SIGTERM)
-            except (ProcessLookupError, PermissionError):
-                pass
         gone.append(item["id"])
     if not quiet:
         print(f"cancelled {len(gone)} nudge(s)" + (": " + " ".join(gone) if gone else ""))
@@ -168,7 +170,9 @@ def cancel(ids, quiet):
 
 
 def fire(nid):
-    """The detached half of a nudge: wait, then speak if not cancelled."""
+    """The detached half of a nudge: wait, then speak if not cancelled. The
+    pending file is the only cancel signal: a cancelled sleeper finds nothing
+    to claim when it wakes, and exits."""
     path = os.path.join(pending_dir(), nid + ".json")
     try:
         with open(path) as f:
@@ -230,7 +234,7 @@ def main(argv=None):
     if a.cmd == "alarm":
         status = speak(cfg, body)
         if status:
-            print(f"spoken on {len(body['target'])} device(s)")
+            print(f"sent to {len(body['target'])} device(s)")
         return 0 if status else 1
 
     nid = uuid.uuid4().hex[:8]
@@ -238,12 +242,9 @@ def main(argv=None):
     item = {"id": nid, "due": time.time() + a.after * 60, "body": body}
     with open(path, "w") as fh:
         json.dump(item, fh)
-    proc = subprocess.Popen([sys.executable, os.path.realpath(__file__), "_fire", nid],
+    subprocess.Popen([sys.executable, os.path.realpath(__file__), "_fire", nid],
                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL, start_new_session=True)
-    item["pid"] = proc.pid
-    with open(path, "w") as fh:
-        json.dump(item, fh)
     print(f"nudge {nid} in {a.after:g} min unless cancelled (any prompt cancels it)")
     return 0
 
