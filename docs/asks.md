@@ -1,6 +1,6 @@
 # Asks: done is seen
 
-A first-pass design, not yet built. It keeps one kind of record: something
+A first-pass design. It keeps one kind of record: something
 the user asked for whose result no session could witness before it ended.
 The record stays open, in the user's words, until someone sees it met.
 
@@ -29,7 +29,6 @@ then:   Given a print has finished
         Then the part is in view, and I touched nothing
 repo:   workshop
 by:     bed_view.cfg (e8fe99a)
-seen:   never
 ```
 
 - **`ask:` is the user's words, the complaint included,** never a summary
