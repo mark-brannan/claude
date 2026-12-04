@@ -42,7 +42,19 @@ CORD_TIMEOUT = 45
 def cords():
     if not CORDS.is_dir():
         return []
-    return sorted(p for p in CORDS.iterdir() if os.access(p, os.X_OK) and not p.name.startswith("."))
+    return sorted(p for p in CORDS.iterdir() if not p.name.startswith(".") and trusted(p))
+
+
+def trusted(p):
+    """Ours, executable, and writable by no one else, link and target both."""
+    try:
+        for q in (p, p.resolve()):
+            st = q.lstat() if q == p else q.stat()
+            if st.st_uid != os.getuid() or (not q.is_symlink() and st.st_mode & 0o022):
+                return False
+        return os.access(p, os.X_OK)
+    except OSError:
+        return False
 
 
 def run(cord, verb):

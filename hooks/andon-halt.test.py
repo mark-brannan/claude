@@ -35,14 +35,19 @@ class Halt(unittest.TestCase):
         self.pull()
         for tool, inp in [("Read", {"file_path": "/x"}), ("TaskStop", {}), ("mcp__ccd_turn__wrap_up", {}),
                           ("Bash", {"command": "andon"}), ("Bash", {"command": "andon pull"}),
-                          ("Bash", {"command": "~/.claude/bin/andon status"}), ("Bash", {"command": "kill 1234"})]:
+                          ("Bash", {"command": "~/.claude/bin/andon status"}), ("Bash", {"command": "kill 1234"}),
+                          ("Bash", {"command": "kill -9 1234"}), ("Bash", {"command": "pkill -TERM -f 'shop watch'"})]:
             self.assertEqual(call(self.state, tool, **inp), "allow", (tool, inp))
 
     def test_pulled_denies_the_rest(self):
         self.pull()
         for tool, inp in [("Bash", {"command": "andon reset"}), ("Bash", {"command": "andon pull; shop watch start x"}),
                           ("Bash", {"command": "kill 1; make"}), ("Bash", {"command": "curl -X POST http://p/start"}),
-                          ("Edit", {"file_path": "/x"}), ("Agent", {}), ("Workflow", {})]:
+                          ("Edit", {"file_path": "/x"}), ("Agent", {}), ("Workflow", {}),
+                          ("Bash", {"command": "kill 1234\nshop watch start x"}), ("Bash", {"command": "andon pull\nmake"}),
+                          ("Bash", {"command": "kill -CONT 1234"}), ("Bash", {"command": "kill -18 1234"}),
+                          ("Bash", {"command": "kill -s CONT 1234"}), ("Bash", {"command": "pkill -HUP x"}),
+                          ("Bash", {"command": "kill $(pgrep x)"})]:
             self.assertEqual(call(self.state, tool, **inp), "deny", (tool, inp))
 
 
