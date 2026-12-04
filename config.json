@@ -43,7 +43,7 @@
       "opus_context_offset_tokens": 40000
     },
     "prt": {
-      "max_prs": 0
+      "pr_cap": 0
     },
     "shift": {
       "drain_reserve_pct": 3,

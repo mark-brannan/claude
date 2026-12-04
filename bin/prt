@@ -7,7 +7,8 @@
 #
 #   prt [<scope>] [--cap N] [--dry-run] [--json]
 #       the plan. --cap N caps the PRs worked this run; the default is
-#       limits.prt.max_prs in config.json, and 0 or unset is no cap. Without
+#       limits.prt.pr_cap in config.json, and 0 or unset is no cap. A value
+#       there that is not a count of PRs refuses the run (exit 2). Without
 #       --dry-run it also claims each worked PR, then finds or creates its
 #       work item and logs the estimate on it; a PR that is claimed already
 #       is handed off instead. --dry-run writes nothing.
@@ -59,25 +60,36 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 try:
     import claude_costing  # noqa: E402
+    import config  # noqa: E402
     import ghrest  # noqa: E402
     import gitrun  # noqa: E402
 except ImportError:
-    sys.exit("prt: lib/claude_costing, lib/ghrest.py or lib/gitrun.py not found "
+    sys.exit("prt: lib/claude_costing, lib/config.py, lib/ghrest.py or lib/gitrun.py not found "
              "(looked beside the tool and in ~/.claude/lib)")
 
 HERE = Path(__file__).resolve().parent
 
 
 def limit(key):
-    """limits.prt.<key> from config.json (PRT_CONFIG names another file, for tests), else 0: off."""
-    for c in (os.environ.get("PRT_CONFIG"), str(HERE.parent / "config.json"),
-              os.path.expanduser("~/.claude/config.json")):
-        if c and os.path.isfile(c):
-            try:
-                return int(json.load(open(c)).get("limits", {}).get("prt", {}).get(key) or 0)
-            except (ValueError, TypeError, OSError):
-                return 0
-    return 0
+    """limits.prt.<key>, a count, read through lib/config.py (PRT_CONFIG names
+    another file first, for tests). A key that is absent or null is 0: off. A
+    config.json that cannot be read, or a value that is not a count, is a
+    usage error: a cap that cannot be read is never taken as no cap."""
+    places = ((os.environ["PRT_CONFIG"],) if os.environ.get("PRT_CONFIG") else ()) + tuple(config.PLACES)
+    name = f"limits.prt.{key}"
+    try:
+        config.load(places)
+    except config.ConfigError as e:
+        die(f"{name} cannot be read ({e}): fix config.json, or pass --cap N")
+    try:
+        v = config.get(name, places)
+    except config.ConfigError:
+        return 0
+    if v is None:
+        return 0
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        die(f"{name} {json.dumps(v)} is not a count of PRs: fix config.json, or pass --cap N")
+    return v
 
 
 # Guesses until three runs are measured; then the mean of the logged spend.
@@ -195,7 +207,7 @@ def all_repos(owner):
 
 
 def parse_scope(args, flags=()):
-    o = {"repos": [], "project": "", "all": False, "owner": "", "cap": limit("max_prs"), "dry": False,
+    o = {"repos": [], "project": "", "all": False, "owner": "", "cap": None, "dry": False,
          "json": False}
     while args:
         a = args.pop(0)
@@ -639,7 +651,8 @@ def ensure_item(f, repo):
 def plan(args):
     o = parse_scope(args, ("cap", "json"))
     label, repos = resolve_scope(o)
-    cap, dry = o["cap"], o["dry"]
+    # --cap beats config, and config is read only without it.
+    cap, dry = (limit("pr_cap") if o["cap"] is None else o["cap"]), o["dry"]
     run = "prt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     # One claim read per PR and one compare per worked PR, each a network
     # call: read them side by side.
