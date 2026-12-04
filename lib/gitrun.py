@@ -28,9 +28,9 @@ def run(*args, cwd=None, timeout=None, check=False, env=None, input=None, errors
     """git with args, as a CompletedProcess. A timeout or a missing git comes
     back as returncode 124 or 127 rather than an exception. With check, any
     non-zero exit raises CalledProcessError instead. env replaces the child's
-    environment, input is fed to its stdin (else stdin is /dev/null), errors is how undecodable bytes
-    are handled ("replace" or "surrogateescape"). binary hands stdout and
-    stderr back as bytes, untouched, and takes input as bytes."""
+    environment, input is fed to its stdin (else stdin is /dev/null), errors is
+    how undecodable bytes are handled ("replace" or "surrogateescape"). binary
+    hands stdout and stderr back as bytes, untouched, and takes input as bytes."""
     text = {} if binary else {"encoding": "utf-8", "errors": errors}
 
     def said(msg):

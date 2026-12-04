@@ -64,7 +64,7 @@ try:
     import gitrun  # noqa: E402
     import state  # noqa: E402
 except ImportError:
-    sys.stderr.write("sign-commits: lib/state.py or lib/gitrun.py not found (looked beside the tool and in ~/.claude/lib)\n")
+    sys.stderr.write("sign-commits: lib/ not found (looked beside the tool and in ~/.claude/lib)\n")
     sys.exit(2)
 
 USAGE = "usage: sign-commits [branch | owner/repo#n | PR URL | n] [-n | --dry-run]\n"
