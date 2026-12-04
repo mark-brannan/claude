@@ -1052,3 +1052,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t055537z
 - asks design: the open question on when the end is named covers trials as well as asks Undo: drop "or a trial" from the line ([#531](https://github.com/mark-brannan/claude/pull/531))
+
+### 20261204t082206z
+- The Done-is-not-complete bullet's scope sentence, 'An outcome the session can witness, it checks now.', sits directly before the bullet's last sentence, so 'The item says what would show it, or disprove it.' still closes the bullet. Undo: move the sentence to the bullet's end and re-wrap ([#526](https://github.com/mark-brannan/claude/pull/526))
