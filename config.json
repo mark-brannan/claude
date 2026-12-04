@@ -42,6 +42,9 @@
       "context_stop_tokens": 140000,
       "opus_context_offset_tokens": 40000
     },
+    "prt": {
+      "pr_cap": 0
+    },
     "shift": {
       "drain_reserve_pct": 3,
       "ratio_min_pct": 5

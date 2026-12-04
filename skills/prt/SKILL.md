@@ -40,7 +40,7 @@ off, report their state and stop. A plan that reaches past the args waits
 for the user's yes.
 
 ```
-prt prt-20261009T015357Z · project dotfiles · 13 open in 3 repos, cap 15 · dry run: nothing written, nothing pushed
+prt prt-20261009T015357Z · project dotfiles · 13 open in 3 repos, no cap · dry run: nothing written, nothing pushed
 
   PR             state                             score     action                                             model   est
   mark-brannan/languette · clone ~/languette
@@ -65,8 +65,8 @@ desk whatever the review says: claude#121
 - **Desk paths:** governing files and safety mechanics; the list lives in
   `prt`. `docs/agent_decisions.md` is the agents' own pencil log and never
   counts.
-- **The cap** is 15 worked PRs per run across every repo in scope,
-  smallest first, stacked ones last; `--cap N` lifts it.
+- **The cap** on worked PRs per run is `limits.prt.pr_cap` in config.json, 0 is none; `--cap N` sets one run.
+- **Over the cap**, smallest first and stacked ones last, a PR waits for the next run.
 - **The estimate** is a guess until three spends are logged, then their
   mean; the batch line says which.
 
