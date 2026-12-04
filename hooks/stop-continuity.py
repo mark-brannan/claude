@@ -1225,7 +1225,7 @@ class Stop:
         si_out = bounded(["python3", f"{HOOK_DIR}/stop-item.py", f"--session={self.sid}",
                           f"--items={self.SD}/items", f"--pr={self.pi_pr}", f"--checkpoint={self.ckpt}",
                           f"--work-root={self.pick_root}", f"--repo={self.pick_repo}",
-                          f"--started={self.started}", f"--prompt={self.s('last_prompt')}",
+                          f"--prompt={self.s('last_prompt')}",
                           f"--model={self.s('model')}", f"--handoff={self.handoff}"], 60, capture=True)[1]
         append(self.ckpt, f"\n## Session item\n\n{si_out or 'failed: stop-item.py did not run'}\n")
 
