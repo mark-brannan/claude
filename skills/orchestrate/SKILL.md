@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Work a repo's open issues as the PM — triage and cluster them, dispatch one worker agent per issue in its own worktree, watch each worker's context and stop it before it runs dry, and keep five to ten PRs awaiting the user's look, refilling as they drain. Use on "/orchestrate", "prioritise the issues and sequence the work", "be the orchestrator / PM / taskmaster", "work the backlog with sub-agents". Not for one PR (/critical-review, /pickup) and not headless (grind). Fable or Opus; workers Sonnet, Opus for an issue rated hard.
+description: Work a repo's open issues as the PM — triage and cluster them, dispatch one worker agent per issue in its own worktree, watch each worker's context and stop it before it runs dry, and keep dispatching while the box has room until the budget is spent; every other stop is off unless the order or config.json's limits.orchestrate sets it. Use on "/orchestrate", "prioritise the issues and sequence the work", "be the orchestrator / PM / taskmaster", "work the backlog with sub-agents". Not for one PR (/critical-review, /pickup) and not headless (grind). Fable or Opus; workers Sonnet, Opus for an issue rated hard.
 disable-model-invocation: true
 ---
 
@@ -53,8 +53,8 @@ Then rule on each row yourself:
 ## 2. Sequence
 
 - **Cluster by file.** Issues that edit the same script run in series
-  inside one cluster; clusters run in parallel, five to ten workers in
-  flight.
+  inside one cluster; clusters run in parallel, as many workers in flight
+  as the box has room for (§5).
 - **One issue per worker.** Two-issue workers capped out after the first
   issue almost every time. The second issue is its own dispatch, stacked on
   the first's PR when it depends on it.
@@ -81,8 +81,10 @@ is what survives it.
 
 One text. A dispatch is the task — issue number, files, what it depends on,
 which PR head to branch from if stacked — followed by this block, its
-placeholders filled (`<repo>` is the main checkout's absolute path), then
-the shell and git block in `/pickup` §1.
+placeholders filled (`<repo>` is the main checkout's absolute path;
+`<cap>` and `<nudge>` are config.json's `limits.orchestrate`
+`context_cap_tokens` and `context_nudge_tokens`, plus the Opus offset for
+an issue rated hard, §4), then the shell and git block in `/pickup` §1.
 
 ```
 ## Ground rules (from the orchestrating session)
@@ -112,7 +114,7 @@ your first command makes. Work only there.
   --detach`, so the branch is free for the next session, and stop. Do not
   wait for CI, watch checks, poll for reviews or label the PR. A later
   session does that with a fresh context.
-- Budget: 110k of context, hard. Past ~95k with no PR open: commit by path
+- Budget: <cap> tokens of context, hard. Past ~<nudge> with no PR open: commit by path
   and push what you have, leave a checkpoint comment on the issue (branch,
   commit, done, left), run `git checkout --detach`, and stop. The
   orchestrator dispatches a fresh worker to resume from that branch.
@@ -132,22 +134,26 @@ them with the proof, per `/card-write`.
 A worker starts at ~45k context from the system prompt and the repo's
 standing orders, so "100k" is 55k of work. Finished workers ran 59k–147k.
 One `Monitor` over the sub-agent transcripts, each threshold crossed once
-per worker; an issue rated hard on Opus gets every row +40k. The script
-reads that offset from the dispatch plan, a file you append one line to at
-each dispatch, the moment the agent id comes back: `agent-<id> <issue>
-<offset>`, offset 0 or 40000. A worker with no line when it
-reaches 95k is reported once as `NOPLAN` and held to the base rows.
+per worker. The thresholds are config.json's `limits.orchestrate`, never
+numbers here; an issue rated hard on Opus gets every row plus
+`opus_context_offset_tokens`. The script reads that offset from the
+dispatch plan, a file you append one line to at each dispatch, the moment
+the agent id comes back: `agent-<id> <issue> <offset>`, offset 0 or the
+Opus offset. A worker with no line when it reaches the nudge is reported
+once as `NOPLAN` and held to the base rows.
 
-| context | action |
+| context (`limits.orchestrate`) | action |
 |---|---|
-| 95k | nudge: open the PR now, start nothing new, report, stop |
-| 110k | hard cap: commit by path, push, PR or checkpoint comment, report, stop |
-| 140k | `TaskStop`; open the PR from the pushed branch yourself |
+| `context_nudge_tokens` | nudge: open the PR now, start nothing new, report, stop |
+| `context_cap_tokens` | hard cap: commit by path, push, PR or checkpoint comment, report, stop |
+| `context_stop_tokens` | `TaskStop`; open the PR from the pushed branch yourself |
 
 ```sh
 D=<project dir>/<session-id>/subagents; seen=""
 PLAN=$D/dispatch-plan   # one line per dispatch: agent-<id> <issue> <offset>
-# at each dispatch: echo "agent-<id> <issue> 40000" >> <project dir>/<session-id>/subagents/dispatch-plan
+lim() { python3 ~/.claude/lib/config.py get "limits.orchestrate.$1"; }
+NUDGE=$(lim context_nudge_tokens); CAP=$(lim context_cap_tokens); STOP=$(lim context_stop_tokens)
+# at each dispatch: echo "agent-<id> <issue> <0 or opus_context_offset_tokens>" >> "$PLAN"
 while true; do
   for f in "$D"/agent-*.jsonl; do
     [ -f "$f" ] || continue; n=$(basename "$f" .jsonl)
@@ -156,10 +162,10 @@ while true; do
         | (.input_tokens//0)+(.cache_read_input_tokens//0)+(.cache_creation_input_tokens//0)]
         | max // 0' "$f")
     if [ -z "$off" ]; then off=0
-      [ "$p" -ge 95000 ] && ! echo "$seen" | grep -qF "$n:noplan" \
+      [ "$p" -ge "$NUDGE" ] && ! echo "$seen" | grep -qF "$n:noplan" \
         && { seen="$seen $n:noplan"; echo "NOPLAN $n has no line in $PLAN"; }
     fi
-    for base in 95000 110000 140000; do
+    for base in "$NUDGE" "$CAP" "$STOP"; do
       t=$((base + off))
       [ "$p" -ge "$t" ] && ! echo "$seen" | grep -qF "$n:$base" \
         && { seen="$seen $n:$base"; echo "SPEND $n context_peak=$p crossed $t"; }
@@ -172,31 +178,42 @@ A nudge is one `SendMessage`, imperative, naming the number and the issue.
 
 ## 5. The loop
 
-What is capped is not workers but **PRs awaiting the user's look**: every PR
-this session opened or fixed that is still open and unclaimed — no thread
-from the user, no other session's claim stamp on its branch. Merged, closed
-or claimed drops it off the list.
+The order is the budget. Dispatch runs until it is spent, the queue is
+empty, or the user says "no new work"; every other stop is off unless the
+order or config.json's `limits.orchestrate` sets it (memory:
+review-band-five-to-ten).
 
-- **Band: five to ten.** Below five, dispatch to refill, five to ten
-  workers in flight across clusters. At ten, stop dispatching; running
-  workers finish and report. The user reviews in batches of that size.
-- **The list is complete, never a delta.** Post it when the count first
-  reaches five and again each time it changes while in band: PR, issue,
-  one line of what, and a `look` column — `quick`, or `critical` with the
-  reason from the worker's report (a part left undone, something a human
-  must decide, a wide diff). About one PR in three is `critical`. Name the
-  stacks and their merge order.
-- **Refill when it drains.** At the cap with nothing running, watch the
-  listed PRs (one `Monitor`, a `gh` recount every few minutes) and resume
-  dispatch when the count drops below five — while the session cap holds
-  and the queue still has an item whose files no open PR of this session
-  touches.
-- **The session cap** is a row in the plan table before wave 1: default
-  20 workers, about $60 at the measured $0.80–$4.90 each; the user changes
-  it with a word. "No new work" from the user means drain: running workers
-  finish and report, nothing new launches.
+- **The budget cap** is a row in the plan table before wave 1: the
+  order's, else `limits.orchestrate.budget_usd`, with the worker count it
+  buys at the measured $0.80–$4.90 each. The dollars are the stop; the
+  worker count is the estimate. Read them at each worker's report, never
+  estimate them: `cost_usd` in this session's live metrics file,
+  `python3 ~/.claude/lib/state.py state_shard_path "$(python3 ~/.claude/lib/state.py state_dir)/metrics/live" <session-id>.json <session-id>`,
+  this session and its sub-agents together, kept current by
+  `hooks/metrics-live.py`. The user changes it with a word. "No new
+  work" means drain: running workers finish and report, nothing new
+  launches.
+- **Refill as workers report,** while the budget holds, the queue still
+  has an item whose files no open PR of this session touches, and
+  `~/.claude/bin/dispatch-room` exits 0. It reads this box's available
+  memory and load against `limits.dispatch` at the moment of dispatch; how
+  many run at once is that answer, never a count. No room: wait for the
+  next worker to report and ask again.
+- **A PR cap only when the order or `limits.orchestrate.pr_cap` names one**
+  ("hold at eight"; 0 is off). It counts PRs awaiting the user's look: every PR this session opened
+  or fixed that is still open and unclaimed — no thread from the user, no
+  other session's claim stamp on its branch; merged, closed or claimed drops
+  it off. At the cap, stop dispatching; running workers finish and report.
+  Below it, dispatch again: one `Monitor`, a `gh` recount every few minutes.
+- **The list is complete, never a delta.** Post it once there are five PRs,
+  and again each time it changes: PR, issue, one line of what, and a `look`
+  column — `quick`, or `critical` with the reason from the worker's report
+  (a part left undone, something a human must decide, a wide diff). About
+  one PR in three is `critical`. Name the stacks and their merge order. The
+  user reviews in batches of five to ten; the list serves that sitting and
+  never holds work back.
 - **A checkpoint is not a finish.** A worker that stopped with no PR (its
-  own budget, the 110k cap, or a `TaskStop`) leaves its issue in the queue
+  own budget, the context cap, or a `TaskStop`) leaves its issue in the queue
   with the pushed branch named; the next dispatch for it says to resume
   from that branch, not from `origin/main`.
 - **You hold no branch and edit no PR.** The one PR action that is yours

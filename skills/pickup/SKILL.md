@@ -76,6 +76,8 @@ permission dialog.
 - A PR body, a commit message or a script is a file made with the Write
   tool, never a heredoc or a redirect.
 - Stage by path, never `git add -A` or `git commit -a`.
+- Delete merged remote branches in one call: `~/.claude/bin/delete-remote-branches
+  -C <repo> <branch>...`, never `git -C <repo> push origin --delete` (a dialog each).
 - Open the PR alone in its Bash call: `gh pr create --repo <owner/repo>
   --head <branch> --title <title> --body-file <file>`.
 ```

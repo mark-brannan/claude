@@ -97,7 +97,7 @@ The user's, name neutralised.
   - Idea: kanban is the pull signal that stops overproduction (Ohno).
     Visualise work, limit work in progress, manage flow (Anderson).
   - Maps to: the machine-load limit on sessions, the review band, and
-    grind pausing dispatch when the band is full.
+    grind pausing dispatch at a PR cap when the order sets one.
 - **Imai, M. (1986).** *Kaizen: The Key to Japan's Competitive Success.*
   McGraw-Hill.
   [archive.org](https://archive.org/details/kaizen00masa)
