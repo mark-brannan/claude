@@ -1151,3 +1151,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t161231z
 - The watch tool is named bin/grind-watch with subcommands batch, driver, stopped and pr; it keeps its seen lines in ~/.cache/grind-watch; settings.json allows grind-watch and dispatch-room with arguments Undo: rename bin/grind-watch and its mentions in skills/grind; remove the two allow lines in settings.json ([#548](https://github.com/mark-brannan/claude/pull/548))
+
+### 20261204t161251z
+- The /grind skill's 33 pencil calls stand in PR 548's Pencil list: prt queue --merge as the only merge route, a plan's dollar share as its stop, the PR cap final and batch-wide, every repo surveyed, models per role, the limits.grind values, the new log words stop=, stall= and child= Undo: edit the passage named in the PR body's Pencil list, or the value in config.json ([#548](https://github.com/mark-brannan/claude/pull/548))
