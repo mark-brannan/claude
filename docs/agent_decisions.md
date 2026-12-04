@@ -1136,3 +1136,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t123034z
 - prt tests run prt in the test process, gh stub as a function, rather than a faster stub program Undo: PRT_TEST_SPAWN=1 runs every prt as the program; or revert the commit ([#543](https://github.com/mark-brannan/claude/pull/543))
+
+### 20261204t123040z
+- no scheduled CI job runs the prt suite as the program; test_00 checks the two ways agree on every push Undo: add a weekly or dispatch job that sets PRT_TEST_SPAWN=1 ([#543](https://github.com/mark-brannan/claude/pull/543))
