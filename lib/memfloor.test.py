@@ -64,10 +64,21 @@ class MemFloorTest(unittest.TestCase):
             self.proc(avail, swap)
             self.assertIsNone(memfloor.refusal())
 
-    def test_swap_counts_toward_the_floor(self):
+    def test_swap_clears_the_thrash_floor_but_not_dispatch_room(self):
         self.proc(1.5, 2.0)
         self.floor(3.0)
-        self.assertIsNone(memfloor.refusal())
+        with mock.patch.object(memfloor, "_limit", side_effect=lambda k: {"mem_available_floor_gb": 2.0}.get(k)):
+            self.assertIn("under the 2.0 GB floor", memfloor.refusal())
+        with mock.patch.object(memfloor, "_limit", return_value=None):
+            self.assertIsNone(memfloor.refusal())
+
+    def test_load_over_the_ceiling_refuses_launch(self):
+        p = self.proc(8.0, 4.0)
+        Path(p, "loadavg").write_text("20.00 1.00 0.80 3/2105 2189162\n")
+        self.floor(3.0)
+        with mock.patch.object(memfloor, "_limit", side_effect=lambda k: {"load_per_core_ceiling": 0.75}.get(k)), \
+                mock.patch.object(os, "cpu_count", return_value=16):
+            self.assertIn("ceiling", memfloor.refusal())
 
     def test_unreadable_meminfo_refuses_nothing(self):
         patch = mock.patch.dict(os.environ, {"CLAUDE_PROC": os.path.join(self.tmp.name, "nowhere")})
