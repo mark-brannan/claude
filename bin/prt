@@ -44,7 +44,7 @@
 #       the review's row in metrics/critical-review/ (lib/critical_review.py)
 #   prt decide <o/r#n> -                  a review's Decide line on stdin
 #                                         becomes a Needs-ruling card
-#   prt verdict <o/r#n> <head sha> form|substantive|visual-clear|visual-concern "<line>" [--by <agent id>]
+#   prt verdict <o/r#n> <head sha> form|substantive|visual-clear|visual-concern "<line>" --by <agent id>
 #       log a read-only agent's verdict for that head on the PR's item: a
 #       substantive-check `form` opens a governing path while that sha is
 #       the head, as CI's verdict does (the PR body's own lines never do);
@@ -1045,8 +1045,10 @@ def measured_means():
             text = Path(p).read_text()
         except OSError:
             continue
-        for m in re.finditer(r"(?m)^\S+ \S+ cost (?=.*\bby=prt\b)(?=.*\bmodel=(\S+)).*\busd=([0-9.]+)", text):
-            usd[family(m[1])].append(float(m[2]))
+        for e in log_entries(text):
+            m = re.fullmatch(r"cost (?=.*\bby=prt\b)(?=.*\bmodel=(\S+)).*\busd=([0-9.]+).*", e)
+            if m:
+                usd[family(m[1])].append(float(m[2]))
     return {k: (sum(v) / len(v), len(v)) if v else (0.0, 0) for k, v in usd.items()}
 
 
@@ -1103,6 +1105,24 @@ def ensure_item(f, repo):
     return i, "created"
 
 
+# A log entry as the store writes it (work-item fold): `<iso> <sid8> <words>`.
+LOG_ENTRY = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ [0-9a-f]{8} (\S.*)")
+
+
+def log_entries(text):
+    """The words of each log entry in an item's `## Log` section, in order.
+    Text from a PR (its title, a brief) is never one, whatever it says."""
+    out, sec = [], ""
+    for line in text.splitlines():
+        if line.startswith("## "):
+            sec = "log" if re.fullmatch(r"## Log[ \t]*", line) else "other"
+        elif sec == "log":
+            m = LOG_ENTRY.fullmatch(line.rstrip())
+            if m:
+                out.append(m[1])
+    return out
+
+
 def ledger(run):
     """One read of the store: per PR ref its rounds (the `prt estimate` lines
     on its items) and its fixup-hard retries (those lines marked
@@ -1113,18 +1133,21 @@ def ledger(run):
             text = Path(p).read_text()
         except OSError:
             continue
-        homes = re.findall(r"(?m)\shome=(\S+)\s*$", text)
-        est = re.findall(r"(?m)^\S+ \S+ prt estimate .*$", text)
+        entries = log_entries(text)
+        homes = [m[1] for e in entries for m in [re.search(r"(?:^|\s)home=(\S+)$", e)] if m]
+        est = [e for e in entries if e.startswith("prt estimate ")]
         if homes:
             ref = homes[-1]
             rounds[ref] = rounds.get(ref, 0) + len(est)
-            retries[ref] = retries.get(ref, 0) + sum("retry=fixup-hard" in l for l in est)
-            # `prt verdict` lines, the last per (kind, sha): a named check's result on one head.
-            for m in re.finditer(r"(?m)^\S+ \S+ prt verdict kind=(\S+) sha=([0-9a-f]{40}) value=(\S+)"
-                                 r"(?: by=\S+)?(?: note=(.*))?$", text):
-                marks.setdefault(ref, {})[(m[1], m[2])] = (m[3], (m[4] or "").strip())
-        for m in re.finditer(r"(?m)^\S+ \S+ cost (?=.*\bby=prt\b)(?=.*\brun=(\S+)).*\busd=([0-9.]+)", text):
-            if m[1] == run:
+            retries[ref] = retries.get(ref, 0) + sum("retry=fixup-hard" in e.split() for e in est)
+            # `prt verdict` entries, the last per (kind, sha): a named check's result on one head.
+            for e in entries:
+                m = re.fullmatch(r"prt verdict kind=(\S+) sha=([0-9a-f]{40}) value=(\S+)(?: by=\S+)?(?: note=(.*))?", e)
+                if m:
+                    marks.setdefault(ref, {})[(m[1], m[2])] = (m[3], (m[4] or "").strip())
+        for e in entries:
+            m = re.fullmatch(r"cost (?=.*\bby=prt\b)(?=.*\brun=(\S+)).*\busd=([0-9.]+).*", e)
+            if m and m[1] == run:
                 spent_usd += float(m[2])
     return rounds, retries, round(spent_usd, 2), marks
 
@@ -1479,8 +1502,8 @@ def verdict(args):
         k = args.index("--by")
         by = args[k + 1] if k + 1 < len(args) else ""
         args = args[:k] + args[k + 2:]
-        if not re.fullmatch(r"[\w.-]+", by):
-            die("--by takes an agent id")
+    if not re.fullmatch(r"[\w.-]+", by):
+        die("verdict needs --by <agent id>: the record says who looked")
     note = ""
     if len(args) == 4 and args[2] == "visual-concern" and args[3].strip() and "\n" not in args[3]:
         note = " ".join(args.pop().split())
@@ -1493,7 +1516,7 @@ def verdict(args):
     i, _ = ensure_item({"ref": args[0], "title": args[0],
                         "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
     work_item("log", i, "prt", "verdict", f"kind={kind}", f"sha={args[1]}", f"value={value}",
-              *([f"by={by}"] if by else []), *([f"note={note}"] if note else []))
+              f"by={by}", *([f"note={note}"] if note else []))
     print(f"{args[0]}: {args[2]} for {args[1][:7]}, logged on item {i}")
     return 0
 

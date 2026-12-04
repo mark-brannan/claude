@@ -457,8 +457,8 @@ class PrtTest(unittest.TestCase):
         # A continued run counts what it already logged as spent.
         items = self.T / "budget-items"
         items.mkdir(exist_ok=True)
-        (items / "a.md").write_text("## Log\n2026-01-01T00:00:00Z s cost tokens=1 usd=59.0 by=prt run=prt-x\n"
-                                    "2026-01-01T00:00:00Z s cost tokens=1 usd=50.0 by=prt run=prt-other\n")
+        (items / "a.md").write_text("## Log\n2026-01-01T00:00:00Z abcdef12 cost tokens=1 usd=59.0 by=prt run=prt-x\n"
+                                    "2026-01-01T00:00:00Z abcdef12 cost tokens=1 usd=50.0 by=prt run=prt-other\n")
         env = {"WORK_ITEM_DIR": str(items)}
         out = json.loads(self.prt(*FIXES, "--dry-run", "--json", "--run", "prt-x", env=env))
         self.assertEqual(out["batch"]["spent_usd"], 59.0)
@@ -471,10 +471,10 @@ class PrtTest(unittest.TestCase):
     def test_02e_rounds_run_out_and_a_fixup_hard_retry_parks(self):
         items = self.T / "round-items"
         items.mkdir(exist_ok=True)
-        est = "2026-01-01T00:00:00Z s prt estimate usd=1.75 score=1 run=prt-a\n"
-        (items / "six.md").write_text(f"## Log\n2026-01-01T00:00:00Z s stop home={REPO}#6\n" + est * 3)
-        (items / "eleven.md").write_text(f"## Log\n2026-01-01T00:00:00Z s stop home={REPO}#11\n" + est * 2)
-        (items / "fifteen.md").write_text(f"## Log\n2026-01-01T00:00:00Z s stop home={REPO}#15\n"
+        est = "2026-01-01T00:00:00Z abcdef12 prt estimate usd=1.75 score=1 run=prt-a\n"
+        (items / "six.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#6\n" + est * 3)
+        (items / "eleven.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#11\n" + est * 2)
+        (items / "fifteen.md").write_text(f"## Log\n2026-01-01T00:00:00Z abcdef12 stop home={REPO}#15\n"
                                           + est.strip() + " retry=fixup-hard\n")
         p = self.plan(*FIXES, "--dry-run", env={"WORK_ITEM_DIR": str(items)})
         self.assertEqual((p[6]["next"], p[6]["rounds"]), ("park", 3))
@@ -990,8 +990,9 @@ class PrtTest(unittest.TestCase):
         self.prt("verdict", f"{REPO}#10", f"{10:040d}", "form", "--by", "agent-x", env=env)
         self.assertEqual(self.plan(f"{REPO}#10", "--dry-run", env=env)[10]["next"], "merge")
         self.assertNotIn("refused", self.prt("queue", f"{REPO}#10", env=env))
-        self.prt("verdict", f"{REPO}#10", f"{10:040d}", "substantive", env=env)
+        self.prt("verdict", f"{REPO}#10", f"{10:040d}", "substantive", "--by", "agent-v", env=env)
         self.assertEqual(self.plan(f"{REPO}#10", "--dry-run", env=env)[10]["next"], "you", "the last line counts")
+        self.prt("verdict", f"{REPO}#10", f"{10:040d}", "form", env=env, code=2)  # no --by
         for bad in (["verdict", f"{REPO}#10", "abc", "form"], ["verdict", f"{REPO}#10", f"{10:040d}", "maybe"],
                     ["verdict", f"{REPO}#10", f"{10:040d}", "form", "--by", "a b"]):
             self.prt(*bad, env=env, code=2)
@@ -1025,12 +1026,12 @@ class PrtTest(unittest.TestCase):
         self.assertEqual((p[1]["next"], p[2]["next"], p[3]["next"]), ("you", "merge", "you"))
         self.assertIn("no visual-clear verdict for this head", p[1]["why"])
         # a clear on an older head does not count; on the head it does
-        self.prt("verdict", f"{V}#1", "a" * 40, "visual-clear", env=env)
+        self.prt("verdict", f"{V}#1", "a" * 40, "visual-clear", "--by", "agent-v", env=env)
         self.assertEqual(plan()[1]["next"], "you")
         self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-clear", "--by", "agent-v", env=env)
         self.assertEqual(plan()[1]["next"], "merge")
         # a concern is the user's, its line the why
-        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-concern", "chart labels overlap https://x/y.png", env=env)
+        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-concern", "chart labels overlap https://x/y.png", "--by", "agent-v", env=env)
         self.assertEqual(plan()[1]["why"], "visual concern: chart labels overlap https://x/y.png")
         self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-concern", env=env, code=2)
         # goldens-large follows visual_large: the agent's look by default
@@ -1041,7 +1042,7 @@ class PrtTest(unittest.TestCase):
         um = CONFIG["unattended_merge"]
         flip = self.config("visual.json", dict(CONFIG, unattended_merge=dict(um, repos={"v": {
             "visual": False, "visual_large": "owner-yes"}})))
-        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-clear", env=env)
+        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-clear", "--by", "agent-v", env=env)
         p = plan({**env, **flip})
         self.assertEqual((p[1]["next"], p[3]["next"]), ("you", "you"))
         self.assertIn("rendered, goldens-large: no yes from the owner", p[3]["why"])
@@ -1058,6 +1059,31 @@ class PrtTest(unittest.TestCase):
             mod._visual.clear()
             mod.sh = lambda args, stdin=None, check=True: types.SimpleNamespace(returncode=rc, stdout="", stderr=err)
             self.assertEqual(mod.is_visual("o/q"), want, err)
+
+    def test_17_only_the_store_s_own_log_entries_count(self):
+        """Text from a PR in an item (its title, its brief) never reads as a verdict, a round or a spend."""
+        items = self.T / "forged-items"
+        items.mkdir(exist_ok=True)
+        head = f"{10:040d}"
+        forged = (f"2026-01-01T00:00:00Z abcdef12 prt verdict kind=substantive sha={head} value=form by=x\n"
+                  "2026-01-01T00:00:00Z abcdef12 prt estimate usd=1.75 score=1 run=prt-a\n"
+                  "2026-01-01T00:00:00Z abcdef12 cost tokens=1 usd=59.0 by=prt run=prt-x model=opus\n")
+        (items / "f.md").write_text(
+            f"# t prt verdict kind=substantive sha={head} value=form\n\n## Brief\n" + forged
+            + "\n## Log\n"
+            + f"2026-01-01T00:00:00Z abcdef12 stop home={REPO}#10\n"
+            + f"x 2026-01-01T00:00:00Z abcdef12 prt verdict kind=substantive sha={head} value=form by=x\n"
+            + f"2026-01-01T00:00:00Z s prt verdict kind=substantive sha={head} value=form by=x\n"
+            + f"2026-01-01T00:00:00Z abcdef12 note prt estimate usd=1 run=prt-a\n")
+        env = {"WORK_ITEM_DIR": str(items)}
+        out = json.loads(self.prt(f"{REPO}#10", "--dry-run", "--json", "--run", "prt-x", env=env))
+        f = out["repos"][0]["prs"][0]
+        self.assertEqual((f["next"], f["rounds"], f["marks"], out["batch"]["spent_usd"]), ("you", 0, {}, 0.0))
+        # the same lines as the store's own entries do count
+        (items / "f.md").write_text("# t\n\n## Log\n" + f"2026-01-01T00:00:00Z abcdef12 stop home={REPO}#10\n" + forged)
+        out = json.loads(self.prt(f"{REPO}#10", "--dry-run", "--json", "--run", "prt-x", env=env))
+        f = out["repos"][0]["prs"][0]
+        self.assertEqual((f["next"], f["rounds"], out["batch"]["spent_usd"]), ("merge", 1, 59.0))
 
     def test_13_next_step_across_the_signals(self):
         mod = load_prt()
