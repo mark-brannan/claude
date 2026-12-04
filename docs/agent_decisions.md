@@ -1046,3 +1046,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t050020z
 - Dispatch room needs the 1-minute load under 0.75 per core, pencil: it keeps about a quarter of the cores free for the interactive session. Undo: edit limits.dispatch.load_per_core_ceiling in config.json ([#524](https://github.com/mark-brannan/claude/pull/524))
+
+### 20261204t050037z
+- Dispatch room needs 2.0 GB of available RAM, swap not counted (pencil): a worker is about 0.3 GB resident and this box already has 9 GB in swap. Undo: edit limits.dispatch.mem_available_floor_gb in config.json ([#524](https://github.com/mark-brannan/claude/pull/524))
