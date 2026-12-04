@@ -41,15 +41,16 @@ OWNER = "mark-brannan"
 USAGE = ("usage: asks [--repo <owner/repo>] [--unseen]\n"
          "       asks seen|unmet <id> --evidence <text>\n")
 OBS = re.compile(r"^(Seen|Unmet) \d{4}-\d{2}-\d{2}:")
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 BLOCK = re.compile(r"^#+\s*Seen when\s*$", re.M | re.I)
 
 QUERY = """query($q:String!,$endCursor:String){search(query:$q,type:ISSUE,first:50,after:$endCursor){
 pageInfo{hasNextPage endCursor}
 nodes{... on Issue{number title body state repository{nameWithOwner}
-comments(last:50){nodes{body createdAt}}
+comments(last:50){nodes{body createdAt authorAssociation author{login}}}
 timelineItems(itemTypes:[CROSS_REFERENCED_EVENT,CONNECTED_EVENT],last:100){nodes{
-... on CrossReferencedEvent{source{... on PullRequest{merged mergedAt}}}
-... on ConnectedEvent{subject{... on PullRequest{merged mergedAt}}}}}}}}}"""
+... on CrossReferencedEvent{source{... on PullRequest{merged mergedAt repository{owner{login}}}}}
+... on ConnectedEvent{subject{... on PullRequest{merged mergedAt repository{owner{login}}}}}}}}}}}"""
 
 
 def die(why, code=2):
@@ -122,9 +123,12 @@ def issue_asks(repo):
         merges = []
         for ev in n["timelineItems"]["nodes"]:
             pr = (ev or {}).get("source") or (ev or {}).get("subject") or {}
-            if pr.get("merged") and pr.get("mergedAt"):
+            owner = ((pr.get("repository") or {}).get("owner") or {}).get("login")
+            if (pr.get("merged") and pr.get("mergedAt")
+                    and owner == n["repository"]["nameWithOwner"].split("/")[0]):  # a stranger's PR can cross-reference
                 merges.append(parse_time(pr["mergedAt"]))
-        kind = observation(c["body"] for c in n["comments"]["nodes"])
+        kind = observation(c["body"] for c in n["comments"]["nodes"]
+                           if c.get("authorAssociation") in TRUSTED)  # the repos are public
         out.append({"id": f"{n['repository']['nameWithOwner']}#{n['number']}", "title": n["title"],
                     "merged": max(merges) if merges else None, "obs": kind})
     return out

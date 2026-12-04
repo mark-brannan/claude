@@ -46,8 +46,10 @@ else:
 def issue(n, title, body="## Seen when\n\nGiven a\nWhen b\nThen c", comments=(), merges=(), repo="mark-brannan/workshop"):
     return {"number": n, "title": title, "body": body, "state": "OPEN",
             "repository": {"nameWithOwner": repo},
-            "comments": {"nodes": [{"body": c, "createdAt": "2026-12-01T00:00:00Z"} for c in comments]},
-            "timelineItems": {"nodes": [{"source": {"merged": True, "mergedAt": m}} if m else {"source": {}}
+            "comments": {"nodes": [{"body": c, "createdAt": "2026-12-01T00:00:00Z",
+                                        "authorAssociation": "NONE" if c.startswith("!") else "OWNER"}
+                                       for c in comments]},
+            "timelineItems": {"nodes": [{"source": {"merged": True, "mergedAt": m, "repository": {"owner": {"login": "mark-brannan"}}}} if m else {"source": {}}
                                         for m in merges]}}
 
 
@@ -98,6 +100,17 @@ class AsksTest(unittest.TestCase):
         self.assertNotIn("Was seen", text)
         self.assertNotIn("Not an ask", text)
         self.assertIn("Seen then unmet", text)
+
+    def test_stranger_comment_and_foreign_merge_ignored(self):
+        foreign = issue(5, "Foreign merge")
+        foreign["timelineItems"]["nodes"] = [{"source": {"merged": True, "mergedAt": "2000-01-01T00:00:00Z",
+                                                         "repository": {"owner": {"login": "stranger"}}}}]
+        self.search([issue(6, "Stranger Seen", merges=["2000-01-01T00:00:00Z"], comments=["!Seen 2026-12-01: fake"]),
+                     foreign])
+        r = self.run_tool("--unseen")
+        self.assertEqual(r.stdout.splitlines()[0].split("\t")[0], "mark-brannan/workshop#6")
+        self.assertEqual(len(r.stdout.splitlines()), 1)
+        self.assertNotIn("Foreign", r.stdout)
 
     def test_machine_form(self):
         self.search([issue(1, "Open one"),
