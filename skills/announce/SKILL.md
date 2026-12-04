@@ -26,7 +26,7 @@ has the Echos read it aloud.
 ```
 
 `check` runs the text through the same screen `alarm` and `nudge` use and
-sends nothing. `--to` picks one Echo; without it, every configured Echo.
+sends nothing. `--to` names an Echo and may repeat; without it, every configured Echo.
 
 | Exit | Meaning |
 |---|---|
@@ -42,6 +42,8 @@ sends nothing. `--to` picks one Echo; without it, every configured Echo.
 - **Ears:** a guest or a neighbour may hear it. Never a secret, password,
   token, key, URL, email address, account or card number, file path or id;
   no health, money or another person's business. Say "check the screen" and
-  put the detail there.
+  put the detail there. The screen refuses the words password, token, secret,
+  api key and pin code themselves, and any web address, long number, file
+  path or markdown; `check` says which.
 - **Speech:** Alexa reads it aloud: words, not markdown, symbols or
   abbreviations it will spell out.
