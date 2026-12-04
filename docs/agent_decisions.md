@@ -1130,3 +1130,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t111454z
 - prt works a Decide PR's other threads as fix_also in the same round, held by the cap and budget like a fix; it reads the CI review cap only for PRs about to be handed off (to the queue or the user), and a head whose CI review cannot be read waits. Undo: drop fix_also, or read the CI review for every PR ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t120359z
+- The homed_item open-older / done-newer case is in hooks/stop-continuity.test.py: stop-item.py has no test file of its own, and its section 14 cases already live there. Undo: move the block to a new hooks/stop-item.test.py ([#542](https://github.com/mark-brannan/claude/pull/542))
