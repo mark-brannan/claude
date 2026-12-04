@@ -1653,7 +1653,13 @@ while [ "$i" -lt "$count" ]; do
     finish pause-until
   fi
   if [ "$dry_run" -eq 0 ] && [ -x "$self_dir/dispatch-room" ]; then
-    while ! room=$("$self_dir/dispatch-room"); do
+    while room=$("$self_dir/dispatch-room"); rc=$?; [ "$rc" -eq 1 ] && [ -n "$room" ]; do
+      if [ "$until_epoch" -gt 0 ] && [ "$(date +%s)" -ge "$until_epoch" ]; then
+        printf 'pause: --until %s has passed while waiting for room. %d item(s) processed this run.\n' \
+          "$until_at" "$processed_this_run"
+        printf 'resume: %s\n' "$resume_cmd"
+        finish pause-until
+      fi
       info "waiting for room before the next item: $room"
       sleep 60
     done

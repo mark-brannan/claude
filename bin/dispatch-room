@@ -5,8 +5,8 @@
 #
 # The one launch check, lib/memfloor.py's refusal(), for every script, skill
 # and hook that starts a claude session or agent (hooks/dispatch-room-gate.py
-# for the Agent and Workflow tools and a `claude -p` typed into Bash): how many run at once is this machine's load, read now, never
-# a fixed count. The limits are config.json's
+# for the Agent and Workflow tools and a `claude -p` typed into Bash): how
+# many run at once is this machine's load, read now, never a fixed count. The limits are config.json's
 # limits.dispatch: mem_available_floor_gb (available RAM, swap not counted)
 # and load_per_core_ceiling (the 1-minute load over the core count). The
 # reading and the test are lib/memfloor.py's dispatch_room(). What cannot be
@@ -15,6 +15,7 @@
 #
 #   room: 3.8 GB available (floor 2.0), load 0.12 per core of 16 (ceiling 0.75)
 #   no room: 1.4 GB available, under the 2.0 GB floor; load 0.12 per core of 16 (ceiling 0.75)
+#   1.5 GB available + 1.0 GB swap, under the 3.0 GB floor; not starting
 import os
 import sys
 

@@ -350,12 +350,12 @@ def log_run(tag, out, rc):
 def ask_judge(prompt, tag=""):
     """(reply text, why it failed). A failed run says why from stderr, else from
     the JSON on stdout, which is where the CLI reports a spent budget."""
-    try:  # bin/dispatch-room, the shared launch check; absent, it refuses nothing
+    try:  # bin/dispatch-room, the shared launch check; absent or crashed (no line), it refuses nothing
         room = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "dispatch-room")],
                               capture_output=True, text=True)
     except OSError:
         room = None
-    if room is not None and room.returncode == 1:
+    if room is not None and room.returncode == 1 and room.stdout.strip():
         return "", room.stdout.strip()
     for attempt in range(2):
         p = subprocess.run([*JUDGE, JUDGE_SYSTEM], input=prompt, capture_output=True, text=True, timeout=180)
