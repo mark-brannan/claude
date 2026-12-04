@@ -25,6 +25,7 @@
 # find the stub on PATH. PRT_TEST_SPAWN=1 runs every prt as the program
 # instead, and test_00 holds the two ways to the same answer on every run.
 import importlib.machinery
+import importlib.util
 import contextlib
 import importlib.util
 import io
@@ -152,7 +153,7 @@ def answer(a, S, print, leave, err):
     elif a[0] == "api" and "-X" in a:
         path = next(x for x in a if x.startswith("repos/"))
         if arg("-X") == "POST" and path.endswith("/comments"):
-                emit('{"id": 777}')
+            emit('{"id": 777}')
     elif a[0] == "api" and a[1].endswith("/comments"):
         emit(fixture("comments-" + a[1].split("/")[-2] + ".json", "[]"))
     elif a[:2] == ["pr", "comment"]:
