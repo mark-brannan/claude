@@ -1154,3 +1154,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t161251z
 - The /grind skill's 33 pencil calls stand in PR 548's Pencil list: prt queue --merge as the only merge route, a plan's dollar share as its stop, the PR cap final and batch-wide, every repo surveyed, models per role, the limits.grind values, the new log words stop=, stall= and child= Undo: edit the passage named in the PR body's Pencil list, or the value in config.json ([#548](https://github.com/mark-brannan/claude/pull/548))
+
+### 20261204t162655z
+- A driver this machine's registry does not hold prints GONE from grind-watch batch, and /grind sends that plan to the user at once with no successor started Undo: skip the gone reading in bin/grind-watch batch_pass and drop the GONE bullet in skills/grind/SKILL.md section 7 ([#548](https://github.com/mark-brannan/claude/pull/548))
