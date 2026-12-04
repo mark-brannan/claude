@@ -7,6 +7,12 @@ GB here is GiB: /proc/meminfo counts in kB of 1024 bytes. $CLAUDE_PROC names
 a directory laid out like /proc (meminfo, pressure/memory), for tests and
 fixtures; it defaults to /proc.
 
+dispatch_room() is the other question, asked each time a batch runner is
+about to start one more worker or grind: is there room on this box now?
+Available RAM alone (no swap: a box already swapping has no room) against
+limits.dispatch.mem_available_floor_gb, and the 1-minute load per core
+against limits.dispatch.load_per_core_ceiling. bin/dispatch-room prints it.
+
 What cannot be read refuses nothing: no /proc/meminfo (not Linux), or no
 floor in config.json, and refusal() is None; no /proc/meminfo, and row()
 is None. Stdlib only.
@@ -85,3 +91,59 @@ def row(proc=None, floor=None):
         gb(free), gb(total), "%.0f%% avg10" % p if p is not None else "unread")
     floor = floor_gb() if floor is None else floor
     return ("warn" if floor is not None and gb(free) < floor else "ok", value)
+
+
+def _limit(key):
+    """A number at limits.dispatch.<key> in config.json, or None."""
+    try:
+        v = config.get("limits.dispatch." + key)
+    except config.ConfigError:
+        return None
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def load1(proc=None):
+    """The 1-minute load average: <proc>/loadavg, else os.getloadavg() when
+    reading the real /proc; None when neither can be read."""
+    try:
+        with open(os.path.join(proc or proc_dir(), "loadavg"), encoding="utf-8") as f:
+            return float(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        pass
+    if (proc or proc_dir()) != "/proc":
+        return None
+    try:
+        return os.getloadavg()[0]
+    except OSError:
+        return None
+
+
+def dispatch_room(proc=None, cores=None):
+    """(room, line): room is False when available RAM is under the floor or
+    the load per core is at or over the ceiling, else True; the line gives
+    the numbers. What cannot be read, or has no limit in config, refuses
+    nothing and says so."""
+    cores = cores or os.cpu_count() or 1
+    floor, ceiling = _limit("mem_available_floor_gb"), _limit("load_per_core_ceiling")
+    info, load = meminfo(proc), load1(proc)
+    why, parts = [], []
+    if info is None:
+        parts.append("memory unread")
+    else:
+        avail = gb(info["MemAvailable"])
+        if floor is not None and avail < floor:
+            why.append("%.1f GB available, under the %.1f GB floor" % (avail, floor))
+        else:
+            parts.append("%.1f GB available (floor %s)" % (avail, "%.1f" % floor if floor is not None else "unset"))
+    if load is None:
+        parts.append("load unread")
+    else:
+        per = load / cores
+        if ceiling is not None and per >= ceiling:
+            why.append("load %.2f per core of %d, at or over the %.2f ceiling" % (per, cores, ceiling))
+        else:
+            parts.append("load %.2f per core of %d (ceiling %s)" % (
+                per, cores, "%.2f" % ceiling if ceiling is not None else "unset"))
+    if why:
+        return False, "no room: " + "; ".join(why + parts)
+    return True, "room: " + ", ".join(parts)
