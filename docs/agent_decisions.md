@@ -1145,3 +1145,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t143440z
 - Left spend-gate and takeover-notice on their own stdin reads: spend-gate traces malformed input that hookio.read hides; takeover-notice keeps to json, os, sys by its docstring ([#546](https://github.com/mark-brannan/claude/pull/546))
+
+### 20261204t143446z
+- Left worker-start and handoff-start without lib/ on their path, so a start-up tool gains no import failure ([#546](https://github.com/mark-brannan/claude/pull/546))
