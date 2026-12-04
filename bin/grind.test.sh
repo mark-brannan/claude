@@ -422,6 +422,16 @@ run --session-budget 100 --pause-every 10
 has 'pauses on the outlier, not the budget' '^pause: o/alpha#20 cost \$3\.00, more than twice the running median \(\$1\.00\)'
 eq 'only the second item ran before the pause' 2 "$(calls_claude)"
 
+# --no-outlier-pause: the same costs run on to the end of the queue, and the
+# session file keeps the setting for a --resume.
+rm -f "$S/state/grind"/*.json
+: > "$CLAUDE_LOG"
+run --session-budget 100 --pause-every 10 --no-outlier-pause
+lacks '--no-outlier-pause runs past the outlier' '^pause: o/alpha#20 cost'
+has 'to the end of the queue' '^done: queue exhausted'
+has 'the session line says so' 'pause every 10, no outlier pause'
+eq 'the session file records it' false "$(jq -r '.outlier_pause' "$(latest_session)")"
+
 # equal-to-twice-median is not an outlier -- confirms a strict >, not >=.
 rm -f "$S/state/grind"/*.json
 rm -f "$S/claude-replies"/*.json
@@ -470,6 +480,8 @@ for flag in --item-budget --session-budget; do
 done
 run --dry-run --pause-every x
 eq 'a --pause-every that is not a count is a usage error' 2 "$RC"
+run --dry-run --pause-every 0
+eq '--pause-every 0 (never) is accepted' 0 "$RC"
 # an item whose cap passes what is left of the soft budget still starts while
 # spend is under it; each worker gets 3x its own soft cap, whatever is left
 rm -f "$S/state/grind"/*.json "$S/claude-replies"/*.json
@@ -2027,12 +2039,13 @@ esac
 GH
 chmod +x "$S/bin/gh"
 
-# --- review band: pause dispatch while PRs awaiting a look pile up -----------------
-# memory: review-band-five-to-ten (the user, 2026-09-22); design rung 1b. Cap is
-# read from worklist's own buckets.awaiting_human, the record grind already
-# fetches -- no extra gh call needed to know the band is full. Base sandbox
-# ($S/repo, no signing key), so the pr kind drops itself silently and only
-# the one Ready issue queues -- exactly what makes "one claude call" legible.
+# --- --pr-cap: opt-in pause while PRs awaiting a look pile up --------------------
+# memory: review-band-five-to-ten (the user, 2026-12-03): the budget is the only
+# stop that is always on; a PR count stops nothing unless the order names one.
+# The count is worklist's own buckets.awaiting_human, the record grind already
+# fetches, plus one for each item this run ends done. Base sandbox ($S/repo, no
+# signing key), so the pr kind drops itself silently and only the Ready
+# issues queue.
 cat > "$S/ready.json" <<'JSON'
 [
   {"number": 5, "title": "First item", "body": "do the first thing", "url": "https://github.com/o/alpha/issues/5", "labels": [{"name": "ready"}]}
@@ -2047,57 +2060,96 @@ echo '{"type":"assistant","message":{"usage":{"input_tokens":100,"output_tokens"
 echo '{"type":"result","total_cost_usd":0.10,"usage":{"input_tokens":100,"output_tokens":50,"cache_read_input_tokens":0,"cache_creation_input_tokens":0},"result":"GRIND_STATUS: done"}'
 GH
 chmod +x "$S/bin/claude"
-rm -f "$S/state/grind"/*.json "$S/state/grind"/band-paused-* "$S/claude-replies"/*.json
-: > "$CLAUDE_LOG"
-
-jq -nc '[range(0;10)|{number:(100+.)}]' > "$S/awaiting-human.json"
-run --session-budget 100 --pause-every 10
-eq 'exit 0' 0 "$RC"
-eq 'no claude call: the band is already at ten' 0 "$(calls_claude)"
-has 'says it is pausing, names the count and the repo' \
-  '^grind: pausing -- 10 PR\(s\) awaiting your look on o/alpha \(band 5-10; resumes below 5\)$'
-assert 'a band marker was written for this repo' test -f "$S/state/grind/band-paused-o_alpha"
-assert 'the band pause left no session file behind' bash -c '! ls "$1"/state/grind/*.json >/dev/null 2>&1' _ "$S"
-
-# Still ten, or a lighter eight: the marker holds the pause either way --
-# resuming needs the count below five, not merely below ten.
-run --session-budget 100 --pause-every 10
-eq 'still paused at ten' 0 "$(calls_claude)"
-jq -nc '[range(0;8)|{number:(100+.)}]' > "$S/awaiting-human.json"
-run --session-budget 100 --pause-every 10
-eq 'still paused at eight -- hysteresis holds the ten-triggered pause' 0 "$(calls_claude)"
-has 'the repeat-hit line, not the first-hit one' \
-  '^grind: paused -- 8 PR\(s\) awaiting your look on o/alpha \(resumes below 5\)$'
-assert 'nor did the repeat pause' bash -c '! ls "$1"/state/grind/*.json >/dev/null 2>&1' _ "$S"
-
-# Below five (strictly -- "resumes below 5" means four, not five): the
-# marker clears and dispatch resumes.
-jq -nc '[range(0;4)|{number:(200+.)}]' > "$S/awaiting-human.json"
-: > "$CLAUDE_LOG"
-run --session-budget 100 --pause-every 10
-eq 'exit 0' 0 "$RC"
-eq 'one claude call once the band drops below five' 1 "$(calls_claude)"
-assert 'the band marker was cleared' test ! -f "$S/state/grind/band-paused-o_alpha"
-
-# A mid-band count that never crossed ten sets no marker, and five-to-ten
-# alone is not a floor on ordinary dispatch (it only holds a pause that
-# already fired).
 rm -f "$S/state/grind"/*.json "$S/claude-replies"/*.json
-jq -nc '[range(0;7)|{number:(300+.)}]' > "$S/awaiting-human.json"
 : > "$CLAUDE_LOG"
-run --session-budget 100 --pause-every 10
-eq 'a mid-band count dispatches -- no marker was ever set' 1 "$(calls_claude)"
 
-# --dry-run never consults the band. Clear state first: a same-second
+# Twelve awaiting and no flag: dispatch goes on, as the order is the budget.
+jq -nc '[range(0;12)|{number:(100+.)}]' > "$S/awaiting-human.json"
+run --session-budget 100 --pause-every 10
+eq 'exit 0' 0 "$RC"
+eq 'no --pr-cap: twelve PRs awaiting a look stop nothing' 1 "$(calls_claude)"
+lacks 'and no PR-count pause is said' 'awaiting your look'
+assert 'no band marker is written' bash -c '! ls "$1"/state/grind/band-paused-* >/dev/null 2>&1' _ "$S"
+
+# --pr-cap N: at N awaiting, the run refuses to start and leaves no file.
+rm -f "$S/state/grind"/*.json
+jq -nc '[range(0;4)|{number:(100+.)}]' > "$S/awaiting-human.json"
+: > "$CLAUDE_LOG"
+run --session-budget 100 --pause-every 10 --pr-cap 4
+eq 'exit 0' 0 "$RC"
+eq 'no claude call: four awaiting meets --pr-cap 4' 0 "$(calls_claude)"
+has 'says it is pausing, names the count, the repo and the cap' \
+  '^grind: pausing -- 4 PR\(s\) awaiting your look on o/alpha \(--pr-cap 4\)$'
+assert 'the pause left no session file behind' bash -c '! ls "$1"/state/grind/*.json >/dev/null 2>&1' _ "$S"
+# One under the cap starts, with no memory of the last pause.
+jq -nc '[range(0;3)|{number:(100+.)}]' > "$S/awaiting-human.json"
+run --session-budget 100 --pause-every 10 --pr-cap 4
+eq 'three awaiting under --pr-cap 4 dispatches' 1 "$(calls_claude)"
+for v in x -1; do
+  run --dry-run --pr-cap "$v"
+  eq "--pr-cap $v is a usage error" 2 "$RC"
+done
+
+# Mid-run: each done item adds a PR awaiting a look, so the run pauses at the
+# cap, records why, and --resume keeps the cap.
+cat > "$S/ready.json" <<'JSON'
+[
+  {"number": 5, "title": "First item", "body": "do the first thing", "url": "https://github.com/o/alpha/issues/5", "labels": [{"name": "ready"}]},
+  {"number": 6, "title": "Second item", "body": "do the second thing", "url": "https://github.com/o/alpha/issues/6", "labels": [{"name": "ready"}]},
+  {"number": 7, "title": "Third item", "body": "do the third thing", "url": "https://github.com/o/alpha/issues/7", "labels": [{"name": "ready"}]}
+]
+JSON
+rm -f "$S/state/grind"/*.json
+jq -nc '[range(0;2)|{number:(100+.)}]' > "$S/awaiting-human.json"
+: > "$CLAUDE_LOG"
+run --session-budget 100 --pause-every 0 --pr-cap 3
+eq 'one item ran: two awaiting plus its PR reaches the cap' 1 "$(calls_claude)"
+has 'the pause names the count and the cap' '^pause: 3 PR\(s\) awaiting your look on o/alpha \(--pr-cap 3\)\.'
+has 'and the resume command' '^resume: grind --resume grind-'
+sess=$(latest_session)
+eq 'the session file says why it ended, and keeps the cap' 'pause-band 3' "$(jq -r '"\(.ended.reason) \(.pr_cap)"' "$sess")"
+jq -nc '[range(0;1)|{number:(100+.)}]' > "$S/awaiting-human.json"
+: > "$CLAUDE_LOG"
+run --resume "$(basename "$sess" .json)"
+eq 'the resumed run keeps --pr-cap 3: one awaiting plus two done' 2 "$(calls_claude)"
+eq 'and pauses on it again' 'pause-band 3' "$(jq -r '"\(.ended.reason) \(.pr_cap)"' "$sess")"
+: > "$CLAUDE_LOG"
+run --resume "$(basename "$sess" .json)" --pr-cap 0
+eq '--pr-cap 0 on resume clears the cap and works the rest' 'queue-exhausted 0' "$(jq -r '"\(.ended.reason) \(.pr_cap)"' "$sess")"
+
+# --pause-every 0 is never: the whole queue in one run.
+rm -f "$S/state/grind"/*.json "$S/awaiting-human.json"
+: > "$CLAUDE_LOG"
+run --session-budget 100 --pause-every 0
+eq 'exit 0' 0 "$RC"
+eq '--pause-every 0 works every item' 3 "$(calls_claude)"
+has 'and says the queue ran out' '^done: queue exhausted \(3 issue\)'
+has 'the session line says there is no cadence pause' 'session \$100\.00, no cadence pause'
+eq 'and records it' 0 "$(jq -r '.pause_every' "$(latest_session)")"
+
+# --until: no item starts once the time has passed; a bad time is a usage error.
+rm -f "$S/state/grind"/*.json
+: > "$CLAUDE_LOG"
+run --session-budget 100 --pause-every 0 --until 2000-01-01T00:00:00Z
+eq 'a passed --until starts no item' 0 "$(calls_claude)"
+has 'and says so' '^pause: --until 2000-01-01T00:00:00Z has passed\. 0 item\(s\) processed'
+eq 'the session file says why it ended' pause-until "$(jq -r '.ended.reason' "$(latest_session)")"
+rm -f "$S/state/grind"/*.json
+run --session-budget 100 --pause-every 0 --until 2999-01-01T00:00:00Z
+eq 'a future --until works the queue' 3 "$(calls_claude)"
+run --dry-run --until not-a-time
+eq '--until that is not a time is a usage error' 2 "$RC"
+
+# --dry-run never consults the cap. Clear state first: a same-second
 # session id would otherwise reuse the just-written state file and read the
-# item dispatched above as already done.
+# items dispatched above as already done.
 rm -f "$S/state/grind"/*.json
 jq -nc '[range(0;10)|{number:(100+.)}]' > "$S/awaiting-human.json"
-run --dry-run
+run --dry-run --pr-cap 1
 eq 'exit 0' 0 "$RC"
-has 'dry-run still shows the plan' '\[1/1\] o/alpha#5'
+has 'dry-run still shows the plan' '\[1/3\] o/alpha#5'
 
-rm -f "$S/awaiting-human.json" "$S/state/grind"/band-paused-* "$S/state/grind"/*.json "$S/claude-replies"/*.json
+rm -f "$S/awaiting-human.json" "$S/state/grind"/*.json "$S/claude-replies"/*.json
 
 # --- a logged-out claude is refused before any worktree or state file -------
 # The observed failure (2026-09-16): every item came back $0, 0 tokens,

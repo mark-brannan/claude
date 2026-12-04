@@ -1,6 +1,6 @@
 ---
 name: orchestrate
-description: Work a repo's open issues as the PM — triage and cluster them, dispatch one worker agent per issue in its own worktree, watch each worker's context and stop it before it runs dry, and keep five to ten PRs awaiting the user's look, refilling as they drain. Use on "/orchestrate", "prioritise the issues and sequence the work", "be the orchestrator / PM / taskmaster", "work the backlog with sub-agents". Not for one PR (/critical-review, /pickup) and not headless (grind). Fable or Opus; workers Sonnet, Opus for an issue rated hard.
+description: Work a repo's open issues as the PM — triage and cluster them, dispatch one worker agent per issue in its own worktree, watch each worker's context and stop it before it runs dry, and keep dispatching until the budget is spent, holding at a PR count only when the order names one. Use on "/orchestrate", "prioritise the issues and sequence the work", "be the orchestrator / PM / taskmaster", "work the backlog with sub-agents". Not for one PR (/critical-review, /pickup) and not headless (grind). Fable or Opus; workers Sonnet, Opus for an issue rated hard.
 disable-model-invocation: true
 ---
 
@@ -172,29 +172,32 @@ A nudge is one `SendMessage`, imperative, naming the number and the issue.
 
 ## 5. The loop
 
-What is capped is not workers but **PRs awaiting the user's look**: every PR
-this session opened or fixed that is still open and unclaimed — no thread
-from the user, no other session's claim stamp on its branch. Merged, closed
-or claimed drops it off the list.
+The order is the budget. Dispatch runs until it is spent, the queue is
+empty, or the user says "no new work"; a count of PRs stops nothing unless
+the order names one (the user, 2026-12-03: "it should stop at the budget
+regardless").
 
-- **Band: five to ten.** Below five, dispatch to refill, five to ten
-  workers in flight across clusters. At ten, stop dispatching; running
-  workers finish and report. The user reviews in batches of that size.
-- **The list is complete, never a delta.** Post it when the count first
-  reaches five and again each time it changes while in band: PR, issue,
-  one line of what, and a `look` column — `quick`, or `critical` with the
-  reason from the worker's report (a part left undone, something a human
-  must decide, a wide diff). About one PR in three is `critical`. Name the
-  stacks and their merge order.
-- **Refill when it drains.** At the cap with nothing running, watch the
-  listed PRs (one `Monitor`, a `gh` recount every few minutes) and resume
-  dispatch when the count drops below five — while the session cap holds
-  and the queue still has an item whose files no open PR of this session
-  touches.
-- **The session cap** is a row in the plan table before wave 1: default
-  20 workers, about $60 at the measured $0.80–$4.90 each; the user changes
-  it with a word. "No new work" from the user means drain: running workers
-  finish and report, nothing new launches.
+- **The budget cap** is a row in the plan table before wave 1: default
+  about $60, roughly 20 workers at the measured $0.80–$4.90 each. The
+  dollars are the stop; the worker count is the estimate. The user changes
+  it with a word. "No new work" means drain: running workers finish and
+  report, nothing new launches.
+- **Refill as workers report,** five to ten in flight across clusters,
+  while the budget holds and the queue still has an item whose files no
+  open PR of this session touches.
+- **A PR cap only when the order names one** ("hold at eight", `--pr-cap
+  8`). It counts PRs awaiting the user's look: every PR this session opened
+  or fixed that is still open and unclaimed — no thread from the user, no
+  other session's claim stamp on its branch; merged, closed or claimed drops
+  it off. At the cap, stop dispatching; running workers finish and report.
+  Below it, dispatch again: one `Monitor`, a `gh` recount every few minutes.
+- **The list is complete, never a delta.** Post it once there are five PRs,
+  and again each time it changes: PR, issue, one line of what, and a `look`
+  column — `quick`, or `critical` with the reason from the worker's report
+  (a part left undone, something a human must decide, a wide diff). About
+  one PR in three is `critical`. Name the stacks and their merge order. The
+  user reviews in batches of five to ten; the list serves that sitting and
+  never holds work back.
 - **A checkpoint is not a finish.** A worker that stopped with no PR (its
   own budget, the 110k cap, or a `TaskStop`) leaves its issue in the queue
   with the pushed branch named; the next dispatch for it says to resume
