@@ -48,7 +48,10 @@ class GateTest(unittest.TestCase):
                     "xargs -n1 claude -p", "timeout -k 5 300 claude -p x", "env -u X claude -p x",
                     "bash -lc 'claude -p x'", "if claude -p x; then :; fi", "while claude -p x; do :; done",
                     "{ claude -p x; }", "! claude -p x", "time claude -p x", "sudo claude -p x",
-                    "FOO=\"a b\" claude -p x", "claude -cp x", "claude --print=json x"):
+                    "FOO=\"a b\" claude -p x", "claude -cp x", "claude --print=json x", "claude 2>/dev/null -p x",
+                    "</dev/null claude -p x", ">log claude --bg", "claude -p x &>/dev/null",
+                    "echo \"<<EOF\"\nclaude -p x", "cat <<<\"EOF\"\nclaude -p x\nEOF",
+                    "echo 'open quote\nclaude -p x", "cat <<EOF\nbody\nEOF\nclaude -p x"):
             self.assertIsNotNone(run(bash(cmd), "no room"), cmd)
 
     def test_other_bash_passes_without_room(self):

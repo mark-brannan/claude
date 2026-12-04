@@ -5,9 +5,10 @@ launch check every script and skill shares (bin/dispatch-room prints it).
 
 Bash is denied only when the command starts claude headless or in the
 background (`claude -p`, `--print`, `--bg`), read as shell words (shlex), so
-quoted text and heredoc bodies are data; any other command passes. What
-cannot be read, a line that will not tokenise included, refuses nothing.
-Reads only: /proc and config.json.
+quoted text, redirections and heredoc bodies are data; any other command
+passes. A command that will not tokenise is a launch when `claude` and a
+headless flag both appear in it. What cannot be read (/proc, config) refuses
+nothing. Reads only: /proc and config.json.
 """
 import json
 import os
@@ -28,22 +29,45 @@ ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 HEADLESS = re.compile(r"(?:--print|--bg)(?:=.*)?|-[A-Za-z]*p[A-Za-z]*")
 
 
-def segments(line):
-    """Each simple command on one shell line, as its words; [] when the line
-    will not tokenise (an open quote: a multi-line string or heredoc body)."""
-    lex = shlex.shlex(line.replace("`", " ; "), posix=True, punctuation_chars=True)
+PUNCT = ";&|()<>\n"
+# Will not tokenise: a launch if `claude` and a headless flag both appear anywhere.
+LOOSE_CLAUDE = re.compile(r"(?:^|[\s;&|(`\"'/])claude(?:[\s;&|)`\"']|$)")
+LOOSE_FLAG = re.compile(r"(?:^|\s)(?:--print|--bg|-[A-Za-z]*p[A-Za-z]*)(?:[\s=;&|)\"']|$)")
+
+
+def segments(command):
+    """Each simple command in a Bash command, as its words, with redirections
+    and heredoc bodies dropped; None when it will not tokenise."""
+    lex = shlex.shlex(command.replace("\\\n", " ").replace("`", " ; "), posix=True, punctuation_chars=PUNCT)
+    lex.whitespace = " \t\r"
     lex.whitespace_split = True
     try:
         words = list(lex)
     except ValueError:
-        return []
-    out, cur = [], []
-    for w in words:
-        if w and set(w) <= set(";&|()<>"):
+        return None
+    out, cur, i, heredocs = [], [], 0, []
+    while i < len(words):
+        w = words[i]
+        if w == "\n" and heredocs:  # a heredoc body is data: skip to its delimiter line
+            out.append(cur)
+            cur = []
+            for delim in heredocs:
+                i += 1
+                while i < len(words) and not (words[i] == delim and words[i - 1] == "\n"
+                                              and (i + 1 == len(words) or words[i + 1] == "\n")):
+                    i += 1
+            heredocs = []
+        elif w in ("<<", "<<-") and i + 1 < len(words):
+            heredocs.append(words[i + 1].lstrip("-"))
+            i += 1
+        elif w and set(w) <= set(PUNCT) and ("<" in w or ">" in w):  # a redirection and its target
+            i += 1
+        elif w and set(w) <= set(PUNCT):
             out.append(cur)
             cur = []
         else:
             cur.append(w)
+        i += 1
     return out + [cur]
 
 
@@ -74,16 +98,10 @@ def starts_claude(words, depth=0):
 
 def launches_bash(command, depth=0):
     """Does this Bash command start claude headless or in the background?"""
-    heredoc = None
-    for line in command.replace("\\\n", " ").split("\n"):
-        if heredoc:  # a heredoc body is data, not commands
-            heredoc = None if line.strip() == heredoc else heredoc
-            continue
-        if any(starts_claude(seg, depth) for seg in segments(line)):
-            return True
-        m = re.search(r"<<-?\s*[\"']?(\w+)", line)
-        heredoc = m.group(1) if m else None
-    return False
+    segs = segments(command)
+    if segs is None:
+        return bool(LOOSE_CLAUDE.search(command) and LOOSE_FLAG.search(command))
+    return any(starts_claude(seg, depth) for seg in segs)
 
 
 def launches(event):
