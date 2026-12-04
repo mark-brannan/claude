@@ -191,6 +191,18 @@ def read(p):
         return ""
 
 
+def made_by(items, id8):
+    """The items in <items> whose first log line, the create, is session id8's.
+    An item's id says nothing of who made it (lib/ids.py)."""
+    out = []
+    for f in sorted(glob.glob(f"{items}/*.md")):
+        log = read(f).split("\n## Log\n", 1)
+        first = next((ln.split() for ln in log[-1].split("\n") if ln.strip()), []) if len(log) == 2 else []
+        if first[1:2] == [id8]:
+            out.append(f)
+    return out
+
+
 def verdict(ckpt):
     m = re.search(r"^\*\*Verdict:\*\* (.*)$", read(ckpt), re.M)
     return m.group(1) if m else ""
@@ -509,8 +521,8 @@ class StopContinuityTest(unittest.TestCase):
             return sh(sys.executable, str(WI), *args,
                       env=w.env(CLAUDE_CODE_SESSION_ID=sid, WORK_ITEM_DIR=ITEMS))
 
-        def mine(id8):  # items whose id ends in the id8
-            return sorted(glob.glob(f"{ITEMS}/*{id8}.md"))
+        def mine(id8):  # items session id8 created
+            return made_by(ITEMS, id8)
 
         def nlog(path):
             t = read(path).split("\n")
@@ -589,6 +601,10 @@ class StopContinuityTest(unittest.TestCase):
         self.hasnt("no PR: no home line", "home=", NOPR)
         self.assertEqual(brief_of(NOPR).split("\n")[0], "Finish the fixture work.",
                          "14.6: the brief is the hand-off's first line, not the prompt's")
+        n5 = nlog(NOPR)
+        w.run_hook("c9c8c7c6-0000-1111-2222", WORK)
+        self.assertEqual(len(mine("c9c8c7c6")), 1, "14.2: a no-PR mint is found again; no second item")
+        self.assertEqual(nlog(NOPR), n5, "14.2: and nothing is logged")
 
         # 14.14: handoff-start takes the item before the first Stop sees the
         # hand-off; a taken hand-off mints too.
@@ -663,7 +679,16 @@ class StopContinuityTest(unittest.TestCase):
                            '{"type":"queue-operation","operation":"enqueue","content":"-h",'
                            '"timestamp":"2026-09-26T12:00:00.000Z"}')
         w.run_hook("e5e6e7e8-0000-1111-2222", WORK, tp=TPD, GH_PRS=PR7.replace("/7", "/8"))
-        self.has("a dash-led last prompt still mints", r"^[0-9]*e5e6e7e8: minted, home=o/r#8$", w.ckpt("e5e6e7e8"))
+        self.has("a dash-led last prompt still mints", r"^[0-9]{10}[0-9a-f]{8}: minted, home=o/r#8$", w.ckpt("e5e6e7e8"))
+
+        # A card the session made itself is not its mint: no `stop` line from
+        # its Stop, so a later Stop with nothing continuing writes no item.
+        OWN = wi("a5a6a7a8-0000", "create", "--id", "178557840499990000", "--brief",
+                 "see https://example.invalid/4", "a card the session wrote")
+        n4 = nlog(ITEMS / f"{OWN}.md")
+        w.run_hook("a5a6a7a8-0000-1111-2222", WORK)
+        self.has("a card the session made is not its mint", r"^no item: ", w.ckpt("a5a6a7a8"))
+        self.assertEqual(nlog(ITEMS / f"{OWN}.md"), n4, "and nothing is written onto it")
 
         # A session id that is not hex: skipped, and the checkpoint says so.
         w.run_hook(SID, WORK, GH_PRS=PR7)
@@ -1496,7 +1521,7 @@ exec {shutil.which("git")} "$@"
         _, WORK = w.make_work()
         SR14O, SR14 = w.make_state("state14")
         w.run_hook("d1d2d3d4-0000-1111-2222", WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SR14)
-        it14 = sorted(glob.glob(f"{SR14}/state/global/items/*d1d2d3d4.md"))
+        it14 = made_by(f"{SR14}/state/global/items", "d1d2d3d4")
         rel = os.path.relpath(it14[0], SR14) if it14 else "state/global/items/none"
         self.assertEqual(subprocess.run(["git", "-C", str(SR14), "cat-file", "-e", f"HEAD:{rel}"], env=w.base,
                                         capture_output=True).returncode, 0,
