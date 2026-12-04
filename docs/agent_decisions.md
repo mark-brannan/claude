@@ -1112,3 +1112,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t105411z
 - prt: prt clean's default scope is every repo, the same as the plan's. Undo: keep clean on the checkout's project ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t105426z
+- prt: in a visual repo every PR is rendered, since show-dont-tell's result is not in any field of its check run. Undo: read show-dont-tell's job summary ([#534](https://github.com/mark-brannan/claude/pull/534))
