@@ -32,6 +32,7 @@ import os
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -43,14 +44,23 @@ K2_HOST = "192.168.0.190"
 def local_only(name, default):
     """An override may only point at this box (tests): an allowlisted command never sends the key elsewhere."""
     v = os.environ.get(name)
-    return v if v is not None and v.startswith("http://127.0.0.1:") else default
+    return v if v is not None and is_local(v) else default
+
+
+def is_local(url):
+    try:
+        u = urllib.parse.urlsplit(url)
+        return (u.scheme == "http" and u.hostname == "127.0.0.1" and u.username is None
+                and u.password is None and u.port is not None and u.path in ("", "/"))
+    except ValueError:
+        return False
 
 
 K2_DIRECT = local_only("ANDON_K2_DIRECT", f"http://{K2_HOST}:7125")
 K2_PROXY = local_only("ANDON_K2_PROXY", f"http://{K2_HOST}:4408")
 K2_SSH = "" if os.environ.get("ANDON_K2_SSH") == "" else f"root@{K2_HOST}"  # tests may only turn ssh off
 K2_KEYFILE = HOME / ".config/secrets/k2plus_api_key.env"
-if K2_PROXY.startswith("http://127.0.0.1:"):
+if is_local(K2_PROXY):
     K2_KEYFILE = Path(os.environ.get("ANDON_K2_KEYFILE", K2_KEYFILE))
 TIMEOUT = 5
 
