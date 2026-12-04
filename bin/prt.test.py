@@ -98,6 +98,12 @@ elif a[0] == "api" and "/compare/" in a[1]:
     base = a[1].split("/compare/")[1].split("...")[0]
     emit(fixture("compare-" + base + ".json",
                  '{"behind_by": %s, "files": []}' % os.environ.get("PRT_FAKE_BEHIND", "0")))
+elif a[0] == "api" and "/contents/" in a[1]:  # a visual repo has .github/show-dont-tell.yml
+    repo = a[1].split("/")[2]
+    if not os.path.exists(os.path.join(S, "visual-" + repo)):
+        print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
+    emit('{"path": ".github/show-dont-tell.yml"}')
 elif a[0] == "api" and a[1].endswith("/events"):
     emit(fixture("events-" + a[1].split("/")[-2] + ".json", "[]"))
 elif a[0] == "api" and "-X" in a:
@@ -191,7 +197,8 @@ FIXES = (f"{REPO}#6", f"{REPO}#11", f"{REPO}#15")
 CONFIG = {"limits": {"prt": {"pr_cap": 0, "budget_usd": 60}},
           "unattended_merge": {"enabled": True, "rounds_max": 3, "pencils_block": False,
                                "dependency_bumps": True, "releases": False, "governing_form": True,
-                               "governing_substantive": "owner-yes", "safety_paths": "owner-yes"}}
+                               "governing_substantive": "owner-yes", "safety_paths": "owner-yes",
+                               "visual": "agent-check", "visual_large": "agent-check"}}
 
 
 def rest_fixtures(stub, repo, nodes):
@@ -997,6 +1004,60 @@ class PrtTest(unittest.TestCase):
         self.assertIn("refused", self.prt("queue", f"{REPO}#2"))
         self.prt(f"{REPO}#2", "--dry-run", "--allow", "pencils_block", code=2)
         self.prt("queue", f"{REPO}#2", "--allow", "enabled", code=2)
+
+    def test_16_rendered_prs_take_a_visual_verdict_for_their_head(self):
+        T, V = self.T, "o/v"
+        (T / "stub" / "visual-v").write_text("")
+        (T / "stub" / "graphql-v.json").write_text(page([
+            node(1, repo=V), node(2, repo=V), node(3, repo=V, labels=("goldens-large",))]))
+        (T / "stub" / f"rest-commits-v-{2:040d}-check-runs.json").write_text(json.dumps({"check_runs": [
+            {"name": "show-dont-tell", "started_at": "2026-01-01T00:00:00Z", "output": {"title": "pictures in body"}},
+            {"name": "show / show-dont-tell", "started_at": "2026-01-02T00:00:00Z",
+             "output": {"title": "show-dont-tell", "summary": "No rendered path touched."}}]}))
+        items = T / "visual-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+
+        def plan(env=env):
+            return self.plan("--repo", V, "--dry-run", env=env)
+        p = plan()
+        self.assertEqual([p[n]["rendered"] for n in (1, 2, 3)], [True, False, True])
+        self.assertEqual((p[1]["next"], p[2]["next"], p[3]["next"]), ("you", "merge", "you"))
+        self.assertIn("no visual-clear verdict for this head", p[1]["why"])
+        # a clear on an older head does not count; on the head it does
+        self.prt("verdict", f"{V}#1", "a" * 40, "visual-clear", env=env)
+        self.assertEqual(plan()[1]["next"], "you")
+        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-clear", "--by", "agent-v", env=env)
+        self.assertEqual(plan()[1]["next"], "merge")
+        # a concern is the user's, its line the why
+        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-concern", "chart labels overlap https://x/y.png", env=env)
+        self.assertEqual(plan()[1]["why"], "visual concern: chart labels overlap https://x/y.png")
+        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-concern", env=env, code=2)
+        # goldens-large follows visual_large: the agent's look by default
+        self.assertEqual(plan()[3]["next"], "you")
+        self.prt("verdict", f"{V}#3", f"{3:040d}", "visual-clear", "--by", "agent-v", env=env)
+        self.assertEqual(plan()[3]["next"], "merge")
+        # a repo's entry flips each
+        um = CONFIG["unattended_merge"]
+        flip = self.config("visual.json", dict(CONFIG, unattended_merge=dict(um, repos={"v": {
+            "visual": False, "visual_large": "owner-yes"}})))
+        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-clear", env=env)
+        p = plan({**env, **flip})
+        self.assertEqual((p[1]["next"], p[3]["next"]), ("you", "you"))
+        self.assertIn("rendered, goldens-large: no yes from the owner", p[3]["why"])
+        self.assertIn("rendered: never unattended", p[1]["why"])
+        flip = self.config("visual.json", dict(CONFIG, unattended_merge=dict(um, repos={"v": {"visual": True}})))
+        self.assertEqual(self.plan(f"{V}#1", "--dry-run", env=flip)[1]["next"], "merge")
+        # a check that cannot be read counts as rendered
+        (T / "stub" / f"rest-commits-v-{2:040d}-check-runs.json").write_text("not json")
+        self.assertEqual(plan()[2]["rendered"], True)
+        # only a 404 says a repo is not visual
+        import types
+        mod = load_prt()
+        for rc, err, want in ((0, "", True), (1, "HTTP 404", False), (1, "HTTP 502", True)):
+            mod._visual.clear()
+            mod.sh = lambda args, stdin=None, check=True: types.SimpleNamespace(returncode=rc, stdout="", stderr=err)
+            self.assertEqual(mod.is_visual("o/q"), want, err)
 
     def test_13_next_step_across_the_signals(self):
         mod = load_prt()

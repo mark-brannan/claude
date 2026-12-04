@@ -70,6 +70,14 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
   runs the substantive-check skill on that head and returns `form` or
   `substantive`; record it with `~/.claude/bin/prt verdict <ref> <head
   sha> <verdict> --by <agent id>`. The PR body's own lines never count.
+- **A rendered PR (the plan's `rendered`) with no visual verdict for its
+  head:** one fresh read-only agent, never the author or the fixer, looks
+  at the before and after: the golden-diff comment and artifact, the
+  pictures in the body, or the preview its `## Try it` names. A
+  `goldens-large` label is one signal to it; give it the kinds of concern
+  that need the user's look from where the visual-diff decisions are kept.
+  It returns clear, or one concern in one line with the picture's link; record it with `prt verdict <ref> <head sha> visual-clear` or
+  `visual-concern "<line>"`, with `--by <agent id>`.
 
 The criteria live in `config.json`'s `unattended_merge` block, with
 per-repo entries under `repos`; `prt` reads them and this skill never
@@ -227,7 +235,7 @@ Yours to merge: cleaned, nothing open; say yes here and it is queued (4)
   claude#528   CLAUDE.md  +3 -1   substantive, no approval on the PR
 Releases, yours (8)
 Merged or queued unread (26)
-  languette#443, searoom#306, ...
+  languette#443, searoom#306 visual <picture link>, ...
 Reversed: bot asks declined on wording you approved (1)
 Parked (2)
   portolani#91  two fixers gave up: conflict in generated goldens
@@ -235,7 +243,10 @@ Waiting on something outside this run (1)
 ```
 
 **Needs you** holds the digests' questions, three per PR at most; a
-`pick` is the recommended answer. **Yours to merge** is a `you` PR whose
+`pick` is the recommended answer. A visual concern's row carries its
+picture link and its line. A rendered PR that merged is marked `visual`
+with its picture link, so it can be checked after the fact; `goldens-large`
+rows go largest first. **Yours to merge** is a `you` PR whose
 only reasons are config's paths: clean, nothing open.
 
 **When the user answers** in the session: a yes to a "Yours to merge" or

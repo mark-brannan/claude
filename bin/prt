@@ -44,10 +44,12 @@
 #       the review's row in metrics/critical-review/ (lib/critical_review.py)
 #   prt decide <o/r#n> -                  a review's Decide line on stdin
 #                                         becomes a Needs-ruling card
-#   prt verdict <o/r#n> <head sha> form|substantive [--by <agent id>]
-#       log a read-only agent's substantive-check verdict for that head on
-#       the PR's item; a `form` one opens a governing path while that sha is
-#       the head, as CI's verdict does. The PR body's own lines never do.
+#   prt verdict <o/r#n> <head sha> form|substantive|visual-clear|visual-concern "<line>" [--by <agent id>]
+#       log a read-only agent's verdict for that head on the PR's item: a
+#       substantive-check `form` opens a governing path while that sha is
+#       the head, as CI's verdict does (the PR body's own lines never do);
+#       visual-clear opens a rendered PR where the visual gate is
+#       agent-check, and visual-concern makes it the user's, with its line.
 #   --allow <criterion> (repeatable; safety_paths, governing_substantive,
 #       releases), on the plan and on queue: that criterion is true for this
 #       run, only when the user's order for the run says so.
@@ -144,9 +146,12 @@ def budget_usd():
 # true (allowed), false (never) or "owner-yes" (allowed once the repo owner
 # said yes on the PR, as read_yes reads it).
 GATE = (True, False, "owner-yes")
+# A visual gate may also take a read-only agent's look at the pictures.
+VISUAL = GATE + ("agent-check",)
 UNATTENDED_KEYS = {"enabled": "bool", "rounds_max": "count", "pencils_block": "bool",
                    "dependency_bumps": GATE, "releases": GATE, "governing_form": GATE,
-                   "governing_substantive": GATE, "safety_paths": GATE}
+                   "governing_substantive": GATE, "safety_paths": GATE,
+                   "visual": VISUAL, "visual_large": VISUAL}
 
 
 # The criteria --allow may open for one run.
@@ -167,7 +172,7 @@ def check_criteria(um, where, partial=False):
         if not ok:
             die(f"{where}.{k} {json.dumps(v)} is not one of "
                 + ("true, false" if kind == "bool" else "a count of 1 or more" if kind == "count"
-                   else 'true, false, "owner-yes"') + ": fix config.json")
+                   else ", ".join(json.dumps(g) for g in kind)) + ": fix config.json")
 
 
 def unattended_config():
@@ -722,7 +727,7 @@ def unread_facts(repo, pr, err):
          "bot_author": False, "release": False, "dependency": False, "auto_merge": "", "claims": [],
          "blockers": [], "carded": False, "rounds": 0, "retries": 0,
          "unread": [f"the PR ({type(err).__name__}: {err})"], "fix_first": False, "score": 0,
-         "rating": "low", "model": "sonnet"}
+         "rating": "low", "model": "sonnet", "rendered": True, "marks": {}, "visual_note": ""}
     return f
 
 
@@ -806,6 +811,39 @@ def read_yes(f):
     return f
 
 
+_visual = {}
+
+
+def is_visual(repo):
+    """A repo is visual when .github/show-dont-tell.yml is on its default
+    branch. Only a 404 says it is not; any other failure reads as visual."""
+    if repo not in _visual:
+        p = sh(["gh", "api", f"repos/{repo}/contents/.github/show-dont-tell.yml", "--jq", ".path"], check=False)
+        _visual[repo] = p.returncode == 0 or "404" not in (p.stderr + p.stdout)
+    return _visual[repo]
+
+
+def read_rendered(f):
+    """In a visual repo the PR is rendered unless the latest show-dont-tell
+    check run on its head says no rendered path was touched. A missing or
+    unreadable check counts as rendered."""
+    f["rendered"] = False
+    if f["fork"] or not is_visual(f["repo"]):
+        return f
+    f["rendered"] = True
+    try:
+        runs = [r for r in rest_pages(f"repos/{f['repo']}/commits/{f['head_oid']}/check-runs", "check_runs")
+                if (r.get("name") or "") == "show-dont-tell" or (r.get("name") or "").endswith("/ show-dont-tell")]
+        if runs:
+            last = max(runs, key=lambda r: r.get("started_at") or "")
+            out = last.get("output") or {}
+            said = f"{out.get('title') or ''} {out.get('summary') or ''}".lower()
+            f["rendered"] = "no rendered path touched" not in said
+    except (Exception, SystemExit):
+        f["rendered"] = True
+    return f
+
+
 def read_form(f):
     """Whether CI's substantive check found the PR form only, on this head.
     The verdict is the review triage job's notice on the head commit's check
@@ -870,6 +908,12 @@ def unattended(f, um, said_yes=False, allow=()):
     def gate(value, what):
         if value is True or (value == "owner-yes" and f["owner_yes"]):
             return
+        if value == "agent-check":
+            if f.get("marks", {}).get("visual") != "clear":
+                no.append(what + ": " + (f"visual concern: {f.get('visual_note') or '?'}"
+                                         if f.get("marks", {}).get("visual") == "concern"
+                                         else "no visual-clear verdict for this head"))
+            return
         no.append(what + (": never unattended" if value is False else
                           f": {f['yes_stale']}" if f["yes_stale"] else
                           ": no yes from the owner on the PR (their approval of the head, or their merge label)"))
@@ -878,6 +922,9 @@ def unattended(f, um, said_yes=False, allow=()):
     um = criteria(um, f["repo"], allow)
     if f["safety"]:
         gate(um["safety_paths"], "safety path: " + " ".join(f["safety"]))
+    if f.get("rendered"):
+        large = "goldens-large" in f["labels"]
+        gate(um["visual_large" if large else "visual"], "rendered" + (", goldens-large" if large else ""))
     if not um["enabled"]:
         no.append("unattended merge is off in config")
     if um["pencils_block"] and f["pencils"]:
@@ -958,6 +1005,8 @@ def next_step(f, um, allow=()):
         return "wait", "checks pending"
     if "merge" in f["labels"]:
         return "wait", "merge label on: the queue has it"
+    if f.get("rendered") and f.get("marks", {}).get("visual") == "concern":
+        return "you", f"visual concern: {f.get('visual_note') or '?'}"
     no = unattended(f, um, allow=allow)
     return ("merge", "meets the unattended-merge criteria") if not no else ("you", "; ".join(no))
 
@@ -1071,8 +1120,9 @@ def ledger(run):
             rounds[ref] = rounds.get(ref, 0) + len(est)
             retries[ref] = retries.get(ref, 0) + sum("retry=fixup-hard" in l for l in est)
             # `prt verdict` lines, the last per (kind, sha): a named check's result on one head.
-            for m in re.finditer(r"(?m)^\S+ \S+ prt verdict kind=(\S+) sha=([0-9a-f]{40}) value=(\S+)", text):
-                marks.setdefault(ref, {})[(m[1], m[2])] = m[3]
+            for m in re.finditer(r"(?m)^\S+ \S+ prt verdict kind=(\S+) sha=([0-9a-f]{40}) value=(\S+)"
+                                 r"(?: by=\S+)?(?: note=(.*))?$", text):
+                marks.setdefault(ref, {})[(m[1], m[2])] = (m[3], (m[4] or "").strip())
         for m in re.finditer(r"(?m)^\S+ \S+ cost (?=.*\bby=prt\b)(?=.*\brun=(\S+)).*\busd=([0-9.]+)", text):
             if m[1] == run:
                 spent_usd += float(m[2])
@@ -1080,8 +1130,11 @@ def ledger(run):
 
 
 def head_marks(f, marks):
-    """The verdicts logged for this PR's current head only, by kind."""
-    return {k: v for (k, sha), v in marks.get(f["ref"], {}).items() if sha == f["head_oid"]}
+    """The verdicts logged for this PR's current head only, by kind; a
+    visual concern's line goes in f["visual_note"]."""
+    mine = {k: v for (k, sha), v in marks.get(f["ref"], {}).items() if sha == f["head_oid"]}
+    f["visual_note"] = mine.get("visual", ("", ""))[1]
+    return {k: v[0] for k, v in mine.items()}
 
 
 def carded_urls():
@@ -1103,6 +1156,7 @@ def read_all(f, cards):
         read_yes(f)
     if f["governing"]:
         read_form(f)
+    read_rendered(f)
     return f
 
 
@@ -1416,9 +1470,10 @@ def decide(args):
 
 
 def verdict(args):
-    """prt verdict <o/r#n> <head sha> form|substantive [--by <agent id>]: one
-    line on the PR's item recording a read-only agent's substantive-check
-    verdict for that head. The gate reads it only while that sha is the head."""
+    """prt verdict <o/r#n> <head sha> <verdict> [--by <agent id>]: one line on
+    the PR's item recording a read-only agent's verdict for that head, a
+    substantive check's or a look at the pictures. The gate reads it only
+    while that sha is the head."""
     by = ""
     if "--by" in args:
         k = args.index("--by")
@@ -1426,13 +1481,19 @@ def verdict(args):
         args = args[:k] + args[k + 2:]
         if not re.fullmatch(r"[\w.-]+", by):
             die("--by takes an agent id")
-    if len(args) != 3 or not re.fullmatch(r"[0-9a-f]{40}", args[1]) or args[2] not in ("form", "substantive"):
-        die("verdict takes <o/r#n> <head sha, 40 hex> form|substantive [--by <agent id>]")
+    note = ""
+    if len(args) == 4 and args[2] == "visual-concern" and args[3].strip() and "\n" not in args[3]:
+        note = " ".join(args.pop().split())
+    if len(args) != 3 or not re.fullmatch(r"[0-9a-f]{40}", args[1]) or args[2] not in (
+            "form", "substantive", "visual-clear", "visual-concern") or (args[2] == "visual-concern") != bool(note):
+        die("verdict takes <o/r#n> <head sha, 40 hex> form|substantive|visual-clear|visual-concern \"<one line>\""
+            " [--by <agent id>]")
+    kind, value = ("visual", args[2].split("-")[1]) if args[2].startswith("visual") else ("substantive", args[2])
     owner, name, n = parse_ref(args[0])
     i, _ = ensure_item({"ref": args[0], "title": args[0],
                         "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
-    work_item("log", i, "prt", "verdict", "kind=substantive", f"sha={args[1]}", f"value={args[2]}",
-              *([f"by={by}"] if by else []))
+    work_item("log", i, "prt", "verdict", f"kind={kind}", f"sha={args[1]}", f"value={value}",
+              *([f"by={by}"] if by else []), *([f"note={note}"] if note else []))
     print(f"{args[0]}: {args[2]} for {args[1][:7]}, logged on item {i}")
     return 0
 
