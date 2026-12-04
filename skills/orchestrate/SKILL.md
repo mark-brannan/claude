@@ -186,7 +186,11 @@ review-band-five-to-ten).
 - **The budget cap** is a row in the plan table before wave 1: the
   order's, else `limits.orchestrate.budget_usd`, with the worker count it
   buys at the measured $0.80–$4.90 each. The dollars are the stop; the
-  worker count is the estimate. The user changes it with a word. "No new
+  worker count is the estimate. Read them at each worker's report, never
+  estimate them: `cost_usd` in this session's live metrics file,
+  `python3 ~/.claude/lib/state.py state_shard_path "$(python3 ~/.claude/lib/state.py state_dir)/metrics/live" <session-id>.json <session-id>`,
+  this session and its sub-agents together, kept current by
+  `hooks/metrics-live.py`. The user changes it with a word. "No new
   work" means drain: running workers finish and report, nothing new
   launches.
 - **Refill as workers report,** while the budget holds, the queue still
