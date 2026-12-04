@@ -1100,3 +1100,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t101701z
 - prt: --said-yes waives every configurable unattended_merge value, enabled and dependency_bumps included. Undo: narrow --said-yes to paths, release and pencils ([#534](https://github.com/mark-brannan/claude/pull/534))
+
+### 20261204t105326z
+- prt: when pr-blockers cannot read a PR, its next step is wait, not merge. Undo: send an unreadable PR to the user ([#534](https://github.com/mark-brannan/claude/pull/534))
