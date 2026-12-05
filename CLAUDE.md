@@ -287,9 +287,11 @@ call can be a standing order applied correctly.
 Chats are ephemeral; what lives only in the conversation is already lost.
 Hooks handle the mechanics unprompted.
 
-- **`/handoff` is mine.** Typed by me, it ends this session's work and
-  starts the next in one turn. No agent launches a session or wraps one up;
-  `/wrapup` is deprecated and also mine.
+- **A hand-off is mine to ask for,** in any wording: `/handoff`, "hand
+  off", "yes, hand off". Asked, do it in one turn, by the handoff skill's
+  steps: end this session's work and start the next. Never start or wrap
+  up a session unasked, and never tell me the command is mine to type.
+  `/wrapup` is deprecated.
 - **Capture ≠ activation.** Off-goal but real → card at discovery; trivial
   → drop; important and urgent → suggest a parallel session or subagent.
   Never a new workstream mid-session yet do not 'card' the 'small stuff'
@@ -417,8 +419,8 @@ Hooks handle the mechanics unprompted.
   afterward doesn't substitute.
 - A loop not worth a card is not worth telling me about.
 - **End with what remains, in one line, not a status bullet or
-  observation.** Work remaining → name it; `/handoff` is mine and launches
-  the next session. A decision or click-work card → its link. Nothing else
+  observation.** Work remaining → name it; a hand-off is mine to ask
+  for. A decision or click-work card → its link. Nothing else
   in a closing message.
 - **The last word is mine.** A closing message opens
   nothing: no new question, doubt, hint or "one more thing" — the log's
