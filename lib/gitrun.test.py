@@ -67,6 +67,13 @@ class GitrunTest(unittest.TestCase):
         self.assertEqual(gitrun.out("hash-object", "--stdin", input="hi\n"),
                          "45b983be36b73c0788dc9cbcb76cbb80fc7bb057")
 
+    def test_no_input_never_reads_the_callers_stdin(self):
+        # A hook's stdin is its event pipe; git must see /dev/null, not that.
+        here = str(Path(__file__).resolve().parent)
+        code = f"import sys; sys.path.insert(0, {here!r}); import gitrun; print(gitrun.out('hash-object', '--stdin'))"
+        p = subprocess.run([sys.executable, "-c", code], input="the event\n", capture_output=True, text=True)
+        self.assertEqual(p.stdout.strip(), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")  # the empty blob
+
     def test_errors_choice(self):
         self.assertTrue(gitrun.ok("init", "-q", cwd=self.T))
         name = b"caf\xe9"

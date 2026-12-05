@@ -2,7 +2,10 @@
 stdlib only.
 
 The one home for this helper (dotfiles#517): every Python tool and hook
-that runs git goes through it, bar stop-continuity's own bounded runner.
+that runs git goes through it, bar the few that cannot: a runner that must
+kill a process group on timeout, a deadline shared with gh calls, a test's
+injected runner, and a script run where lib/ is not beside it (one piped to
+`python3 -`, or a standalone start-up tool with no lib/ on its path).
 Output is captured as UTF-8 text and never reaches the caller's terminal; a
 byte that is not UTF-8 is replaced by default, or kept losslessly with
 errors="surrogateescape" (for paths). Text mode also turns \\r\\n and a lone
@@ -25,16 +28,18 @@ def run(*args, cwd=None, timeout=None, check=False, env=None, input=None, errors
     """git with args, as a CompletedProcess. A timeout or a missing git comes
     back as returncode 124 or 127 rather than an exception. With check, any
     non-zero exit raises CalledProcessError instead. env replaces the child's
-    environment, input is fed to its stdin, errors is how undecodable bytes
-    are handled ("replace" or "surrogateescape"). binary hands stdout and
-    stderr back as bytes, untouched, and takes input as bytes."""
+    environment, input is fed to its stdin (else stdin is /dev/null), errors is
+    how undecodable bytes are handled ("replace" or "surrogateescape"). binary
+    hands stdout and stderr back as bytes, untouched, and takes input as bytes."""
     text = {} if binary else {"encoding": "utf-8", "errors": errors}
 
     def said(msg):
         return msg.encode() if binary else msg
     try:
+        # No input: stdin is /dev/null, so git never reads a hook's event pipe.
+        stdin = {"stdin": subprocess.DEVNULL} if input is None else {"input": input}
         p = subprocess.run(["git", *args], cwd=cwd, capture_output=True,
-                           timeout=timeout, env=env, input=input, **text)
+                           timeout=timeout, env=env, **stdin, **text)
     except subprocess.TimeoutExpired as e:
         p = subprocess.CompletedProcess(e.cmd, TIMEOUT, said(""), said(f"git timed out after {timeout}s"))
     except OSError as e:

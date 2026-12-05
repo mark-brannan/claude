@@ -39,6 +39,7 @@ NAME = "prose-accept"
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import gitrun  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
 PROSE_FILE = "CLAUDE.md"
@@ -136,8 +137,7 @@ def prose_at(repo, ref):
     if ref == WORKTREE:
         with open(os.path.join(repo, PROSE_FILE), encoding="utf-8") as fh:
             return fh.read()
-    p = subprocess.run(["git", "-C", repo, "show", "%s:%s" % (ref, PROSE_FILE)],
-                       capture_output=True, text=True)
+    p = gitrun.run("-C", repo, "show", "%s:%s" % (ref, PROSE_FILE))
     if p.returncode:
         raise ValueError("no %s at %s: %s" % (PROSE_FILE, ref, p.stderr.strip()))
     return p.stdout

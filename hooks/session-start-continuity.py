@@ -461,11 +461,12 @@ def held_back(sr, sd):
                 why[path] = reason
     if not why:
         return ""
-    try:
-        st = subprocess.run(["git", "-C", sr, "status", "--porcelain", "-z", "--untracked-files=all"],
-                            stdin=subprocess.DEVNULL, capture_output=True, timeout=5).stdout
-    except (OSError, subprocess.TimeoutExpired):
+    import gitrun
+    g = gitrun.run("-C", sr, "status", "--porcelain", "-z", "--untracked-files=all",
+                   timeout=5, binary=True)
+    if g.returncode in (gitrun.TIMEOUT, gitrun.MISSING):
         return ""
+    st = g.stdout
     dirty = {x[3:].decode("utf-8", "surrogateescape") for x in st.split(b"\0") if len(x) > 3}
     rows = [(p, r) for p, r in sorted(why.items()) if p in dirty]
     if not rows:
