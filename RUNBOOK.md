@@ -13,6 +13,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 
 **A real machine**
 - [Set up a new machine](#set-up-a-new-machine)
+- [Emergency: halt everything](#emergency-halt-everything)
 - [Emergency: turn a guard off](#emergency-turn-a-guard-off)
 - [Work without an agent](#work-without-an-agent)
 - [Install the languette plugin](#install-the-languette-plugin)
@@ -218,6 +219,18 @@ grep -q '.claude/bin' ~/.profile || printf '\nPATH="$HOME/.claude/bin:$PATH"\n' 
 
 Verify: start a session. The first line printed is the worklist brief.
 No brief → [state repo not found](#session-state-went-to-claudestateglobal).
+
+## Emergency: halt everything
+
+Every agent frozen and every registered machine stopped, from any terminal:
+
+```bash
+~/.claude/bin/andon pull     # exit 0: every cord confirmed its stop; 1: stop the named ones by hand
+~/.claude/bin/andon          # pulled or not, and what each cord sees
+~/.claude/bin/andon reset    # yours alone: agents and machines may start again
+```
+
+Cords are the executables in `~/.config/andon/cords/`, one per machine, each linked from the repo that owns it.
 
 ## Emergency: turn a guard off
 

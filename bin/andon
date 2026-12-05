@@ -16,8 +16,11 @@
 #      stopped. A repo adds a cord by linking its script there; a new machine
 #      gets a new cord, never a change here.
 #
-# `andon pull` exits 0 only when every cord confirmed; 1 otherwise, with each
-# failure named and "stop it by hand" said. A cord gets CORD_TIMEOUT seconds.
+# `andon pull` exits 0 only when the mark stands and every cord confirmed; 1
+# otherwise, with each failure named and "stop it by hand" said. A cord that
+# fails the trust check (ours, executable, writable by no one else) is named
+# and counted as not confirmed, never skipped. A mark that cannot be written
+# does not stop the cords from running. A cord gets CORD_TIMEOUT seconds.
 # `<cord> status` prints one line; status gives each one that long too.
 #
 # reset is the user's: the allow rule in settings.json covers `andon`,
@@ -42,22 +45,27 @@ CORD_TIMEOUT = 45
 def cords():
     if not CORDS.is_dir():
         return []
-    return sorted(p for p in CORDS.iterdir() if not p.name.startswith(".") and trusted(p))
+    return sorted(p for p in CORDS.iterdir() if not p.name.startswith("."))
 
 
-def trusted(p):
-    """Ours, executable, and writable by no one else, link and target both."""
+def untrusted(p):
+    """None when the cord is ours, executable, and writable by no one else, link and target both; else why not."""
     try:
         for q in (p, p.resolve()):
             st = q.lstat() if q == p else q.stat()
-            if st.st_uid != os.getuid() or (not q.is_symlink() and st.st_mode & 0o022):
-                return False
-        return os.access(p, os.X_OK)
-    except OSError:
-        return False
+            if st.st_uid != os.getuid():
+                return "not yours"
+            if not q.is_symlink() and st.st_mode & 0o022:
+                return "writable by others"
+        return None if os.access(p, os.X_OK) else "not executable"
+    except OSError as e:
+        return f"unreadable: {e.strerror}"
 
 
 def run(cord, verb):
+    why = untrusted(cord)
+    if why:
+        return cord.name, 126, f"not run: {why}"
     try:
         r = subprocess.run([str(cord), verb], capture_output=True, text=True, timeout=CORD_TIMEOUT)
         out = (r.stdout.strip() or r.stderr.strip() or f"exit {r.returncode}").splitlines()
@@ -77,10 +85,16 @@ def each(verb):
 
 
 def pull():
-    STATE.mkdir(parents=True, exist_ok=True)
-    who = "agent" if os.environ.get("CLAUDECODE") else getpass.getuser()
-    MARK.write_text(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {who} {os.getcwd()}\n")
-    print("ANDON PULLED: agents halt at their next step; nothing starts until `andon reset`.")
+    marked = True
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        if not MARK.exists():  # a second pull keeps the first one's time and who
+            who = "agent" if os.environ.get("CLAUDECODE") else getpass.getuser()
+            MARK.write_text(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {who} {os.getcwd()}\n")
+        print("ANDON PULLED: agents halt at their next step; nothing starts until `andon reset`.")
+    except OSError as e:
+        marked = False
+        print(f"ANDON MARK NOT WRITTEN ({e}): agents are NOT halted; pulling the cords anyway.")
     results = each("stop")
     if not results:
         print(f"  no cords in {CORDS}: no machine was stopped")
@@ -90,7 +104,7 @@ def pull():
         print(f"  {name:12} {'STOPPED' if rc == 0 else 'NOT CONFIRMED'}  {line}")
     if bad:
         print(f"{bad} cord(s) not confirmed: stop them by hand now.")
-    return 1 if bad else 0
+    return 1 if bad or not marked else 0
 
 
 def status():

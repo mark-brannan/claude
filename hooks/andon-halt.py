@@ -13,26 +13,31 @@ from pathlib import Path
 MARK = Path(os.environ.get("ANDON_STATE", Path.home() / ".local/state/andon")) / "pulled"
 READS = {"Read", "Grep", "Glob", "LS", "ToolSearch", "TaskStop", "KillShell", "TaskOutput"}
 UI = ("mcp__ccd_turn__",)  # the task list and wrap-up box: how a halted agent tells the user
-ANDON = re.compile(r"^\s*(?:(?:~|/home/[^/\s]+)/\.claude/bin/)?andon(?:\s+(?:pull|status))?\s*$")
+ANDON = re.compile(r"^\s*(?:(?:~|/home/[^/\s]+|/Users/[^/\s]+)/\.claude/bin/)?andon(?:\s+(?:pull|status))?\s*$")
 STOPS = {"TERM", "KILL", "INT", "STOP", "QUIT", "15", "9", "2", "19", "3"}  # never CONT, HUP, USR*
 
 
 def is_kill(cmd: str) -> bool:
-    """A bare kill/pkill with a stopping signal: no control characters, no shell syntax, nothing chained."""
+    """A bare kill/pkill/killall with a stopping signal: no control characters, no shell syntax, nothing chained."""
     if re.search(r"[\x00-\x1f;&|`$<>(){}\\]", cmd):
         return False
     try:
         argv = shlex.split(cmd)
     except ValueError:
         return False
-    if len(argv) < 2 or argv[0] not in ("kill", "pkill"):
+    if len(argv) < 2 or argv[0] not in ("kill", "pkill", "killall"):
         return False
-    for a in argv[1:]:
-        if a.startswith("-") and a not in ("-f", "-x", "-u", "--"):
+    args = argv[1:]
+    for i, a in enumerate(args):
+        if a in ("-s", "-n", "--signal"):
+            sig = args[i + 1].upper() if i + 1 < len(args) else ""
+        elif a.startswith("-") and a not in ("-f", "-x", "-u", "--"):
             sig = a[1:].upper()
-            sig = sig[3:] if sig.startswith("SIG") else sig
-            if sig not in STOPS:
-                return False
+        else:
+            continue
+        sig = sig[3:] if sig.startswith("SIG") else sig
+        if sig not in STOPS:
+            return False
     return True
 
 
