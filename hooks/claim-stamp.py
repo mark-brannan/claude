@@ -341,7 +341,11 @@ def usable():
 
 
 def git_branch(d):
-    import gitrun
+    try:
+        import gitrun  # lib/, on sys.path from the top of this file
+    except ImportError:  # a seed without lib/: still read the branch
+        ok, out = run(["git", "-C", d, "rev-parse", "--abbrev-ref", "HEAD"])
+        return out if ok else None
     p = gitrun.run("-C", d, "rev-parse", "--abbrev-ref", "HEAD", timeout=TIMEOUT)
     return p.stdout.strip() if p.returncode == 0 else None
 
