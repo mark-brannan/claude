@@ -11,7 +11,7 @@ kept going. PreToolUse is the one channel that forces action mid-turn
 turn one call after the line, for about a cent).
 
 Inert unless a line is set in the environment, so it serves any driver that
-sets one (grind sets it per worker at the item's soft cap):
+sets one:
 
     SPEND_GATE_USD       spend line in dollars, e.g. 5.00
     SPEND_GATE_TOKENS    context line in tokens, e.g. 600000
@@ -21,7 +21,7 @@ Past either line, a Read or a Write of a file named SPEND_GATE_HANDOFF inside
 the session's cwd is allowed and everything else is denied, Bash included. Read
 is open because the Write tool refuses to overwrite a file the session has not
 read, and a retried item starts with the last attempt's hand-off already on
-disk (grind snapshots untracked files); without Read the retry could neither
+disk; without Read the retry could neither
 read nor replace it. A line that is not a number is ignored, and traced to
 the state repo's metrics/hook-errors/ (lib/hooktrace.py).
 

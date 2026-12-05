@@ -46,6 +46,8 @@
       "Bash(~/.claude/bin/pickup-list --closed)",
       "Bash(~/.claude/bin/pickup-list show *)",
       "Bash(~/.claude/bin/pr-blockers *)",
+      "Bash(~/.claude/bin/grind-watch *)",
+      "Bash(~/.claude/bin/dispatch-room *)",
       "Bash(~/.claude/bin/prose-budget *)",
       "Bash(~/.claude/bin/worklist)",
       "Bash(~/.claude/bin/worklist *)",

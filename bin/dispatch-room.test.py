@@ -5,7 +5,9 @@
 # at or over the ceiling, is no room (exit 1) with the numbers; under both
 # limits is room (exit 0); swap never counts as room; what cannot be read, or
 # has no limit in config, refuses nothing and says so; the limits are read
-# from config.json's limits.dispatch. $CLAUDE_PROC points at a faked /proc.
+# from config.json's limits.dispatch; --wait asks again until there is room
+# and gives up at its timeout with the no-room line. $CLAUDE_PROC points at a
+# faked /proc.
 import os
 import subprocess
 import sys
@@ -107,8 +109,38 @@ class DispatchRoomTest(unittest.TestCase):
         self.assertIn("GB swap, under the %.1f GB floor; not starting" % floor, r.stdout)
 
     def test_an_argument_is_a_usage_error(self):
-        r = subprocess.run([sys.executable, TOOL, "--now"], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 2)
+        for args in (["--now"], ["--timeout", "5"], ["--wait", "--timeout", "soon"]):
+            r = subprocess.run([sys.executable, TOOL, *args], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 2, args)
+
+    def wait_tool(self, avail, *args):
+        floor = config.get("limits.dispatch.mem_available_floor_gb")
+        p = fake_proc(Path(self.tmp.name) / "proc", floor + avail, 0.0)
+        return subprocess.Popen([sys.executable, TOOL, "--wait", *args], stdout=subprocess.PIPE, text=True,
+                                env=dict(os.environ, CLAUDE_PROC=p, DISPATCH_ROOM_INTERVAL="0.05"))
+
+    def test_wait_holds_until_there_is_room(self):
+        tool = self.wait_tool(-1)
+        self.addCleanup(tool.kill)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            tool.wait(timeout=0.5)  # still asking: no room is not an answer to --wait
+        fake_proc(Path(self.tmp.name) / "proc", config.get("limits.dispatch.mem_available_floor_gb") + 4, 0.0)
+        out, _ = tool.communicate(timeout=20)
+        self.assertEqual(tool.returncode, 0)
+        self.assertTrue(out.startswith("room: "), out)
+        self.assertEqual(out.count("\n"), 1, "one line, the answer")
+
+    def test_wait_with_room_answers_at_once(self):
+        tool = self.wait_tool(4)
+        out, _ = tool.communicate(timeout=20)
+        self.assertEqual(tool.returncode, 0)
+        self.assertTrue(out.startswith("room: "), out)
+
+    def test_wait_gives_up_at_the_timeout_with_the_no_room_line(self):
+        tool = self.wait_tool(-1, "--timeout", "0.2")
+        out, _ = tool.communicate(timeout=20)
+        self.assertEqual(tool.returncode, 1)
+        self.assertTrue(out.startswith("no room: "), out)
 
 
 if __name__ == "__main__":

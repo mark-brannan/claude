@@ -1,6 +1,6 @@
 ---
 name: prt
-description: PR triage — drive every open pull request in all of the user's repos to an end state, in rounds, like a shift. Fix what an agent can, queue unattended what meets the unattended-merge criteria in config.json, and hand the user only a short list of closed questions. Use on "/prt", "/prt --dry-run", "triage the PRs", "drain the PR queue". Bare `/prt` is every repo and starts at once; args that name PRs or repos are the whole job. Not for one PR's review (/critical-review, /pickup) and not for issues (/orchestrate). Fable or Opus; fixers Sonnet, Opus for a PR rated high, a fixup-hard retry, or a third round with a blocker or should open.
+description: PR triage — drive every open pull request in all of the user's repos to an end state, in rounds. Fix what an agent can, queue unattended what meets the unattended-merge criteria in config.json, and hand the user only a short list of closed questions. Use on "/prt", "/prt --dry-run", "triage the PRs", "drain the PR queue". Bare `/prt` is every repo and starts at once; args that name PRs or repos are the whole job. Not for one PR's review (/critical-review, /pickup) and not for issues (/orchestrate). Fable or Opus; fixers Sonnet, Opus for a PR rated high, a fixup-hard retry, or a third round with a blocker or should open.
 argument-hint: "[--dry-run] [--budget USD] [--project <name> | --repo owner/repo | owner/repo#n ...]"
 disable-model-invocation: true
 ---

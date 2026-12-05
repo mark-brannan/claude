@@ -21,7 +21,7 @@ ensure() { # ensure <label> <color> <description>
 while read -r name color description; do
   ensure "$name" "$color" "$description"
 done <<'LABELS'
-ready 1D76DB Agent-startable: grind will pull this
+ready 1D76DB Agent-startable
 claimed 6A737D A session holds this branch; see the claim stamp on the card
 churn-ok FBCA04 Waives the churn-diff gate (human-applied only)
 fixup-hard D93F0B A fixer session gave up; needs a bigger session or a human
