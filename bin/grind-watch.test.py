@@ -83,7 +83,7 @@ class Base(unittest.TestCase):
             fn()
         return out.getvalue().splitlines()
 
-    def batch(self, paths, cap=0, live=None, states=None):
+    def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None):
         """One pass by a watch armed afresh: each parent's seen file is read anew."""
         self.reads = []
 
@@ -92,7 +92,8 @@ class Base(unittest.TestCase):
             return (states or {}).get(ref, "OPEN")
         parents = {p: (path, gw.Seen(str(self.tmp / (p + ".seen")))) for p, path in paths.items()}
         return self.said(lambda: gw.batch_pass(parents, cap, liveness=lambda sid: (live or {}).get(sid, "live"),
-                                               read_state=read_state))
+                                               read_state=read_state, stop_usd=stop_usd,
+                                               cost=lambda sid: (costs or {}).get(sid)))
 
     def agent(self, name, records, age_minutes, raw=""):
         path = self.agents / "workflows" / "wf_1" / f"agent-{name}.jsonl"
@@ -190,6 +191,18 @@ class BatchTest(Base):
         self.assertEqual(self.batch(paths, cap=0), [])
         self.assertEqual(self.reads, [])
         self.assertEqual(self.batch(paths, cap=1, states={"o/r#11": ""}), [])
+
+
+    def test_one_budget_for_the_batch_sums_every_driver_session_once(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1",
+                               "2026-12-04T10:09:00Z a driver_session=s1b relayed_from=a"),
+                 P2: self.item(P2, "2026-12-04T10:00:01Z a driver_session=s2")}
+        costs = {"s1": 40.0, "s1b": 20.0, "s2": 30.0}
+        self.assertEqual(self.batch(paths, stop_usd=100, costs=costs), [])
+        costs["s2"] = 41.0
+        self.assertEqual(self.batch(paths, stop_usd=100, costs=costs), ["STOP budget 101.00"])
+        self.assertEqual(self.batch(paths, stop_usd=100, costs=costs), [])
+        self.assertEqual(self.batch(paths, costs=costs), [], "no --stop-usd, no budget line")
 
 
 class DriverTest(Base):

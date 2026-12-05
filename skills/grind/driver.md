@@ -7,7 +7,7 @@ block. The brief is `/scoping`'s [on-the-yes.md](../scoping/on-the-yes.md):
 order, rounds and their cap, arete, maxims, walk, close. This file is
 what those leave open, the Workflow's shape, and where a grind batch
 differs: `prt` is the merge gate, a head CI's review could not cover
-gets the driver's own, and the plan's live stop and clock end new work.
+gets the driver's own, and the batch's budget and clock end new work.
 
 ## The script
 
@@ -200,14 +200,15 @@ longest timeout it takes, armed again each time it expires and stopped
 when the script returns; it prints no line twice:
 
 ```sh
-~/.claude/bin/grind-watch driver --session <session id> --clock <clock, epoch seconds> --stop-usd <live stop>
+~/.claude/bin/grind-watch driver --session <session id> --clock <clock, epoch seconds>
 ```
 
-- `STOP clock`, `STOP budget`:
-  `~/.claude/bin/work-item log <parent-id> stop=<clock|budget>`. The
-  stop check does the rest. With no clock, leave the flag out. The live
-  stop is the brief's, less what earlier driver sessions of this parent
-  cost; the tool reads this session's `cost_usd` against it.
+- `STOP clock`:
+  `~/.claude/bin/work-item log <parent-id> stop=clock`. The stop check
+  does the rest. With no clock, leave the flag out. The budget is the
+  batch's, one for every plan: the batch session's watch logs
+  `stop=budget` on every parent, and the stop check reads it. The plan's
+  share is a target to pace by, never a stop.
 - `STALL <agent> <tool> <call>` names an agent whose last tool call has
   had no answer for `limits.grind.stall_minutes` past that call's own
   timeout. A Skill or

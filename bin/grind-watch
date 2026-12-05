@@ -3,7 +3,7 @@
 # (skills/grind), as one tested tool: the same thing written as a shell loop
 # in a prompt is a permission dialog, and a program nobody ran.
 #
-#   grind-watch batch [--pr-cap N] [--once] <parent-id>...
+#   grind-watch batch [--pr-cap N] [--stop-usd <dollars>] [--once] <parent-id>...
 #   grind-watch driver --session <id> [--agents <dir>] [--clock <epoch seconds>]
 #                      [--stop-usd <dollars>] [--once]
 #   grind-watch stopped [--clock <epoch seconds>] <parent-id>
@@ -38,6 +38,10 @@
 #                                One `gh pr view` per such PR a pass, until
 #                                the line prints; a PR gh cannot read is not
 #                                counted.
+#   STOP budget <total>          with --stop-usd: the cost_usd summed over every
+#                                driver session the parents log, predecessors
+#                                included, is at or over it. One budget for the
+#                                whole batch; a plan's share is a target only.
 #
 # driver is a driver's watch over its own Workflow:
 #   STALL <agent> <tool> <call>  a transcript under --agents (default: the
@@ -210,9 +214,9 @@ def driver_liveness(sid):
         return "gone"
 
 
-def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state):
+def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop_usd=None, cost=None):
     """One pass over the parents: {parent id: (item path, its Seen)}."""
-    waits = set()
+    waits, sessions = set(), set()
     for parent, (path, seen) in parents.items():
         done, sid = False, "-"
         for line, facts in log_lines(path):
@@ -221,6 +225,7 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state):
             done = done or facts.startswith("status=done")
             m = DRIVER.search(facts)
             sid = m.group(1) if m else sid
+            sessions.update([sid] if m else [])
             waits.update(WAITS.findall(facts))
         if done:
             continue
@@ -230,6 +235,13 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state):
         elif verdict in ("dead", "gone") and not seen.note(f"{verdict[0]}1 {parent} {sid}"):
             seen.say(f"{verdict.upper()} {parent} {sid}")
     seens = [seen for _, seen in parents.values()]
+    if stop_usd is not None and not any(l.startswith("STOP budget") for seen in seens for l in seen.lines):
+        total = sum(c for c in map(cost or live_cost, sorted(sessions)) if c is not None)
+        if total >= stop_usd:
+            line = f"STOP budget {total:.2f}"
+            print(line, flush=True)
+            for seen in seens:
+                seen.note(line)
     if cap > 0 and not any(l.startswith("CAP ") for seen in seens for l in seen.lines):
         n = sum(1 for ref in sorted(waits) if read_state(ref) == "OPEN")
         if n >= cap:
@@ -364,6 +376,7 @@ def main(argv):
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("batch")
     b.add_argument("--pr-cap", type=int, default=0)
+    b.add_argument("--stop-usd", type=float)
     b.add_argument("--once", action="store_true")
     b.add_argument("parents", nargs="+")
     d = sub.add_parser("driver")
@@ -393,7 +406,7 @@ def main(argv):
     if a.cmd == "batch":
         items = items_dir()
         parents = {parent: (item_path(items, parent), Seen.of(parent)) for parent in a.parents}
-        return loop(a.once, lambda: batch_pass(parents, a.pr_cap))
+        return loop(a.once, lambda: batch_pass(parents, a.pr_cap, stop_usd=a.stop_usd))
     minutes, seen = stall_minutes(), Seen.of(key(a.session, "session id"))
     return loop(a.once, lambda: driver_pass(seen, agents_dirs(a.agents, a.session), minutes, a.clock,
                                             a.stop_usd, live_cost(a.session) if a.stop_usd is not None else None,

@@ -59,7 +59,7 @@ The proposal, once, before anything is filed:
 ratio $20.00 per 1%, measured: $800.00 spent since the last reset / 40%
 budget 15% = $300, survey so far $8.00: $292.00 to split
 clock 06:00 PST (14:00 UTC), 7h 10m · no PR cap
-CI review's part of spend 25%, measured: a driver stops at 75% of its share
+CI review's part of spend 25%, measured: the batch stops when its drivers reach 75% of the budget
 room: 6.0 GB available (floor 2.0), load 0.10 per core of 16 (ceiling 0.75)
 
 surveyed  1,200 cards · 150 issues · 40 PRs · 10 curia · 20 research files
@@ -141,8 +141,8 @@ in one line and take dollars.
 
 Those dollars count CI's review runs, and a driver's live figure does
 not. CI's part is measured from the same output,
-`jq '([.bot[].cost] | add) / ([.day[].cost] | add)'`, and a driver's live
-stop is its share less that part.
+`jq '([.bot[].cost] | add) / ([.day[].cost] | add)'`, and the batch's live
+stop is the budget less that part.
 
 ## 4. Survey every backlog
 
@@ -221,7 +221,9 @@ this session as §2 there says, its record the survey's time.
   dollars per merged PR.
 
 The budget, less this session's `cost_usd` so far, is split across the
-plans in proportion to their estimates; a plan's share is its stop.
+plans in proportion to their estimates; a plan's share is a target, and
+the budget is one stop for the whole batch: a plan that finishes under its
+share leaves the rest to the others.
 Plans are filled, most valuable first, to `limits.grind.fill_pct` of the
 budget by estimate; the children past that are left out and listed. The
 account is `/scoping` §4's "Plans shown together" with the share, the
@@ -252,7 +254,7 @@ an agent infers widens or narrows it.
      dispatch. Where it differs from this brief or from `/pickup` §6,
      driver.md is the rule." Its passages on who merges, on reviews and
      on running over say "as driver.md has it" and nothing more;
-   - the brief carries the plan's stops (its share and its live stop in
+   - the brief carries the plan's stops (its share as a target in
      dollars, the clock in epoch seconds and UTC, any `--allow`) and a
      "Traps for every worker" passage: what the survey found in this
      plan's repos, their own instructions' rules for a worker included.
@@ -273,14 +275,17 @@ report says so and names the title bar's "Keep computer awake". Then one
 `Monitor` at the longest timeout it takes, and end the turn:
 
 ```sh
-~/.claude/bin/grind-watch batch --pr-cap <the PR cap, or 0> <parent ids>
+~/.claude/bin/grind-watch batch --pr-cap <the PR cap, or 0> --stop-usd <the batch's live stop> <parent ids>
 ```
 
 Each line is one event, printed once however often the watch passes or
 is armed: a parent's new `stall=`, `stop=`, `walk=`, `status=done` and
 `outcome=denied` log lines, each after its parent's id, and the tool's
-own `WAITING`, `DEAD`, `GONE` and `CAP` (its header has what each
-reads).
+own `WAITING`, `DEAD`, `GONE`, `CAP` and `STOP budget` (its header
+has what each reads).
+
+- `STOP budget`: `~/.claude/bin/work-item log <parent-id> stop=budget`
+  on each parent; each driver's stop check does the rest.
 
 - **The Monitor expiring:** arm it again and ask for the hold again. On
   a `drain`, read the meter then too: at 100 less the reserve,
