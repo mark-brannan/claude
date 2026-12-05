@@ -1,21 +1,30 @@
 #!/usr/bin/env python3
-# dispatch-room -- is there room on this box for one more worker or grind?
+# dispatch-room -- is there room on this box for one more worker?
 #
 #   dispatch-room        prints one line; exit 0 room, 1 no room
+#   dispatch-room --wait [--timeout SECONDS]
+#                        asks again every 30 s (DISPATCH_ROOM_INTERVAL seconds,
+#                        for tests) until there is room, in place of a
+#                        hand-written sleep loop, then prints the room line,
+#                        exit 0; past --timeout (default 540, under the Bash
+#                        tool's ten-minute ceiling) the no-room line, exit 1
 #
-# Asked by a batch runner (/shift, /orchestrate) each time it is about to
-# start another: how many run at once is this machine's load, read now, never
-# a fixed count. The limits are config.json's
+# The one launch check, lib/memfloor.py's refusal(), for every script, skill
+# and hook that starts a claude session or agent (hooks/dispatch-room-gate.py
+# for the Agent and Workflow tools and a `claude -p` typed into Bash): how
+# many run at once is this machine's load, read now, never a fixed count. The limits are config.json's
 # limits.dispatch: mem_available_floor_gb (available RAM, swap not counted)
 # and load_per_core_ceiling (the 1-minute load over the core count). The
-# reading and the test are lib/memfloor.py's dispatch_room(). What cannot be
+# reading is lib/memfloor.py's; the test is its refusal(). What cannot be
 # read (no /proc/meminfo off Linux, no limit in config) refuses nothing and
 # the line says so. $CLAUDE_PROC names a faked /proc, for tests.
 #
 #   room: 3.8 GB available (floor 2.0), load 0.12 per core of 16 (ceiling 0.75)
-#   no room: 1.4 GB available, under the 2.0 GB floor; load 0.12 per core of 16 (ceiling 0.75)
+#   no room: 1.4 GB available, under the 2.0 GB floor; load 0.12 per core of 16 (ceiling 0.75); not starting
+#   1.5 GB available + 1.0 GB swap, under the 3.0 GB floor; not starting
 import os
 import sys
+import time
 
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -23,13 +32,36 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 import memfloor  # noqa: E402
 
 
+def usage():
+    print("usage: dispatch-room [--wait [--timeout SECONDS]]", file=sys.stderr)
+    return 2
+
+
 def main(argv):
-    if argv:
-        print("usage: dispatch-room", file=sys.stderr)
-        return 2
-    room, line = memfloor.dispatch_room()
-    print(line)
-    return 0 if room else 1
+    wait, timeout, it = False, None, iter(argv)
+    for a in it:
+        if a == "--wait":
+            wait = True
+        elif a == "--timeout":
+            try:
+                timeout = float(next(it, ""))
+            except ValueError:
+                return usage()
+        else:
+            return usage()
+    if timeout is not None and not wait:
+        return usage()
+    try:
+        every = float(os.environ.get("DISPATCH_ROOM_INTERVAL") or 30)
+    except ValueError:
+        return usage()
+    deadline = time.monotonic() + (540.0 if timeout is None else timeout)
+    while True:
+        why, line = memfloor.check()
+        if not why or not wait or time.monotonic() + every > deadline:
+            print(line)
+            return 1 if why else 0
+        time.sleep(every)
 
 
 if __name__ == "__main__":

@@ -148,6 +148,7 @@ hooks/no-unsigned-push.py
 hooks/andon-halt.py
 hooks/no-update-branch.py
 hooks/spend-gate.py
+hooks/dispatch-room-gate.py
 hooks/session-start-seed-refresh.py
 hooks/guard-add-repo.py
 hooks/metrics_format.py
@@ -181,6 +182,7 @@ bin/pr-label-audit
 bin/npm-publish-bg
 bin/prt
 bin/pr-blockers
+bin/dispatch-room
 "
 
 # --- what is wholly owned by this installer -------------------------------
