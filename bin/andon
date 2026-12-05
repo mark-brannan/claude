@@ -77,11 +77,13 @@ def run(cord, verb):
 
 
 def each(verb):
+    """Each cord's (name, rc, line) as it lands, so one hung cord never holds the others' lines."""
     cs = cords()
     if not cs:
-        return []
+        return
     with concurrent.futures.ThreadPoolExecutor(len(cs)) as ex:
-        return list(ex.map(lambda c: run(c, verb), cs))
+        for f in concurrent.futures.as_completed([ex.submit(run, c, verb) for c in cs]):
+            yield f.result()
 
 
 def pull():
@@ -95,13 +97,14 @@ def pull():
     except OSError as e:
         marked = False
         print(f"ANDON MARK NOT WRITTEN ({e}): agents are NOT halted; pulling the cords anyway.")
-    results = each("stop")
-    if not results:
-        print(f"  no cords in {CORDS}: no machine was stopped")
-    bad = 0
-    for name, rc, line in results:
+    sys.stdout.flush()
+    bad = total = 0
+    for name, rc, line in each("stop"):
+        total += 1
         bad += rc != 0
-        print(f"  {name:12} {'STOPPED' if rc == 0 else 'NOT CONFIRMED'}  {line}")
+        print(f"  {name:12} {'STOPPED' if rc == 0 else 'NOT CONFIRMED'}  {line}", flush=True)
+    if not total:
+        print(f"  no cords in {CORDS}: no machine was stopped")
     if bad:
         print(f"{bad} cord(s) not confirmed: stop them by hand now.")
     return 1 if bad or not marked else 0
@@ -112,8 +115,9 @@ def status():
         print(f"PULLED {MARK.read_text().strip()}  (andon reset to resume)")
     else:
         print("running: cord not pulled")
+    sys.stdout.flush()
     for name, rc, line in each("status"):
-        print(f"  {name:12} {line}")
+        print(f"  {name:12} {line}", flush=True)
     return 0
 
 

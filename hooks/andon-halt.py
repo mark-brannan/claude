@@ -28,12 +28,12 @@ def is_kill(cmd: str) -> bool:
     if len(argv) < 2 or argv[0] not in ("kill", "pkill", "killall"):
         return False
     args = argv[1:]
+    for i, a in enumerate(args):
         if a in ("-s", "-n", "--signal"):
             sig = args[i + 1].upper() if i + 1 < len(args) else ""
         elif a.startswith("--signal="):
             sig = a[len("--signal="):].upper()
         elif a.startswith("-") and a not in ("-f", "-x", "-u", "--"):
-            sig = a[1:].upper()
             sig = a[1:].upper()
         else:
             continue

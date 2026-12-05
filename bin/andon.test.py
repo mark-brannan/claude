@@ -3,7 +3,8 @@
 #
 # What matters: pull leaves the mark before any cord runs, runs every cord's
 # stop at once, and exits 0 only when every cord confirmed; a cord that fails
-# or hangs is named and the pull exits 1, the others still stopped; a cord
+# or hangs is named and the pull exits 1, the others still stopped; each
+# cord's line prints as it lands, never held by a slower one; a cord
 # that fails the trust check is named, never run and never skipped; a mark
 # that cannot be written still lets every cord run; a second pull keeps the
 # first mark; with no cords the mark still stands; status reads the mark and each cord; reset
@@ -57,6 +58,13 @@ class Andon(unittest.TestCase):
         t = {f"{n}.{e}": float((self.tmp / f"{n}.{e}").read_text()) for n in "ab" for e in ("start", "end")}
         self.assertLess(t["a.start"], t["b.end"])
         self.assertLess(t["b.start"], t["a.end"])
+
+    def test_a_cord_line_prints_as_it_lands(self):
+        # "a" sorts first but is slow; its wait must not hold "b"'s line.
+        self.cord("a", "sleep 1; echo slow stopped")
+        self.cord("b", "echo fast stopped")
+        out = self.run_("pull").stdout
+        self.assertLess(out.index("fast stopped"), out.index("slow stopped"), out)
 
     def test_untrusted_cord_is_named_not_skipped(self):
         self.cord("groupw", "echo stopped")

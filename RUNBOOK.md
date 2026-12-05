@@ -219,7 +219,7 @@ No brief → [state repo not found](#session-state-went-to-claudestateglobal).
 
 ## Emergency: halt everything
 
-Every agent frozen and every registered machine stopped, from any terminal:
+Every agent on this machine frozen and every cord linked here pulled, from any terminal:
 
 ```bash
 ~/.claude/bin/andon pull     # exit 0: every cord confirmed its stop; 1: stop the named ones by hand
