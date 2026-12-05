@@ -241,9 +241,8 @@ reader who wants live state follows `pr:` or `where:`.
 
 ## 6. The fixup contract
 
-One text, two runners: this section is what a session works a PR to, and it
-is the same text `grind --prs` hands its headless workers. Lift it verbatim;
-do not paraphrase it into a second version that can drift from this one.
+This section is what a session works a PR to. Lift it verbatim; do not
+paraphrase it into a second version that can drift from this one.
 
 1. **Threads first.** Run `~/.claude/bin/pr-blockers --leave-easy <PR>`; its
    lines are the work list, in its order. Address every unresolved review

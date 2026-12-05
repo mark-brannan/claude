@@ -484,7 +484,7 @@ page false "$(pr alpha 40 'looks broken but is not' false MERGEABLE '[]' '[]' "$
 GH_BASE_RED=alpha runargs --json
 eq 'a repo whose base is red gets verdict base-red, not not-green' \
   'base-red' "$(row 'alpha#40' | jq -r .verdict)"
-eq 'and the section matches, so grind does not pick it up as unfinished' \
+eq 'and the section matches, so it is not listed as unfinished' \
   'base-red' "$(row 'alpha#40' | jq -r .section)"
 eq 'the json trailing fact names the repo' 'alpha' \
   "$(printf '%s\n' "$OUT" | jq -r 'select(has("repos_base_red")) | .repos_base_red[]' | grep -x alpha)"

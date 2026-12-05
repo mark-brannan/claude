@@ -218,8 +218,8 @@ the user says they have it.
 
 An `agent` card whose link is evidence in another repo — the PR where the
 bug surfaced, not the repo that fixes it — takes `--repo <owner/name>` for
-the repo that fixes it: grind works a card in the repo it names, and falls
-back to the link's repo without it.
+the repo that fixes it: `worklist` routes a card to the repo it names, and
+falls back to the link's repo without it.
 
 ## Check it before you write it
 
