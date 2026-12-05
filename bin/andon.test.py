@@ -52,7 +52,7 @@ class Andon(unittest.TestCase):
     def test_cords_run_in_parallel(self):
         # Each cord logs its start and end; parallel means each started before the other ended.
         for n in ("a", "b"):
-            self.cord(n, f"date +%s.%N > {self.tmp}/{n}.start; sleep 1; date +%s.%N > {self.tmp}/{n}.end; echo ok")
+            self.cord(n, f"python3 -c 'import time;print(time.time())' > {self.tmp}/{n}.start; sleep 1; python3 -c 'import time;print(time.time())' > {self.tmp}/{n}.end; echo ok")
         self.assertEqual(self.run_("pull").returncode, 0)
         t = {f"{n}.{e}": float((self.tmp / f"{n}.{e}").read_text()) for n in "ab" for e in ("start", "end")}
         self.assertLess(t["a.start"], t["b.end"])
