@@ -74,6 +74,23 @@ class T(unittest.TestCase):
     def test_seed_reads_only_later_sessions(self):
         self.assertIn("0 sessions read, 0 calls", self.run_("update"))
 
+    def test_an_item_that_lands_late_is_still_read(self):
+        self.item("2026-02-01T00-05-cccccccc.md", "fix the wiper")
+        self.reply(stream="s3")
+        self.run_("update")
+        self.item("2026-02-01T00-00-bbbbbbbb.md", "fix the wiper again")  # started earlier, first Stop later
+        self.run_("update")
+        self.assertEqual(self.state()["streams"]["s3"]["sessions"], 5)
+
+    def test_a_failed_call_is_tried_again(self):
+        self.item("2026-02-01T00-00-bbbbbbbb.md", "fix the wiper")
+        (self.d / "reply.json").write_text("not json")
+        self.assertIn("FAILED", self.run_("update"))
+        self.assertNotIn("2026-02-01T00-00-bbbbbbbb.md", self.state()["seen"])
+        self.reply(stream="s3")
+        self.run_("update")
+        self.assertEqual(self.state()["seen"]["2026-02-01T00-00-bbbbbbbb.md"], "s3")
+
     def test_model_assigns_and_cannot_rename(self):
         self.item("2026-02-01T00-00-bbbbbbbb.md", "fix the wiper")
         self.reply(stream="s3", name="A Better Name", next="print it", suggest="split: two things in here")

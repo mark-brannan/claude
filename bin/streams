@@ -20,12 +20,16 @@
 #   loop     one (the work) | two (the rules that govern the work)
 #
 # `show` prints the folders, each with its five most recently touched streams
-# (`--all` for every one). `update` reads each pickup item newer than the last
-# one read and asks Haiku, one call per session, which stream it belongs to.
+# (`--all` for every one). `update` reads each pickup item not yet placed (and
+# newer than `init`'s start) and asks Haiku, one call per session, which stream
+# it belongs to.
 # Haiku assigns a session to a stream or opens a new one, and nothing else: a
 # rename, merge, split, close or revival it thinks is due comes back as one
-# line, shown after a `?`. A session opened by `/pickup <item>` inherits that
-# item's stream with no call. A pickup item is read once, when first seen.
+# line, shown after a `?`. A session whose item still shows `/pickup <item>` as
+# its prompt when `update` reads it inherits that item's stream with no call; the
+# item keeps only the last prompt, so that holds when `update` runs often, and a
+# session read later costs a call like any other. A pickup item is placed once;
+# one whose call failed is tried again on the next run.
 #
 # rename, mark, merge, split, dead and revive are the user's. Each appends one
 # line to corrections.jsonl, and every name the user gives goes into ledger.txt,
@@ -39,6 +43,8 @@
 # streams.json, corrections.jsonl, ledger.txt. STREAMS_PICKUP_DIR overrides
 # where pickup items are read; STREAMS_CLAUDE the model command (tests).
 # Exit 0 ok; 2 on a bad argument or no state directory, one stderr line.
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -76,7 +82,8 @@ class Bad(Exception):
 def home():
     d = os.environ.get("STREAMS_DIR")
     if not d:
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lib"))
+        sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
         import state
         root = state.state_dir_or_none()
         if not root:
@@ -98,9 +105,21 @@ def load():
 
 def save(st):
     home().mkdir(parents=True, exist_ok=True)
-    tmp = home() / "streams.json.tmp"
+    tmp = home() / ("streams.json.%d.tmp" % os.getpid())
     tmp.write_text(json.dumps(st, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(home() / "streams.json")
+
+
+@contextlib.contextmanager
+def locked():
+    """Held around every load-change-save, so update, serve and a verb never undo each other."""
+    home().mkdir(parents=True, exist_ok=True)
+    with open(home() / "lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 def append(name, line):
@@ -276,37 +295,51 @@ def inherited(st, prompt):
     return next((sid for f, sid in st["seen"].items() if f.removesuffix(".md") == want and sid in st["streams"]), None)
 
 
-def update(st, limit=None):
-    files = sorted(p for p in pickup_dir().glob("*.md") if p.name > st.get("last", ""))
+def place(p, sid, how, r=None, branch=""):
+    """Count one session in, against the state as it is now, under the lock.
+    Returns (stream id, its name, how it was placed)."""
+    r = r or {}
+    with locked():
+        st = load()
+        if sid not in st["streams"]:
+            name = (r.get("name") or branch or p.stem).strip()
+            sid, how = new_stream(st, name, r.get("subject"), r.get("kind"), r.get("loop")), "new"
+        take(st, sid, p.name, r, branch)
+        st["last"] = max(st.get("last", ""), p.name)
+        save(st)
+        return sid, st["streams"][sid]["name"], how
+
+
+def update(limit=None):
+    # An item is picked by whether it has been placed, not by a cursor: its name
+    # is its session's start minute, but it first appears at that session's first
+    # Stop, so a later-named item can land before an earlier one. One whose call
+    # failed stays unplaced and is tried again next run.
+    st = load()
+    floor = st.get("floor", st.get("last", ""))
+    files = sorted(p for p in pickup_dir().glob("*.md") if p.name > floor and p.name not in st["seen"])
     calls, cost, t0 = 0, 0.0, time.time()
     for p in files[:limit]:
         head, text, title = parse_item(p)
         parts = (head.get("branch") or "").split(" ")
         branch = parts[1] if len(parts) > 1 else ""
         prompt = head.get("prompt", "")
-        st["last"] = p.name
         if not prompt and not text:
             continue
-        sid, how = inherited(st, prompt), "inherited"
+        st = load()
+        sid = inherited(st, prompt)
         if sid:
-            take(st, sid, p.name, branch=branch)
+            sid, name, how = place(p, sid, "inherited", branch=branch)
         else:
             names = ledger()
             r, c, err = ask("STREAMS\n%s\n\nNAMES THIS PERSON HAS USED\n%s\n\nSESSION\nbranch: %s\ntitle: %s\nlast prompt: %s\nhand-off:\n%s\n"
                             % (listing(st), "\n".join(names) or "(none yet)", branch, title or "(none)", prompt[:600], text[:1500] or "(none)"))
             calls, cost = calls + 1, cost + c
             if err:
-                print("%s  FAILED %s" % (p.name, err))
-                save(st)
+                print("%s  FAILED %s; tried again next run" % (p.name, err))
                 continue
-            sid, how = r.get("stream"), "assigned"
-            if sid not in st["streams"]:
-                name = (r.get("name") or branch or p.stem).strip()
-                sid, how = new_stream(st, name, r.get("subject"), r.get("kind"), r.get("loop")), "new"
-            take(st, sid, p.name, r, branch)
-        print("%s  %-9s %s %s" % (p.name, how, sid, st["streams"][sid]["name"]))
-        save(st)
-    save(st)
+            sid, name, how = place(p, r.get("stream"), "assigned", r, branch)
+        print("%s  %-9s %s %s" % (p.name, how, sid, name))
     print("%d sessions read, %d calls, $%.4f, %d s" % (len(files[:limit]), calls, cost, time.time() - t0))
 
 
@@ -424,9 +457,10 @@ def serve(port):
                 return self.reply(403, b"refused")
             try:
                 d = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
-                st = load()
-                out = correct(st, str(d.get("verb")), [str(x) for x in d.get("args") or []])
-                save(st)
+                with locked():
+                    st = load()
+                    out = correct(st, str(d.get("verb")), [str(x) for x in d.get("args") or []])
+                    save(st)
             except (Bad, ValueError) as e:
                 return self.reply(400, str(e).encode())
             self.reply(200, out.encode())
@@ -446,7 +480,7 @@ def init(seed):
     for row in d["streams"]:
         sid = new_stream(st, row["name"], row.get("subject"), row.get("kind"), row.get("loop"))
         st["streams"][sid].update(sessions=int(row.get("sessions") or 0), next=row.get("next"), open=row.get("open"))
-    st["last"] = d.get("last") or max((p.name for p in pickup_dir().glob("*.md")), default="")
+    st["floor"] = st["last"] = d.get("last") or max((p.name for p in pickup_dir().glob("*.md")), default="")
     for name in d.get("ledger") or []:
         remember(name)
     save(st)
@@ -473,7 +507,7 @@ def main(a):
         print(show(load(), by, "--all" in a))
     elif verb == "update":
         limit = opt(a, "--limit")
-        update(load(), int(limit) if limit else None)
+        update(int(limit) if limit else None)
     elif verb == "serve":
         load()
         serve(int(opt(a, "--port", "8377")))
@@ -482,9 +516,11 @@ def main(a):
             raise Bad("usage: streams init <seed.json>")
         print(init(a[0]))
     else:
-        st = load()
-        print(correct(st, verb, a))
-        save(st)
+        with locked():
+            st = load()
+            out = correct(st, verb, a)
+            save(st)
+        print(out)
 
 
 if __name__ == "__main__":
