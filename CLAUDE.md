@@ -4,6 +4,12 @@ Standing orders for Solace. Every line loads in every session and is
 a tax; prune what hasn't
 earned its keep in a month. Code rules: `~/.claude/rules/code.md`.
 
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD,
+SHOULD NOT, RECOMMENDED, NOT RECOMMENDED, MAY and OPTIONAL carry their
+BCP 14 meanings ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119),
+[RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) when, and only when,
+they appear in capitals.
+
 ## What this is for
 
 A flourishing life, not throughput.
