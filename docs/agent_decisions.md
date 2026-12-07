@@ -1157,3 +1157,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261204t162655z
 - A driver this machine's registry does not hold prints GONE from grind-watch batch, and /grind sends that plan to the user at once with no successor started Undo: skip the gone reading in bin/grind-watch batch_pass and drop the GONE bullet in skills/grind/SKILL.md section 7 ([#548](https://github.com/mark-brannan/claude/pull/548))
+
+### 20261207t070635z
+- grind merge-readiness rule placed in the worker prompt's Exits, the only agora park path; driver table left alone agora briefs restatement of Admission moves extended to merge-readiness and toil clean PR routed 'to the user to merge by its label, off the docket', not a named merge queue ([#551](https://github.com/mark-brannan/claude/pull/551))
