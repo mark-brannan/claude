@@ -19,7 +19,6 @@ line. stop_hook_active on the retry exits 0, so a quoted bad example costs one
 extra stop, never a trap. Any error exits 0, traced (lib/hooktrace.py).
 """
 import re
-import subprocess
 import sys
 from pathlib import Path
 
@@ -111,11 +110,8 @@ def misfits(msg, cfg, cwd):
 
 
 def git(cwd, *args):
-    try:
-        return subprocess.run(["git", "-C", cwd, *args], capture_output=True,
-                              text=True, timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
+    import gitrun  # lib/, on sys.path once lib_state is imported
+    return gitrun.out("-C", cwd, *args, timeout=5)
 
 
 def origin_name(cwd):
