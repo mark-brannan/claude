@@ -63,11 +63,11 @@ logs `owner=human-ruling` to send it back. It leaves the count.
 A card whose answer is a PR's merge-readiness (merge it, run another
 review or fix round, accept a head no review has read) is not a ruling.
 A PR is the agent's until `pr-blockers` prints nothing, and no count of
-rounds hands it over, so `~/.claude/bin/work-item log <id> owner=agent
-'<what to do>'` sends it back to get a verdict; once `pr-blockers` is clean the PR is
-the user's to merge by its label, off the docket. A card whose question
-is toil (order, naming, dedupe, structure) goes back the same way. Both
-leave the count.
+rounds hands it over: `~/.claude/bin/work-item log <id> owner=agent '<what to do>'`
+sends it back to be worked to green. One whose PR `pr-blockers` already
+clears is overtaken, the merge being the user's by its label: route it to
+`/sweep` as above. A card whose question is toil (order, naming, dedupe,
+structure) goes back the same way. All leave the count.
 A visual or taste item (how something looks or reads: a drawing, a crop,
 a sprite, a picture, a layout, a colour) carries its visual evidence in
 the question itself: goldens, a before/after, or a rendered example. It
@@ -274,10 +274,11 @@ only where an item's rating sends a confer. The briefs are Haiku's, and
 they may be written **ahead of the sitting**: `/agora briefs` runs
 **Admission** whole and alone, on the sitting's model, with the same test
 and the same moves (a card without evidence, on merge-readiness or on
-toil goes back to the agent's queue, an overtaken card is restated or routed to `/sweep`; none is a
-ruling), one Haiku sub-agent per candidate that fails the card-alone
-test, writing each brief to its file under `state/global/agora/briefs/`
-with its `read_at` and linking it from the card. It ends as step 4 does:
+toil goes back to the agent's queue, an overtaken card is restated or
+routed to `/sweep`; none is a ruling), one Haiku sub-agent per candidate
+that fails the card-alone test, writing each brief to its file under
+`state/global/agora/briefs/` with its `read_at` and linking it from the
+card. It ends as step 4 does:
 one `push_locked` commit whose pathspec is the briefs and the cards it
 touched, then returns with no dialog. The sitting then checks each
 brief's freshness and shows it; a stale one goes back for a fresh brief
