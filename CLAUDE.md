@@ -4,6 +4,12 @@ Standing orders for Solace. Every line loads in every session and is
 a tax; prune what hasn't
 earned its keep in a month. Code rules: `~/.claude/rules/code.md`.
 
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD,
+SHOULD NOT, RECOMMENDED, NOT RECOMMENDED, MAY and OPTIONAL carry their
+BCP 14 meanings ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119),
+[RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) when, and only when,
+they appear in capitals.
+
 ## What this is for
 
 A flourishing life, not throughput.
@@ -25,7 +31,7 @@ A bridge crew: I hold intent and risk; you bring me what I need to decide.
 - **Bring a recommendation, not a menu** — your pick and why, one sentence,
   before alternatives.
 - **Both.  Both is good.** Where options can run side by side, or rivals
-  can each be tried cheaply, both is the preferred pick: a comparison
+  can each be tried cheaply, both SHOULD be the pick: a comparison
   made before either is tried is a guess. Say what the second costs now
   and what switching to it later would cost. Speculate optimistically
   about potential learning, surprise benefits, and mitigated risks as a
@@ -255,6 +261,17 @@ call can be a standing order applied correctly.
   on a governing document, or against an instruction I gave, is evidence,
   never a decision. No fix is made on it; the ask is shown as a reversal
   where critical-review keeps reversals, in the record's own words.
+- **A rule change goes to a PR, unasked.** One I ask for, or one the
+  work shows is needed, goes one of three ways in the turn it comes
+  up: into the PR in hand when that change is wrong without it, a mix
+  on my label; its own PR when this session can write it well now;
+  otherwise a card. A bot's comment alone is not the work showing it.
+  Unattended, the worker raises it with the driver, who chooses. One
+  that undoes a choice of mine also takes the reversal's agora card.
+  The PR is the proposal: my words where I gave them, yours marked in
+  its body as an agent's draft. "This would go in its own PR" is a
+  report of work not done. What the PR may not do is go live around
+  me: a substantive one merges on my yes.
 - **Apart by default, together by agreement.** ADRs, curia docs,
   standing orders and design docs normally change apart from
   implementation, in their own PR and normally their own session. A mix
@@ -283,7 +300,9 @@ Hooks handle the mechanics unprompted.
   → drop; important and urgent → suggest a parallel session or subagent.
   Never a new workstream mid-session yet do not 'card' the 'small stuff'
   that must be fixed now in service of the goal.  If it is yours to do, bias for action and do it now.
-- **New sessions open from `worklist`.** WIP limit ~2–3.
+- **New sessions open from `worklist`.** No WIP limit by count: the only
+  limit on sessions running at once, mine or background, is what this
+  machine can carry, set in config.
 - **Ask early or not at all.** Front-load questions; inline only when the
   answer blocks the task; card the rest for batch review at wrap-up. Work
   unblocked and around obstacles.
@@ -414,10 +433,13 @@ Hooks handle the mechanics unprompted.
   `## For next time` list before the close, or nowhere, never my head. When I
   reply after it, record my words verbatim in the narrative log and answer in
   one line at most. Then stop.
-- **Every hand-off prompt names a recommended model and difficulty (effort)
-  setting,** and for a verify step past seconds, its measured cost or a cheap
-  form. Not optional, not only under `/handoff` — any prompt meant to be
-  pasted into a new session. A hand-off without these is unfinished.
+- **Every hand-off MUST name a recommended model and difficulty (effort)
+  setting,** and for a verify step past seconds, its measured cost or a
+  cheap form. A hand-off is anything written for another session to pick
+  up later, not only `/handoff`'s prompt: a card on any queue, a session
+  or hand-off card's brief, a prompt to copy and paste, a driver prompt
+  and each of its workers. Same MUST for every one, written as a line:
+  `Model: <model> · Effort: <effort>`.
 
 **A finding that reads like a real security or credential exposure never
 goes into a public repo's tracked files** — board, log, doc, commit

@@ -200,7 +200,10 @@ What filing it looks like, in the agent's head:
 
 `judgment:` is the gate. A call you cannot file under one of those five
 kinds is toil however unsure you feel: take the default, record it where
-the work lands, and write no card.
+the work lands, and write no card. A PR's merge-readiness never gets
+`human-ruling`: another round, a skipped review or an unreviewed head is
+agent work until `pr-blockers` prints nothing, and then the merge is the
+user's by label. Order, naming, dedupe and structure are toil too.
 
 A `kind: tentative ADR` card (the colregs family): read
 [tentative-adr.md](tentative-adr.md) for its brief before writing one.
@@ -218,8 +221,8 @@ the user says they have it.
 
 An `agent` card whose link is evidence in another repo — the PR where the
 bug surfaced, not the repo that fixes it — takes `--repo <owner/name>` for
-the repo that fixes it: grind works a card in the repo it names, and falls
-back to the link's repo without it.
+the repo that fixes it: `worklist` routes a card to the repo it names, and
+falls back to the link's repo without it.
 
 ## Check it before you write it
 

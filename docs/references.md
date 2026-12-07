@@ -96,8 +96,7 @@ The user's, name neutralised.
   [routledge](https://www.routledge.com/Toyota-Production-System-Beyond-Large-Scale-Production/Ohno/p/book/9780915299140)
   - Idea: kanban is the pull signal that stops overproduction (Ohno).
     Visualise work, limit work in progress, manage flow (Anderson).
-  - Maps to: the WIP limit of two to three sessions, the review band, and
-    grind pausing dispatch at a PR cap when the order sets one.
+  - Maps to: the machine-load limit on sessions and the review band.
 - **Imai, M. (1986).** *Kaizen: The Key to Japan's Competitive Success.*
   McGraw-Hill.
   [archive.org](https://archive.org/details/kaizen00masa)
@@ -679,15 +678,13 @@ Dates are as found on 2026-09-29.
   same prompt until the work is done; later an official Claude Code plugin
   (plugin date unverified).
   [ghuntley.com](https://ghuntley.com/ralph/)
-  - Maps to: grind is a Ralph loop with a budget, a per-repo lock, and a pause
-    at the review band.
+  - Maps to: grind is a Ralph loop.
 - **autoresearch.** Karpathy, A., 6 March 2026. An agent edits one training
   file, trains for a fixed five minutes, keeps the change if validation loss
   improved and discards it if not, and repeats overnight. The human edits only
   `program.md`, the instructions to the agents: "the research org code".
   [github.com](https://github.com/karpathy/autoresearch)
-  - Maps to: the standing orders as the program and grind as the loop. grind
-    has the fixed budget; it lacks the fixed metric that decides keep or discard.
+  - Maps to: the standing orders as the program and grind as the loop.
 - **AGENTS.md.** August 2025; donated to the Linux Foundation December 2025.
   One root file of agent-facing project instructions.
   [agents.md](https://agents.md/)

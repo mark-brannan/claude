@@ -143,6 +143,19 @@ def prose_at(repo, ref):
     return p.stdout
 
 
+def no_room():
+    """bin/dispatch-room's refusal line, or "" when there is room, it is absent
+    or crashed (no line), or claude is a stub (PROSE_ACCEPT_CLAUDE)."""
+    if os.environ.get("PROSE_ACCEPT_CLAUDE"):
+        return ""
+    try:
+        room = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "dispatch-room")],
+                              capture_output=True, text=True)
+    except OSError:
+        return ""
+    return room.stdout.strip() if room.returncode == 1 else ""
+
+
 def claude(prompt, model, system_file=None, timeout=240):
     """One headless call, no tools and no settings sources. -> (text, cost, error)."""
     cmd = [os.environ.get("PROSE_ACCEPT_CLAUDE", "claude"), "-p", "--model", model, "--tools", "",
@@ -250,6 +263,10 @@ def main(argv=None):
             with open(files[ref], "w", encoding="utf-8") as fh:
                 fh.write(HEADER + text)
         jobs = [(s, ref, m) for s in scs for ref in refs for m in models for _ in range(a.runs)]
+        why = no_room()
+        if why:
+            print("%s: %s" % (NAME, why), file=sys.stderr)
+            return 1
         with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, a.jobs)) as ex:
             records = list(ex.map(lambda j: one_run(j[0], j[1], j[2], files[j[1]], a.judge_model), jobs))
     log_runs(records, a.judge_model)
