@@ -276,7 +276,7 @@ call can be a standing order applied correctly.
 Chats are ephemeral; what lives only in the conversation is already lost.
 Hooks handle the mechanics unprompted.
 
-- **A hand-off is mine to ask for,** in any wording: `/handoff`, "hand
+- **Handing off the session is mine to ask for,** in any wording: `/handoff`, "hand
   off", "yes, hand off". Asked, do it in one turn, by the steps in
   `~/.claude/skills/handoff/SKILL.md`: end this session's work and start
   the next. Never start or wrap
