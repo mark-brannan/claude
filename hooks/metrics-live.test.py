@@ -76,7 +76,7 @@ class World:
                         METRICS_CONTEXT_LINES="100000 150000 200000", METRICS_CONTEXT_STEP="50000",
                         # Daylight, whatever the wall clock says; the night cases set their own hours.
                         METRICS_STOP_HOUR="24", METRICS_NIGHT_END_HOUR="0",
-                        # A grind worker runs this under claude -p; its inherited sdk-cli
+                        # A headless worker runs this under claude -p; its inherited sdk-cli
                         # would skip every blocking-Stop case.
                         CLAUDE_CODE_ENTRYPOINT="cli",
                         GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",

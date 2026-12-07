@@ -1,16 +1,14 @@
 ---
 name: orchestrate
-description: Work a repo's open issues as the PM — triage and cluster them, dispatch one worker agent per issue in its own worktree, watch each worker's context and stop it before it runs dry, and keep dispatching while the box has room until the budget is spent; every other stop is off unless the order or config.json's limits.orchestrate sets it. Use on "/orchestrate", "prioritise the issues and sequence the work", "be the orchestrator / PM / taskmaster", "work the backlog with sub-agents". Not for one PR (/critical-review, /pickup) and not headless (grind). Fable or Opus; workers Sonnet, Opus for an issue rated hard.
+description: Work a repo's open issues as the PM — triage and cluster them, dispatch one worker agent per issue in its own worktree, watch each worker's context and stop it before it runs dry, and keep dispatching while the box has room until the budget is spent; every other stop is off unless the order or config.json's limits.orchestrate sets it. Use on "/orchestrate", "prioritise the issues and sequence the work", "be the orchestrator / PM / taskmaster", "work the backlog with sub-agents". Not for one PR (/critical-review, /pickup), not for a batch across every backlog (/grind), and not headless. Fable or Opus; workers Sonnet, Opus for an issue rated hard.
 disable-model-invocation: true
 ---
 
 # Orchestrate
 
-The judgment half of working a backlog. `grind` is the zero-token half:
-one headless worker per Ready item, spend measured exactly. It cannot rate
-an issue's difficulty, notice that two issues edit the same function, or
-fold a capped worker's leftover into a new dispatch. This skill does those
-things and keeps the mechanics — worktrees, the spend watch, the worker
+The judgment half of working a backlog: rate an issue's difficulty, notice
+that two issues edit the same function, fold a capped worker's leftover into
+a new dispatch. This skill does those things and keeps the mechanics — worktrees, the spend watch, the worker
 contract — as fixed as it can.
 
 Source: the 2026-09-22 session, logged as `2026-09-22-dotfiles-orchestration.md`

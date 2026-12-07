@@ -604,7 +604,7 @@ def prev_ask($h): (last($atext[] | select(.i < $h)) // {text: null}).text | ask_
 # A dollar estimate, priced here rather than read: the transcript JSONL carries
 # no cost field while the session runs (Claude Code writes its own total, a
 # cost-state line, only when the session exits). The
-# `total_cost_usd` the grind script prints comes from the `--output-format json`
+# `total_cost_usd` a headless run prints comes from the `--output-format json`
 # result envelope, which only a headless `claude -p` run produces and which
 # never lands in a transcript. Interactive Claude Code does know the number --
 # `/cost` and the status-line payload both carry it -- but neither reaches a

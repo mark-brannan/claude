@@ -27,8 +27,8 @@
 # Refused (exit 1) too when `claude auth status` says the CLI is logged out:
 # a background session has only the CLI's own login, and would start, stop at
 # its first turn and still be reported as running.
-# Refused (exit 1), with the numbers, when available RAM plus free swap is
-# under config.json's memory.floor_gb (lib/memfloor.py); a relay too.
+# Refused (exit 1), with the numbers, when lib/memfloor.py's refusal() finds
+# no room: RAM plus swap, free RAM or load per core; a relay too.
 #
 # --relay is the way past that refusal for a live driver: one at about 100k
 # context hands the batch to a successor. It is allowed only from the session that
@@ -178,8 +178,7 @@ def reclaim(item, relay):
 
 
 def require_memory():
-    """Die when available RAM plus free swap is under config.json's
-    memory.floor_gb (lib/memfloor.py): refused, never queued."""
+    """Die when lib/memfloor.py's refusal() finds no room: refused, never queued."""
     if memfloor is None:
         sys.stderr.write("%s: lib/memfloor.py not found; memory not checked\n"
                          % os.path.basename(sys.argv[0]))

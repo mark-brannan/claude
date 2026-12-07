@@ -212,7 +212,7 @@ class ClaimStampTest(unittest.TestCase):
         b = self.bodies()
         host = socket.gethostname()
         machine = "host-" + __import__("hashlib").sha256(host.encode()).hexdigest()[:6]
-        # The stamp's exact shape: the marker line bin/grind-check and prt parse.
+        # The stamp's exact shape: the marker line prt parses.
         self.assertRegex(b, re.compile(
             r"\A<!-- claim-stamp sid=aaaaaaaa epoch=[0-9]{10} machine=" + machine + r" -->\n"
             r"\*\*Claimed:\*\* `aaaaaaaa` · `claude/claimed` · `" + machine +
