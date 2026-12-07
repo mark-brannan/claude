@@ -105,11 +105,11 @@ label, repo, CI check or governing-document change: park it on an agora
 card (/card-write), log it on <id>, return parked. Anything that reads
 like a security or credential exposure goes only to the private state
 repo; return a pointer, never the specifics. Running out of rounds or
-reviews, a skipped or capped review, whether the PR is ready to merge,
-and toil (which item first, keep or drop a duplicate) are never a
-question only the user can answer: the PR is agent work until
-`pr-blockers` prints nothing, so return pr, and the driver gets any
-missing verdict.
+reviews, a skipped or capped review, and whether the PR is ready to
+merge are never a question only the user can answer: the PR is agent
+work until `pr-blockers` prints nothing, so return pr, and the driver
+gets any missing verdict. Toil (a name, keep or drop a duplicate) takes
+its default, logged in the body's `## Pencil:`, and is never parked.
 
 Return: status (pr, report, no-repro, parked, not-dispatched, failed), pr
 as <owner/repo>#<pr>, and note: one line. Open it with "hold" only when
