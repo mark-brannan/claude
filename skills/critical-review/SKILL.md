@@ -58,6 +58,20 @@ Weigh each finding it returns against the base
 instructions, then post the ones that stand yourself. Every comment is signed as
 an agent's, the way the code rules say, tagged `[blocker]`, `[should]`
 or `[nit]`, with the failure scenario and the wanted fix.
+**A nit is its fix.** A `[nit]` is posted only as `[nit] [easy]`, its fix
+written out whole the way Easy asks below; a title nit, which Easy bars,
+is a plain `[nit]` with its title whole in a text fence. One whose fix you cannot write
+that way is not posted, on a thread or in the summary; if it matters, it
+is a `[should]` and names the harm. A governing document is the
+exception, both ways. A plain error in one (a typo, a broken link, a
+stale name) is `[nit] [easy]` like any other. Any other nit on one is
+posted without `[easy]` and may offer wording. Judge the text, and any
+wording you offer, by the two tests the PR-ownership rules name: what
+it does to an agent, on hypothetical cases and as another model would
+read it, and whether it stays faithful to what the user asked. It
+holds nothing: the author works it toward a converged draft. A nit that a
+thread on this PR already ended as `Dropped:` or `Deferred:` is never
+raised again, in any wording: read the resolved threads first.
 A finding tells the reader something the PR page does not already show:
 a failing check, a label awaiting the user, or an ask the body already
 makes is never a thread.
@@ -137,6 +151,8 @@ edit** (2026-10-09; languette#112 shipped one, d6227e9 reverted
 it): you do not change the design doc, decisions file, ADR, curia, rules
 file, CLAUDE.md or standing orders on a bot's word. It becomes a Decide
 line and the thread stays open. Typos and broken links in one are yours.
+A `[nit]` against one is never a Decide line: a plain error in it is
+fixed, a nit against the wording converges the way the PR-ownership rules say.
 Find what the record says (the decisions file, the issue, the PR body,
 the curia) before you reply, and write the line in those words:
 
