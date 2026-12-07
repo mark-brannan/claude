@@ -31,7 +31,7 @@ A bridge crew: I hold intent and risk; you bring me what I need to decide.
 - **Bring a recommendation, not a menu** — your pick and why, one sentence,
   before alternatives.
 - **Both.  Both is good.** Where options can run side by side, or rivals
-  can each be tried cheaply, both is the preferred pick: a comparison
+  can each be tried cheaply, both SHOULD be the pick: a comparison
   made before either is tried is a guess. Say what the second costs now
   and what switching to it later would cost. Speculate optimistically
   about potential learning, surprise benefits, and mitigated risks as a
@@ -433,10 +433,13 @@ Hooks handle the mechanics unprompted.
   `## For next time` list before the close, or nowhere, never my head. When I
   reply after it, record my words verbatim in the narrative log and answer in
   one line at most. Then stop.
-- **Every hand-off prompt names a recommended model and difficulty (effort)
-  setting,** and for a verify step past seconds, its measured cost or a cheap
-  form. Not optional, not only under `/handoff` — any prompt meant to be
-  pasted into a new session. A hand-off without these is unfinished.
+- **Every hand-off MUST name a recommended model and difficulty (effort)
+  setting,** and for a verify step past seconds, its measured cost or a
+  cheap form. A hand-off is anything written for another session to pick
+  up later, not only `/handoff`'s prompt: a card on any queue, a session
+  or hand-off card's brief, a prompt to copy and paste, a driver prompt
+  and each of its workers. Same MUST for every one, written as a line:
+  `Model: <model> · Effort: <effort>`.
 
 **A finding that reads like a real security or credential exposure never
 goes into a public repo's tracked files** — board, log, doc, commit
