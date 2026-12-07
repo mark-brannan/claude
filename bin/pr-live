@@ -23,6 +23,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import config  # noqa: E402
+import gitrun  # noqa: E402
 
 TIMEOUT = 30
 PLUGINS = os.path.expanduser("~/.claude/plugins/installed_plugins.json")
@@ -36,10 +37,7 @@ def repos():
 
 def git(spec, *args):
     base = [os.path.expanduser(a) if a.startswith("~") else a for a in spec["git"]]
-    try:
-        return subprocess.run(["git", *base, *args], capture_output=True, text=True, timeout=TIMEOUT)
-    except (OSError, subprocess.SubprocessError) as e:
-        return subprocess.CompletedProcess(args, 128, "", str(e))
+    return gitrun.run(*base, *args, timeout=TIMEOUT)
 
 
 def live_sha(spec):

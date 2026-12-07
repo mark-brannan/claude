@@ -383,8 +383,8 @@ def archivable_reasons(work_root, work_branch, self_sid="", hook_dir=HOOK_DIR):
     return archivable(work_root, work_branch, self_sid, hook_dir)[0]
 
 
-# state_lock / state_unlock -- mkdir atomic test-and-set (grind's per-repo
-# lock protocol; no flock: macOS has none). meta carries pid+host; a same-host
+# state_lock / state_unlock -- mkdir atomic test-and-set (no flock: macOS
+# has none). meta carries pid+host; a same-host
 # dead pid is reclaimed via rename-then-rm. A dir with no meta at all (a
 # kill between mkdir and the meta write) has no pid to check; one older
 # than STATE_LOCK_STALE_SECS (default 5) is reclaimed regardless. One lock

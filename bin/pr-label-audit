@@ -303,8 +303,7 @@ audit_jq='
             | { id: .id, path: .path, first_line: (.comments.nodes[0].body // "" | split("\n")[0]) } ],
           failing_checks: [ failing[] | {name: .name, url: .url} ],
           # A gate that never ran (cancelled, not failed) is not a signal a
-          # fixup session can act on -- grind --prs reruns it instead of
-          # spending a worker budget watching the same cancellation again.
+          # fixup session can act on.
           cancelled_only: ((failing | length) > 0 and (failing | all(.result == "CANCELLED"))),
           last_comment: (.lastComments.nodes[0] // null),
           labelled: (([.labels.nodes[].name] | index($label)) != null),
@@ -349,7 +348,7 @@ audit_jq='
 
   ( section(
         "The base branch own `\($gate)` is red -- these are not fixups";
-        "main itself is failing, not these pull requests. Fix that first;\n`grind --prs` will not touch these pull requests until it is green again.";
+        "main itself is failing, not these pull requests. Fix that first.";
         [ $base_red_repos[] as $r
           | $r, ($prs[] | select(.repo == $r and .verdict == "base-red") | "  " + vline) ])
 

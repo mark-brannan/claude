@@ -107,7 +107,8 @@ def main():
     if not os.path.isdir(a.cwd):
         die("no such directory: %s" % a.cwd, 2)
     a.item = a.item or own_item()
-    # refuse before --body rewrites anything: a refused run leaves the item as it was
+    # refuse before --body rewrites anything, except for room: a no-room run keeps
+    # the written hand-off and leaves the item open
     facts = item_facts(a.item)
     if facts["status"] != "open":
         die("%s is %s, not open: it already has its session" % (a.item, facts["status"] or "unmarked"))
@@ -123,6 +124,13 @@ def main():
 
     cwd = main_worktree(a.cwd)
     name = session_name(a.item, a.title or facts["title"], facts["where"])
+    try:  # bin/dispatch-room, the shared launch check; absent or crashed (no line), it refuses nothing
+        room = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "dispatch-room")],
+                              capture_output=True, text=True)
+    except OSError:
+        room = None
+    if room is not None and room.returncode == 1 and room.stdout.strip():
+        die("%s; the hand-off is written, start it when there is room" % room.stdout.strip())
     cmd = ["claude", "--bg", "--remote-control", name, "-n", name]
     for key in ("model", "effort"):
         if facts[key]:

@@ -10,7 +10,9 @@ Pure: no I/O, no clock, no lib/. The hook supplies the stamp.
 import re
 
 # Not the user's words, as the text of a prompt begins.
-AGENT_TEXT = ("<task-notification>", "<agent-message", "Another Claude session sent a message:")
+AGENT_TEXT = ("<task-notification>", "<agent-message", "<cross-session-message",
+              "Another Claude session sent a message:", "Base directory for this skill:",
+              "[Subagent hand-back]")
 
 # The app's own notices (the worktree notice, the fork notice), attached to a
 # prompt as leading <system-reminder> blocks, with the newlines after them.

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+# andon -- the cord anyone pulls, the user or an agent, to halt everything.
+#
+#   andon pull      halt: mark the system pulled, then pull every cord at once
+#   andon           status: pulled or not, and what each cord sees
+#   andon reset     the user's word that work may start again; clears the mark
+#
+# Pulling does two things, and neither waits on the other:
+#   1. The mark (~/.local/state/andon/pulled: time, who, cwd). While it stands,
+#      hooks/andon-halt.py refuses every agent tool call except reads, stops and
+#      `andon` itself, in every session, sub-agents and workflows included, so
+#      nothing new starts. Anything that starts a machine reads the mark too.
+#   2. Every cord, in parallel: each executable in ~/.config/andon/cords/ is
+#      run as `<cord> stop` and must stop its thing for real (a printer's
+#      emergency stop, its watcher killed). Exit 0 means the thing confirmed it
+#      stopped. A repo adds a cord by linking its script there; a new machine
+#      gets a new cord, never a change here.
+#
+# `andon pull` exits 0 only when the mark stands and every cord confirmed; 1
+# otherwise, with each failure named and "stop it by hand" said. A cord that
+# fails the trust check (ours, executable, writable by no one else) is named
+# and counted as not confirmed, never skipped. A mark that cannot be written
+# does not stop the cords from running. A cord gets CORD_TIMEOUT seconds.
+# `<cord> status` prints one line; status gives each one that long too.
+#
+# reset is the user's: the allow rule in settings.json covers `andon`,
+# `andon pull` and `andon status`, never reset, and the halt hook refuses it.
+#
+# Env (tests only): ANDON_STATE, ANDON_CORDS directories.
+import concurrent.futures
+import getpass
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path.home()
+STATE = Path(os.environ.get("ANDON_STATE", HOME / ".local/state/andon"))
+CORDS = Path(os.environ.get("ANDON_CORDS", HOME / ".config/andon/cords"))
+MARK = STATE / "pulled"
+CORD_TIMEOUT = 45
+
+
+def cords():
+    if not CORDS.is_dir():
+        return []
+    return sorted(p for p in CORDS.iterdir() if not p.name.startswith("."))
+
+
+def untrusted(p):
+    """None when the cord is ours, executable, and writable by no one else, link and target both; else why not."""
+    try:
+        for q in (p, p.resolve()):
+            st = q.lstat() if q == p else q.stat()
+            if st.st_uid != os.getuid():
+                return "not yours"
+            if not q.is_symlink() and st.st_mode & 0o022:
+                return "writable by others"
+        return None if os.access(p, os.X_OK) else "not executable"
+    except OSError as e:
+        return f"unreadable: {e.strerror}"
+
+
+def run(cord, verb):
+    why = untrusted(cord)
+    if why:
+        return cord.name, 126, f"not run: {why}"
+    try:
+        r = subprocess.run([str(cord), verb], capture_output=True, text=True, timeout=CORD_TIMEOUT)
+        out = (r.stdout.strip() or r.stderr.strip() or f"exit {r.returncode}").splitlines()
+        return cord.name, r.returncode, out[-1]
+    except subprocess.TimeoutExpired:
+        return cord.name, 124, f"no answer in {CORD_TIMEOUT} s"
+    except OSError as e:
+        return cord.name, 126, str(e)
+
+
+def each(verb):
+    """Each cord's (name, rc, line) as it lands, so one hung cord never holds the others' lines."""
+    cs = cords()
+    if not cs:
+        return
+    with concurrent.futures.ThreadPoolExecutor(len(cs)) as ex:
+        for f in concurrent.futures.as_completed([ex.submit(run, c, verb) for c in cs]):
+            yield f.result()
+
+
+def pull():
+    marked = True
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        if not MARK.exists():  # a second pull keeps the first one's time and who
+            who = "agent" if os.environ.get("CLAUDECODE") else getpass.getuser()
+            MARK.write_text(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {who} {os.getcwd()}\n")
+        print("ANDON PULLED: agents halt at their next step; nothing starts until `andon reset`.")
+    except OSError as e:
+        marked = False
+        print(f"ANDON MARK NOT WRITTEN ({e}): agents are NOT halted; pulling the cords anyway.")
+    sys.stdout.flush()
+    bad = total = 0
+    for name, rc, line in each("stop"):
+        total += 1
+        bad += rc != 0
+        print(f"  {name:12} {'STOPPED' if rc == 0 else 'NOT CONFIRMED'}  {line}", flush=True)
+    if not total:
+        print(f"  no cords in {CORDS}: no machine was stopped")
+    if bad:
+        print(f"{bad} cord(s) not confirmed: stop them by hand now.")
+    return 1 if bad or not marked else 0
+
+
+def status():
+    if MARK.exists():
+        print(f"PULLED {MARK.read_text().strip()}  (andon reset to resume)")
+    else:
+        print("running: cord not pulled")
+    sys.stdout.flush()
+    for name, rc, line in each("status"):
+        print(f"  {name:12} {line}", flush=True)
+    return 0
+
+
+def reset():
+    MARK.unlink(missing_ok=True)
+    print("andon reset: agents and machines may start again")
+    return 0
+
+
+def main(argv):
+    verb = argv[0] if argv else "status"
+    fn = {"pull": pull, "status": status, "reset": reset}.get(verb)
+    if not fn or len(argv) > 1:
+        print("usage: andon [pull | status | reset]", file=sys.stderr)
+        return 64
+    return fn()
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

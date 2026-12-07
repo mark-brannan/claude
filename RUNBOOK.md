@@ -13,6 +13,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 
 **A real machine**
 - [Set up a new machine](#set-up-a-new-machine)
+- [Emergency: halt everything](#emergency-halt-everything)
 - [Emergency: turn a guard off](#emergency-turn-a-guard-off)
 - [Work without an agent](#work-without-an-agent)
 - [Install the languette plugin](#install-the-languette-plugin)
@@ -45,8 +46,6 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Waive the churn gate on a PR](#waive-the-churn-gate-on-a-pr)
 - [Waive the mixed-loops gate on a PR](#waive-the-mixed-loops-gate-on-a-pr)
 - [Post a PR or issue comment from a file](#post-a-pr-or-issue-comment-from-a-file)
-- [Grind a project](#grind-a-project)
-- [Run the PR fixer on a timer](#run-the-pr-fixer-on-a-timer)
 
 **Troubleshooting**
 - [Notices stopped](#notices-stopped)
@@ -54,7 +53,6 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [A hook didn't fire in a cloud session](#a-hook-didnt-fire-in-a-cloud-session)
 - [A cloud session is running an old rule](#a-cloud-session-is-running-an-old-rule)
 - [A deleted hook keeps running](#a-deleted-hook-keeps-running)
-- [A grind session keeps printing after it should be done](#a-grind-session-keeps-printing-after-it-should-be-done)
 - [PR checks fail immediately with an empty credential](#pr-checks-fail-immediately-with-an-empty-credential)
 
 ---
@@ -218,6 +216,20 @@ grep -q '.claude/bin' ~/.profile || printf '\nPATH="$HOME/.claude/bin:$PATH"\n' 
 
 Verify: start a session. The first line printed is the worklist brief.
 No brief → [state repo not found](#session-state-went-to-claudestateglobal).
+
+## Emergency: halt everything
+
+Every agent on this machine frozen and every cord linked here pulled, from any terminal:
+
+```bash
+~/.claude/bin/andon pull     # exit 0: every cord confirmed its stop; 1: stop the named ones by hand
+~/.claude/bin/andon          # pulled or not, and what each cord sees
+~/.claude/bin/andon reset    # yours alone: agents and machines may start again
+```
+
+Cords are the executables in `~/.config/andon/cords/`, one per machine, each linked from the repo that owns it.
+
+**When an agent pulls it.** A stop the user asks for, in any words, never waits. An agent may also pull the cord unasked, against a bar weighted by cost. A pull is always a high-cost event: every one brings a review of the pulling agent's full session transcript, at least once, and a post-mortem with root-cause analysis of the whole event, paid for in the user's time, toil and attention. So an agent pulls unasked only when the harm it sees under way is serious enough to be worth that cost, and when it is prepared to answer for the call, wrong pulls included. That something might be risky is not that bar: the cord is for harm under way, not a reflex to halt when unsure. Before it pulls unasked, the agent writes the harm it sees and why that harm is worth the pull's cost in its message text immediately before the pull call, so the post-mortem checks a claim the agent committed to beforehand, not one reconstructed afterwards.
 
 ## Emergency: turn a guard off
 
@@ -810,93 +822,6 @@ reason and posts nothing. `issue` in place of `pr` comments on an issue;
 `--marker <text>` edits the newest own comment holding that text instead.
 The rules are in the script's header.
 
-## Grind a project
-
-`grind <project>` works one queue over every repo carrying the GitHub topic
-`project-<project>` — the set `worklist <project>` shows — from any directory.
-Each item's worktree is cut from that repo's checkout at `$HOME/<name>` (or
-`$GRIND_CHECKOUTS/<name>`); a repo with no checkout is dropped on one line,
-never worked blind.
-
-```bash
-grind --dry-run --kind issue --kind card colregs
-```
-
-**Verify:** the plan lists items from more than one repo, every `worktree:`
-line names `git -C $HOME/<that repo>`, and no `no local checkout of` line names
-a repo you meant to include. Then drop `--dry-run`. One lock covers the family:
-a second `grind colregs` refuses with `another grind is already running against
-project colregs`.
-
-## Run the PR fixer on a timer
-
-`grind --prs` every four hours, on one repository checkout. Do this **only on
-the machine that holds the signing key** — elsewhere grind refuses the run and
-the wakeup is wasted.
-
-**The timer stays off.** Do not enable it until the watched `grind` run
-(card 179098332412f38edd) has passed.
-
-The units are installed by dotfiles (yadm) at `~/.config/systemd/user/`; this
-repo's `systemd/` copy is not installed. Confirm what systemd loads:
-
-```bash
-systemctl --user cat grind-prs@.service
-```
-
-The unit is templated on the path below `$HOME`, with `/` written as `-`:
-
-```bash
-systemd-escape "src/colregs"          # prints src-colregs; a repo at ~/dotfiles is just `dotfiles`
-```
-
-After the watched run passes, enable it, then run it once by hand rather than
-waiting four hours for the first answer:
-
-```bash
-systemctl --user daemon-reload
-```
-
-```bash
-systemctl --user enable --now grind-prs@dotfiles.timer
-```
-
-```bash
-systemctl --user start grind-prs@dotfiles.service
-```
-
-**Verify**, and read the log rather than the timer — three of the four ways
-this fails leave the timer looking perfectly healthy:
-
-```bash
-systemctl --user list-timers grind-prs@dotfiles.timer
-```
-
-```bash
-tail -30 ~/.local/state/grind/timer-dotfiles.log
-```
-
-The log ends in a tally — `done: PR queue exhausted. Running total $N / $5.00. N skipped.`
-— or `grind: no unfinished PRs on <repo>`, with a timestamp inside the window.
-Anything else is one of these, and each says so on its own line:
-
-- `needs a signing key` — the key is not on this machine, or the user manager
-  cannot see the agent that holds it. Wrong machine, or enable lingering.
-- `current directory is not a checkout of` — the instance name does not match
-  a repo under `$HOME`. Re-run `systemd-escape`.
-- every item `FAILED` with no result text — `claude` is not on the unit's
-  PATH. Put the real one in `~/.config/grind-prs.env`:
-
-  ```bash
-  printf 'PATH=%s\n' "$PATH" > ~/.config/grind-prs.env
-  ```
-
-Stop it:
-
-```bash
-systemctl --user disable --now grind-prs@dotfiles.timer
-```
-
 ---
 
 ## Notices stopped
@@ -998,31 +923,6 @@ If the symlink target is stale (points at a release dir other than
 `CLOUD_SESSION=1 sh ~/.local/share/claude-seed/bin/cloud-session-setup.sh`.
 If the hook's directory isn't in `OWNED_DIRS` at all, add it there — that's the
 structural fix, not a one-off `rm`.
-
-## A grind session keeps printing after it should be done
-
-A worker's own child process (an MCP server it started, most often) can
-outlive it and hold grind's output pipe open, so the heartbeat keeps saying
-"still working" long after the actual work is finished. Find and stop it:
-
-```bash
-ps -ef | grep '[.]local/bin/grind'                    # the grind pid
-ps --ppid <grind pid>                                 # its live children, if any
-kill -TERM <grind pid>                                # graceful: releases the lock too
-```
-
-`kill -TERM` is enough on a current checkout: the lock's cleanup trap fires
-on TERM as well as on normal exit. If the process ignores it, `kill -KILL`
-and then remove the lock by hand:
-
-```bash
-rmdir "${XDG_STATE_HOME:-$HOME/.local/state}/grind/locks/$(printf '%s' owner/repo | tr '/' '_').lock"
-```
-
-Verify: `ps -p <grind pid>` reports no such process, and
-`ls ~/.local/state/grind/locks/` no longer lists that repo's lock — a
-`grind --resume <session-id>` on the same repo should then start rather
-than refuse with "another grind is already running."
 
 ## PR checks fail immediately with an empty credential
 

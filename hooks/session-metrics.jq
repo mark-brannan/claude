@@ -11,14 +11,19 @@
 import "prices" as $prices {search: "../lib/claude_costing"};
 
 # An enqueue is the user's own prompt unless the harness queued it for them:
-# a sub-agent hand-back (<task-notification>, <agent-message>) or injected
-# system content (<system-reminder>). Those are not the user speaking, so they
-# are neither friction nor a human turn on the decision timeline.
+# a sub-agent hand-back (<task-notification>, <agent-message>, "[Subagent
+# hand-back]"), a message from another session (<cross-session-message>,
+# "Another Claude session sent a message"), a skill body ("Base directory for
+# this skill:") or injected system content (<system-reminder>). Those are not
+# the user speaking, so they are neither friction nor a human turn on the
+# decision timeline. An enqueue carries no origin field, so the harness's own
+# wrapper at the start of the text is the only signal there is; what the user
+# pastes (<pasted_content>) is not one.
 # A non-string content is not a prompt, so `test` never sees one.
 def user_prompt:
   ((.content // "")
    | if type == "string"
-     then test("^\\s*<(task-notification|agent-message|system-reminder)\\b") | not
+     then test("^\\s*(<(task-notification|agent-message|cross-session-message|system-reminder)\\b|Another Claude session sent a message:|Base directory for this skill:|\\[Subagent hand-back\\])") | not
      else false end);
 
 def lastline: split("\n") | map(select(test("\\S"))) | last // "";
@@ -599,7 +604,7 @@ def prev_ask($h): (last($atext[] | select(.i < $h)) // {text: null}).text | ask_
 # A dollar estimate, priced here rather than read: the transcript JSONL carries
 # no cost field while the session runs (Claude Code writes its own total, a
 # cost-state line, only when the session exits). The
-# `total_cost_usd` the grind script prints comes from the `--output-format json`
+# `total_cost_usd` a headless run prints comes from the `--output-format json`
 # result envelope, which only a headless `claude -p` run produces and which
 # never lands in a transcript. Interactive Claude Code does know the number --
 # `/cost` and the status-line payload both carry it -- but neither reaches a

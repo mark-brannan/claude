@@ -2,20 +2,25 @@
 plus free swap, against the floor in config.json (memory.floor_gb). A launch
 that would push the box into swap-thrash is refused with the numbers, never
 queued; driver-start and worker-start ask refusal(), self-check prints row().
+refusal() also asks dispatch_room() below, so the RAM-only floor and the load
+ceiling bind at every launch, not only where a runner asks.
 
 GB here is GiB: /proc/meminfo counts in kB of 1024 bytes. $CLAUDE_PROC names
 a directory laid out like /proc (meminfo, pressure/memory), for tests and
 fixtures; it defaults to /proc.
 
 dispatch_room() is the other question, asked each time a batch runner is
-about to start one more worker or grind: is there room on this box now?
+about to start one more worker: is there room on this box now?
 Available RAM alone (no swap: a box already swapping has no room) against
 limits.dispatch.mem_available_floor_gb, and the 1-minute load per core
-against limits.dispatch.load_per_core_ceiling. bin/dispatch-room prints it.
+against limits.dispatch.load_per_core_ceiling. bin/dispatch-room prints
+refusal(), the one launch check every launcher shares.
 
-What cannot be read refuses nothing: no /proc/meminfo (not Linux), or no
-floor in config.json, and refusal() is None; no /proc/meminfo, and row()
-is None. Stdlib only.
+What cannot be read refuses nothing: a test whose reading fails (no
+/proc/meminfo off Linux; no load average, though load1() falls back to
+os.getloadavg() there) or whose limit is absent from config.json is
+skipped, and refusal() is None when every test is skipped or passes; no
+/proc/meminfo, and row() is None. Stdlib only.
 """
 import os
 import re
@@ -65,17 +70,27 @@ def gb(kb):
     return kb / KB_PER_GB
 
 
-def refusal():
-    """'<n> GB available + <n> GB swap, under the <n> GB floor; not starting',
-    or None when there is room or nothing could be read."""
+def check():
+    """(why, line) from one reading: why a session launch is refused, or None
+    when there is room or nothing could be read; line is what to print. Two
+    tests, either refuses: available RAM plus free swap under memory.floor_gb
+    (the box would thrash), then dispatch_room() (free RAM without swap, and
+    load per core), so a box already deep in swap is refused at launch and
+    not only by a runner that remembers to ask."""
     info, floor = meminfo(), floor_gb()
-    if info is None or floor is None:
-        return None
-    avail, swap = info["MemAvailable"], info.get("SwapFree", 0)
-    if gb(avail + swap) >= floor:
-        return None
-    return "%.1f GB available + %.1f GB swap, under the %.1f GB floor; not starting" % (
-        gb(avail), gb(swap), floor)
+    if info is not None and floor is not None:
+        avail, swap = info["MemAvailable"], info.get("SwapFree", 0)
+        if gb(avail + swap) < floor:
+            why = "%.1f GB available + %.1f GB swap, under the %.1f GB floor; not starting" % (
+                gb(avail), gb(swap), floor)
+            return why, why
+    room, line = dispatch_room()
+    return (None, line) if room else (line + "; not starting",) * 2
+
+
+def refusal():
+    """check()'s why: the refusal, or None."""
+    return check()[0]
 
 
 def row(proc=None, floor=None):

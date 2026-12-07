@@ -4,6 +4,12 @@ Standing orders for Solace. Every line loads in every session and is
 a tax; prune what hasn't
 earned its keep in a month. Code rules: `~/.claude/rules/code.md`.
 
+The key words MUST, MUST NOT, REQUIRED, SHALL, SHALL NOT, SHOULD,
+SHOULD NOT, RECOMMENDED, NOT RECOMMENDED, MAY and OPTIONAL carry their
+BCP 14 meanings ([RFC 2119](https://www.rfc-editor.org/rfc/rfc2119),
+[RFC 8174](https://www.rfc-editor.org/rfc/rfc8174)) when, and only when,
+they appear in capitals.
+
 ## What this is for
 
 A flourishing life, not throughput.
@@ -25,7 +31,7 @@ A bridge crew: I hold intent and risk; you bring me what I need to decide.
 - **Bring a recommendation, not a menu** — your pick and why, one sentence,
   before alternatives.
 - **Both.  Both is good.** Where options can run side by side, or rivals
-  can each be tried cheaply, both is the preferred pick: a comparison
+  can each be tried cheaply, both SHOULD be the pick: a comparison
   made before either is tried is a guess. Say what the second costs now
   and what switching to it later would cost. Speculate optimistically
   about potential learning, surprise benefits, and mitigated risks as a
@@ -287,14 +293,19 @@ call can be a standing order applied correctly.
 Chats are ephemeral; what lives only in the conversation is already lost.
 Hooks handle the mechanics unprompted.
 
-- **`/handoff` is mine.** Typed by me, it ends this session's work and
-  starts the next in one turn. No agent launches a session or wraps one up;
-  `/wrapup` is deprecated and also mine.
+- **Handing off the session is mine to ask for,** in any wording: `/handoff`, "hand
+  off", "yes, hand off". Asked, do it in one turn, by the steps in
+  `~/.claude/skills/handoff/SKILL.md`: end this session's work and start
+  the next. Never start or wrap
+  up a session unasked, and never tell me the command is mine to type.
+  `/wrapup` is deprecated.
 - **Capture ≠ activation.** Off-goal but real → card at discovery; trivial
   → drop; important and urgent → suggest a parallel session or subagent.
   Never a new workstream mid-session yet do not 'card' the 'small stuff'
   that must be fixed now in service of the goal.  If it is yours to do, bias for action and do it now.
-- **New sessions open from `worklist`.** WIP limit ~2–3.
+- **New sessions open from `worklist`.** No WIP limit by count: the only
+  limit on sessions running at once, mine or background, is what this
+  machine can carry, set in config.
 - **Ask early or not at all.** Front-load questions; inline only when the
   answer blocks the task; card the rest for batch review at wrap-up. Work
   unblocked and around obstacles.
@@ -417,18 +428,21 @@ Hooks handle the mechanics unprompted.
   afterward doesn't substitute.
 - A loop not worth a card is not worth telling me about.
 - **End with what remains, in one line, not a status bullet or
-  observation.** Work remaining → name it; `/handoff` is mine and launches
-  the next session. A decision or click-work card → its link. Nothing else
+  observation.** Work remaining → name it; a hand-off is mine to ask
+  for. A decision or click-work card → its link. Nothing else
   in a closing message.
 - **The last word is mine.** A closing message opens
   nothing: no new question, doubt, hint or "one more thing" — the log's
   `## For next time` list before the close, or nowhere, never my head. When I
   reply after it, record my words verbatim in the narrative log and answer in
   one line at most. Then stop.
-- **Every hand-off prompt names a recommended model and difficulty (effort)
-  setting,** and for a verify step past seconds, its measured cost or a cheap
-  form. Not optional, not only under `/handoff` — any prompt meant to be
-  pasted into a new session. A hand-off without these is unfinished.
+- **Every hand-off MUST name a recommended model and difficulty (effort)
+  setting,** and for a verify step past seconds, its measured cost or a
+  cheap form. A hand-off is anything written for another session to pick
+  up later, not only `/handoff`'s prompt: a card on any queue, a session
+  or hand-off card's brief, a prompt to copy and paste, a driver prompt
+  and each of its workers. Same MUST for every one, written as a line:
+  `Model: <model> · Effort: <effort>`.
 
 **A finding that reads like a real security or credential exposure never
 goes into a public repo's tracked files** — board, log, doc, commit

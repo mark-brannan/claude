@@ -633,6 +633,26 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual(nlog(ITEMS / f"{DONE}.md"), n9, "14.13: and nothing is written onto it")
         self.has("14.13: the checkpoint says so", rf"^{DONE} \(homed, done\): unchanged$", w.ckpt("e1e2e3e4"))
 
+        # 14.10: an older open item and a newer done one share a PR: the
+        # open one gets the line, and the finished one stays as it was. The
+        # store refuses a second create at a home with an open item, so the
+        # older one takes its home in a later line, as a claimed item does.
+        OLD = wi("99990000-aaaa", "create", "--id", "178557840588880000",
+                 "--brief", "see https://example.invalid/11", "the PR's open card")
+        NEW = wi("99990000-aaaa", "create", "--id", "178557840688880000", "--home", "o/r#11",
+                 "--brief", "see https://example.invalid/11", "the PR's finished card")
+        for line in ("status=ready", "status=claimed", "status=done evidence=https://example.invalid/11"):
+            wi("99990000-aaaa", "log", NEW, *line.split())
+        wi("99990000-aaaa", "log", OLD, "home=o/r#11")
+        self.assertEqual(wi("99990000-aaaa", "by-home", "--all", "o/r#11").split(),
+                         [OLD, "open", NEW, "done"], "the two share the home, the newer one done")
+        n11 = nlog(ITEMS / f"{NEW}.md")
+        w.run_hook("a7a8a9a0-0000-1111-2222", WORK, GH_PRS='[{"url":"https://github.com/o/r/pull/11"}]')
+        self.assertEqual(mine("a7a8a9a0"), [], "14.10: an open item beside a done one: nothing minted")
+        self.has("14.10: the older open item gets the stop line", r" a7a8a9a0 stop$", ITEMS / f"{OLD}.md")
+        self.assertEqual(nlog(ITEMS / f"{NEW}.md"), n11, "14.10: the newer done item is untouched")
+        self.has("14.10: the checkpoint names the open item", rf"^{OLD} \(homed\): stop$", w.ckpt("a7a8a9a0"))
+
         # 14.3: a session that claimed an item writes onto it and mints nothing.
         CARD = wi("99990000-aaaa", "create", "--id", "178557840199990000", "--brief",
                   "see https://example.invalid/1", "a card to claim")
