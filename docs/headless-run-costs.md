@@ -28,7 +28,7 @@ lands on the PR a row names; a row from a fork, or from an uploader `spend` does
 | Kind of run | Where its code lives | What records it |
 |---|---|---|
 | Agent-decision judge | this repo, `bin/agent-decision` | the tool writes the row locally |
-| Grind workers and other local `claude -p` | this repo | not this mechanism: transcripts exist and the session hooks price them |
+| Local `claude -p` runs | this repo | not this mechanism: transcripts exist and the session hooks price them |
 | PR review, maxims and arete checks | the shared claude-review workflow in mark-brannan/.github, called by every repo | the shared cost action |
 | Searoom issue trial | mark-brannan/searoom | the shared cost action |
 | Symphony boat-down triage | mark-brannan/symphony | the shared cost action |

@@ -21,7 +21,7 @@ has a `docs/decisions.md`, a row cites its line there.
 | The log is append-only, one line per touch: timestamp, session, `key=value` facts; every state fact is last-one-wins; no header, no cached fields; views fold from it | `work-item log`, `work-item show` |
 | A `briefed` line, no text, is required whenever the brief changes; git holds the versions | `work-item brief` writes it |
 | Card and brief are one thing seen two ways: the card is the one line a view shows, the brief its body and one home | views |
-| The item drives difficulty, never the run: `model=` and `effort=` are facts of the item, and the runner reads them; grind's own flags are deprecated | `work-item create` takes `--model` and `--effort` |
+| The item drives difficulty, never the run: `model=` and `effort=` are facts of the item, and the runner reads them | `work-item create` takes `--model` and `--effort` |
 | A hand-off is content a session leaves for its successor, in either loop, not a mechanism; the record must show whether it was taken up | the claim line on the log |
 | Every session creates its item at its first Stop, erring toward not losing the trail; the sweep that prunes old cards prunes the orphans too | the Stop hook |
 | The ad-hoc item for direct-prompt work that ends in a PR is written by the Stop hook at the first stop, reusing today's hand-off; its home is the PR, by `home=` | the Stop hook |
@@ -81,7 +81,7 @@ mechanics.
 | Awake / asleep replaces the sweep tick dialog, on condition that the counts (total, awake, asleep, by bucket and tag) are always shown and every count has a drill path | `worklist` |
 | One writer puts every worker-raised question on the board under Needs ruling; no separate questions file | the runner |
 | Scoping's in-flight step reads each open PR against the decided ledger: a PR whose scope a ruling closed gets the verdict "contradicts", with the ruling linked, in place of "in flight" | the scoping skill |
-| `worklist` keeps its name and roughly its shape: the combined list, lanes by owner; `grind --dry-run` keeps its own name for now, converging later | `worklist` |
+| `worklist` keeps its name and roughly its shape: the combined list, lanes by owner | `worklist` |
 
 ## Hooks and telemetry
 

@@ -340,7 +340,7 @@ on them.
 - Whether a lock-wait failure (job 5) should say more than the placeholder
   verdict.
 - What replaces job 8's release and refresh once the store's claim holds:
-  `work-item release` writes `status=ready`, which puts the item in grind's
+  `work-item release` writes `status=ready`, which puts the item in the ready
   queue, and a claim goes stale two hours after its holder's last line,
   which ties this to how often the hook writes.
 - What the hook needs from the environment to call `work-item`: the session

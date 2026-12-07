@@ -154,6 +154,23 @@ class HandoffStart(unittest.TestCase):
         self.assertEqual(self.marks(), ["handoff %s" % ID])
         self.assertIn("Finish it.", self.pickup.read_text())
 
+    def room(self, script):
+        (self.tool.parent / "dispatch-room").write_text("#!/bin/sh\n" + script)
+        (self.tool.parent / "dispatch-room").chmod(0o755)
+
+    def test_no_room_writes_the_body_and_starts_nothing(self):
+        self.room("echo 'no room: 1.0 GB available'; exit 1\n")
+        r = self.run_tool(ID, "--body", "-", stdin="Finish it.\nlink: b\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no room: 1.0 GB available; the hand-off is written", r.stderr)
+        self.assertEqual(self.bg(), [])
+        self.assertEqual(self.marks(), ["handoff %s" % ID])
+
+    def test_a_crashed_room_check_refuses_nothing(self):
+        self.room("echo 'Traceback' >&2; exit 1\n")
+        self.assertEqual(self.run_tool(ID).returncode, 0)
+        self.assertEqual(self.marks(), ["take %s" % ID])
+
     def test_no_id_starts_this_sessions_own_item(self):
         self.env["CLAUDE_CODE_SESSION_ID"] = "94e9fcb0-c89a-43c1-bfb1-0248dc3cfc6e"
         self.assertEqual(self.run_tool().returncode, 0)
