@@ -13,6 +13,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 
 **A real machine**
 - [Set up a new machine](#set-up-a-new-machine)
+- [Emergency: halt everything](#emergency-halt-everything)
 - [Emergency: turn a guard off](#emergency-turn-a-guard-off)
 - [Work without an agent](#work-without-an-agent)
 - [Install the languette plugin](#install-the-languette-plugin)
@@ -215,6 +216,20 @@ grep -q '.claude/bin' ~/.profile || printf '\nPATH="$HOME/.claude/bin:$PATH"\n' 
 
 Verify: start a session. The first line printed is the worklist brief.
 No brief → [state repo not found](#session-state-went-to-claudestateglobal).
+
+## Emergency: halt everything
+
+Every agent on this machine frozen and every cord linked here pulled, from any terminal:
+
+```bash
+~/.claude/bin/andon pull     # exit 0: every cord confirmed its stop; 1: stop the named ones by hand
+~/.claude/bin/andon          # pulled or not, and what each cord sees
+~/.claude/bin/andon reset    # yours alone: agents and machines may start again
+```
+
+Cords are the executables in `~/.config/andon/cords/`, one per machine, each linked from the repo that owns it.
+
+**When an agent pulls it.** A stop the user asks for, in any words, never waits. An agent may also pull the cord unasked, against a bar weighted by cost. A pull is always a high-cost event: every one brings a review of the pulling agent's full session transcript, at least once, and a post-mortem with root-cause analysis of the whole event, paid for in the user's time, toil and attention. So an agent pulls unasked only when the harm it sees under way is serious enough to be worth that cost, and when it is prepared to answer for the call, wrong pulls included. That something might be risky is not that bar: the cord is for harm under way, not a reflex to halt when unsure. Before it pulls unasked, the agent writes the harm it sees and why that harm is worth the pull's cost in its message text immediately before the pull call, so the post-mortem checks a claim the agent committed to beforehand, not one reconstructed afterwards.
 
 ## Emergency: turn a guard off
 
