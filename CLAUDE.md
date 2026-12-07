@@ -433,9 +433,13 @@ Hooks handle the mechanics unprompted.
   `## For next time` list before the close, or nowhere, never my head. When I
   reply after it, record my words verbatim in the narrative log and answer in
   one line at most. Then stop.
-- **Every hand-off prompt MUST name a recommended model and difficulty
-  (effort) setting,** and for a verify step past seconds, its measured cost
-  or a cheap form.
+- **Every hand-off MUST name a recommended model and difficulty (effort)
+  setting,** and for a verify step past seconds, its measured cost or a
+  cheap form. A hand-off is anything written for another session to pick
+  up later, not only `/handoff`'s prompt: a card on any queue, a session
+  or hand-off card's brief, a prompt to copy and paste, a driver prompt
+  and each of its workers. Same MUST for every one, written as a line:
+  `Model: <model> · Effort: <effort>`.
 
 **A finding that reads like a real security or credential exposure never
 goes into a public repo's tracked files** — board, log, doc, commit
