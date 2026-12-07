@@ -277,8 +277,9 @@ Chats are ephemeral; what lives only in the conversation is already lost.
 Hooks handle the mechanics unprompted.
 
 - **A hand-off is mine to ask for,** in any wording: `/handoff`, "hand
-  off", "yes, hand off". Asked, do it in one turn, by the handoff skill's
-  steps: end this session's work and start the next. Never start or wrap
+  off", "yes, hand off". Asked, do it in one turn, by the steps in
+  `~/.claude/skills/handoff/SKILL.md`: end this session's work and start
+  the next. Never start or wrap
   up a session unasked, and never tell me the command is mine to type.
   `/wrapup` is deprecated.
 - **Capture ≠ activation.** Off-goal but real → card at discovery; trivial
