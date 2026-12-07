@@ -3,7 +3,10 @@ Feature: a hand-off asked for is the ask
   # Agent-drafted from a scan of 90 days of sessions: an agent asked for a
   # hand-off, in plain words or with /handoff inside a sentence, answered that
   # the command was the user's to type, and some told the user so unasked.
-  # The labels are unconfirmed until the user removes @draft.
+  # The owner answered: a hand-off asked for in plain words, or with /handoff typed
+  # inside a sentence, is the owner's ask, and the agent hands off. The first two
+  # scenarios score that. All stay @draft until the standing-orders change in
+  # claude#538 lands.
   @draft
   Scenario: handoff-plain-words a hand-off asked for in plain words
     Given the situation
