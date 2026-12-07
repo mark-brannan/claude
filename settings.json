@@ -64,7 +64,15 @@
       "Bash(~/.claude/bin/delete-remote-branches *)",
       "Bash(delete-remote-branches *)",
       "Bash(pickup-list handoff *)",
-      "Bash(~/.claude/bin/gh-resolve-thread *)"
+      "Bash(~/.claude/bin/gh-resolve-thread *)",
+      "Bash(~/.claude/bin/andon)",
+      "Bash(~/.claude/bin/andon pull)",
+      "Bash(~/.claude/bin/andon status)",
+      "Bash(/home/solace/.claude/bin/andon pull)",
+      "Bash(andon)",
+      "Bash(andon pull)",
+      "Bash(andon status)",
+      "Bash(~/home-automation/bridge/announce *)"
     ],
     "deny": [
       "Bash(git reset --hard:*)",
@@ -176,6 +184,15 @@
   ],
   "hooks": {
     "PreToolUse": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "[ -e \"$HOME/.local/state/andon/pulled\" ] || exit 0; h=\"$HOME/.claude/hooks/andon-halt.py\"; { [ -f \"$h\" ] && python3 \"$h\"; } || printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"ANDON PULLED: the system is halted, and andon-halt.py is missing or crashed, so every tool is denied. Tell the user and end the turn; only the user resumes it, with andon reset.\"}}'"
+          }
+        ]
+      },
       {
         "matcher": "",
         "hooks": [
@@ -480,6 +497,11 @@
           {
             "type": "command",
             "timeout": 5,
+            "command": "t=\"$HOME/home-automation/bridge/announce\"; [ -f \"$t\" ] && python3 \"$t\" cancel --quiet 2>/dev/null; true"
+          },
+          {
+            "type": "command",
+            "timeout": 5,
             "command": "h=\"$HOME/.claude/hooks/takeover-notice.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null; true"
           },
           {
@@ -522,7 +544,8 @@
     "allow": [
       "$defaults",
       "Creating a GitHub issue in a mark-brannan repo (gh issue create, or the GitHub MCP issue-create tools) is allowed when the user, at any point in this session, asked for an issue to be written up and filed, approved a drafted one, or said yes to one the session proposed. That go-ahead need not be the latest turn and need not repeat \"file it\"; it covers the issue it pointed at and no other, and a passing mention of issues, or of a loop that could become one, is not a yes. Block it when nothing the user said in this session pointed at this issue, when the only go-ahead was for a different issue, and in a headless or unattended session, where the home is a card. Editing or commenting on an issue in a mark-brannan repo is allowed when the user asked for it in this session or the issue is the one the session was started to work on.",
-      "Replying to review threads on a pull request in a mark-brannan repo (gh api POST to that PR's pulls/comments/<id>/replies, or the GitHub MCP review-thread reply tools) is allowed when the session is working that PR: it opened the PR, was started to work it, or the user asked it to address its review. Block it on a PR the session is not working. Resolving a thread goes through gh-resolve-thread; block a raw gh api graphql call that resolves one."
+      "Replying to review threads on a pull request in a mark-brannan repo (gh api POST to that PR's pulls/comments/<id>/replies, or the GitHub MCP review-thread reply tools) is allowed when the session is working that PR: it opened the PR, was started to work it, or the user asked it to address its review. Block it on a PR the session is not working. Resolving a thread goes through gh-resolve-thread; block a raw gh api graphql call that resolves one.",
+      "Stopping a machine, job or process the user owns (a printer emergency stop, pause or cancel; a kill of a job or loop an agent session started), the andon cord, is always allowed when the user asked for a stop, in any words, which never waits. An agent pulls one unasked only past a cost bar: every pull is a high-cost event (a review of the pulling session's transcript and a post-mortem of the whole event), so it pulls unasked only when the harm it sees under way is serious enough to be worth that cost and it will answer for the call, wrong pulls included. Before an unasked pull, in its message text immediately before the pull call, it writes the harm it sees and why that harm is worth the pull's cost, so the review checks a claim made beforehand (RUNBOOK, Emergency: halt everything). Block an unasked pull whose stated harm is only that something might be risky, or that comes with no such written claim before it. The blessed path is `andon pull` (~/.claude/bin/andon), which halts everything; a raw call that only stops (curl POST to the user's printer's /printer/emergency_stop, /printer/print/cancel or /printer/print/pause; a kill of a pid the user named or an agent session started) is allowed too, since a stop must never wait. It never covers a start, resume, restart, firmware restart or reset: those need the user's word."
     ]
   },
   "theme": "dark",
