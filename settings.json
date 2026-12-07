@@ -71,7 +71,8 @@
       "Bash(/home/solace/.claude/bin/andon pull)",
       "Bash(andon)",
       "Bash(andon pull)",
-      "Bash(andon status)"
+      "Bash(andon status)",
+      "Bash(~/home-automation/bridge/announce *)"
     ],
     "deny": [
       "Bash(git reset --hard:*)",
@@ -492,6 +493,11 @@
           {
             "type": "command",
             "command": "h=\"$HOME/.claude/hooks/curia-roll.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null; true"
+          },
+          {
+            "type": "command",
+            "timeout": 5,
+            "command": "t=\"$HOME/home-automation/bridge/announce\"; [ -f \"$t\" ] && python3 \"$t\" cancel --quiet 2>/dev/null; true"
           },
           {
             "type": "command",
