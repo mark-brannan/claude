@@ -1,47 +1,47 @@
 #!/usr/bin/env python3
-# streams [show] [--by kind|subject|loop] [--all]
-# streams update [--limit N]
-# streams rename <id> <name...>
-# streams mark   <id> [kind=<k>] [loop=<l>] [subject=<words>]
-# streams merge  <id> <into-id>
-# streams split  <id> <name> <name> [<name>...]
-# streams dead   <id>        streams revive <id>
-# streams serve  [--port N]
-# streams init   <seed.json>
+# workstreams [show] [--by kind|subject|loop] [--all]
+# workstreams update [--limit N]
+# workstreams rename <id> <name...>
+# workstreams mark   <id> [kind=<k>] [loop=<l>] [subject=<words>]
+# workstreams merge  <id> <into-id>
+# workstreams split  <id> <name> <name> [<name>...]
+# workstreams dead   <id>        workstreams revive <id>
+# workstreams serve  [--port N]
+# workstreams init   <seed.json>
 #
-# A proof of concept: a list of the work streams one person has open, kept
+# A proof of concept: a list of the workstreams one person has open, kept
 # current by a cheap model and corrected by hand. Not yet a design; the
 # continuity curia holds the questions.
 #
-# A stream is a thing being worked on, in the user's words. Each carries three
+# A workstream is a thing being worked on, in the user's words. Each carries three
 # marks, and a folder is a group-by on one of them:
 #   subject  what the work is about
 #   kind     project | corrective | sharpening | unreadable
 #   loop     one (the work) | two (the rules that govern the work)
 #
-# `show` prints the folders, each with its five most recently touched streams
+# `show` prints the folders, each with its five most recently touched workstreams
 # (`--all` for every one). `update` reads each pickup item not yet placed (and
-# newer than `init`'s start) and asks Haiku, one call per session, which stream
+# newer than `init`'s start) and asks Haiku, one call per session, which workstream
 # it belongs to.
-# Haiku assigns a session to a stream or opens a new one, and nothing else: a
+# Haiku assigns a session to a workstream or opens a new one, and nothing else: a
 # rename, merge, split, close or revival it thinks is due comes back as one
 # line, shown after a `?`. A session whose item still shows `/pickup <item>` as
-# its prompt when `update` reads it inherits that item's stream with no call; the
+# its prompt when `update` reads it inherits that item's workstream with no call; the
 # item keeps only the last prompt, so that holds when `update` runs often, and a
 # session read later costs a call like any other. A pickup item is placed once;
 # one whose call failed is tried again on the next run.
 #
 # rename, mark, merge, split, dead and revive are the user's. Each appends one
 # line to corrections.jsonl, and every name the user gives goes into ledger.txt,
-# which Haiku is told to prefer. `split` closes the stream to new sessions and
+# which Haiku is told to prefer. `split` closes the workstream to new sessions and
 # opens the named ones under it; sessions already counted stay where they are.
 #
 # `serve` is the same list as a page on 127.0.0.1 (default port 8377), with the
 # same verbs as buttons. It refuses a request from any other origin.
 #
-# Files, under the state repo's state/global/streams (STREAMS_DIR overrides):
-# streams.json, corrections.jsonl, ledger.txt. STREAMS_PICKUP_DIR overrides
-# where pickup items are read; STREAMS_CLAUDE the model command (tests).
+# Files, under the state repo's state/global/workstreams (WORKSTREAMS_DIR overrides):
+# workstreams.json, corrections.jsonl, ledger.txt. WORKSTREAMS_PICKUP_DIR overrides
+# where pickup items are read; WORKSTREAMS_CLAUDE the model command (tests).
 # Exit 0 ok; 2 on a bad argument or no state directory, one stderr line.
 import contextlib
 import fcntl
@@ -60,19 +60,19 @@ LABEL = {"project": "Projects", "corrective": "Corrective actions", "sharpening"
          "unreadable": "Unreadable", "one": "Loop one: the work", "two": "Loop two: the rules"}
 TOP = 5
 
-SYSTEM = """You keep a list of one person's work streams. A stream is a thing they are working on, named in a few plain words the way they would say it. You are given the list as it stands and ONE new session. Decide which stream the session belongs to and reply with one JSON object, nothing else.
+SYSTEM = """You keep a list of one person's workstreams. A workstream is a thing they are working on, named in a few plain words the way they would say it. You are given the list as it stands and ONE new session. Decide which workstream the session belongs to and reply with one JSON object, nothing else.
 
 Rules:
-- Give the id of an existing stream when one fits. Otherwise "new", with a name in a few plain words. Prefer words from the names this person has used.
-- You never rename, merge, split, close or revive a stream. If you think one of those is due, say so in "suggest", one short line; otherwise null.
-- A stream marked closed has been split: use one of the streams opened from it. A stream marked dead takes the session only if nothing else fits; say so in "suggest".
-- For a new stream give "subject" (what the work is about; reuse a subject already in the list when one fits), "kind" and "loop".
+- Give the id of an existing workstream when one fits. Otherwise "new", with a name in a few plain words. Prefer words from the names this person has used.
+- You never rename, merge, split, close or revive a workstream. If you think one of those is due, say so in "suggest", one short line; otherwise null.
+- A workstream marked closed has been split: use one of the workstreams opened from it. A workstream marked dead takes the session only if nothing else fits; say so in "suggest".
+- For a new workstream give "subject" (what the work is about; reuse a subject already in the list when one fits), "kind" and "loop".
 - kind: "project"; "corrective" (something went wrong and this changes things so it does not recur); "sharpening" (nothing broke, this makes the work faster or better); "unreadable" (the record says too little to tell).
 - loop: "one" (doing the work) or "two" (changing the rules, standing orders or governing documents the work runs under).
 - "next" is the session's single next step and "open" its open question, each one short line in the session's own words, or null.
 
 Reply shape:
-{"stream": "<stream id>" | "new", "name": "<for new>" | null, "subject": "<for new>" | null, "kind": "<for new>" | null, "loop": "<for new>" | null, "next": "<one line>" | null, "open": "<one line>" | null, "suggest": "<one line>" | null}"""
+{"workstream": "<workstream id>" | "new", "name": "<for new>" | null, "subject": "<for new>" | null, "kind": "<for new>" | null, "loop": "<for new>" | null, "next": "<one line>" | null, "open": "<one line>" | null, "suggest": "<one line>" | null}"""
 
 
 class Bad(Exception):
@@ -80,34 +80,34 @@ class Bad(Exception):
 
 
 def home():
-    d = os.environ.get("STREAMS_DIR")
+    d = os.environ.get("WORKSTREAMS_DIR")
     if not d:
         sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
         import state
         root = state.state_dir_or_none()
         if not root:
-            raise Bad("no state repo on this machine; set STREAMS_DIR")
-        d = root + "/streams"
+            raise Bad("no state repo on this machine; set WORKSTREAMS_DIR")
+        d = root + "/workstreams"
     return Path(d)
 
 
 def pickup_dir():
-    return Path(os.environ.get("STREAMS_PICKUP_DIR") or home().parent / "pickup")
+    return Path(os.environ.get("WORKSTREAMS_PICKUP_DIR") or home().parent / "pickup")
 
 
 def load():
-    p = home() / "streams.json"
+    p = home() / "workstreams.json"
     if not p.exists():
-        raise Bad("no streams.json in %s; run `streams init <seed.json>`" % home())
+        raise Bad("no workstreams.json in %s; run `workstreams init <seed.json>`" % home())
     return json.loads(p.read_text(encoding="utf-8"))
 
 
 def save(st):
     home().mkdir(parents=True, exist_ok=True)
-    tmp = home() / ("streams.json.%d.tmp" % os.getpid())
+    tmp = home() / ("workstreams.json.%d.tmp" % os.getpid())
     tmp.write_text(json.dumps(st, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    tmp.replace(home() / "streams.json")
+    tmp.replace(home() / "workstreams.json")
 
 
 @contextlib.contextmanager
@@ -141,18 +141,18 @@ def remember(name):
 def new_stream(st, name, subject, kind, loop, parent=None):
     st["n"] = st.get("n", 0) + 1
     sid = "s%d" % st["n"]
-    st["streams"][sid] = {"name": name, "subject": subject or name, "kind": kind if kind in KINDS else "project",
+    st["workstreams"][sid] = {"name": name, "subject": subject or name, "kind": kind if kind in KINDS else "project",
                           "loop": loop if loop in LOOPS else "one", "sessions": 0, "next": None, "open": None,
                           "last": "", "refs": []}
     if parent:
-        st["streams"][sid]["from"] = parent
+        st["workstreams"][sid]["from"] = parent
     return sid
 
 
 def get(st, sid):
-    if sid not in st["streams"]:
-        raise Bad("no stream %s" % sid)
-    return st["streams"][sid]
+    if sid not in st["workstreams"]:
+        raise Bad("no workstream %s" % sid)
+    return st["workstreams"][sid]
 
 
 # --- the user's verbs -------------------------------------------------------
@@ -160,7 +160,7 @@ def get(st, sid):
 def correct(st, verb, a):
     """Apply one of the user's verbs to st and log it. Returns a line to print."""
     if verb not in ("rename", "mark", "merge", "split", "dead", "revive") or not a:
-        raise Bad("usage: streams rename|mark|merge|split|dead|revive <id> ...")
+        raise Bad("usage: workstreams rename|mark|merge|split|dead|revive <id> ...")
     s = get(st, a[0])
     if verb == "rename":
         name = " ".join(a[1:]).strip()
@@ -194,10 +194,10 @@ def correct(st, verb, a):
         for f, sid in st["seen"].items():
             if sid == a[0]:
                 st["seen"][f] = a[1]
-        for o in st["streams"].values():
+        for o in st["workstreams"].values():
             if o.get("from") == a[0]:
                 o["from"] = a[1]
-        del st["streams"][a[0]]
+        del st["workstreams"][a[0]]
         out = "%s merged into %s %s" % (a[0], a[1], d["name"])
     elif verb == "split":
         if len(a) < 3:
@@ -240,7 +240,7 @@ def ask(prompt):
     with tempfile.TemporaryDirectory() as tmp:
         sysfile = os.path.join(tmp, "system.txt")
         Path(sysfile).write_text(SYSTEM, encoding="utf-8")
-        cmd = [os.environ.get("STREAMS_CLAUDE", "claude"), "-p", "--model", "haiku", "--tools", "",
+        cmd = [os.environ.get("WORKSTREAMS_CLAUDE", "claude"), "-p", "--model", "haiku", "--tools", "",
                "--setting-sources", "", "--max-turns", "1", "--output-format", "json",
                "--no-session-persistence", "--append-system-prompt-file", sysfile]
         try:
@@ -263,7 +263,7 @@ def ask(prompt):
 
 def listing(st):
     rows = []
-    for sid, s in st["streams"].items():
+    for sid, s in st["workstreams"].items():
         flag = " [dead]" if s.get("dead") else " [closed, split]" if s.get("closed") else ""
         src = " (opened from %s)" % s["from"] if s.get("from") else ""
         rows.append("%s | %s | subject: %s | %s | loop %s%s%s" % (sid, s["name"], s["subject"], s["kind"], s["loop"], src, flag))
@@ -271,9 +271,9 @@ def listing(st):
 
 
 def take(st, sid, fname, r=None, branch=""):
-    """Count one session into a stream; Haiku's reply may set next, open and a suggestion."""
+    """Count one session into a workstream; Haiku's reply may set next, open and a suggestion."""
     r = r or {}
-    s = st["streams"][sid]
+    s = st["workstreams"][sid]
     s["sessions"] += 1
     s["last"] = fname
     s["refs"] = (s["refs"] + [fname])[-TOP:]
@@ -292,22 +292,22 @@ def inherited(st, prompt):
     if not m:
         return None
     want = m.group(1).removesuffix(".md")
-    return next((sid for f, sid in st["seen"].items() if f.removesuffix(".md") == want and sid in st["streams"]), None)
+    return next((sid for f, sid in st["seen"].items() if f.removesuffix(".md") == want and sid in st["workstreams"]), None)
 
 
 def place(p, sid, how, r=None, branch=""):
     """Count one session in, against the state as it is now, under the lock.
-    Returns (stream id, its name, how it was placed)."""
+    Returns (workstream id, its name, how it was placed)."""
     r = r or {}
     with locked():
         st = load()
-        if sid not in st["streams"]:
+        if sid not in st["workstreams"]:
             name = (r.get("name") or branch or p.stem).strip()
             sid, how = new_stream(st, name, r.get("subject"), r.get("kind"), r.get("loop")), "new"
         take(st, sid, p.name, r, branch)
         st["last"] = max(st.get("last", ""), p.name)
         save(st)
-        return sid, st["streams"][sid]["name"], how
+        return sid, st["workstreams"][sid]["name"], how
 
 
 def update(limit=None):
@@ -332,13 +332,13 @@ def update(limit=None):
             sid, name, how = place(p, sid, "inherited", branch=branch)
         else:
             names = ledger()
-            r, c, err = ask("STREAMS\n%s\n\nNAMES THIS PERSON HAS USED\n%s\n\nSESSION\nbranch: %s\ntitle: %s\nlast prompt: %s\nhand-off:\n%s\n"
+            r, c, err = ask("WORKSTREAMS\n%s\n\nNAMES THIS PERSON HAS USED\n%s\n\nSESSION\nbranch: %s\ntitle: %s\nlast prompt: %s\nhand-off:\n%s\n"
                             % (listing(st), "\n".join(names) or "(none yet)", branch, title or "(none)", prompt[:600], text[:1500] or "(none)"))
             calls, cost = calls + 1, cost + c
             if err:
                 print("%s  FAILED %s; tried again next run" % (p.name, err))
                 continue
-            sid, name, how = place(p, r.get("stream"), "assigned", r, branch)
+            sid, name, how = place(p, r.get("workstream"), "assigned", r, branch)
         print("%s  %-9s %s %s" % (p.name, how, sid, name))
     print("%d sessions read, %d calls, $%.4f, %d s" % (len(files[:limit]), calls, cost, time.time() - t0))
 
@@ -347,7 +347,7 @@ def update(limit=None):
 
 def folders(st, by):
     groups = {}
-    for sid, s in st["streams"].items():
+    for sid, s in st["workstreams"].items():
         if not s.get("dead"):
             groups.setdefault(s[by], []).append((sid, s))
     out = []
@@ -361,7 +361,7 @@ def folders(st, by):
 def show(st, by="kind", everything=False):
     lines = []
     for key, rows, total in folders(st, by):
-        lines.append("%s  %d sessions, %d %s" % (LABEL.get(key, key), total, len(rows), "stream" if len(rows) == 1 else "streams"))
+        lines.append("%s  %d sessions, %d %s" % (LABEL.get(key, key), total, len(rows), "workstream" if len(rows) == 1 else "workstreams"))
         for sid, s in rows if everything else rows[:TOP]:
             lines.append("  %-4s %s  (%d)%s" % (sid, s["name"], s["sessions"], "  [split]" if s.get("closed") else ""))
             for k in ("next", "open"):
@@ -372,13 +372,13 @@ def show(st, by="kind", everything=False):
         if not everything and len(rows) > TOP:
             lines.append("  ... %d more (--all)" % (len(rows) - TOP))
         lines.append("")
-    dead = sum(1 for s in st["streams"].values() if s.get("dead"))
+    dead = sum(1 for s in st["workstreams"].values() if s.get("dead"))
     if dead:
         lines.append("%d dead, hidden" % dead)
     return "\n".join(lines).rstrip()
 
 
-PAGE = r"""<!doctype html><meta charset="utf-8"><title>Work streams</title>
+PAGE = r"""<!doctype html><meta charset="utf-8"><title>Workstreams</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light dark}
@@ -412,11 +412,11 @@ function leaf([id,s]){let h='<details data-k="'+id+'"'+(OPEN.has(id)?" open":"")
  return h+'<div class="acts"><button onclick="ren(\''+id+'\')">Rename</button><button onclick="subj(\''+id+'\')">'+esc(s.subject)+'</button>'+sel(id,"kind",KINDS,s.kind)+sel(id,"loop",LOOPS,s.loop)+
  '<button onclick="mer(\''+id+'\')">Merge into</button><button onclick="spl(\''+id+'\')">Split</button><button onclick="act(\'dead\',[\''+id+'\'])">Dead</button></div></details>'}
 function draw(){document.querySelectorAll(".bar button").forEach(b=>b.classList.toggle("on",b.dataset.d==DIM));
- const g={};let dead=0;Object.entries(ST.streams).forEach(e=>{if(e[1].dead){dead++;return}(g[e[1][DIM]]=g[e[1][DIM]]||[]).push(e)});
+ const g={};let dead=0;Object.entries(ST.workstreams).forEach(e=>{if(e[1].dead){dead++;return}(g[e[1][DIM]]=g[e[1][DIM]]||[]).push(e)});
  const rows=Object.entries(g).map(([k,v])=>({k,v:v.sort((a,b)=>(b[1].last||"").localeCompare(a[1].last||"")||b[1].sessions-a[1].sessions),t:v.reduce((x,e)=>x+e[1].sessions,0)}))
   .sort((a,b)=>(a.k.toLowerCase()=="unreadable")-(b.k.toLowerCase()=="unreadable")||b.t-a.t);const max=Math.max(1,...rows.map(r=>r.t));
  document.getElementById("out").innerHTML=rows.map(r=>{const k="f:"+r.k,rest=r.v.slice(TOP);
-  return '<details data-k="'+esc(k)+'"'+(OPEN.has(k)?" open":"")+'><summary><b>'+esc(LABEL[r.k]||r.k)+'</b><span class="meter" style="width:'+Math.round(90*r.t/max)+'px"></span><span class="n">'+r.t+' sessions · '+r.v.length+' streams</span></summary>'+
+  return '<details data-k="'+esc(k)+'"'+(OPEN.has(k)?" open":"")+'><summary><b>'+esc(LABEL[r.k]||r.k)+'</b><span class="meter" style="width:'+Math.round(90*r.t/max)+'px"></span><span class="n">'+r.t+' sessions · '+r.v.length+' workstreams</span></summary>'+
   r.v.slice(0,TOP).map(leaf).join("")+(rest.length?'<details data-k="'+esc(k)+':more"'+(OPEN.has(k+":more")?" open":"")+'><summary><b>'+rest.length+' more</b></summary>'+rest.map(leaf).join("")+'</details>':"")+'</details>'}).join("");
  document.querySelectorAll("details").forEach(d=>d.ontoggle=()=>{d.open?OPEN.add(d.dataset.k):OPEN.delete(d.dataset.k)});
  document.getElementById("foot").textContent=(dead?dead+" dead, hidden. ":"")+"Last session read: "+(ST.last||"none")}
@@ -473,18 +473,18 @@ def serve(port):
 
 
 def init(seed):
-    if (home() / "streams.json").exists():
-        raise Bad("streams.json already exists in %s" % home())
-    st = {"n": 0, "streams": {}, "seen": {}, "last": ""}
+    if (home() / "workstreams.json").exists():
+        raise Bad("workstreams.json already exists in %s" % home())
+    st = {"n": 0, "workstreams": {}, "seen": {}, "last": ""}
     d = json.loads(Path(seed).read_text(encoding="utf-8"))
-    for row in d["streams"]:
+    for row in d["workstreams"]:
         sid = new_stream(st, row["name"], row.get("subject"), row.get("kind"), row.get("loop"))
-        st["streams"][sid].update(sessions=int(row.get("sessions") or 0), next=row.get("next"), open=row.get("open"))
+        st["workstreams"][sid].update(sessions=int(row.get("sessions") or 0), next=row.get("next"), open=row.get("open"))
     st["floor"] = st["last"] = d.get("last") or max((p.name for p in pickup_dir().glob("*.md")), default="")
     for name in d.get("ledger") or []:
         remember(name)
     save(st)
-    return "%d streams; sessions after %s are new" % (len(st["streams"]), st["last"] or "the start")
+    return "%d workstreams; sessions after %s are new" % (len(st["workstreams"]), st["last"] or "the start")
 
 
 def opt(a, flag, default=None):
@@ -513,7 +513,7 @@ def main(a):
         serve(int(opt(a, "--port", "8377")))
     elif verb == "init":
         if len(a) != 1:
-            raise Bad("usage: streams init <seed.json>")
+            raise Bad("usage: workstreams init <seed.json>")
         print(init(a[0]))
     else:
         with locked():
@@ -527,7 +527,7 @@ if __name__ == "__main__":
     try:
         main(sys.argv[1:])
     except Bad as e:
-        sys.stderr.write("streams: %s\n" % e)
+        sys.stderr.write("workstreams: %s\n" % e)
         sys.exit(2)
     except (BrokenPipeError, KeyboardInterrupt):
         sys.exit(0)
