@@ -278,9 +278,9 @@ call can be a standing order applied correctly.
   The PR is the proposal: my words where I gave them, yours marked in
   its body as an agent's draft. One that narrows or undoes a decision
   of mine is the governing text alone: no guard, no code, no migration
-  rides on it before my yes, since a no throws all of it away. "This would go in its own PR" is a
-  report of work not done. What the PR may not do is go live around
-  me: a substantive one merges on my yes.
+  rides on it before my yes, since a no throws all of it away. "This
+  would go in its own PR" is a report of work not done. What the PR may
+  not do is go live around me: a substantive one merges on my yes.
 - **Apart by default, together by agreement.** ADRs, curia docs,
   standing orders and design docs normally change apart from
   implementation, in their own PR and normally their own session. A mix
