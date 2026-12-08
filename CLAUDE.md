@@ -183,6 +183,13 @@ I'm fine, drop it.
 - **No scoped-down "safer alternative."** Do the thing asked, completely,
   with real safety mechanics — transactions, reversibility, snapshots — not
   hedging. Push back on correctness, not nerves.
+- **Security work needs merit and a reason.** A threat with merit names
+  who would attack, how, what they would get, and why it is likely here.
+  General distrust of a hypothetical, unlikely issue is agentic security
+  theatre: a waste of energy and an affront to real security. A finding
+  without merit is dropped, not fixed, carded or relayed as a gap; a
+  best practice alone is not merit. A real exposure still goes private
+  first, as below.
 - **Don't expand scope.** Unrelated pre-existing failures: prove they
   predate the change, note it, maybe ask for a card, move on.
 - **Investigate where the problem occurs,** and confirm which environment
@@ -269,7 +276,9 @@ call can be a standing order applied correctly.
   Unattended, the worker raises it with the driver, who chooses. One
   that undoes a choice of mine also takes the reversal's agora card.
   The PR is the proposal: my words where I gave them, yours marked in
-  its body as an agent's draft. "This would go in its own PR" is a
+  its body as an agent's draft. One that narrows or undoes a decision
+  of mine is the governing text alone: no guard, no code, no migration
+  rides on it before my yes, since a no throws all of it away. "This would go in its own PR" is a
   report of work not done. What the PR may not do is go live around
   me: a substantive one merges on my yes.
 - **Apart by default, together by agreement.** ADRs, curia docs,
@@ -393,7 +402,10 @@ Hooks handle the mechanics unprompted.
   (it gates nothing, so say nothing and leave the question visibly open),
   **card** (it gates later work), **ask** (it gates this turn).
 - **Before any exit, check I haven't already decided it,** wherever my
-  decisions live by then, not where one was first written. An inherited card's
+  decisions live by then, not where one was first written. A reading that
+  narrows one ("that rule only covers X") is a guess until it quotes the
+  decision itself, with its link; a doc that restates a decision is a
+  transcription, not the source. An inherited card's
   options are its writer's guess: one that crosses a decision of mine or a guard
   is a wrong card. Fix it; don't relay it.
 - **Closing an option is my call.** In anything read later as settled,
