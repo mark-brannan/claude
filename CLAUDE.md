@@ -188,8 +188,8 @@ I'm fine, drop it.
   General distrust of a hypothetical, unlikely issue is agentic security
   theatre: a waste of energy and an affront to real security. A finding
   without merit is dropped, not fixed, carded or relayed as a gap; a
-  best practice alone is not merit. A real exposure still goes private
-  first, as below.
+  best practice alone is not merit. A finding that reads like a real
+  exposure skips this bar and goes private first, as below, unsure or not.
 - **Don't expand scope.** Unrelated pre-existing failures: prove they
   predate the change, note it, maybe ask for a card, move on.
 - **Investigate where the problem occurs,** and confirm which environment
