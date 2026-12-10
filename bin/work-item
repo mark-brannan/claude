@@ -552,11 +552,18 @@ def parse_create(args):
     return opt, brief, has_brief, title
 
 
+def lock_home(home):
+    """Hold <home>'s lock, so a find-then-create on it is one step for every writer."""
+    return hold_lock("home." + re.sub(r"[^\w.-]", "_", home), home)
+
+
 def create(args):
     opt, brief, has_brief, title = parse_create(args)
-    for f in open_homed(opt["home"]) if opt["home"] else []:
-        refuse(f"{opt['home']} is already the home of open item {f['id']} "
-               f"({f['title']}); claim that one")
+    if opt["home"]:
+        _held = lock_home(opt["home"])  # noqa: F841
+        for f in open_homed(opt["home"]):
+            refuse(f"{opt['home']} is already the home of open item {f['id']} "
+                   f"({f['title']}); claim that one")
     write_item(opt, brief, has_brief, title)
 
 
@@ -578,7 +585,7 @@ def ensure(args):
     if not opt["id"]:
         die("ensure takes --id <id>: the caller's own id, from card-id new")
     me()  # a run outside a session is refused before anything is found or made
-    _held = hold_lock("home." + re.sub(r"[^\w.-]", "_", opt["home"]), opt["home"])  # noqa: F841
+    _held = lock_home(opt["home"])  # noqa: F841
     found = homed_one(opt["home"])
     if found:
         print(found["id"])

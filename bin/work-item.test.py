@@ -463,6 +463,17 @@ class WorkItemTest(unittest.TestCase):
         self.assertEqual(ok(A, "by-home", "o/r#12").split("\t")[0], ids.pop(), "and that is the one item there")
         self.assertEqual(len(ok(A, "by-home", "o/r#12").splitlines()), 1, "and only one was made")
 
+    def test_18c_creates_and_ensures_at_once_make_one_item(self):
+        procs = [subprocess.Popen([sys.executable, str(WI), "ensure" if n % 2 else "create",
+                                   "--id", f"17000009{n:02d}077c62eb", "--home", "o/r#13", "--brief", LINK,
+                                   f"Racer {n}"], env={**os.environ, "CLAUDE_CODE_SESSION_ID": A},
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                 for n in range(10, 16)]
+        for p in procs:
+            p.communicate()
+        self.assertEqual(len(ok(A, "by-home", "o/r#13").splitlines()), 1,
+                         "creates and ensures at once on one home make one item")
+
     def test_11_lookup(self):
         self.assertEqual(run(A, "show", "1790000000ffffffff").returncode, 1, "an unknown id is not found")
         self.assertEqual(run(A, "fold", "179000").returncode, 2, "a malformed id is refused")
