@@ -307,6 +307,20 @@ class CloneSyncTest(unittest.TestCase):
         ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").stdout.split()[0]
         self.assertEqual(git(self.top, "show", f"{ref}:q/fab/gerbers/top.gbr").stdout, "local rebuild\n")
 
+    def test_mine_policy_keeps_a_build_of_edited_sources_when_a_plain_file_sits_beside_it(self):
+        self.policy("mine")
+        self.push_files({".gitattributes": "*.gbr linguist-generated\n", "q/board.kicad_pcb": "b1\n",
+                         "q/fab/gerbers/top.gbr": "g1\n", "q/fab/gerbers/README.md": "notes\n"})
+        self.fire()
+        self.write(self.top, "q/board.kicad_pcb", "my edit\n")
+        self.write(self.top, "q/fab/gerbers/top.gbr", "my build\n")
+        before = self.head(self.top)
+        self.push_files({"q/fab/gerbers/top.gbr": "g2\n"})
+        out = self.fire()
+        self.assertEqual(self.head(self.top), before)
+        self.assertEqual((self.top / "q/fab/gerbers/top.gbr").read_text(), "my build\n")
+        self.assertIn("q/fab/gerbers/top.gbr", out["systemMessage"])
+
     def test_stop_is_silent_when_offline(self):
         git(self.top, "remote", "set-url", "origin", str(Path(self.tmp.name) / "gone.git"))
         self.assertIsNone(self.fire(event="Stop"))
