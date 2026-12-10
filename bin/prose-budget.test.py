@@ -701,6 +701,16 @@ class NarrationTest(RepoCase):
         self.assertEqual(self.hits("split out of the big one\n"), ["split out of"])
         self.assertEqual(self.hits("clean prose\n"), [])
 
+    def test_refs_on_a_decisions_line_are_provenance(self):
+        self.assertEqual(self.hits("- 2026-12-10 keep it, see PR #12 and colregs#4\n"), [])
+        self.assertEqual(self.hits("* 2026-12-10 keep it, mark-brannan/claude#12\n"), [])
+        self.assertEqual(self.hits("keep it, see PR #12 and colregs#4\n"), ["PR #12", "colregs#4"])
+        self.assertEqual(self.hits("- keep it, see PR #12\n"), ["PR #12"])
+        self.assertEqual(self.hits("2026-12-10 keep it, see PR #12\n"), ["PR #12"])
+
+    def test_other_narration_on_a_decisions_line_still_counts(self):
+        self.assertEqual(self.hits("- 2026-12-10 agreed in this session, PR #12\n"), ["this session"])
+
     def test_disable_scope_and_extra_patterns(self):
         self.assertEqual(self.hits("PR #12\n", {"disable": ["pr"]}), [])
         self.assertEqual(self.hits("PR #12\n", {"scope": {"pr": ["docs/**"]}}), [])

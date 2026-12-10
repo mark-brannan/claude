@@ -67,6 +67,9 @@ DECISION_VERBS = ["ruled", "ruling", "decided", "approved"]
 DECISION_LINE = re.compile(r"^\s*[-*]\s+\d{4}-\d{2}-\d{2}\b")
 QUOTED = re.compile(r'"[^"]*"|“[^”]*”|`[^`]*`')
 MUST_BUDGET_FROM = 200
+# On a decisions line an issue or PR ref is the link the line must carry, so
+# it is provenance, not session narration.
+PROVENANCE_REFS = ("pr", "issue")
 
 NARRATION = {
     "pr": r"\bPR ?#?\d+\b",
@@ -787,7 +790,10 @@ class Checker:
             active = {k: v for k, v in compiled.items() if k not in cfg["scope"] or matches(cfg["scope"][k], f)}
             for lineno, unit in self._narration_units(f):
                 h = hash12(unit)
+                decision = DECISION_LINE.match(unit) is not None
                 for name, rx in active.items():
+                    if decision and name in PROVENANCE_REFS:
+                        continue
                     for m in rx.finditer(unit):
                         hit = m.group(0)
                         g = next((e for e in unused if e.get("file") == f
