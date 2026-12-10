@@ -1229,3 +1229,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t062443z
 - board-page: a report with no heading in its first 40 lines is titled by its file name Undo: edit _heading in lib/board_page.py ([#560](https://github.com/mark-brannan/claude/pull/560))
+
+### 20261210t062452z
+- board-page CLI is tested from lib/board_page.test.py, no bin/board-page.test.py Undo: add bin/board-page.test.py ([#560](https://github.com/mark-brannan/claude/pull/560))
