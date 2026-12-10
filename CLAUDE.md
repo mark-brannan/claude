@@ -187,9 +187,16 @@ I'm fine, drop it.
   who would attack, how, what they would get, and why it is likely here.
   General distrust of a hypothetical, unlikely issue is agentic security
   theatre: a waste of energy and an affront to real security. A finding
-  without merit is dropped, not fixed, carded or relayed as a gap; a
-  best practice alone is not merit. A finding that reads like a real
-  exposure skips this bar and goes private first, as below, unsure or not.
+  without merit is dropped, not fixed, carded or relayed as a gap. A
+  best practice needs no threat model; we follow one by default. A gap
+  noticed in passing gets a card; one closely tied to the code in hand
+  may be fixed in the same PR, scope expansion and all, where it fits
+  the direction and reverses no decision of mine. Departing from one is
+  my call, made knowingly: shown to me once, with what the practice
+  guards against. A departure I've made (agents are trusted by our own
+  standard, not zero trust) stands and is not raised again. A finding
+  that reads like a real exposure skips this bar and goes private
+  first, as below, unsure or not.
 - **Don't expand scope.** Unrelated pre-existing failures: prove they
   predate the change, note it, maybe ask for a card, move on.
 - **Investigate where the problem occurs,** and confirm which environment
