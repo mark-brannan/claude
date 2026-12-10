@@ -159,10 +159,13 @@ def main():
     except urllib.error.HTTPError as e:
         print(f"presence-export: Home Assistant at {a.url} answered {e.code}", file=sys.stderr)
         return 1
-    except (urllib.error.URLError, socket.timeout, OSError, ValueError):
+    except (urllib.error.URLError, socket.timeout, OSError):
         if not a.quiet:
             print(f"presence-export: no Home Assistant at {a.url}; nothing to export")
         return 0
+    except ValueError:
+        print(f"presence-export: Home Assistant at {a.url} did not answer JSON", file=sys.stderr)
+        return 1
     changes = got[0] if got and isinstance(got[0], list) else []
     rows = aggregate(changes, start, now, before=int(now // 60))
     by_day = {}
