@@ -40,7 +40,9 @@ worklist awake/asleep lands, filter to awake only. -->
 numbered list capped at 12, each line the card's own one-line question (the
 card line, last column) so the user can think before the first ruling. If
 the docket is longer, end with "+N more". It is a preview: no dialog, no
-subagent, no brief read.
+subagent, no brief read. Under it, once per sitting, one line says what
+**Other** takes on any dialog: `confer <your opening words>` and
+`defer <why>` (see [What Other carries](#what-other-carries)).
 
 **Admission** (pencil, the agent's proposal in the one-entry-point
 curia's §6, "The agora petition"; not ruled). Each candidate passes one
@@ -100,7 +102,8 @@ Every item this skill touches gets, and keeps:
 - **Input** — the exact question, one sentence, answerable yes / no / a
   number / a named choice, plus the five fields `default`, `undo`,
   `until`, `risk`, `evidence`. Not "figure out X"; that is unscoped work, sent back
-  to be scoped.
+  to be scoped. A card may carry more than one question; each is its own
+  sentence and gets its own dialog, never two joined in one.
 - **Output** — exactly one of:
   - **Ruling** — the user answers; the ruling is written at once where
     [Where a ruling lands](#where-a-ruling-lands) says. The card retires in the same turn, per
@@ -118,7 +121,16 @@ Every item this skill touches gets, and keeps:
     which, and what still blocks (`~/.claude/bin/work-item log <id> 'unblocked: <which>,
     still blocked by <what>'`; single-quoted, with no `=` or `'` in the
     words, since a `key=value` word moves the item or sets a fact).
-  - **Confer** — the user's one word; the item leaves the sitting for a
+  - **Deferred** — the user typed `defer` or `skip`, or dismissed the
+    dialog. The item stays open and leaves this sitting. It is read as a
+    rating of the question, not of the user: it may be a poor question,
+    or lack the context to answer. Record it
+    (`~/.claude/bin/work-item log <id> deferred=<YYYY-MM-DD>`, then the
+    user's why, if any, as a second log line in their words) and send it
+    back to be rewritten before it is asked again
+    (`~/.claude/bin/work-item log <id> owner=agent 'rewrite the question: deferred at the agora'`).
+    Never re-ask it in the same sitting, and never ask why.
+  - **Confer** — the user's word, typed; the item leaves the sitting for a
     one-off confer session (see below). Not a failure of the item; a
     rating of its difficulty and possibly of the question's quality.
     Not a curia: the agora is the second of the curia skill's gates, and
@@ -179,13 +191,16 @@ a PR or comments on an issue just to record a private ruling.
    procedure). -->
 2. The sitting checks the brief is still true: a link it read that changed
    after its `read_at` (`gh ... --json updatedAt`, `git log -1`) sends it
-   back to a subagent for a fresh brief. Then it shows the brief and asks
-   the question in one `AskUserQuestion` dialog, `multiSelect` when
-   outcomes combine (fold and rule): the agent's pick first and why, then
-   the alternatives. Every question carries **X of Y** and the total.
+   back to a subagent for a fresh brief. Then it shows the item in two
+   parts, [the story, then the dialog](#the-story-then-the-dialog).
    Nothing else from the subagent enters the sitting's context.
-3. The user rules: yes / no / a value / **confer** / other.
-4. Apply the output per the contract, immediately; don't batch.
+3. The user rules: yes / no / a value / a named choice, or types
+   **confer** or **defer** in Other.
+4. Apply the output per the contract, immediately; don't batch. The
+   user never waits on it: the commands that record one ruling go out in
+   the same message as the next item's story and dialog, so they run
+   while the user reads. A write that fails is said in the first line
+   after the next answer, before anything else.
    Then commit and push what the ruling touched in the state repo, by
    path: the card, the brief and the ruling's log line (`work-item`
    writes only edit files). Never `git add state/` or `-A`, and the
@@ -210,11 +225,79 @@ a PR or comments on an issue just to record a private ruling.
    A held edit trips every other session's kanban-gate until Stop.
 5. Discard the subagent. Next item.
 
+## The story, then the dialog
+
+The user's form, from the curia-loop roll, 2026-12-10: no long text
+inside the dialog. What the user needs in order to answer comes first, as
+an ordinary chat message with formatting and whitespace; the dialog
+under it holds a short, focused question and nothing else.
+
+**The story** is the brief, laid out for reading, in this order. A part
+with nothing to say is left out, never padded.
+
+```
+── 3 of 41 ─────────────────────────────────────────
+
+<The question as a plain title, no repo-and-number>
+
+The story.  <What happened, as a short narrative: when, where, what
+the agent or the user ran into. A user story or plain background.>
+
+<Examples, known cases, a table, a chart: whatever lets the user see
+it. Lists and tables over paragraphs.>
+
+What's at stake.  <What each answer unblocks, costs or risks.>
+
+Not known.  <What nobody has checked, said plainly.>
+
+Recommendation.  <The agent's pick and why, and its worry about it.>
+```
+
+Every term the user would have to ask "what does that mean?" about is
+said in its own words here, with the technical name kept beside it: a
+clear technical term beats a plain word stretched over a hidden meaning.
+A reference by number alone (a PR, an issue, a card id) never stands in
+for what the thing is.
+
+**The dialog** is one `AskUserQuestion` call holding one question:
+
+- The question is one short sentence, about 120 characters at most (the
+  agent's number). No background, no count, no reason for the pick: all
+  of that is in the story above it.
+- **X of Y** goes in the dialog's `header`, never in the question.
+- The options are answers, up to four, the agent's pick first and marked
+  `(Recommended)`. Each label is a few words; an option's description
+  is one line or empty. `multiSelect` when outcomes combine (fold and
+  rule).
+- A card with more than one question shows its story once, then asks
+  each question in its own dialog, one after another; a later question
+  an earlier answer has settled is dropped, and said.
+
+### What Other carries
+
+(Pencil: the user's "perhaps", 2026-12-10, on trial.) Confer and defer
+are not options in the list, so every slot holds an answer. The dialog's
+own **Other** field always takes them:
+
+| The user types | The sitting does |
+|---|---|
+| `confer` | outcome **Confer**, started as below |
+| `confer <words>` | the same, and the words open the confer: it answers them and does not ask the card's question again |
+| `defer` or `skip` | outcome **Deferred** |
+| `defer <why>` | the same, and the why is recorded in the user's words |
+| anything else | the user's own answer: a ruling in their words, applied as one |
+
+A dismissed dialog is a `defer` (the agent's reading; the sitting goes on
+to the next item and does not stop to ask).
+
 ## Confer: handing a hard item to a confer session
 
 On the word *confer*: record it on the card
 (<!-- format open; this is its pencil form -->
-`~/.claude/bin/work-item log <id> confer=<YYYY-MM-DD>`), leave the card where it is,
+`~/.claude/bin/work-item log <id> confer=<YYYY-MM-DD>`), and after it the
+user's opening words, if they gave any, verbatim as a second log line
+beginning `confer opening: ` (single-quoted, with no `=` or `'` in it, as
+above). Leave the card where it is,
 and move on. **Create nothing under `state/global/curia/`.** A curia question
 petitions the agora first; no lower-level session creates a curia. The
 agora is one gate of several; a curia opens only when
@@ -243,9 +326,11 @@ the end of the sitting, print its confer prompt, ready to paste:
 
 ```
 Confer on <short name>: <the card's question, one sentence> (<card link>).
-A one-off session — a discussion held in chat. Set out the item, give
-your recommendation and one question about the item as text, never a
-permission ask; the user answers in their own words. Never use the
+A one-off session — a discussion held in chat. If the card's log has a
+`confer opening:` line, those are the user's words: answer them first,
+and never put the card's own question to the user again. Otherwise set
+out the item, give your recommendation and one question about the item
+as text, never a permission ask; the user answers in their own words. Never use the
 AskUserQuestion dialog. It ends in a ruling, a spawned issue or a
 sharper card; open no curia unless the user says so, and then only
 through the gates in the curia skill. Model: fable · Effort: high
@@ -288,8 +373,8 @@ open curia; the sitting judges the fold, never the brief.
 ## Output
 
 Per item: the question, the outcome, the link. At the end, one line:
-how many ruled, spawned, unblocked, folded, deferred to a confer, still
-open, out of the docket's total; then each confer started, by name and
+how many ruled, spawned, unblocked, folded, sent to a confer, deferred,
+still open, out of the docket's total; then each confer started, by name and
 link, and any paste prompt a failed start left.
 
 ## Open (design doc, open question on the agora procedure)
