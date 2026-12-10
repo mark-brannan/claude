@@ -1232,3 +1232,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t062452z
 - board-page CLI is tested from lib/board_page.test.py, no bin/board-page.test.py Undo: add bin/board-page.test.py ([#560](https://github.com/mark-brannan/claude/pull/560))
+
+### 20261210t063534z
+- board-page stop sends SIGTERM only while our server answers on the port; with nothing answering it removes the pid file and does nothing, since the pid may belong to another process by then Undo: drop the running() check in stop() ([#560](https://github.com/mark-brannan/claude/pull/560))
