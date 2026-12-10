@@ -123,10 +123,10 @@ Every item this skill touches gets, and keeps:
     which, and what still blocks (`~/.claude/bin/work-item log <id> 'unblocked: <which>,
     still blocked by <what>'`; single-quoted, with no `=` or `'` in the
     words, since a `key=value` word moves the item or sets a fact).
-  - **Deferred** — the user typed `defer` or `skip`, or dismissed the
-    dialog. The item stays open and leaves this sitting. It is read as a
+  - **Deferred** — the user typed `defer`, `skip` or nothing, or
+    dismissed the dialog. The item stays open and leaves this sitting. It is read as a
     rating of the question, not of the user: it may be a poor question,
-    or lack the context to answer. Record it
+    lack the context to answer, or come at a poor time. Record it
     (`~/.claude/bin/work-item log <id> deferred=<YYYY-MM-DD>`, then the
     user's why, if any, as a second log line in their words, single-quoted,
     with any `=` or `'` dropped, as above) and send it
@@ -287,7 +287,7 @@ own **Other** field always takes them:
 |---|---|
 | `confer` | outcome **Confer**, started as below |
 | `confer <words>` | the same, and the words open the confer: it answers them and does not ask the card's question again |
-| `defer` or `skip` | outcome **Deferred** |
+| `defer`, `skip` or nothing | outcome **Deferred** |
 | `defer <why>` | the same, and the why is recorded in the user's words |
 | anything else | the user's own answer: a ruling in their words, applied as one |
 
