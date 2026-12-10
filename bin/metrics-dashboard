@@ -2,8 +2,9 @@
 # metrics-dashboard -- render the metrics SQLite file (see metrics-db) as one
 # self-contained HTML page: inline SVG, no scripts, no network, so it opens
 # from file://, survives being mailed to a phone, and reads the same in the
-# dark. Five tabs, switched by CSS radios: an overview of one number per aim, then
-# the charts behind each (your time, decisions and friction, work landed, cost).
+# dark. Six tabs, switched by CSS radios: an overview of one number per aim, then
+# the charts behind each (your time, decisions and friction, work landed, cost),
+# and the board's cards by owner (lib/cards.py).
 # What each figure means: docs/metrics-dashboard-spec.md.
 #
 # Usage: metrics-dashboard [--db FILE] [--out FILE] [--days N]
@@ -19,6 +20,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 try:
     import when  # noqa: E402
     import lanes  # noqa: E402
+    import cards  # noqa: E402
 except ImportError:
     sys.exit("metrics-dashboard: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -262,7 +264,7 @@ def kpi(aim, label, vals, tab, unit="", good="down", nd=1):
 
 # Tabs in order: (id, label). The overview's cards point into the other four.
 TABS = [("overview", "Overview"), ("time", "Your time"), ("friction", "Decisions & friction"),
-        ("work", "Work landed"), ("cost", "Cost")]
+        ("work", "Work landed"), ("cost", "Cost"), ("cards", "Cards")]
 
 # --- data ----------------------------------------------------------------------
 def days(n, end):
@@ -791,6 +793,9 @@ def build(db, out, ndays):
     panels = {"overview": (f'<div class="cols"><div>{lanes.lanes_html(db)}</div><div>{win}<div class="kpis">{"".join(kpis)}</div><p class="note">Each card is the last 7 days against the 7 before, '
                            'with twelve such windows as its trend; click one for its tab. Green moves the wanted way; '
                            'decisions and merged PRs have no wanted direction, so they stay grey.</p></div></div>')}
+    user, err = cards.load()
+    panels["cards"] = (f'<p class="note">The board as of this build: every card, by owner, then by repo. Fresh any time: <code>cards-page</code>.'
+                       f'{" Board not read: " + html.escape(err) if err else ""}</p>' + cards.fragment(user))
     for t, ks in layout.items():
         panels[t] = f'<div class="tiles">{"".join(x for tt, x in tiles if tt == t)}</div>' + "".join(section(k) for k in ks)
     radios = "".join(f'<input type="radio" name="tab" id="tab-{t}"{" checked" if i == 0 else ""}>' for i, (t, _) in enumerate(TABS))
