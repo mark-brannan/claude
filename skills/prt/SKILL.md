@@ -248,8 +248,8 @@ Waiting on something outside this run (1)
 picture link and its line. A rendered PR that merged is marked `visual`
 with its picture link; `goldens-large` rows go largest first, except in a
 repo that opted out of its goldens (`GOLDENS_OPTOUT` in `bin/prt`: searoom),
-where a `goldens-large` or golden-only PR is not rendered and is never a
-row here. **Yours to
+where a `goldens-large` or golden-only PR is not rendered, so its visuals
+never make it a row here. **Yours to
 merge** is a `you` PR whose only reasons are config's paths.
 
 **When the user answers** in the session: a yes to a "Yours to merge" or

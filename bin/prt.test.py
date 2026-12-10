@@ -1197,18 +1197,20 @@ class PrtTest(unittest.TestCase):
             (T / "stub" / f"visual-{name}").write_text("")
         (T / "stub" / "graphql-searoom.json").write_text(page([
             node(1, repo=S, paths=(G,)),
-            node(2, repo=S, labels=("goldens-large",)),
+            node(2, repo=S, paths=(G, "screenshots/goldens/b.png"), labels=("goldens-large",)),
             node(3, repo=S, paths=(G, "src/render/a.ts")),
-            node(4, repo=S, paths=("src/render/a.ts",))]))
+            node(4, repo=S, paths=("src/render/a.ts",)),
+            node(5, repo=S, paths=(G, "src/render/a.ts"), labels=("goldens-large",))]))
         (T / "stub" / "graphql-v.json").write_text(page([
             node(1, repo=V, paths=(G,)), node(2, repo=V, labels=("goldens-large",))]))
         items = T / "searoom-items"
         items.mkdir(exist_ok=True)
         env = {"WORK_ITEM_DIR": str(items)}
         p = self.plan("--repo", S, "--dry-run", env=env)
-        self.assertEqual([p[n]["rendered"] for n in (1, 2, 3, 4)], [False, False, True, True])
+        self.assertEqual([p[n]["rendered"] for n in (1, 2, 3, 4, 5)], [False, False, True, True, True])
         self.assertEqual((p[1]["next"], p[2]["next"]), ("merge", "merge"))
         self.assertEqual((p[3]["next"], p[4]["next"]), ("you", "you"))
+        self.assertNotEqual(p[5]["next"], "merge")
         self.assertIn("no visual-clear verdict", p[3]["why"])
         p = self.plan("--repo", V, "--dry-run", env=env)
         self.assertEqual((p[1]["rendered"], p[2]["rendered"]), (True, True))

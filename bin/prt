@@ -243,9 +243,8 @@ SAFETY = r"(^|/)hooks/|(^|/)settings(\.local)?\.json$|permission"
 SAFETY_BY_REPO = {"languette": r"^languette/(guards/|(scan|run)\.py$)"}
 # Repos whose user has opted out of looking at goldens, keyed by name, with the
 # golden paths. In one, a PR labelled goldens-large, or touching only golden
-# paths, is not rendered: the visual gate and a visual concern never reach the
-# user. searoom, 2026-12-09: "do not want to look at them until we get closer
-# to a more stable visual look".
+# paths (the label counts only when every path read is one), is not rendered: the visual gate and a visual concern never reach the
+# user. Why: searoom's docs/decisions.md.
 GOLDENS_OPTOUT = {"searoom": r"^screenshots/goldens/"}
 # A red check whose remedy is a label only the user puts on: the mixed-loops
 # guard, called directly or through a reusable workflow.
@@ -686,6 +685,7 @@ def facts(repo, pr):
     if pr["files"]["totalCount"] > len(paths):
         desk.append("files unread")
     safety = safety_rx(repo)
+    golden = GOLDENS_OPTOUT.get(repo.split("/")[-1], r"(?!)")
     login = (pr["author"] or {}).get("login") or ""
     bot_author = is_bot(pr["author"]) and login not in agents
     release = "autorelease: pending" in labels or pr["headRefName"].startswith("release-please--")
@@ -706,8 +706,9 @@ def facts(repo, pr):
          "pencils": len(pencils), "depends_on": depends, "desk": desk,
          "governing": [p for p in desk_paths if any(re.search(rx, p) for _, rx, g in DESK if g)],
          "safety": [p for p in paths if re.search(safety, p)],
+         "goldens_read": bool(paths) and all(re.search(golden, p) for p in paths),
          "goldens_only": bool(paths) and pr["files"]["totalCount"] == len(paths)
-         and all(re.search(GOLDENS_OPTOUT.get(repo.split("/")[-1], r"(?!)"), p) for p in paths),
+         and all(re.search(golden, p) for p in paths),
          "base_oid": pr.get("baseRefOid") or "", "approved_at": approved,
          "owner_yes": False, "yes_stale": "", "ci_form": False,
          "labels": sorted(labels), "behind": None, "draft": pr["isDraft"],
@@ -762,7 +763,7 @@ def unread_facts(repo, pr, err):
          "human_threads": 0, "judgment_threads": 0, "severe_threads": 0, "light_threads": 0,
          "threads_unread": True, "changes_requested": [], **ROUND_DEFAULTS,
          "human_asks": [], "pencils": 0, "depends_on": [], "desk": ["files unread"], "governing": [],
-         "safety": [], "base_oid": "", "approved_at": [], "owner_yes": False, "yes_stale": "",
+         "safety": [], "goldens_read": False, "goldens_only": False, "base_oid": "", "approved_at": [], "owner_yes": False, "yes_stale": "",
          "ci_form": False, "labels": [], "behind": None, "draft": False, "fork": False, "author": "",
          "bot_author": False, "release": False, "dependency": False, "auto_merge": "", "claims": [],
          "blockers": [], "carded": False, "rounds": 0, "retries": 0,
@@ -911,7 +912,7 @@ def read_rendered(f):
     that cannot be read counts as rendered."""
     f["rendered"] = f["fork"] or is_visual(f["repo"])
     if (f["rendered"] and not f["fork"] and f["repo"].split("/")[-1] in GOLDENS_OPTOUT
-            and ("goldens-large" in f["labels"] or f["goldens_only"])):
+            and (f["goldens_only"] or ("goldens-large" in f["labels"] and f["goldens_read"]))):
         f["rendered"] = False
     return f
 
