@@ -252,7 +252,7 @@
         ]
       },
       {
-        "matcher": "mcp__.*__subscribe_pr_activity",
+        "matcher": "mcp__.*__(subscribe_pr_activity|set_monitor)",
         "hooks": [
           {
             "type": "command",

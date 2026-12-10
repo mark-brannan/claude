@@ -54,6 +54,20 @@ class NoLatePrSubscribeTest(unittest.TestCase):
     def allowed(self, p):
         self.assertEqual((p.returncode, p.stdout.strip()), (0, ""))
 
+    def big(self, tool_input):
+        t = self.dir / "t.jsonl"
+        t.write_text(usage_line(1000, 150000, 0) + "\n")
+        return self.run_hook(payload=json.dumps({
+            "transcript_path": str(t), "tool_name": "mcp__ccd_pr__set_monitor",
+            "tool_input": tool_input}))
+
+    def test_set_monitor_turning_auto_fix_on_late_is_denied(self):
+        self.denied(self.big({"auto_fix": True, "url": "u"}))
+
+    def test_set_monitor_off_or_archive_only_always_passes(self):
+        self.allowed(self.big({"auto_fix": False, "address_comments": False}))
+        self.allowed(self.big({"auto_archive_on_close": True}))
+
     def test_under_threshold_allows(self):
         # default limit: min(60% of 200k = 120k, 200k - 60k = 140k) = 120k
         self.allowed(self.run_hook([usage_line(1000, 100000, 10000)]))
