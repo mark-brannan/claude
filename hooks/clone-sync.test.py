@@ -259,6 +259,24 @@ class CloneSyncTest(unittest.TestCase):
         self.assertEqual((self.top / "a.txt").read_text(), "mine\n")
         self.assertIn("as it was", out["systemMessage"])
 
+    def test_upstream_policy_leaves_the_index_as_it_was_when_the_rebase_aborts(self):
+        self.policy("upstream")
+        self.write(self.top, "a.txt", "local\n")
+        git(self.top, "commit", "-qm", "local", "a.txt")
+        self.write(self.top, "a.txt", "mine\n")
+        self.write(self.top, "c.txt", "mine\n")
+        self.write(self.agent, "c.txt", "upstream\n")
+        git(self.agent, "add", "c.txt")
+        git(self.agent, "commit", "-qm", "add c.txt")
+        git(self.agent, "push", "-q", "origin", "main")
+        before = git(self.top, "status", "--porcelain").stdout
+        self.land("a.txt")
+        out = self.fire()
+        self.assertIn("as it was", out["systemMessage"])
+        self.assertEqual((self.top / "c.txt").read_text(), "mine\n")
+        self.assertEqual(git(self.top, "status", "--porcelain").stdout, before)
+        self.assertEqual(before, " M a.txt\n?? c.txt\n")
+
     def test_already_current_says_nothing(self):
         self.assertIsNone(self.fire())
 
