@@ -88,7 +88,9 @@ class CliTest(unittest.TestCase):
         cx = sqlite3.connect(self.db)
         cx.execute("create table card_cost(card text, own_usd real, subtree_usd real)")
         cx.execute("create table agent_est(item_id text, title text, kind text, est_usd real, scaled_usd real, logged_usd real, done_ts text)")
-        cx.executemany("insert into card_cost values (?,?,?)", [("priced", 1.0, 3.25), ("free", 0, 0)])
+        cx.execute("create table item_events(item_id text, parent text)")
+        cx.executemany("insert into card_cost values (?,?,?)", [("priced", 1.0, 3.25), ("free", 0, 0), ("batch", 0, 159.45)])
+        cx.execute("insert into item_events values ('kid', 'batch')")
         cx.commit()
         cx.close()
 
@@ -107,6 +109,11 @@ class CliTest(unittest.TestCase):
         self.assertEqual((rc, out), (0, "unmeasured"))
         self.assertIn("no priced session", err)
         self.assertEqual(self.run_cli("actual", "absent")[1], "unmeasured")
+
+    def test_actual_never_prints_a_batch_floor_as_its_actual(self):
+        rc, out, err = self.run_cli("actual", "batch")
+        self.assertEqual((rc, out), (0, "unmeasured"))
+        self.assertIn("floor for a batch (159.45usd)", err)
 
     def test_ratio_needs_five_measured_pairs_in_the_window(self):
         import datetime as dt

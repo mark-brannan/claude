@@ -166,12 +166,15 @@ def cli_actual(db, item_id):
     cx = sqlite3.connect(db)
     try:
         r = cx.execute("select subtree_usd from card_cost where card = ?", (item_id,)).fetchone()
+        batch = cx.execute("select 1 from item_events where parent = ? limit 1", (item_id,)).fetchone()
     except sqlite3.Error as e:
         return None, f"metrics db unreadable: {e}"
     if r is None:
         return None, "card not in the metrics db; run metrics-db"
     if not r[0]:
         return None, "no priced session claimed this card or one under it (the closing session is priced at its Stop)"
+    if batch:  # logged as actual=, a batch's floor would count toward bias (measure())
+        return None, f"sessions alone are a floor for a batch ({r[0]:.2f}usd): add its Workflow agents and CI (skills/grind/driver.md)"
     return r[0], "claiming sessions only; add Workflow agents and CI (skills/grind/driver.md)"
 
 
