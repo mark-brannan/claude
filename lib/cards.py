@@ -42,7 +42,8 @@ def load(repo=None):
     rows, err = state.item_rows()
     cards = parse(rows)
     if repo:
-        cards = [c for c in cards if c["repo"].lower() == repo.lower()]
+        want = repo.rsplit("/", 1)[-1].lower()
+        cards = [c for c in cards if _group(c).lower() == want]
     return cards, err
 
 

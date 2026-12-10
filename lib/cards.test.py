@@ -34,6 +34,21 @@ class Cards(unittest.TestCase):
         frag = cards.fragment(cards.parse(ROWS))
         self.assertEqual(frag.count("<summary>symphony"), 1)
 
+    def test_repo_filter_keeps_a_repo_written_either_way(self):
+        fake = type(sys)("state")
+        fake.item_rows = lambda: (ROWS, None)
+        real = sys.modules.get("state")
+        sys.modules["state"] = fake
+        try:
+            for want in ("symphony", "mark-brannan/symphony", "Mark-Brannan/Symphony"):
+                got, _ = cards.load(want)
+                self.assertEqual(sorted(c["id"] for c in got), ["a2", "a3"], want)
+        finally:
+            if real is None:
+                sys.modules.pop("state")
+            else:
+                sys.modules["state"] = real
+
     def test_a_brief_cannot_inject_markup(self):
         rows = [["x", "human-click", "open", "", "2026-12-01T00:00:00Z", "-", "**<script>x</script>**"]]
         self.assertNotIn("<script>", cards.fragment(cards.parse(rows)))
