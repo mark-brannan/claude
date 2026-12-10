@@ -1196,3 +1196,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011456z
 - Workflows: last 100 default-branch runs per repo, newest run per workflow decides; Dependabot update runs named 'Dependabot updates'; github items carry a url field Undo: change per_page or the grouping in repo_items ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011501z
+- At most 20 lines per exit-10 job, then one 'and N more' item; session-start line names the oldest item, text capped at 48 characters Undo: change LINES_PER_JOB or the 48 in headline() ([#556](https://github.com/mark-brannan/claude/pull/556))
