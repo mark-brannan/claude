@@ -240,8 +240,8 @@ Nothing lints a card at write time; these are yours to hold. A card:
    instead, and the same `judgment:` rule);
 5. if `human-click`, has `why you:`, and `why this:` unless `why you:` is
    `learn`;
-6. if either, has `est:`: the user's time to do or decide it, not an agent's,
-   as a number and `min` or `h` (`est: 2 min`, `est: 1 h`).
+6. if either, has `est:`, the user's time, not an agent's: a number and
+   `min` or `h` (`est: 2 min`).
 
 After writing, `~/.claude/bin/work-item show <id>` prints the file, and
 `~/.claude/bin/work-item list | grep <id>` shows the card line a reader sees.
