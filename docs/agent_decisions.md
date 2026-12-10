@@ -1241,3 +1241,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t064102z
 - Monday night uses grind drain, not pace Undo: run pace on Monday too ([#561](https://github.com/mark-brannan/claude/pull/561))
+
+### 20261210t082807z
+- claude#564: estimates panel placed on the Your time tab, not #559's Your cards tab (unmerged); bias is a geometric mean, 'too few to trust' under 10 timed cards ([#564](https://github.com/mark-brannan/claude/pull/564))
