@@ -1178,3 +1178,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011432z
 - Extended hooks/session-start-jobs.py rather than adding a ninth SessionStart hook Undo: move hand_line into its own SessionStart hook ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011436z
+- First-seen store keeps entries of collectors that did not run (github without --github) or broke; drops them otherwise Undo: drop the keep clause in merge() ([#556](https://github.com/mark-brannan/claude/pull/556))
