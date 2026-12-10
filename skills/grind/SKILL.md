@@ -140,7 +140,7 @@ cut to that, and the proposal says so. `pace` is a percent: the share of
 the week elapsed since the last reset, at the time the batch would end
 (the clock, or the reset when that is sooner), less `percentUsed`. Zero or
 less: print `pace: meter N%, even spend M%, on pace` and stop, before the
-survey. With no meter (the CLI, or a
+survey; above zero, the proposal's budget line shows both figures. With no meter (the CLI, or a
 status other than `ok`), a percent or `drain` cannot be converted: say so
 in one line and take dollars.
 
