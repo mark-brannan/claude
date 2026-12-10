@@ -53,7 +53,7 @@ class WorkItemTest(unittest.TestCase):
         cls.notices = T / "state" / "claude" / "takeover"  # where a parked holder is told
         os.environ.update(WORK_ITEM_DIR=str(cls.dir), TMPDIR=str(T), WORK_ITEM_CLAIM_STAMP=str(quiet),
                           CLAUDE_SESSIONS_DIR=str(cls.reg), CLAUDE_PROC_ROOT=str(cls.proc),
-                          XDG_STATE_HOME=str(T / "state"))
+                          XDG_STATE_HOME=str(T / "state"), CLAUDE_JOBS_DIR=str(T / "jobs"))
         cls.id = ok(A, "create", "--id", "1690000000077c62eb", "--repo", "mark-brannan/dotfiles", "--model", "sonnet",
                     "--effort", "medium", "--points", "3",
                     "--brief", f"Measure growth per day. {LINK}", "Size the store")
@@ -259,6 +259,51 @@ class WorkItemTest(unittest.TestCase):
         with open(self.dir / f"{it2}.md", "a") as fh:
             fh.write(f"{ago(3700)} 9a1b2c3d status=claimed\n")
         self.assertEqual(fact(it2, "holder_stale"), "yes", "past the hour: free")
+
+    def test_07d_a_holder_whose_job_is_done_has_let_go(self):
+        # A background session whose job reads done stays alive and idle in the
+        # registry, so the process test alone reads it live; a relayed driver
+        # must still close the children it claimed (claude_prompts_scratch
+        # item 1796885671283ddfc0, driver 8e23f4e3).
+        jobs = Path(os.environ["CLAUDE_JOBS_DIR"])
+
+        def job(sid8, state):
+            (jobs / sid8).mkdir(parents=True, exist_ok=True)
+            (jobs / sid8 / "state.json").write_text(json.dumps({"state": state}))
+
+        def held(n):
+            it = ok(A, "create", "--id", f"17000004{n}077c62eb", "--brief", LINK, f"Job {n}")
+            ok(A, "log", it, "status=ready")
+            with open(self.dir / f"{it}.md", "a") as fh:
+                fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} 9a1b2c3d status=claimed\n")
+            return it
+
+        try:
+            self.session(B + "x")  # alive, idle, nothing newer: the process test reads live
+            job("9a1b2c3d", "running")
+            it = held("10")
+            self.assertEqual(fact(it, "holder_stale"), "no", "a holder whose job runs still holds")
+            self.assertIn("held by 9a1b2c3d", run(A, "log", it, "status=done", "evidence=" + LINK).stderr,
+                          "and a successor's close is refused")
+            job("9a1b2c3d", "done")
+            self.assertEqual(fact(it, "holder_stale"), "yes", "a holder whose job is done has let go")
+            ok(A, "log", it, "status=done", "evidence=" + LINK)
+            self.assertEqual(fact(it, "status"), "done", "a successor closes it done")
+            it = held("11")
+            ok(A, "log", it, "status=ready")
+            self.assertEqual(fact(it, "status"), "ready", "or hands it back ready")
+            # unseen by the registry (another machine's, or its entry is gone):
+            # the done job frees it at once, not after the hour
+            for f in self.reg.glob("*.json"):
+                f.unlink()
+            it = held("12")
+            self.assertEqual(fact(it, "holder_stale"), "yes", "a done job frees an unseen holder at once")
+            (jobs / "9a1b2c3d" / "state.json").write_text("{torn")
+            self.assertEqual(fact(it, "holder_stale"), "no", "an unreadable job state proves nothing")
+        finally:
+            shutil.rmtree(jobs, True)
+            for f in self.reg.glob("*.json"):
+                f.unlink()
 
     def test_08_brief(self):
         ok(A, "brief", self.id, f"Rewritten. {LINK}")
