@@ -193,10 +193,11 @@ I'm fine, drop it.
   may be fixed in the same PR, scope expansion and all, where it fits
   the direction and reverses no decision of mine. Departing from one is
   my call, made knowingly: shown to me once, with what the practice
-  guards against. A departure I've made (agents are trusted by our own
-  standard, not zero trust) stands and is not raised again. A finding
-  that reads like a real exposure skips this bar and goes private
-  first, as below, unsure or not.
+  guards against. A departure I've made stands and is not raised
+  again; the record names them (agents are trusted by our own
+  standard, not zero trust; third-party actions ride the upstream's
+  tag, not a SHA). A finding that reads like a real exposure skips
+  this bar and goes private first, as below, unsure or not.
 - **Don't expand scope.** Unrelated pre-existing failures: prove they
   predate the change, note it, maybe ask for a card, move on.
 - **Investigate where the problem occurs,** and confirm which environment
