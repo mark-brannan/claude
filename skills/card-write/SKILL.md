@@ -174,7 +174,7 @@ A ruling card carries your evaluation, so that the ruling is one word. Owner
 `human-ruling`; the brief:
 
 ```markdown
-the question ([link](https://...)) default: <what you would do> undo: <the reversal and its cost> until: <event or date it can wait for> risk: <consequence if the default is wrong> evidence: <link to what the ruling rests on> judgment: <values | risk | direction | legal | people>
+the question ([link](https://...)) default: <what you would do> undo: <the reversal and its cost> until: <event or date it can wait for> risk: <consequence if the default is wrong> evidence: <link to what the ruling rests on> judgment: <values | risk | direction | legal | people> est: <the user's time, e.g. 2 min>
 ```
 
 `evidence:` is gathered when the card is filed, while the context is
@@ -211,7 +211,7 @@ A `kind: tentative ADR` card (the colregs family): read
 A click-work card, owner `human-click`, carries two proofs:
 
 ```markdown
-action in the imperative ([link](https://...)) why you: <the mechanism an agent lacks, named — no API, a consent screen, a USB bus — or `learn`> why this: <evidence this is the confirmed fix, with the alternatives tried and ruled out>
+action in the imperative ([link](https://...)) why you: <the mechanism an agent lacks, named — no API, a consent screen, a USB bus — or `learn`> why this: <evidence this is the confirmed fix, with the alternatives tried and ruled out> est: <the user's time, e.g. 15 min>
 ```
 
 `why this:` is what stops "update the secret in GitHub" when the workflow
@@ -239,7 +239,9 @@ Nothing lints a card at write time; these are yours to hold. A card:
    `kind: tentative ADR` card has `until:`, `settle:`, `repos:`, `judgment:`
    instead, and the same `judgment:` rule);
 5. if `human-click`, has `why you:`, and `why this:` unless `why you:` is
-   `learn`.
+   `learn`;
+6. if either, has `est:`: the user's time to do or decide it, not an agent's,
+   as a number and `min` or `h` (`est: 2 min`, `est: 1 h`).
 
 After writing, `~/.claude/bin/work-item show <id>` prints the file, and
 `~/.claude/bin/work-item list | grep <id>` shows the card line a reader sees.
