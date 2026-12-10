@@ -1184,3 +1184,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011439z
 - Session-start 'new' means not in the set shown last time; the first showing counts every item new Undo: count new by first_seen age in hand_line ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011443z
+- Alert 403/404 means not enabled, except a 'not accessible' message (missing permission), which is a broken-collector item Undo: edit _not_enabled in lib/needs_a_hand.py ([#556](https://github.com/mark-brannan/claude/pull/556))
