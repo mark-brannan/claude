@@ -180,6 +180,14 @@ class Store(Base):
         self.assertIn("gh1", store)
         self.assertIn("cl1", store)
 
+    def test_a_corrupt_store_is_an_item_once(self):
+        self.job("j", exit=1)
+        (self.home / "store").mkdir()
+        (self.home / "store/items.json").write_text("<<<<<<< conflict")
+        got = self.texts(self.gather())
+        self.assertTrue(any("first-seen store" in t and "dates restart" in t for _, t in got), got)
+        self.assertEqual(self.texts(self.gather()), [("job j", "failed (exit 1)")])
+
     def test_save_false_writes_nothing(self):
         self.job("j", exit=1)
         self.gather(save=False)
@@ -272,7 +280,7 @@ class GitHub(Base):
                 {"workflow_id": 1, "name": "CI", "status": "completed", "conclusion": "success",
                  "created_at": stamp(NOW - 5 * DAY)}]
         alerts = {"dependabot": [{"created_at": stamp(NOW - 2 * DAY)}] * 2,
-                  "code-scanning": nah.GhError("HTTP 404: no analysis found"),
+                  "code-scanning": nah.GhError("HTTP 403: API rate limit exceeded for installation"),
                   "secret-scanning": nah.GhError("HTTP 403: Resource not accessible by integration")}
         items = self.gather(github=True, run=self.fake(runs, alerts))
         got = {(i["source"], i["text"]): i for i in items}
@@ -281,8 +289,15 @@ class GitHub(Base):
         self.assertIn(("github alpha", "workflow Dependabot updates on main: failure"), got)
         self.assertIn(("github alpha", "open security alerts: 2 dependabot"), got)
         self.assertTrue(any("secret-scanning alerts of owner/alpha check broke" in t for _, t in got))
+        self.assertTrue(any("code-scanning alerts of owner/alpha check broke" in t for _, t in got))
         self.assertIn(("github ghost", "no clone at ~/ghost, so its GitHub name is unknown"), got)
-        self.assertEqual(sum(1 for s, _ in got if s == "github alpha"), 4)  # listed twice, read once
+        self.assertEqual(sum(1 for s, _ in got if s == "github alpha"), 5)  # listed twice, read once
+
+    def test_a_feature_that_is_off_is_no_item(self):
+        off = {k: nah.GhError("HTTP 404: no analysis found") for k in ("dependabot", "code-scanning",
+                                                                      "secret-scanning")}
+        items = self.gather(github=True, run=self.fake([], off))
+        self.assertEqual([s for s, _ in self.texts(items)], ["github ghost"])
 
     def test_without_github_nothing_is_asked(self):
         def run(args):

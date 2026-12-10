@@ -389,9 +389,11 @@ ALERTS = (("dependabot", "dependabot/alerts?state=open"),
 
 
 def _not_enabled(err):
-    """A 403 or 404 that says the feature is off, not one that says we may not look."""
+    """A 403 or 404 that says the feature is off, not one that says we may
+    not look (a missing permission) or not now (a rate limit)."""
     s = str(err)
-    return ("HTTP 404" in s or "HTTP 403" in s) and "not accessible" not in s.lower()
+    return ("HTTP 404" in s or "HTTP 403" in s) and not any(
+        w in s.lower() for w in ("not accessible", "rate limit"))
 
 
 def repo_items(name, home, run=gh):
@@ -484,14 +486,23 @@ def store_dir(home=None):
         home or os.path.expanduser("~"), ".local", "state", "needs-a-hand")
 
 
-def _read_store(path):
+def _read_store(path, found=None):
+    """The stored entries; {} when there are none. A store that is there but
+    unreadable adds a broken item to found, so lost dates are never silent."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        data = e
     items = data.get("items") if isinstance(data, dict) else None
-    return {k: v for k, v in items.items() if isinstance(v, dict)} if isinstance(items, dict) else {}
+    if not isinstance(items, dict):
+        if found is not None and not any(i["scope"] == "store" for i in found):
+            err = data if isinstance(data, Exception) else ValueError("no items object")
+            found.append(broke("store", f"first-seen store ({path}; dates restart)", err))
+        return {}
+    return {k: v for k, v in items.items() if isinstance(v, dict)}
 
 
 def _date(it, stored, now):
@@ -509,6 +520,7 @@ def merge(found, ran, now, d, save=True, wait=2):
     nothing is written."""
     path = os.path.join(d, "items.json")
     broken = {i["scope"] for i in found if i["broken"]}
+    ran = set(ran) | {"store"}  # the store's own item lasts one run: the next write mends it
 
     def apply(stored):
         for it in found:
@@ -520,16 +532,16 @@ def merge(found, ran, now, d, save=True, wait=2):
         return keep
 
     if not save:
-        apply(_read_store(path))
+        apply(_read_store(path, found))
     else:
         os.makedirs(d, exist_ok=True)
         fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o644)
         try:
             if lock.acquire(fd, wait):
-                keep = apply(_read_store(path))
+                keep = apply(_read_store(path, found))
                 atomic.write(path, json.dumps({"items": keep}, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
             else:
-                apply(_read_store(path))
+                apply(_read_store(path, found))
         finally:
             os.close(fd)
     return sorted(found, key=lambda i: (i["first_seen"], i["source"], i["text"]))
