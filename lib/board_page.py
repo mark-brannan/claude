@@ -20,6 +20,7 @@ import http.server
 import json
 import os
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -111,6 +112,15 @@ def _files(d):
                 yield Path(root, f)
 
 
+def _mtime(p):
+    """A file's mtime, or 0 for one that cannot be read: a broken symlink or a
+    file a pull removed mid-walk leaves the rest of the board standing."""
+    try:
+        return p.stat().st_mtime
+    except OSError:
+        return 0
+
+
 def _iso(t):
     return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -129,7 +139,7 @@ def curia(root):
             lines = decided.read_text(encoding="utf-8", errors="replace").count("\n")
         except OSError:
             continue
-        touched = max((f.stat().st_mtime for f in _files(d)), default=0)
+        touched = max((_mtime(f) for f in _files(d)), default=0)
         out.append({"name": d.name, "touched": _iso(touched), "decided_lines": lines,
                     "decided": f"curia/{d.name}/decided.md",
                     "digest": f"curia/{d.name}/digest.md" if (d / "digest.md").is_file() else ""})
@@ -155,7 +165,7 @@ def reports(root, n=REPORTS):
     for top in ("research", "digests"):
         for f in _files(Path(root, top)):
             if f.suffix == ".md":
-                found.append((f.stat().st_mtime, f))
+                found.append((_mtime(f), f))
     found.sort(key=lambda x: x[0], reverse=True)
     return [{"title": _heading(f), "date": _iso(t)[:10], "path": f.relative_to(root).as_posix()}
             for t, f in found[:n]]
@@ -359,6 +369,30 @@ def ensure(port=PORT, tool=None):
         time.sleep(0.1)
     if not running(port):  # a racing session may have won the port with its own copy; that is ours too
         raise RuntimeError(f"the board page did not start on port {port}; see {LOG_DIR / 'server.log'}")
+
+
+def stop(port=PORT):
+    """Stop the server `ensure` started, by its pid file, so the next `ensure`
+    serves the code now on disk. Nothing recorded or nothing running: no-op.
+    Returns True when a server was stopped. Raises RuntimeError if it will not go."""
+    pid_file = LOG_DIR / "server.pid"
+    try:
+        pid = int(pid_file.read_text().strip())
+    except (OSError, ValueError):
+        return False
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pid_file.unlink(missing_ok=True)
+        return False
+    for _ in range(50):  # up to 5 s
+        if not running(port):
+            break
+        time.sleep(0.1)
+    else:
+        raise RuntimeError(f"pid {pid} got SIGTERM and port {port} still answers")
+    pid_file.unlink(missing_ok=True)
+    return True
 
 
 PAGE = r"""<!doctype html>
