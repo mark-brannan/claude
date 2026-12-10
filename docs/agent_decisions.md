@@ -1160,3 +1160,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261207t070635z
 - grind merge-readiness rule placed in the worker prompt's Exits, the only agora park path; driver table left alone agora briefs restatement of Admission moves extended to merge-readiness and toil clean PR routed 'to the user to merge by its label, off the docket', not a named merge queue ([#551](https://github.com/mark-brannan/claude/pull/551))
+
+### 20261210t005028z
+- Placed the no-message-without-a-reader rule under Design in rules/code.md, not in the standing orders Undo: move the bullet to another section or file ([#555](https://github.com/mark-brannan/claude/pull/555))
