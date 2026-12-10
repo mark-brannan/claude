@@ -1199,3 +1199,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011501z
 - At most 20 lines per exit-10 job, then one 'and N more' item; session-start line names the oldest item, text capped at 48 characters Undo: change LINES_PER_JOB or the 48 in headline() ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t012134z
+- clone-sync: a generated file's project is the nearest directory above it that holds a file the repo does not mark generated Undo: revert the commit on PR 557 ([#557](https://github.com/mark-brannan/claude/pull/557))
