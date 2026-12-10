@@ -17,6 +17,9 @@ import shlex
 KEYS = "https://github.com/settings/ssh/new"
 RESIGN = ("re-sign it where that key is (`git rebase -S --force-rebase <merge-base>`, "
           "then `git push --force-with-lease`); branch_brief counts it as signed, so it will not say this")
+# A key added after the commit may be enough: re-check before rewriting history.
+RECHECK = ("then re-run this: GitHub may now verify the commit against the keys it holds; "
+           "only if it still does not, " + RESIGN)
 
 
 def fix(reason, head):
@@ -27,10 +30,10 @@ def fix(reason, head):
                 "and do what its recommend line says")
     if r == "unknown_key":
         return ("it is signed, with a key GitHub does not hold for its author; add the public half of "
-                f"`git config user.signingkey` on the machine that made it as a Signing Key at {KEYS}, then {RESIGN}")
+                f"`git config user.signingkey` on the machine that made it as a Signing Key at {KEYS}, {RECHECK}")
     if r == "not_signing_key":
         return (f"it is signed, with a key GitHub holds only for authentication; add the same public key "
-                f"again, as a Signing Key, at {KEYS}, then {RESIGN}")
+                f"again, as a Signing Key, at {KEYS}, {RECHECK}")
     if r == "expired_key":
         return f"it is signed, with an expired key; renew or replace the key on GitHub, then {RESIGN}"
     if r in ("no_user", "bad_email"):

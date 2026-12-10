@@ -32,6 +32,11 @@ class FixTest(unittest.TestCase):
             self.assertIn(want, text, reason)
             self.assertNotIn("branch_brief <repo-root>", text, reason)
 
+    def test_a_newly_added_key_is_rechecked_before_any_rewrite(self):
+        for reason in ("unknown_key", "not_signing_key"):
+            text = sigfix.fix(reason, "feature")
+            self.assertLess(text.index("re-run this"), text.index("git rebase -S"), reason)
+
 
 if __name__ == "__main__":
     unittest.main()
