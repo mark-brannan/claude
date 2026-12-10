@@ -99,6 +99,11 @@ class RepoFeaturesTest(unittest.TestCase):
                 for sc in scs:
                     self.assertTrue(sc["situation"] and sc["question"] and sc["label"], sc["id"])
 
+    def test_unclosed_docstring_under_then_is_refused(self):
+        text = 'Feature: f\n  Scenario: x\n    Given a\n    When b\n    Then c\n      """\n      exact words\n'
+        with self.assertRaises(ValueError):
+            pa.parse_feature(text)
+
     def test_a_deleted_docstring_mark_is_caught(self):
         for f in sorted((self.ROOT / "prose").glob("*.feature")):
             lines = f.read_text(encoding="utf-8").splitlines()
