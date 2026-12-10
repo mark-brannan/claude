@@ -111,6 +111,7 @@ lib/gitrun.py
 lib/proccwd.py
 lib/lanes.py
 lib/card_time.py
+lib/agent_est.py
 lib/hooktrace.py
 lib/libpath.py
 lib/critical_review.py

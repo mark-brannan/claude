@@ -232,34 +232,43 @@ python3 ~/.claude/lib/config.py get plan.fable_week_usd  # Fable's own week
 On screen, the proposal the user says yes to carries it like this:
 
 ```
- #  Item                          Est.   Model
- 1  config file                  $8.00   opus·med
- 2  statusline share            $16.00   sonnet·med
- 3  cost table in scoping       $15.00   opus·high
- 4  walk spend table            $12.00   fable·med
-    Total, 4 items              $51.00
-      % of week                   2.6%
-    Fable items (4)             $12.00
-      % of Fable week             2.4%
+ #  Item                          Est.   Scaled  Model
+ 1  config file                  $8.00    $5.36  opus·med
+ 2  statusline share            $16.00   $10.72  sonnet·med
+ 3  cost table in scoping       $15.00   $10.05  opus·high
+ 4  walk spend table            $12.00    $8.04  fable·med
+    Total, 4 items              $51.00   $34.17
+      % of week                   2.6%     1.7%
+    Fable items (4)             $12.00    $8.04
+      % of Fable week             2.4%     1.6%
 ```
 
 During the batch and in the walk, actual and status sit beside the
 estimate:
 
 ```
- #  Item                          Est.   Actual  Status     Model
- 1  config file                  $8.00   $10.00  done       opus·med
- 2  statusline share            $16.00   $22.00  done       sonnet·med
- 3  cost table in scoping       $15.00        —  running    opus·high
- 4  walk spend table            $12.00        —  waiting    fable·med
-    Total, 4 items              $51.00   $32.00
-      % of week                   2.6%     1.6%
-    Fable items (4)             $12.00    $0.00
-      % of Fable week             2.4%     0.0%
+ #  Item                          Est.   Scaled   Actual  Status     Model
+ 1  config file                  $8.00    $5.36   $10.00  done       opus·med
+ 2  statusline share            $16.00   $10.72   $22.00  done       sonnet·med
+ 3  cost table in scoping       $15.00   $10.05        —  running    opus·high
+ 4  walk spend table            $12.00    $8.04        —  waiting    fable·med
+    Total, 4 items              $51.00   $34.17   $32.00
+      % of week                   2.6%     1.7%     1.6%
+    Fable items (4)             $12.00    $8.04    $0.00
+      % of Fable week             2.4%     1.6%     0.0%
 ```
 
 Dollars show cents; a share rounds to one decimal, and under 0.1% shows
 as `<0.1%`. Effort is abbreviated low, med, high.
+
+Each estimate is recorded twice, as a trial: the raw guess in Est., and
+the guess times the current measured ratio in Scaled, read fresh with
+`python3 ~/.claude/lib/agent_est.py ratio` (`none` under five measured
+cards: Scaled is then left out). Filing logs both, `estimate=<raw>usd
+scaled=<n>usd` on each child and `allocation=<raw>usd
+allocation_scaled=<n>usd` on the parent. The walks, and the dashboard's
+Agent estimates panel, show which column came closer; neither is ever a
+stop rule.
 
 **Plans shown together.** When more than one plan waits on the user at
 once, as when a batch's children each return a plan, each plan's own yes

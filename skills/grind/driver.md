@@ -245,7 +245,9 @@ it, and pushed `HEAD:main`, a refused push answered by merging
   a `driver_session=` line on the parent names (the live metrics file
   counts the Workflow's agents; `/orchestrate` §5 has the read), and CI's
   runs on the plan's PRs from `~/.claude/bin/spend --by pr`. A part that
-  cannot be read is named as missing, with why, never dropped.
+  cannot be read is named as missing, with why, never dropped. An actual
+  nobody measured is logged `actual=unmeasured`, never a typed guess;
+  `python3 ~/.claude/lib/agent_est.py actual <id>` prints the sessions' share.
 - **The stop that ended it:** all done, clock, budget, meter, PR cap or
   `stop=`.
 

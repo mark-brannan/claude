@@ -66,8 +66,9 @@ the rulings to date:
   cut from main. No git stacks: each PR lands on main alone.
 - **Estimate and actual.** Each child carries its estimate; the parent
   carries the batch's allocation, logged at filing as
-  `~/.claude/bin/work-item log <parent-id> allocation=<n>usd` (a trial of
-  the spend facts' shape, pencil), and the brief repeats it as dollars and
+  `~/.claude/bin/work-item log <parent-id> allocation=<n>usd
+  allocation_scaled=<n>usd` (a trial of the spend facts' shape, pencil;
+  each child logs `estimate=<n>usd scaled=<n>usd`, SKILL.md §4), and the brief repeats it as dollars and
   share of the plan week, so the driver knows what the batch was set
   against. Through the batch, as each child's worker ends and again at
   the walk, the driver reports actual beside estimate in the cost table's
@@ -77,7 +78,9 @@ the rulings to date:
   sessions' priced `cost_usd`, or `~/.claude/bin/spend --by pr` once the
   PR is in the metrics. Running over is reported, never a reason to
   stop. The walk logs the batch's actual on the parent the same way,
-  `actual=<n>usd`.
+  `actual=<n>usd`. An actual nobody measured is logged `actual=unmeasured`,
+  never a typed guess; `python3 ~/.claude/lib/agent_est.py actual <id>`
+  prints the sessions' share.
 - **Reviews,** after the PR opens, as the human cycle runs (2026-10-23).
   The worker builds, tests, gets the gates green, posts the PR, sees CI
   green and marks it ready. CI runs the critical review (claude[bot]) on
