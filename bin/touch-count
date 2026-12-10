@@ -130,10 +130,13 @@ def gh_json(args):
 
 
 def merged_prs(repo, since, until, limit, gh=gh_json):
+    """(the first `limit` PRs merged in the window, by number; True when
+    more merged than that, so the counts cover only those)."""
     q = f"merged:{when.stamp(since)}..{when.stamp(until)}"
-    rows = gh(["pr", "list", "-R", repo, "--state", "merged", "--search", q, "--limit", str(limit),
-               "--json", "number,title,author,createdAt,mergedAt,headRefName"])
-    return sorted(rows or [], key=lambda r: r["number"])
+    rows = gh(["pr", "list", "-R", repo, "--state", "merged", "--search", q, "--limit", str(limit + 1),
+               "--json", "number,title,author,createdAt,mergedAt,headRefName"]) or []
+    rows = sorted(rows, key=lambda r: r.get("mergedAt") or "")
+    return sorted(rows[:limit], key=lambda r: r["number"]), len(rows) > limit
 
 
 def timeline(repo, n, gh=gh_json):
@@ -296,7 +299,7 @@ def sessions_metrics(state, sids, since, until):
     return prompts, decisions, sorted(found)
 
 
-def report(a, prs, pairs, other, writes_in, sids, found, prompts, decisions, login):
+def report(a, prs, capped, pairs, other, writes_in, sids, found, prompts, decisions, login):
     merged = len(prs)
     human = [ev for ev, w in pairs if w is None]
     matched = [(ev, w) for ev, w in pairs if w is not None]
@@ -306,6 +309,8 @@ def report(a, prs, pairs, other, writes_in, sids, found, prompts, decisions, log
     lines = [
         f"window {a.since}..{a.until}  repo {a.repo}  login {login}",
         f"merged PRs     {merged:>4}  ({' '.join('#%d' % p['number'] for p in prs)})",
+        *([f"  capped at {a.max_prs} (--max-prs): more merged in the window; every count covers these only"]
+          if capped else []),
         f"agent writes   {writes_in:>4}  (logged, this repo, in the window)",
         f"  matched      {len(matched):>4}  (events on the human's login the log accounts for)",
         f"human GitHub   {len(human):>4}" + (f"  ({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))})" if kinds else ""),
@@ -348,13 +353,15 @@ def main(argv=None, gh=gh_json):
         die(f"bad time: {e}")
     if since >= until:
         die("--since must come before --until")
+    if a.max_prs < 1:
+        die("--max-prs wants 1 or more")
     state = a.state
     if not state:
         import state as st
         state = st.state_dir()
     try:
         login = a.login or human_login(gh)
-        prs = merged_prs(a.repo, since, until, a.max_prs, gh)
+        prs, capped = merged_prs(a.repo, since, until, a.max_prs, gh)
         events = []
         for pr in prs:
             events += pr_events(pr, timeline(a.repo, pr["number"], gh), since, until)
@@ -371,14 +378,14 @@ def main(argv=None, gh=gh_json):
     if a.json:
         print(json.dumps({
             "repo": a.repo, "since": a.since, "until": a.until, "login": login,
-            "merged": [p["number"] for p in prs], "agent_writes": writes_in,
+            "merged": [p["number"] for p in prs], "capped": capped, "agent_writes": writes_in,
             "human_github": [ev for ev, w in pairs if w is None],
             "matched": [{"event": ev, "write": {k: v for k, v in w.items() if k != "t"}} for ev, w in pairs if w],
             "other_actors": dict(other), "sessions": sids, "sessions_found": found,
             "prompts": prompts, "decisions": decisions, "not_seen": NOT_SEEN,
         }, indent=2))
     else:
-        print(report(a, prs, pairs, other, writes_in, sids, found, prompts, decisions, login))
+        print(report(a, prs, capped, pairs, other, writes_in, sids, found, prompts, decisions, login))
     return 0
 
 

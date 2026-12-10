@@ -161,6 +161,24 @@ class MainTest(unittest.TestCase):
         self.assertEqual(data["prompts"], 0)
         self.assertTrue(data["not_seen"])
 
+    def test_cap_is_said(self):
+        two = [{"number": 8, "title": "u", "author": {"login": "x"}, "createdAt": "2026-01-01T00:40:00Z",
+                "headRefName": "b", "mergedAt": "2026-01-01T00:50:00Z"}]
+        base = self.gh
+
+        def gh(args):
+            if args[:2] == ["pr", "list"]:
+                return (base(args) + two)[:int(args[args.index("--limit") + 1])]
+            return base(args)
+        self.gh = gh
+        code, out = self.run_main("--max-prs", "1")
+        self.assertIn("merged PRs        1  (#7)", out)
+        self.assertIn("capped at 1 (--max-prs)", out)
+        code, out = self.run_main("--max-prs", "1", "--json")
+        self.assertTrue(json.loads(out)["capped"])
+        code, out = self.run_main("--max-prs", "2")
+        self.assertNotIn("capped", out)
+
     def test_usage(self):
         with self.assertRaises(SystemExit) as cm, redirect_stdout(io.StringIO()):
             tc.main(["--repo", "o/r", "--since", "2026-01-01T01:00Z", "--until", "2026-01-01T00:00Z"], gh=self.gh)
