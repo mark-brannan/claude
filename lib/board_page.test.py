@@ -263,6 +263,7 @@ class Server(unittest.TestCase):
         self.assertTrue(kind.startswith("text/plain"))
         self.assertEqual(self.get("/doc?path=security/s.md")[0], 404)
         self.assertEqual(self.get("/doc?path=research/../security/s.md")[0], 404)
+        self.assertEqual(self.get("/doc?path=research/r%00.md")[0], 404)
 
     def test_get_only(self):
         self.assertNotEqual(self.get("/api/board.json", method="POST")[0], 200)
