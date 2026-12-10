@@ -123,6 +123,7 @@ lib/cksum.py
 lib/memfloor.py
 lib/pr_record.py
 lib/needs_a_hand.py
+lib/board_page.py
 hooks/curia-roll.py
 hooks/curia_words.py
 hooks/session-metrics.jq
