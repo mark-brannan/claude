@@ -1,6 +1,6 @@
 ---
 name: grind
-description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
+description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
 argument-hint: "<budget> [--until <time>] [--pr-cap N]"
 disable-model-invocation: true
 ---
@@ -34,6 +34,7 @@ split into plans, the batch's stops, and what a grind driver runs,
 | `15%` | that share of the weekly meter, in dollars at this week's measured ratio |
 | `$300` | dollars, as given |
 | `drain` | everything left before the reset, less `limits.grind.drain_reserve_pct` |
+| `pace` | the meter's lag behind an even spend to the reset; on pace, one line and no batch |
 
 - `--until <time>` is the clock, read as local time at its next
   occurrence. Without the flag it is `limits.grind.hours` from the yes; 0
@@ -135,7 +136,11 @@ what. Under `limits.grind.ratio_min_pct` used, the ratio is noise: use the
 last one a grind log recorded (§6), or with no such log `plan.week_usd`
 over 100, config's estimate, and say which. A share larger than what is
 left, 100 less `percentUsed` less `limits.grind.drain_reserve_pct`, is
-cut to that, and the proposal says so. With no meter (the CLI, or a
+cut to that, and the proposal says so. `pace` is a percent: the share of
+the week elapsed since the last reset, at the time the batch would end
+(the clock, or the reset when that is sooner), less `percentUsed`. Zero or
+less: print `pace: meter N%, even spend M%, on pace` and stop, before the
+survey. With no meter (the CLI, or a
 status other than `ok`), a percent or `drain` cannot be converted: say so
 in one line and take dollars.
 
