@@ -216,6 +216,9 @@ not inert data.
   watcher per PR. Background watches and timers belong to batch runs in
   the grind style; on an individual PR, none, or one that is explicit,
   short-lived and announced as a wakeup.
+- **Auto-fix on the PR you open.** In a desktop session, turn on the
+  app's Auto-fix for it once it is bound, without asking; that is its
+  one watcher. Not on a PR a driver or another session already watches.
 - **A written hand-off releases the PR.** Stop every background watcher
   before writing it and release the claim stamp; a wake-up after it is the
   next session's work, not yours.
