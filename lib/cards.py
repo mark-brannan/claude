@@ -6,7 +6,7 @@ import datetime as dt
 import html
 import re
 
-SECTIONS = (("human-click", "To do"), ("human-ruling", "To rule"))
+SECTIONS = (("human-click", "To do"), ("human-ruling", "To decide"))
 
 # Colours fall back to a dark page when the host page sets no variables.
 CSS = (".cards{max-width:60rem;font-size:15px;line-height:1.6}"

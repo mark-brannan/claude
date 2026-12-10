@@ -509,7 +509,7 @@ NucBoxK12, 2026-11-06, mostly GitHub calls):
 
 ## See your cards
 
-`cards-page` prints every card owned by you (To do, To rule) as one dark HTML
+`cards-page` prints every card owned by you (To do, To decide) as one dark HTML
 page, read live from the board; the dashboard's "Your cards" tab is the same
 view as of its build.
 
