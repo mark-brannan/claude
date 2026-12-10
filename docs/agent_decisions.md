@@ -1169,3 +1169,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011421z
 - Stale-job rule: no .last, or no run in 2 days (daily), 8 days (weekday-limited) or 32 days (other schedules) Undo: change stale_after in lib/needs_a_hand.py ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011424z
+- .last files for jobs not in ~/.config/jobs, or not for this host, are not read Undo: read every .last in job_items ([#556](https://github.com/mark-brannan/claude/pull/556))
