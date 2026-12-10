@@ -46,7 +46,7 @@ def parse_item(text):
     """One card's estimate and logged actual. Returns a dict (title, kind,
     est_usd, scaled_usd, logged_usd, done_ts) or None when it carries no
     dollar estimate or is neither done nor carries a logged actual."""
-    head, _, log = (text or "").partition("\n## Log")
+    head, _, log = (text or "").partition("\n## Log\n")
     title = next((l[2:].strip() for l in head.splitlines() if l.startswith("# ")), "")
     alloc = est = alloc_scaled = scaled = None
     actual_ts, actual, done_ts = None, [], None

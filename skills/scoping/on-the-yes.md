@@ -80,7 +80,7 @@ the rulings to date:
   stop. The walk logs the batch's actual on the parent the same way,
   `actual=<n>usd`. An actual nobody measured is logged `actual=unmeasured`,
   never a typed guess; `python3 ~/.claude/lib/agent_est.py actual <id>`
-  prints the measured one.
+  prints the sessions' share.
 - **Reviews,** after the PR opens, as the human cycle runs (2026-10-23).
   The worker builds, tests, gets the gates green, posts the PR, sees CI
   green and marks it ready. CI runs the critical review (claude[bot]) on
