@@ -1172,3 +1172,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011424z
 - .last files for jobs not in ~/.config/jobs, or not for this host, are not read Undo: read every .last in job_items ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011428z
+- Logic in lib/needs_a_hand.py, imported by the tool, the session-start hook and self-check; bin/needs-a-hand is a thin wrapper Undo: move lib/needs_a_hand.py into bin/needs-a-hand and load it by path ([#556](https://github.com/mark-brannan/claude/pull/556))
