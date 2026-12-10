@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Blocks subscribe_pr_activity once this session's context has grown past the
-point where watching is cheaper than starting fresh.
+"""Blocks subscribe_pr_activity, and set_monitor turning Auto-fix on, once this
+session's context has grown past the point where watching is cheaper than
+starting fresh.
 
 Why: subscribing is free while idle, but every wake re-sends the session's
 whole accumulated context as cache-read input, and the session only grows
@@ -97,7 +98,12 @@ def main():
         return 0
     if lim <= 0:
         return 0
-    transcript = hookio.read().get("transcript_path") or ""
+    payload = hookio.read()
+    if str(payload.get("tool_name", "")).endswith("__set_monitor"):
+        ti = payload.get("tool_input")
+        if not (isinstance(ti, dict) and ti.get("auto_fix") is True):
+            return 0  # turning Auto-fix off, or only auto-archive, is never a watch
+    transcript = payload.get("transcript_path") or ""
     if not isinstance(transcript, str) or not os.path.isfile(transcript):
         return 0
     try:

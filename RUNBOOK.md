@@ -25,6 +25,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [See what needs a hand](#see-what-needs-a-hand)
 - [Open the metrics dashboard](#open-the-metrics-dashboard)
 - Open the board page of cards, curia and reports: `~/.claude/bin/board-page ensure`; `stop` first after an update
+- [See the board's cards](#see-the-boards-cards)
 - [Read the pickup items](#read-the-pickup-items)
 - [Bring the telemetry stack up or down](#bring-the-telemetry-stack-up-or-down)
 - Restore edits clone-sync replaced: the `git -C <clone> checkout refs/clone-sync/<stamp> -- <files>` line it printed
@@ -506,6 +507,19 @@ NucBoxK12, 2026-11-06, mostly GitHub calls):
 ```bash
 ~/.claude/bin/metrics-db --github --quiet
 ```
+
+## See the board's cards
+
+`cards-page` prints every board card as one dark HTML page, read live from the
+board, one section per owner: Agora queue (`human-ruling`), Click work
+(`human-click`) and Agent's work (`agent`, folded). The dashboard's "Cards"
+tab is the same view as of its build.
+
+```bash
+cards-page > "$TMPDIR/cards.html"    # --repo NAME keeps one repo; then open the file in a browser
+```
+
+Exit 1, and a note on the page, when the board could not be read.
 
 ## Bring the telemetry stack up or down
 
