@@ -29,7 +29,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 try:
     import needs_a_hand as nah  # noqa: E402
 except ImportError as e:
-    print(f"needs-a-hand: lib/ not usable ({e}); looked beside the tool and in ~/.claude/lib", file=sys.stderr)
+    print(f"needs-a-hand: lib/ not usable: {e} (looked beside the tool and in ~/.claude/lib)", file=sys.stderr)
     sys.exit(2)
 
 
