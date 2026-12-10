@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Blocks subscribe_pr_activity, and set_monitor turning Auto-fix on, once this session's context has grown past the
-point where watching is cheaper than starting fresh.
+"""Blocks subscribe_pr_activity, and set_monitor turning Auto-fix on, once this
+session's context has grown past the point where watching is cheaper than
+starting fresh.
 
 Why: subscribing is free while idle, but every wake re-sends the session's
 whole accumulated context as cache-read input, and the session only grows
