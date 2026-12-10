@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# cards-page -- print the user's cards (human-click, human-ruling) as one dark
-# HTML page, read live from the board through work-item list (lib/cards.py).
+# cards-page -- print the board's cards, one section per owner (human-ruling,
+# human-click, agent), as one dark HTML page, read live from the board through work-item list (lib/cards.py).
 #
 # Usage: cards-page [--repo OWNER/NAME] [--fragment] [--refresh SECONDS]
 #   --repo      only cards homed in that repo
@@ -22,9 +22,9 @@ def main():
     a = ap.parse_args()
     cs, err = cards.load(a.repo)
     if a.fragment:
-        sys.stdout.write(cards.fragment(cs, open_groups=99 if a.repo else 3))
+        sys.stdout.write(cards.fragment(cs, open_groups=99 if a.repo else None))
     else:
-        title = f"Your cards: {a.repo.rsplit('/', 1)[-1]}" if a.repo else "Your cards"
+        title = f"Cards: {a.repo.rsplit('/', 1)[-1]}" if a.repo else "Cards"
         sys.stdout.write(cards.page(cs, title, err, a.refresh))
     if err:
         print(f"cards-page: {err}", file=sys.stderr)

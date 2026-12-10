@@ -19,8 +19,20 @@ ROWS = [
 
 
 class Cards(unittest.TestCase):
-    def test_only_the_users_owners_are_kept(self):
-        self.assertEqual([c["id"] for c in cards.parse(ROWS)], ["a1", "a2", "a3", "a5"])
+    def test_every_owner_is_kept_and_an_unknown_one_dropped(self):
+        rows = ROWS + [["a6", "someone", "open", "", "2026-11-01T00:00:00Z", "-", "**x**"]]
+        self.assertEqual([c["id"] for c in cards.parse(rows)], ["a1", "a2", "a3", "a4", "a5"])
+
+    def test_each_section_shows_its_label_beside_the_owner_in_code(self):
+        frag = cards.fragment(cards.parse(ROWS))
+        for want in ("Agora queue (<code>human-ruling</code>)", "Click work (<code>human-click</code>)",
+                     "Agent&#x27;s work (<code>agent</code>)"):
+            self.assertIn(want, frag)
+
+    def test_the_agents_lane_starts_folded(self):
+        frag = cards.fragment(cards.parse(ROWS))
+        agent = frag[frag.index("<code>agent</code>"):]
+        self.assertIn("<details><summary>workshop", agent)
 
     def test_title_link_and_estimate_come_from_the_brief(self):
         c = cards.parse(ROWS)[0]
@@ -43,6 +55,8 @@ class Cards(unittest.TestCase):
             for want in ("symphony", "mark-brannan/symphony", "Mark-Brannan/Symphony"):
                 got, _ = cards.load(want)
                 self.assertEqual(sorted(c["id"] for c in got), ["a2", "a3"], want)
+            got, _ = cards.load("workshop")
+            self.assertEqual(sorted(c["id"] for c in got), ["a1", "a4"])
         finally:
             if real is None:
                 sys.modules.pop("state")
