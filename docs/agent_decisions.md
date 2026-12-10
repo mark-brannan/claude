@@ -1166,3 +1166,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011418z
 - Triage fix boundary: allowed only when its undo is one command, it deletes nothing and it overwrites no uncommitted work; it never deletes refs, branches, stashes or directories, forces anything, touches hand edits, dismisses alerts or merges PRs Undo: edit step 3 of skills/needs-a-hand/SKILL.md ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011421z
+- Stale-job rule: no .last, or no run in 2 days (daily), 8 days (weekday-limited) or 32 days (other schedules) Undo: change stale_after in lib/needs_a_hand.py ([#556](https://github.com/mark-brannan/claude/pull/556))
