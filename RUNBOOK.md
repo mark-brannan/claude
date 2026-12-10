@@ -442,11 +442,7 @@ Verify: the summary line reads `would remove N session dir(s), SIZE; M held`, an
 
 ## See what needs a hand
 
-One list of the failures and warnings that land where nobody reads them:
-failed or stale jobs and the lines a job that exited 10 printed, hook
-errors, state-repo rescue branches, clone-sync backups and stashes, and with
-`--github` failing default-branch workflows and security alert counts. A
-session start counts it in one line; the `needs-a-hand` skill triages it.
+One list of what needs a hand on this machine; a session start counts it, the `needs-a-hand` skill triages it.
 
 ```bash
 ~/.claude/bin/needs-a-hand             # local only, well under a second

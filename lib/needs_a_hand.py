@@ -100,8 +100,8 @@ def _day(t):
     return time.strftime("%Y-%m-%d", time.gmtime(t))
 
 
-def git(repo, *args):
-    p = gitrun.run("-c", "core.fsmonitor=false", "-C", repo, *args, timeout=GIT_TIMEOUT, env=GIT_ENV,
+def git(repo, *args, gt=GIT_TIMEOUT):
+    p = gitrun.run("-c", "core.fsmonitor=false", "-C", repo, *args, timeout=gt, env=GIT_ENV,
                    errors="surrogateescape")
     if p.returncode:
         raise RuntimeError(f"git {args[0]} in {repo}: {p.stderr.strip()[:120] or 'exit %d' % p.returncode}")
@@ -262,23 +262,23 @@ def hook_items(state_dir, now):
 
 
 # ------------------------------------------------------------------- state repo
-def _refs(repo, *args):
+def _refs(repo, *args, gt=GIT_TIMEOUT):
     """[(refname, commit epoch)] from for-each-ref."""
     rows = []
-    for ln in git(repo, "for-each-ref", "--format=%(refname)%09%(committerdate:unix)", *args).splitlines():
+    for ln in git(repo, "for-each-ref", "--format=%(refname)%09%(committerdate:unix)", *args, gt=gt).splitlines():
         name, _, t = ln.partition("\t")
         rows.append((name, int(t) if t.isdigit() else None))
     return rows
 
 
-def state_items(repo):
+def state_items(repo, gt=GIT_TIMEOUT):
     if not repo:
         return []
-    every = _refs(repo, "refs/heads/rescue/")
+    every = _refs(repo, "refs/heads/rescue/", gt=gt)
     if not every:
         return []
-    base = "refs/heads/main" if gitrun.ok("-C", repo, "rev-parse", "-q", "--verify", "refs/heads/main") else "HEAD"
-    open_ = _refs(repo, f"--no-merged={base}", "refs/heads/rescue/")
+    has_main = gitrun.ok("-C", repo, "rev-parse", "-q", "--verify", "refs/heads/main", timeout=gt, env=GIT_ENV)
+    open_ = _refs(repo, f"--no-merged={'refs/heads/main' if has_main else 'HEAD'}", "refs/heads/rescue/", gt=gt)
     oldest = min((t for _, t in (open_ or every) if t), default=None)
     if open_:
         what = f"{len(open_)} rescue branch(es) not merged back"
@@ -306,7 +306,7 @@ def _short(path, home):
     return "~" + path[len(home):] if home and path.startswith(home + os.sep) else path
 
 
-def clone_items(home, cfg=None):
+def clone_items(home, cfg=None, gt=GIT_TIMEOUT):
     out = []
     for path in clone_paths(home, cfg):
         src = f"clone {_short(path, home)}"
@@ -314,9 +314,11 @@ def clone_items(home, cfg=None):
         if not os.path.isdir(os.path.join(path, ".git")):
             continue
         try:
-            refs = _refs(path, "refs/clone-sync/")
+            refs = _refs(path, "refs/clone-sync/", gt=gt)
             p = gitrun.run("-C", path, "reflog", "show", "--format=%ct", "refs/stash", "--",
-                           timeout=GIT_TIMEOUT, env=GIT_ENV)
+                           timeout=gt, env=GIT_ENV)
+            if p.returncode == gitrun.TIMEOUT:
+                raise RuntimeError(p.stderr.strip())
             stashes = [int(t) for t in p.stdout.split() if t.isdigit()] if p.returncode == 0 else []
         except Exception as e:  # noqa: BLE001
             out.append(broke("clones", f"clone {path}", e, scope=sc, source=src))
@@ -389,11 +391,10 @@ ALERTS = (("dependabot", "dependabot/alerts?state=open"),
 
 
 def _not_enabled(err):
-    """A 403 or 404 that says the feature is off, not one that says we may
-    not look (a missing permission) or not now (a rate limit)."""
+    """A 404, or a 403 in GitHub's words for a feature turned off; any other
+    403 (no permission, a rate limit, SAML) is the check breaking."""
     s = str(err)
-    return ("HTTP 404" in s or "HTTP 403" in s) and not any(
-        w in s.lower() for w in ("not accessible", "rate limit"))
+    return "HTTP 404" in s or ("HTTP 403" in s and re.search(r"disabled|must be enabled", s, re.I) is not None)
 
 
 def repo_items(name, home, run=gh):
@@ -460,15 +461,16 @@ def _guard(fn, collector, what, scope=None):
         return [broke(collector, what, e, scope=scope)]
 
 
-def collect(home=None, now=None, github=False, run=gh, cfg=None, host=None):
-    """(items, ran): every item this run found, and the collectors that ran."""
+def collect(home=None, now=None, github=False, run=gh, cfg=None, host=None, gt=GIT_TIMEOUT):
+    """(items, ran): every item this run found, and the collectors that ran.
+    gt bounds each local git call, in seconds."""
     home = home or os.path.expanduser("~")
     now = time.time() if now is None else now
     ran = {"jobs", "hooks", "state", "clones"}
     found = (_guard(lambda: job_items(home, now, host), "jobs", "jobs")
              + _guard(lambda: hook_items(state.state_dir(), now), "hooks", "hook errors")
-             + _guard(lambda: state_items(state.state_repo()), "state", "state repo")
-             + _guard(lambda: clone_items(home, cfg), "clones", "clone backups"))
+             + _guard(lambda: state_items(state.state_repo(), gt), "state", "state repo")
+             + _guard(lambda: clone_items(home, cfg, gt), "clones", "clone backups"))
     if github:
         ran.add("github")
         found += _guard(lambda: github_items(home, run), "github", "github")
@@ -547,10 +549,10 @@ def merge(found, ran, now, d, save=True, wait=2):
     return sorted(found, key=lambda i: (i["first_seen"], i["source"], i["text"]))
 
 
-def gather(home=None, now=None, github=False, save=True, run=gh, cfg=None, host=None, wait=2):
+def gather(home=None, now=None, github=False, save=True, run=gh, cfg=None, host=None, wait=2, gt=GIT_TIMEOUT):
     """The list: collected, dated and (with save) stored. Oldest first."""
     now = time.time() if now is None else now
-    found, ran = collect(home, now, github, run, cfg, host)
+    found, ran = collect(home, now, github, run, cfg, host, gt)
     try:
         return merge(found, ran, now, store_dir(home), save, wait)
     except OSError as e:

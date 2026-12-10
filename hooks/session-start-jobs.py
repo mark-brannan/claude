@@ -34,6 +34,10 @@ MAX_BYTES = 65536   # per file
 OLDEST = 3          # held paths shown
 QUIET_SECS = 86400  # between two showings of an unchanged list, either one
 FIELD_CAP = 160     # chars per shown field: these land in every session's context
+# settings.json kills this hook at 5 s, which would lose both lines untraced:
+# the list gets HAND_SECS in all, each git call in it GIT_SECS.
+HAND_SECS = 2.5
+GIT_SECS = 1
 
 
 def clean(v):
@@ -56,7 +60,7 @@ def hand_line(now=None):
     import atomic  # lib/, on sys.path above
     import needs_a_hand  # lib/
     now = time.time() if now is None else now
-    items = needs_a_hand.gather(now=now, github=False, wait=1)
+    items = needs_a_hand.gather(now=now, github=False, wait=1, gt=GIT_SECS)
     if not items:
         return None
     ids = {i["id"] for i in items}
@@ -72,6 +76,28 @@ def hand_line(now=None):
     except OSError:
         pass  # unstamped: shown again next session, never lost
     return needs_a_hand.headline(items, new=len(new), detail=True) + "; run `needs-a-hand`"
+
+
+def bounded_hand_line():
+    """hand_line, given HAND_SECS: past that, or on an error, None and a
+    trace, so the held line still shows. The thread is a daemon, left behind
+    when the hook exits."""
+    import threading
+    out = {}
+
+    def work():
+        try:
+            out["line"] = hand_line()
+        except Exception as e:  # noqa: BLE001 -- traced below
+            out["error"] = e
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(HAND_SECS)
+    err = out.get("error") or (TimeoutError(f"needs-a-hand ran past {HAND_SECS}s") if t.is_alive() else None)
+    if err:
+        import lib_state  # beside this file
+        lib_state.trace_failure("session-start-jobs", "SessionStart", err, stage="needs-a-hand")
+    return out.get("line")
 
 
 def held_line(state):
@@ -101,12 +127,7 @@ def held_line(state):
 def main():
     state = os.path.join(os.path.expanduser("~"), ".local", "state")
     lines = []
-    try:
-        h = hand_line()
-    except Exception as e:  # noqa: BLE001 -- the held line still shows; the failure is traced
-        import lib_state  # beside this file
-        lib_state.trace_failure("session-start-jobs", "SessionStart", e, stage="needs-a-hand")
-        h = None
+    h = bounded_hand_line()
     if h:
         lines.append(h)
     h = held_line(state)

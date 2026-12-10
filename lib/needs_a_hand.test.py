@@ -294,10 +294,17 @@ class GitHub(Base):
         self.assertEqual(sum(1 for s, _ in got if s == "github alpha"), 5)  # listed twice, read once
 
     def test_a_feature_that_is_off_is_no_item(self):
-        off = {k: nah.GhError("HTTP 404: no analysis found") for k in ("dependabot", "code-scanning",
-                                                                      "secret-scanning")}
+        off = {"dependabot": nah.GhError("HTTP 403: Dependabot alerts are disabled for this repository."),
+               "code-scanning": nah.GhError("HTTP 404: no analysis found"),
+               "secret-scanning": nah.GhError("HTTP 404: Secret scanning is disabled on this repository.")}
         items = self.gather(github=True, run=self.fake([], off))
         self.assertEqual([s for s, _ in self.texts(items)], ["github ghost"])
+
+    def test_a_saml_403_is_the_check_breaking(self):
+        saml = nah.GhError("HTTP 403: Resource protected by organization SAML enforcement.")
+        items = self.gather(github=True, run=self.fake([], {"dependabot": saml, "code-scanning": [],
+                                                             "secret-scanning": []}))
+        self.assertTrue(any("dependabot alerts of owner/alpha check broke" in t for _, t in self.texts(items)))
 
     def test_without_github_nothing_is_asked(self):
         def run(args):

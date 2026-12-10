@@ -87,6 +87,24 @@ class Jobs(unittest.TestCase):
         self.assertIn("2 items, oldest", msg)
         self.assertNotIn("new", msg)
 
+    def test_a_hung_git_still_shows_the_held_line_inside_the_timeout(self):
+        fake = self.home / "fakebin"
+        fake.mkdir()
+        (fake / "git").write_text("#!/bin/sh\nexec sleep 10\n")
+        (fake / "git").chmod(0o755)
+        clones = {}
+        for n in range(4):
+            (self.home / f"c{n}/.git").mkdir(parents=True)
+            clones[f"~/c{n}"] = "keep"
+        (self.home / "config.json").write_text(json.dumps({"clone_sync": {"clones": clones}}))
+        self.env["PATH"] = f"{fake}:{self.env['PATH']}"
+        self.held([{"path": "/s/1", "age_days": 9, "reason": "r"}])
+        t = time.monotonic()
+        msg = self.run_hook()
+        self.assertLess(time.monotonic() - t, 4.5)
+        self.assertIn("prune-scratch is holding", msg)
+        self.assertNotIn("needs a hand", msg)
+
     def test_a_broken_list_still_shows_the_held_line(self):
         self.env["NEEDS_A_HAND_CONFIG"] = str(self.home / "missing.json")
         self.held([{"path": "/s/1", "age_days": 9, "reason": "r"}])

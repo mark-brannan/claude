@@ -42,8 +42,9 @@ overwrites no uncommitted work. For example:
 - merging a state-repo `rescue/*` branch into main when it merges cleanly
   (undo: `git revert -m 1 <merge>`; the branch stays);
 - re-running a failed scheduled workflow once (`gh run rerun <id>`);
-- fast-forwarding a clone whose only changes are regenerated outputs, after
-  saving them to a backup ref (`git update-ref refs/clone-sync/<stamp> <sha>`).
+- fast-forwarding a clone whose only changes are regenerated, tracked outputs,
+  after saving them: `git update-ref refs/clone-sync/<stamp> $(git stash create)`
+  (`stash create` saves no untracked file, so a clone with one is not this case).
 
 Never: delete a branch, ref, stash or directory; force anything; touch a
 clone with hand edits; dismiss an alert; merge a PR. Anything past the
