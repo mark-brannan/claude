@@ -1223,3 +1223,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t062428z
 - board-page detached server logs to ~/.local/state/board-page/server.log, BOARD_PAGE_STATE overrides Undo: change LOG_DIR in lib/board_page.py ([#560](https://github.com/mark-brannan/claude/pull/560))
+
+### 20261210t062437z
+- board-page responses carry a CSP blocking external fetches, plus nosniff and no-store Undo: drop the headers in _send ([#560](https://github.com/mark-brannan/claude/pull/560))
