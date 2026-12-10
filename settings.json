@@ -13,6 +13,7 @@
   "permissions": {
     "defaultMode": "auto",
     "allow": [
+      "mcp__ccd_pr__set_monitor",
       "Bash(systemctl --user list-timers *)",
       "Bash(systemctl --user show *)",
       "Bash(git rev-list *)",
@@ -251,7 +252,7 @@
         ]
       },
       {
-        "matcher": "mcp__.*__subscribe_pr_activity",
+        "matcher": "mcp__.*__(subscribe_pr_activity|set_monitor)",
         "hooks": [
           {
             "type": "command",
