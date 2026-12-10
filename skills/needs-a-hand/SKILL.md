@@ -1,0 +1,86 @@
+---
+name: needs-a-hand
+description: The daily triage of everything on this machine that needs a hand — failed or stale jobs, hook errors, state-repo rescue branches, clone backups, failing workflows and security alert counts. Fixes what is toil through a two-way door, cards the rest once per cause, and ends with a digest. Run unattended once a day by a scheduled session, or on "/needs-a-hand", "what needs a hand", "triage the warnings". Not for pruning cards (/sweep) or writing one by hand (/card-write).
+---
+
+# Triage what needs a hand
+
+Errors and warnings land where nobody reads them. `needs-a-hand` gathers
+them into one list; this skill works the list down so each item ends fixed,
+carded, or waiting on the user, never just seen again tomorrow. It runs
+unattended: nobody answers a question mid-run, so every call below is
+either inside the fix boundary or a card.
+
+## 1. Read the list
+
+```sh
+~/.claude/bin/needs-a-hand --github --json
+```
+
+Each item has `id`, `source`, `text`, `first_seen`, `age_days`, and `url`
+where one helps. Exit 0 means an empty list: say so in one line and stop.
+Exit 2 means the tool broke: that is the digest's first row, still broken.
+
+## 2. Sort each item by kind
+
+- **Toil** — how to make it right is clear and belongs to an agent: a job
+  that fails on a bug in its own script, a rescue branch that merges
+  cleanly, a workflow that failed once on a flake.
+- **Judgment** — whose edit is this, is this work wanted, how severe is a
+  security alert, anything about people, money or direction. A clone's
+  uncommitted hand edits, an alert of any kind, a repo the list names but
+  this machine has no clone of: judgment.
+
+Group items by cause before acting: ten lines from one job that all say a
+clone is behind are one cause.
+
+## 3. Fix toil only through a two-way door
+
+A fix here is a change whose undo is one command, that deletes nothing and
+overwrites no uncommitted work. For example:
+
+- merging a state-repo `rescue/*` branch into main when it merges cleanly
+  (undo: `git revert -m 1 <merge>`; the branch stays);
+- re-running a failed scheduled workflow once (`gh run rerun <id>`);
+- fast-forwarding a clone whose only changes are regenerated outputs, after
+  saving them to a backup ref (`git update-ref refs/clone-sync/<stamp> <sha>`).
+
+Never: delete a branch, ref, stash or directory; force anything; touch a
+clone with hand edits; dismiss an alert; merge a PR. Anything past the
+boundary is a card, however obvious the fix looks.
+
+Check a fix the way the list does: rerun `needs-a-hand` (no `--github`
+unless the fix was on GitHub) and see the item gone.
+
+## 4. Card the rest, once per cause
+
+Route through `/card-write`: toil that needs a full session goes to the
+agent queue (owner `agent`); judgment goes to the user's decisions (owner
+`human-ruling`). One card per cause, not per symptom; its brief names the
+item ids it covers as `needs-a-hand:<id>`.
+
+Before writing one, look for a card already covering it:
+
+```sh
+~/.claude/bin/work-item list --all | grep -F 'needs-a-hand:<id>'
+```
+
+and read the board for the same cause in other words. A hit gets no second
+card; it is "carded" in the digest, with that card's link. A security
+alert's card lives in the state repo and carries counts only: no package,
+path, rule or secret type.
+
+## 5. Digest
+
+The final message is one table, oldest first, with anything older than 7
+days at the top:
+
+| age | item | outcome | where |
+|---|---|---|---|
+| 35 d | state repo: 7 rescue branches | carded | card link |
+| 7 d | job prune-scratch failed (exit 1) | fixed | commit or PR link |
+| 1 d | github owner/repo: open security alerts: 2 dependabot | waiting on the user | card link |
+
+Outcomes: **fixed**, **carded**, **waiting on the user** (a card already
+sat with them), **still broken** (no fix inside the boundary and no card
+written, with why). Nothing else after the table.

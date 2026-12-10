@@ -1,0 +1,573 @@
+"""Everything on this machine that needs a hand, as one list. Imported, never
+run directly; stdlib only. bin/needs-a-hand prints it, the session-start jobs
+notice counts it, bin/self-check rows it.
+
+Errors and warnings land in places nobody reads: a job's log, a hook-error
+file, a branch in the state repo, a backup ref in a clone. Each collector
+below reads one of those places and turns what it finds into items:
+
+  jobs     ~/.config/jobs and ~/.local/state/jobs/NAME.{last,log}: a failed or
+           timed-out run; a run that exited 10 (ran fine, found something),
+           one item per line it printed; a job with no run recorded, or none
+           within its schedule
+  hooks    hooks that traced a swallowed error in the last day (lib/hooktrace.py)
+  state    rescue/* branches in the state repo's clone
+  clones   refs/clone-sync/* backups and stashes in config's clone_sync.clones
+  github   (opt-in: network) failing workflows on each listed repo's default
+           branch, and open security alert counts
+
+A collector that breaks is an item of its own, never silence.
+
+Item: {"id", "source", "text", "first_seen", "last_seen", "age_days"}, and
+"url" where one helps. The id is drawn from the collector, the scope (one
+job, clone or repo) and a key that holds no number, so "61 behind" becoming
+"62 behind" is the same item.
+First-seen dates persist in the store (items.json, atomic, under a lock); an
+item that stops appearing is dropped from it, unless its collector did not
+run or broke, when the old entry is kept until it next runs cleanly.
+"""
+import hashlib
+import json
+import os
+import re
+import socket
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import atomic
+import config
+import gitrun
+import hooktrace
+import lock
+import state
+import when
+
+TEXT_CAP = 160            # chars per item text: these reach a session's context
+LOG_TAIL = 1 << 20        # bytes of a job log read: many runs' worth
+LINES_PER_JOB = 20        # exit-10 lines listed per job before one "and N more"
+HOOK_WINDOW = 86400
+GH_TIMEOUT = 30           # seconds per gh call
+GH_WORKERS = 6
+GIT_TIMEOUT = 10
+FAILED = ("failure", "timed_out", "startup_failure")
+HOOK_NAME = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+HEAD = re.compile(r"^=== (\S+) (\S+)\s*$")
+FOOT = re.compile(r"^--- (\S+?): (.*)$")
+EXIT = re.compile(r"exit (-?\d+)")
+# Reads only: no prompt, no index refresh written back.
+GIT_ENV = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+
+
+def clean(v, cap=TEXT_CAP):
+    """One short line: control characters and runs of space become one space, capped."""
+    text = " ".join("".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in str(v)).split())
+    return text if len(text) <= cap else text[:cap - 1] + "…"
+
+
+def norm(text):
+    """text with every run of digits made one placeholder: the part of an
+    item that names it, apart from the counts and dates that move."""
+    return re.sub(r"\d+", "#", text)
+
+
+def item(collector, source, text, key=None, since=None, scope=None, url=None, broken=False):
+    text = clean(text)
+    key = key if key is not None else norm(text)
+    scope = scope or collector
+    out = {"id": hashlib.sha1(f"{collector}\0{scope}\0{key}".encode()).hexdigest()[:12],
+           "collector": collector, "scope": scope, "source": clean(source, 40),
+           "text": text, "since": since, "broken": broken}
+    if url:
+        out["url"] = url
+    return out
+
+
+def broke(collector, what, err, scope=None, source=None):
+    """The item a collector leaves when it breaks."""
+    return item(collector, source or "needs-a-hand", f"the {what} check broke: {type(err).__name__}: {err}",
+                key=f"broken:{scope or collector}", scope=scope, broken=True)
+
+
+def _epoch(s):
+    try:
+        return when.epoch(s)
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
+def _day(t):
+    return time.strftime("%Y-%m-%d", time.gmtime(t))
+
+
+def git(repo, *args):
+    p = gitrun.run("-c", "core.fsmonitor=false", "-C", repo, *args, timeout=GIT_TIMEOUT, env=GIT_ENV,
+                   errors="surrogateescape")
+    if p.returncode:
+        raise RuntimeError(f"git {args[0]} in {repo}: {p.stderr.strip()[:120] or 'exit %d' % p.returncode}")
+    return p.stdout
+
+
+# ------------------------------------------------------------------- jobs
+def parse_jobs(text, host):
+    """(jobs, bad): [(name, cron fields)] for the jobs that run on host, and
+    the numbers of the lines that could not be read. The format cron-jobs
+    reads: `name timeout [host=a,b] m h dom mon dow command`, # comments."""
+    jobs, bad = [], []
+    for n, line in enumerate(text.splitlines(), 1):
+        f = line.split()
+        if not f or f[0].startswith("#"):
+            continue
+        i, hosts = 2, None
+        if len(f) > 2 and f[2].startswith("host="):
+            hosts = [h.lower() for h in f[2][5:].split(",") if h]
+            i = 3
+        if len(f) < i + 6:
+            bad.append(n)
+            continue
+        if (hosts is not None and host.lower() not in hosts) or any(f[0] == j for j, _ in jobs):
+            continue  # another host's, or a name already read: one name, one set of files
+        jobs.append((f[0], f[i:i + 5]))
+    return jobs, bad
+
+
+def stale_after(cron):
+    """Seconds without a run before a job counts as stale: two days for one
+    that runs every day, eight for one limited by weekday, 32 otherwise."""
+    _m, _h, dom, mon, dow = cron
+    if dom == "*" and mon == "*":
+        return (2 if dow == "*" else 8) * 86400
+    return 32 * 86400
+
+
+def log_blocks(path, name):
+    """The finished runs in the tail of a job's log, oldest first, each
+    {"ts", "lines", "exit"}; exit is None where the footer names none. A run
+    still in progress (no footer yet) is left out."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            size = f.tell()
+            f.seek(max(0, size - LOG_TAIL))
+            raw = f.read().decode("utf-8", "replace")
+    except OSError:
+        return []
+    lines = raw.split("\n")
+    if size > LOG_TAIL:
+        lines = lines[1:]  # the first is cut part-way
+    blocks, cur = [], None
+    for ln in lines:
+        h = HEAD.match(ln)
+        if h and h.group(2) == name:
+            cur = {"ts": h.group(1), "lines": [], "exit": None}
+            continue
+        ft = FOOT.match(ln)
+        if ft and ft.group(1) == name and cur is not None:
+            e = EXIT.search(ft.group(2))
+            cur["exit"] = int(e.group(1)) if e else None
+            blocks.append(cur)
+            cur = None
+            continue
+        if cur is not None and ln.strip():
+            cur["lines"].append(ln)
+    return blocks
+
+
+def job_items(home, now, host=None):
+    host = host or socket.gethostname().split(".")[0]
+    d = os.path.join(home, ".local", "state", "jobs")
+    try:
+        with open(os.path.join(home, ".config", "jobs"), encoding="utf-8", errors="replace") as f:
+            jobs, bad = parse_jobs(f.read(), host)
+    except FileNotFoundError:
+        return []  # no scheduled jobs on this machine (a cloud session)
+    out = [item("jobs", "~/.config/jobs", f"line {n} is not `name timeout [host=] m h dom mon dow command`",
+                key=f"badline:{n}") for n in bad]
+    for name, cron in jobs:
+        src = f"job {name}"
+        try:
+            out += _one_job(d, name, cron, now, src)
+        except Exception as e:  # noqa: BLE001 -- one job's breakage is its own item
+            out.append(broke("jobs", f"job {name}", e, scope=f"jobs:{name}", source=src))
+    return out
+
+
+def _one_job(d, name, cron, now, src):
+    sc = f"jobs:{name}"
+    try:
+        with open(os.path.join(d, f"{name}.last"), encoding="utf-8", errors="replace") as f:
+            rec = json.loads(f.read(65536))
+    except FileNotFoundError:
+        return [item("jobs", src, "no run recorded", key="norun", scope=sc)]
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict):
+        return [item("jobs", src, f"~/.local/state/jobs/{name}.last is unreadable", key="badlast", scope=sc)]
+    out = []
+    ended = _epoch(rec.get("ended")) or _epoch(rec.get("started"))
+    limit = stale_after(cron)
+    if ended is None or now - ended > limit:
+        last = _day(ended) if ended else "an unreadable time"
+        out.append(item("jobs", src, f"no run in {limit // 86400} days (last {last}); is cron running it?",
+                        key="stale", scope=sc, since=(ended + limit) if ended else None))
+    code = rec.get("exit")
+    if rec.get("timed_out") or code not in (0, 10, None):
+        since = None
+        for b in reversed(log_blocks(os.path.join(d, f"{name}.log"), name)):
+            if b["exit"] in (0, 10):
+                break
+            since = _epoch(b["ts"]) or since
+        how = "timed out" if rec.get("timed_out") else f"failed (exit {code})"
+        out.append(item("jobs", src, how, key="failed", scope=sc, since=since or ended))
+    elif code == 10:
+        out += _found_lines(d, name, src, sc, ended)
+    return out
+
+
+def _found_lines(d, name, src, sc, ended):
+    """One item per line of the job's last run, which exited 10: each line is
+    one thing it found. A line dates from the oldest of the runs in a row,
+    up to the last, that printed it."""
+    blocks = log_blocks(os.path.join(d, f"{name}.log"), name)
+    last = blocks[-1]["lines"] if blocks else []
+    if not last:
+        return [item("jobs", src, "exited 10 (found something) but its log names nothing", key="nolines",
+                     scope=sc, since=ended)]
+    out = []
+    for ln in last[:LINES_PER_JOB]:
+        k = norm(clean(ln))
+        since = None
+        for b in reversed(blocks):
+            if not any(norm(clean(x)) == k for x in b["lines"]):
+                break
+            since = _epoch(b["ts"]) or since
+        out.append(item("jobs", src, ln, key=f"line:{k}", scope=sc, since=since))
+    if len(last) > LINES_PER_JOB:
+        out.append(item("jobs", src, f"and {len(last) - LINES_PER_JOB} more lines in ~/.local/state/jobs/{name}.log",
+                        key="more", scope=sc))
+    return out
+
+
+# ------------------------------------------------------------------- hooks
+def hook_items(state_dir, now):
+    """One item per hook. The error text stays out: it can carry anything,
+    and self-check already shows it."""
+    by = {}
+    for r in hooktrace.recent(state_dir, HOOK_WINDOW, now=now):
+        h = str(r.get("hook", ""))
+        by.setdefault(h if HOOK_NAME.fullmatch(h) else "(unnamed)", []).append(r)
+    return [item("hooks", f"hook {h}", f"traced {len(rs)} swallowed error(s) in the last day; `self-check` shows them",
+                 key=h, since=_epoch(rs[0].get("ts")))
+            for h, rs in sorted(by.items())]
+
+
+# ------------------------------------------------------------------- state repo
+def _refs(repo, *args):
+    """[(refname, commit epoch)] from for-each-ref."""
+    rows = []
+    for ln in git(repo, "for-each-ref", "--format=%(refname)%09%(committerdate:unix)", *args).splitlines():
+        name, _, t = ln.partition("\t")
+        rows.append((name, int(t) if t.isdigit() else None))
+    return rows
+
+
+def state_items(repo):
+    if not repo:
+        return []
+    every = _refs(repo, "refs/heads/rescue/")
+    if not every:
+        return []
+    base = "refs/heads/main" if gitrun.ok("-C", repo, "rev-parse", "-q", "--verify", "refs/heads/main") else "HEAD"
+    open_ = _refs(repo, f"--no-merged={base}", "refs/heads/rescue/")
+    oldest = min((t for _, t in (open_ or every) if t), default=None)
+    if open_:
+        what = f"{len(open_)} rescue branch(es) not merged back"
+        if len(every) > len(open_):
+            what += f"; {len(every) - len(open_)} more already merged"
+    else:
+        what = f"{len(every)} rescue branch(es), all merged into main"
+    if oldest:
+        what += f" (oldest {_day(oldest)})"
+    return [item("state", "state repo", what, key="rescue", since=oldest)]
+
+
+# ------------------------------------------------------------------- clones
+def clone_paths(home, cfg=None):
+    if cfg is None:
+        seam = os.environ.get("NEEDS_A_HAND_CONFIG")  # tests point at their own config
+        cfg = config.load((seam,)) if seam else config.load()
+    out = []
+    for p in (cfg.get("clone_sync") or {}).get("clones") or {}:
+        out.append(home + p[1:] if p == "~" or p.startswith("~/") else p)
+    return out
+
+
+def _short(path, home):
+    return "~" + path[len(home):] if home and path.startswith(home + os.sep) else path
+
+
+def clone_items(home, cfg=None):
+    out = []
+    for path in clone_paths(home, cfg):
+        src = f"clone {_short(path, home)}"
+        sc = f"clones:{path}"
+        if not os.path.isdir(os.path.join(path, ".git")):
+            continue
+        try:
+            refs = _refs(path, "refs/clone-sync/")
+            p = gitrun.run("-C", path, "reflog", "show", "--format=%ct", "refs/stash", "--",
+                           timeout=GIT_TIMEOUT, env=GIT_ENV)
+            stashes = [int(t) for t in p.stdout.split() if t.isdigit()] if p.returncode == 0 else []
+        except Exception as e:  # noqa: BLE001
+            out.append(broke("clones", f"clone {path}", e, scope=sc, source=src))
+            continue
+        if not refs and not stashes:
+            continue
+        times = [t for _, t in refs if t] + stashes
+        parts = ([f"{len(refs)} clone-sync backup ref(s)"] if refs else []) + \
+                ([f"{len(stashes)} stash(es)"] if stashes else [])
+        text = " and ".join(parts) + (f" (oldest {_day(min(times))})" if times else "")
+        out.append(item("clones", src, text, key=path, scope=sc, since=min(times) if times else None))
+    return out
+
+
+# ------------------------------------------------------------------- github
+class GhError(Exception):
+    pass
+
+
+def gh(args):
+    """gh's stdout; GhError with its stderr when it fails or runs past GH_TIMEOUT."""
+    try:
+        p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT,
+                           stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        raise GhError(f"gh {' '.join(args[:2])} timed out after {GH_TIMEOUT}s")
+    except OSError as e:
+        raise GhError(f"gh could not run: {e}")
+    if p.returncode:
+        raise GhError(p.stderr.strip()[:200] or f"gh exit {p.returncode}")
+    return p.stdout
+
+
+def _created(run, path):
+    """created_at of every row of a REST list, every page: gh follows the
+    Link header, so it serves the cursor-paged lists (Dependabot's) too."""
+    out = run(["api", "--paginate", "--jq", ".[].created_at", f"{path}&per_page=100"])
+    return [ln for ln in out.splitlines() if ln.strip()]
+
+
+def _workflow(r):
+    """A run's workflow as a short name: a Dependabot update run's own name
+    lists every package it bumps."""
+    if r.get("event") == "dynamic" and "dependabot" in str(r.get("path", "")):
+        return "Dependabot updates"
+    return clean(r.get("name") or r.get("workflow_id"), 60)
+
+
+def repo_names(home):
+    names = []
+    for f in ("vended-repos.txt", "non-vended-repos.txt"):
+        try:
+            with open(os.path.join(home, ".local", "share", f), encoding="utf-8") as fh:
+                names += [ln.split("#")[0].strip() for ln in fh]
+        except FileNotFoundError:
+            continue
+    seen = set()
+    return [n for n in names if n and not (n in seen or seen.add(n))]
+
+
+def slug_of(clone):
+    url = gitrun.out("config", "--get", "remote.origin.url", cwd=clone)
+    m = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url)
+    return m.group(1) if m else None
+
+
+ALERTS = (("dependabot", "dependabot/alerts?state=open"),
+          ("code-scanning", "code-scanning/alerts?state=open"),
+          ("secret-scanning", "secret-scanning/alerts?state=open"))
+
+
+def _not_enabled(err):
+    """A 403 or 404 that says the feature is off, not one that says we may not look."""
+    s = str(err)
+    return ("HTTP 404" in s or "HTTP 403" in s) and "not accessible" not in s.lower()
+
+
+def repo_items(name, home, run=gh):
+    clone = os.path.join(home, name)
+    sc = f"github:{name}"
+    src = f"github {name}"
+    if not os.path.isdir(os.path.join(clone, ".git")):
+        return [item("github", src, f"no clone at ~/{name}, so its GitHub name is unknown",
+                     key=f"noclone:{name}", scope=sc)]
+    slug = slug_of(clone)
+    if not slug:
+        return [item("github", src, f"~/{name} has no GitHub origin", key=f"noslug:{name}", scope=sc)]
+    out = []
+    try:
+        branch = state.default_branch(clone) or json.loads(run(["api", f"repos/{slug}"]))["default_branch"]
+        got = json.loads(run(["api", f"repos/{slug}/actions/runs?branch={branch}"
+                                     "&exclude_pull_requests=true&per_page=100"]) or "{}")
+        runs = got.get("workflow_runs") or []
+    except Exception as e:  # noqa: BLE001
+        return [broke("github", f"workflows of {slug}", e, scope=sc, source=src)]
+    by = {}
+    for r in runs:  # newest first, as the API lists them
+        by.setdefault(r.get("workflow_id"), []).append(r)
+    for wid, rs in by.items():
+        top = rs[0]
+        if top.get("status") != "completed" or top.get("conclusion") not in FAILED:
+            continue
+        since = None
+        for r in rs:
+            if r.get("status") != "completed" or r.get("conclusion") not in FAILED:
+                break
+            since = _epoch(r.get("created_at")) or since
+        out.append(item("github", src, f"workflow {_workflow(top)} on {branch}: {top.get('conclusion')}",
+                        key=f"workflow:{wid}", scope=sc, since=since, url=top.get("html_url")))
+    counts, times = [], []
+    for kind, path in ALERTS:
+        try:
+            rows = _created(run, f"repos/{slug}/{path}")
+        except GhError as e:
+            if not _not_enabled(e):
+                out.append(broke("github", f"{kind} alerts of {slug}", e, scope=sc, source=src))
+            continue
+        if rows:
+            counts.append(f"{len(rows)} {kind}")
+            times += [t for t in map(_epoch, rows) if t]
+    if counts:
+        out.append(item("github", src, "open security alerts: " + ", ".join(counts), key="alerts", scope=sc,
+                        since=min(times) if times else None, url=f"https://github.com/{slug}/security"))
+    return out
+
+
+def github_items(home, run=gh):
+    def one(n):
+        return _guard(lambda: repo_items(n, home, run), "github", f"repo {n}", f"github:{n}")
+    with ThreadPoolExecutor(GH_WORKERS) as ex:
+        return [i for r in ex.map(one, repo_names(home)) for i in r]
+
+
+# ------------------------------------------------------------------- the list
+def _guard(fn, collector, what, scope=None):
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 -- a broken collector is an item, never silence
+        return [broke(collector, what, e, scope=scope)]
+
+
+def collect(home=None, now=None, github=False, run=gh, cfg=None, host=None):
+    """(items, ran): every item this run found, and the collectors that ran."""
+    home = home or os.path.expanduser("~")
+    now = time.time() if now is None else now
+    ran = {"jobs", "hooks", "state", "clones"}
+    found = (_guard(lambda: job_items(home, now, host), "jobs", "jobs")
+             + _guard(lambda: hook_items(state.state_dir(), now), "hooks", "hook errors")
+             + _guard(lambda: state_items(state.state_repo()), "state", "state repo")
+             + _guard(lambda: clone_items(home, cfg), "clones", "clone backups"))
+    if github:
+        ran.add("github")
+        found += _guard(lambda: github_items(home, run), "github", "github")
+    seen = {}
+    for it in found:  # two items with one id: the later gets a suffix, in collector order
+        n = seen.get(it["id"], 0)
+        seen[it["id"]] = n + 1
+        if n:
+            it["id"] = f"{it['id']}-{n + 1}"
+    return found, ran
+
+
+def store_dir(home=None):
+    return os.environ.get("NEEDS_A_HAND_STATE") or os.path.join(
+        home or os.path.expanduser("~"), ".local", "state", "needs-a-hand")
+
+
+def _read_store(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    items = data.get("items") if isinstance(data, dict) else None
+    return {k: v for k, v in items.items() if isinstance(v, dict)} if isinstance(items, dict) else {}
+
+
+def _date(it, stored, now):
+    t = min(x for x in (_epoch((stored or {}).get("first_seen")), it.get("since"), now) if x is not None)
+    it["first_seen"] = when.stamp(t)
+    it["last_seen"] = when.stamp(now)
+    it["age_days"] = max(0, int((now - t) // 86400))
+
+
+def merge(found, ran, now, d, save=True, wait=2):
+    """Date each item from the store and, with save, write the store back:
+    this run's items, plus the old entries of every collector that did not
+    run and every scope that broke. Oldest first. Without the lock within
+    wait seconds, the items are dated from the store as it stands and
+    nothing is written."""
+    path = os.path.join(d, "items.json")
+    broken = {i["scope"] for i in found if i["broken"]}
+
+    def apply(stored):
+        for it in found:
+            _date(it, stored.get(it["id"]), now)
+        keep = {k: v for k, v in stored.items() if v.get("collector") not in ran or v.get("scope") in broken}
+        keep.update({i["id"]: {"collector": i["collector"], "scope": i["scope"], "source": i["source"],
+                               "text": i["text"], "first_seen": i["first_seen"], "last_seen": i["last_seen"]}
+                     for i in found})
+        return keep
+
+    if not save:
+        apply(_read_store(path))
+    else:
+        os.makedirs(d, exist_ok=True)
+        fd = os.open(path + ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            if lock.acquire(fd, wait):
+                keep = apply(_read_store(path))
+                atomic.write(path, json.dumps({"items": keep}, indent=1, sort_keys=True, ensure_ascii=False) + "\n")
+            else:
+                apply(_read_store(path))
+        finally:
+            os.close(fd)
+    return sorted(found, key=lambda i: (i["first_seen"], i["source"], i["text"]))
+
+
+def gather(home=None, now=None, github=False, save=True, run=gh, cfg=None, host=None, wait=2):
+    """The list: collected, dated and (with save) stored. Oldest first."""
+    now = time.time() if now is None else now
+    found, ran = collect(home, now, github, run, cfg, host)
+    try:
+        return merge(found, ran, now, store_dir(home), save, wait)
+    except OSError as e:
+        found.append(broke("store", "first-seen store", e))
+        return merge(found, ran, now, store_dir(home), save=False)
+
+
+def public(it):
+    """An item as the list prints it."""
+    return {k: it[k] for k in ("id", "source", "text", "first_seen", "last_seen", "age_days", "url") if k in it}
+
+
+def headline(items, new=0, detail=False):
+    """`needs a hand: 9 items, 2 new, oldest 35 d (state repo: 7 rescue branches …)`.
+    items oldest first."""
+    if not items:
+        return "needs a hand: nothing"
+    n = len(items)
+    parts = [f"{n} item{'' if n == 1 else 's'}"] + ([f"{new} new"] if new else [])
+    parts.append(f"oldest {items[0]['age_days']} d")
+    line = "needs a hand: " + ", ".join(parts)
+    if detail:
+        line += f" ({items[0]['source']}: {clean(items[0]['text'], 48)})"
+    return line
+
+
+def table(items):
+    """AGE / SOURCE / WHAT, one row per item, in the order given."""
+    w = min(34, max(len(i["source"]) for i in items))
+    rows = ["%-5s  %-*s  %s" % ("AGE", w, "SOURCE", "WHAT")]
+    rows += ["%3d d  %-*s  %s" % (i["age_days"], w, i["source"], i["text"]) for i in items]
+    return "\n".join(rows)

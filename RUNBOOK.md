@@ -22,6 +22,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Prune stale Stop-hook salvage refs](#prune-stale-stop-hook-salvage-refs)
 - [Prune stale worktrees](#prune-stale-worktrees)
 - [Prune old session scratch dirs](#prune-old-session-scratch-dirs)
+- [See what needs a hand](#see-what-needs-a-hand)
 - [Open the metrics dashboard](#open-the-metrics-dashboard)
 - [Read the pickup items](#read-the-pickup-items)
 - [Bring the telemetry stack up or down](#bring-the-telemetry-stack-up-or-down)
@@ -438,6 +439,25 @@ Preview:
 ```
 
 Verify: the summary line reads `would remove N session dir(s), SIZE; M held`, and `cron-jobs status` shows the job's last run at exit 0.
+
+## See what needs a hand
+
+One list of the failures and warnings that land where nobody reads them:
+failed or stale jobs and the lines a job that exited 10 printed, hook
+errors, state-repo rescue branches, clone-sync backups and stashes, and with
+`--github` failing default-branch workflows and security alert counts. A
+session start counts it in one line; the `needs-a-hand` skill triages it.
+
+```bash
+~/.claude/bin/needs-a-hand             # local only, well under a second
+~/.claude/bin/needs-a-hand --github    # also GitHub: tens of seconds
+```
+
+A job item's detail is in that job's log, `~/.local/state/jobs/NAME.log`. First-seen
+dates live in `~/.local/state/needs-a-hand/items.json`.
+
+Verify: after the fix, the item is gone from the next run; an empty list
+prints `needs a hand: nothing` and exits 0.
 
 ## Open the metrics dashboard
 

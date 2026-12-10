@@ -5,6 +5,7 @@
 #
 # Rows: the live ~/.claude clone's branch and sha against origin/main, its
 # dirty files, the hooks that traced a swallowed error in the last day, the
+# needs-a-hand list's count and oldest age (bin/needs-a-hand), the
 # memory free (RAM plus swap) and its pressure, warn under the start floor
 # (lib/memfloor.py) where /proc/meminfo reads, on WSL
 # the interop headroom (leaked Relay processes, fragmented memory), the
@@ -39,6 +40,7 @@ try:
     import hooktrace  # noqa: E402
     import jsonl  # noqa: E402
     import memfloor  # noqa: E402
+    import needs_a_hand  # noqa: E402
     import state  # noqa: E402
     import when as when_  # noqa: E402
 except ImportError:
@@ -224,6 +226,18 @@ def hand_run_row(transcript, sid, cwd):
     return ("ok" if msg else "warn", value)
 
 
+def needs_a_hand_row(items=None):
+    """The needs-a-hand list (lib/needs_a_hand.py), local collectors only; its store is read, not written."""
+    try:
+        items = needs_a_hand.gather(save=False) if items is None else items
+    except Exception as e:  # noqa: BLE001 -- one row's failure is that row, not the table's
+        return ("bad", "needs-a-hand could not run: %s: %s" % (type(e).__name__, e))
+    if not items:
+        return ("ok", "nothing")
+    n = len(items)
+    return ("warn", "%d item%s, oldest %d d; run `needs-a-hand`" % (n, "" if n == 1 else "s", items[0]["age_days"]))
+
+
 def hook_errors_row(sd, rows=None):
     """Hooks that traced a swallowed error in the last day (lib/hooktrace.py)."""
     rows = hooktrace.recent(sd) if rows is None else rows
@@ -315,7 +329,7 @@ def main(argv):
     args = ap.parse_args(argv)
 
     rows = [("live ~/.claude", *live_row(not args.offline)), ("dirty files", *dirty_row()),
-            ("hook errors", *hook_errors_row(state_dir()))]
+            ("hook errors", *hook_errors_row(state_dir())), ("needs a hand", *needs_a_hand_row())]
     mem = memfloor.row()
     if mem:
         rows.append(("memory", *mem))

@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 ENGINE = Path(__file__).resolve().parent / "self-check"
@@ -211,6 +212,19 @@ class HookErrorsRowTest(unittest.TestCase):
         status, value = sc.hook_errors_row("/unused", rows=[{"hook": "log-commit", "stage": "main", "error": "E: x"}])
         self.assertEqual(status, "warn")
         self.assertIn("log-commit x1", value)
+
+
+class NeedsAHandRowTest(unittest.TestCase):
+    def test_empty_is_ok(self):
+        self.assertEqual(sc.needs_a_hand_row([]), ("ok", "nothing"))
+
+    def test_items_warn_with_count_and_oldest_age(self):
+        self.assertEqual(sc.needs_a_hand_row([{"age_days": 35}, {"age_days": 1}]),
+                         ("warn", "2 items, oldest 35 d; run `needs-a-hand`"))
+
+    def test_a_list_that_cannot_be_read_is_bad(self):
+        with mock.patch.object(sc.needs_a_hand, "gather", side_effect=OSError("x")):
+            self.assertEqual(sc.needs_a_hand_row()[0], "bad")
 
 
 class MemoryRowTest(unittest.TestCase):
