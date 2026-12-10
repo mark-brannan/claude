@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""needs-a-hand [--github] [--json]
+
+One list of everything on this machine that needs a hand, oldest first:
+failed or stale scheduled jobs and the lines a job that exited 10 printed,
+hooks that traced a swallowed error in the last day, state-repo rescue
+branches, clone-sync backup refs and stashes in the synced clones, and with
+--github (network, tens of seconds) failing default-branch workflows and
+open security alert counts for every listed repo. The collectors and the
+item shape live in lib/needs_a_hand.py.
+
+Reads only, and writes one place: the first-seen store,
+$NEEDS_A_HAND_STATE or ~/.local/state/needs-a-hand/items.json.
+
+  --github  also ask GitHub (~/.local/share/{,non-}vended-repos.txt)
+  --json    the list as JSON, not a table
+
+Exit 0 with nothing on the list, 1 with items, 2 when the tool itself could
+not run.
+"""
+import argparse
+import json
+import os
+import sys
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+try:
+    import needs_a_hand as nah  # noqa: E402
+except ImportError as e:
+    print(f"needs-a-hand: lib/ not usable: {e} (looked beside the tool and in ~/.claude/lib)", file=sys.stderr)
+    sys.exit(2)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="needs-a-hand", description=__doc__.strip().split("\n\n")[1],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--github", action="store_true", help="also ask GitHub (network)")
+    ap.add_argument("--json", action="store_true", help="print the list as JSON")
+    args = ap.parse_args(argv)
+    try:
+        items = nah.gather(github=args.github)
+    except Exception as e:  # noqa: BLE001 -- the tool could not run: say so, exit 2
+        print(f"needs-a-hand: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps([nah.public(i) for i in items], indent=1, ensure_ascii=False))
+    elif items:
+        print(nah.headline(items) + "\n\n" + nah.table(items))
+    else:
+        print(nah.headline(items))
+    return 1 if items else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

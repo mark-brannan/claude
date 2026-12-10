@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
-"""SessionStart: name the scheduled jobs whose last run failed, and the
-scratch directories prune-scratch will not delete (git work, or too big to age).
+"""SessionStart: one line counting what needs a hand on this machine, and
+the scratch directories prune-scratch will not delete (git work, or too big
+to age).
 
-Reads two kinds of local file and nothing else (no network, no git, no
-subprocess):
-  - ~/.local/state/jobs/NAME.last, one JSON line per job written by
-    dotfiles' `cron-jobs run`: a non-zero exit or timed_out is one line naming
-    the job, when it ended, its exit and its log ~/.local/state/jobs/NAME.log
+  - the needs-a-hand list (lib/needs_a_hand.py, local collectors only, never
+    --github: no network at session start): failed or stale jobs, lines a
+    job that exited 10 printed, hook errors, state-repo rescue branches,
+    clone backups. One line with the count, how many are new and the
+    oldest, shown when an item is new since it was last shown, else at most
+    once a day (stamped in ~/.local/state/needs-a-hand/shown.json). Running
+    it also refreshes that list's first-seen store beside the stamp.
   - ~/.local/state/prune-scratch/held.json, written by bin/prune-scratch: a
     non-empty list is one line with the count and the oldest few, at most
     once a day per machine unless the count grew since it was last shown
-    (stamped in ~/.local/state/prune-scratch/held-shown.json, the one write)
+    (stamped in ~/.local/state/prune-scratch/held-shown.json)
 
-Silent when neither has anything to say.
+Reads local files and a few `git for-each-ref`s; no network. Silent when
+neither has anything to say.
 
 CONVENIENCE: never blocks a session, always exits 0; a crash is traced to
 the state repo's metrics/hook-errors/ (lib/hooktrace.py).
 """
-import glob
 import json
 import os
 import sys
@@ -27,11 +30,14 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 sys.dont_write_bytecode = True
 
-MAX_JOBS = 50       # .last files read at most
 MAX_BYTES = 65536   # per file
 OLDEST = 3          # held paths shown
-QUIET_SECS = 86400  # between two showings of an unchanged held list
+QUIET_SECS = 86400  # between two showings of an unchanged list, either one
 FIELD_CAP = 160     # chars per shown field: these land in every session's context
+# settings.json kills this hook at 5 s, which would lose both lines untraced:
+# the list gets HAND_SECS in all, each git call in it GIT_SECS.
+HAND_SECS = 2.5
+GIT_SECS = 1
 
 
 def clean(v):
@@ -48,19 +54,50 @@ def read(path):
         return None
 
 
-def failed_jobs(state):
-    lines = []
-    for last in sorted(glob.glob(os.path.join(state, "jobs", "*.last")))[:MAX_JOBS]:
-        rec = read(last)
-        if not isinstance(rec, dict):
-            continue
-        if rec.get("exit") in (0, None) and not rec.get("timed_out"):
-            continue
-        name = clean(os.path.basename(last)[:-len(".last")])
-        how = "timed out" if rec.get("timed_out") else f"exit {clean(rec.get('exit'))}"
-        when = clean(rec.get("ended") or rec.get("started") or "unknown time")
-        lines.append(f"job {name} failed ({how}) at {when}; log ~/.local/state/jobs/{name}.log")
-    return lines
+def hand_line(now=None):
+    """The needs-a-hand line, or None when the list is empty or was shown
+    within QUIET_SECS with nothing new on it since."""
+    import atomic  # lib/, on sys.path above
+    import needs_a_hand  # lib/
+    now = time.time() if now is None else now
+    items = needs_a_hand.gather(now=now, github=False, wait=1, gt=GIT_SECS)
+    if not items:
+        return None
+    ids = {i["id"] for i in items}
+    stamp_path = os.path.join(needs_a_hand.store_dir(), "shown.json")
+    stamp = read(stamp_path)
+    shown = stamp.get("ids") if isinstance(stamp, dict) else None
+    at = stamp.get("at") if isinstance(stamp, dict) else None
+    new = ids - set(shown) if isinstance(shown, list) else ids
+    if not new and isinstance(at, (int, float)) and now - at < QUIET_SECS:
+        return None
+    try:
+        atomic.write(stamp_path, json.dumps({"at": now, "ids": sorted(ids)}) + "\n")
+    except OSError:
+        pass  # unstamped: shown again next session, never lost
+    return needs_a_hand.headline(items, new=len(new), detail=True) + "; run `needs-a-hand`"
+
+
+def bounded_hand_line():
+    """hand_line, given HAND_SECS: past that, or on an error, None and a
+    trace, so the held line still shows. The thread is a daemon, left behind
+    when the hook exits."""
+    import threading
+    out = {}
+
+    def work():
+        try:
+            out["line"] = hand_line()
+        except Exception as e:  # noqa: BLE001 -- traced below
+            out["error"] = e
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    t.join(HAND_SECS)
+    err = out.get("error") or (TimeoutError(f"needs-a-hand ran past {HAND_SECS}s") if t.is_alive() else None)
+    if err:
+        import lib_state  # beside this file
+        lib_state.trace_failure("session-start-jobs", "SessionStart", err, stage="needs-a-hand")
+    return out.get("line")
 
 
 def held_line(state):
@@ -89,7 +126,10 @@ def held_line(state):
 
 def main():
     state = os.path.join(os.path.expanduser("~"), ".local", "state")
-    lines = failed_jobs(state)
+    lines = []
+    h = bounded_hand_line()
+    if h:
+        lines.append(h)
     h = held_line(state)
     if h:
         lines.append(h)

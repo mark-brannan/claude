@@ -2,9 +2,10 @@
 """Tests for session-start-jobs.py. Run: python3 hooks/session-start-jobs.test.py
 
 What matters: silent when every job's last run succeeded and nothing is
-held; one line per failed or timed-out job naming its log; one line for a
+held; one needs-a-hand line counting the failed jobs (and the rest of that
+list), shown again only for a new item or after a day; one line for a
 non-empty held list; garbage files never crash it or reach stderr.
-A scratch HOME, no network. Cost per push: under a second.
+A scratch HOME, no network. Cost per push: about two seconds.
 """
 import json
 import os
@@ -26,12 +27,20 @@ class Jobs(unittest.TestCase):
         self.home = Path(tmp.name)
         self.jobs = self.home / ".local/state/jobs"
         self.jobs.mkdir(parents=True)
-        self.env = {**os.environ, "HOME": str(self.home)}
+        (self.home / ".config").mkdir()
+        (self.home / "config.json").write_text(json.dumps({"clone_sync": {"clones": {}}}))
+        self.env = {**os.environ, "HOME": str(self.home), "CLAUDE_STATE_REPO": "",
+                    "NEEDS_A_HAND_CONFIG": str(self.home / "config.json")}
+        self.env.pop("NEEDS_A_HAND_STATE", None)
+        self.names = []
 
     def last(self, name, **rec):
-        rec = {"name": name, "started": "2026-11-11T04:00:00Z", "ended": "2026-11-11T04:01:00Z",
-               "exit": 0, "timed_out": False, **rec}
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        rec = {"name": name, "started": now, "ended": now, "exit": 0, "timed_out": False, **rec}
         (self.jobs / f"{name}.last").write_text(json.dumps(rec) + "\n")
+        self.names += [] if name in self.names else [name]
+        (self.home / ".config/jobs").write_text(
+            "".join(f"{n}  1m  */5 * * * *  true\n" for n in self.names))
 
     def held(self, rows):
         d = self.home / ".local/state/prune-scratch"
@@ -53,17 +62,55 @@ class Jobs(unittest.TestCase):
         subprocess.run(["rm", "-rf", str(self.home / ".local")], check=True)
         self.assertIsNone(self.run_hook())
 
-    def test_failed_and_timed_out_jobs_each_get_a_line(self):
+    def test_failed_and_timed_out_jobs_are_one_counted_line(self):
         self.last("ok-job")
         self.last("broken", exit=2)
         self.last("slow", exit=124, timed_out=True)
         lines = self.run_hook().splitlines()
-        self.assertEqual(len(lines), 2, lines)
-        broken = next(l for l in lines if "broken" in l)
-        self.assertIn("exit 2", broken)
-        self.assertIn("~/.local/state/jobs/broken.log", broken)
-        self.assertIn("2026-11-11T04:01:00Z", broken)
-        self.assertIn("timed out", next(l for l in lines if "slow" in l))
+        self.assertEqual(len(lines), 1, lines)
+        self.assertRegex(lines[0], r"^needs a hand: 2 items, 2 new, oldest 0 d \(job \S+: .*\); "
+                                   r"run `needs-a-hand`$")
+        self.assertTrue((self.home / ".local/state/needs-a-hand/items.json").is_file())
+
+    def test_hand_line_shows_again_only_for_a_new_item_or_after_a_day(self):
+        self.last("broken", exit=1)
+        self.assertIn("1 item, 1 new", self.run_hook())
+        self.assertIsNone(self.run_hook())
+        self.last("broken", exit=3)  # only a number moved: the same item
+        self.assertIsNone(self.run_hook())
+        self.last("slow", timed_out=True)
+        self.assertIn("2 items, 1 new", self.run_hook())
+        stamp = self.home / ".local/state/needs-a-hand/shown.json"
+        rec = json.loads(stamp.read_text())
+        stamp.write_text(json.dumps({**rec, "at": time.time() - 86401}))
+        msg = self.run_hook()
+        self.assertIn("2 items, oldest", msg)
+        self.assertNotIn("new", msg)
+
+    def test_a_hung_git_still_shows_the_held_line_inside_the_timeout(self):
+        fake = self.home / "fakebin"
+        fake.mkdir()
+        (fake / "git").write_text("#!/bin/sh\nexec sleep 10\n")
+        (fake / "git").chmod(0o755)
+        clones = {}
+        for n in range(4):
+            (self.home / f"c{n}/.git").mkdir(parents=True)
+            clones[f"~/c{n}"] = "keep"
+        (self.home / "config.json").write_text(json.dumps({"clone_sync": {"clones": clones}}))
+        self.env["PATH"] = f"{fake}:{self.env['PATH']}"
+        self.held([{"path": "/s/1", "age_days": 9, "reason": "r"}])
+        t = time.monotonic()
+        msg = self.run_hook()
+        self.assertLess(time.monotonic() - t, 4.5)
+        self.assertIn("prune-scratch is holding", msg)
+        self.assertNotIn("needs a hand", msg)
+
+    def test_a_broken_list_still_shows_the_held_line(self):
+        self.env["NEEDS_A_HAND_CONFIG"] = str(self.home / "missing.json")
+        self.held([{"path": "/s/1", "age_days": 9, "reason": "r"}])
+        msg = self.run_hook()
+        self.assertIn("prune-scratch is holding", msg)
+        self.assertIn("clone backups check broke", msg)
 
     def test_held_list_gets_one_line_with_count_and_oldest(self):
         self.held([{"path": f"/s/{i}", "age_days": i, "reason": f"r{i}"} for i in range(5)])
@@ -91,12 +138,12 @@ class Jobs(unittest.TestCase):
         self.held([{"path": "/s/1", "age_days": 9, "reason": "r"}])
         self.assertIsNone(self.run_hook())
 
-    def test_failed_jobs_show_every_session(self):
+    def test_the_two_lines_are_quieted_apart(self):
         self.held([{"path": "/s/1", "age_days": 9, "reason": "r"}])
-        self.last("broken", exit=1)
         self.run_hook()
+        self.last("broken", exit=1)
         msg = self.run_hook()
-        self.assertIn("broken", msg)
+        self.assertIn("job broken", msg)
         self.assertNotIn("prune-scratch is holding", msg)
 
     def test_shown_fields_are_one_capped_line(self):
