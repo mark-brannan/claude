@@ -184,7 +184,8 @@ Write your whole section to <scratchpad>/survey/<slice>.md: counts; GREEN
 clusters by repo and theme, most valuable first, each with its ids, a size
 in worker sessions (one session is one PR), how an agent verifies it,
 what must come first, and every file two or more items would edit, by
-path; AMBER questions with the ids each would add; DEAD ids by reason.
+path; AMBER questions with the ids each would add and their sizes in
+worker sessions; RED ids, each card's `est:` beside it; DEAD ids by reason.
 Return one screen: the counts, the cluster names with sizes, the AMBER
 questions that would add most. Mark every guess.
 ```
@@ -241,15 +242,18 @@ their items stay out.
 
 **The whole backlog.** `/grind all` surveys as §4 has it and cuts plans
 as above, then prices them here from the survey's sizes in worker
-sessions, by `spend`'s dollars per merged PR at each child's model,
+sessions, by `spend`'s dollars per merged PR,
 with no drafting agents, no fill cut and no lock taken. Its account is
-§2's proposal table with every GREEN plan, then a row of AMBER priced
+§2's "survey so far" line from this session's `cost_usd`, then §2's
+proposal table with every GREEN plan, then a row of AMBER priced
 as if each question were answered, its count of questions beside it; a
 row of RED with the user's time summed from its cards' `est:`, the rest
-counted and marked unestimated; and DEAD's count. Under the table, the
-grind logs' Est. against Actual, where any hold both, as a range. It
+counted and marked unestimated; and DEAD's count. Under the table,
+each past grind log's share per parent against that parent's `actual=`
+line, as a range. It
 offers no yes, files nothing and writes no log: its last line is the
-order that would spend it, `/grind <GREEN total as % of week>`.
+order that would spend it, `/grind <GREEN total as % of week>` by §3's
+ratio, or `/grind $<GREEN total>` where §3 finds no meter.
 
 Show the §2 proposal and stop, as `/scoping` §5 stops. The yes covers the
 plans, the split, the models and the merge criteria as shown; a criterion
