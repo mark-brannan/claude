@@ -1220,3 +1220,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t062417z
 - board-page: a decision card's default: runs to its next field, link syntax stripped, capped at 280 characters Undo: edit default_of in lib/board_page.py ([#560](https://github.com/mark-brannan/claude/pull/560))
+
+### 20261210t062428z
+- board-page detached server logs to ~/.local/state/board-page/server.log, BOARD_PAGE_STATE overrides Undo: change LOG_DIR in lib/board_page.py ([#560](https://github.com/mark-brannan/claude/pull/560))
