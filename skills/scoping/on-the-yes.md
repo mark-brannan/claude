@@ -115,7 +115,7 @@ the rulings to date:
   run is expected to find something: a run with no findings is flagged in
   the walk as suspect.
 - **Who merges.** In the autonomous lane, where a PR's diff stays inside
-  this brief, the driver puts `merge`, `churn-ok` and `mixed-loops-ok` on
+  this brief, the driver puts `merge` and `mixed-loops-ok` on
   it once its last review round is clean, names the brief in the PR body, and
   the queue lands it on main alone. Where the repo's own instructions forbid
   naming cards, the PR body carries no reference and the brief is named on

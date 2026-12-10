@@ -1221,14 +1221,13 @@ class PrtTest(unittest.TestCase):
             f.update(blockers=list(blockers), rounds=rounds, retries=retries, claims=list(claims), ci_form=ci_form)
             return mod.next_step(f, um)
 
-        churn = "check failing: churn / churn (failure); fix: read its log"
         mixed = "check failing: mixed-loops (failure); fix: read its log"
         build = "check failing: build (failure); fix: read its log"
         fixer = "fixer's: [easy] review thread at x:1 u; fix: none of yours while review / fixer runs"
         pending = "check pending: build; fix: wait for it"
         self.assertEqual(step(), ("merge", "meets the unattended-merge criteria"))
-        self.assertEqual(step(blockers=(churn,), ci="FAILURE"),
-                         ("you", "red churn: only the user's label clears it"))
+        self.assertEqual(step(blockers=(mixed,), ci="FAILURE"),
+                         ("you", "red mixed-loops: only the user's label clears it"))
         self.assertEqual(step(blockers=(mixed, build), ci="FAILURE")[0], "you")
         self.assertEqual(step(blockers=(build,), ci="FAILURE"), ("fix", "fix checks"))
         self.assertEqual(step(ci="FAILURE"), ("fix", "fix checks"))

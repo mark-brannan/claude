@@ -173,7 +173,7 @@ it stands and queues it or refuses with the reasons. No agent runs
 `gh pr merge`. The step is skipped, and the child ends `left`, for a
 gated child and for a `note` that opens with "hold".
 
-**The labels are the driver's.** Where the PR needs `churn-ok`,
+**The labels are the driver's.** Where the PR needs
 `mixed-loops-ok` or `merge` to go on, an agent on `opus` makes a small
 risk call, a limited authority the user granted (2026-12-04): is merging
 this head reasonable and within acceptable risk? It weighs whether the

@@ -241,9 +241,9 @@ SAFETY = r"(^|/)hooks/|(^|/)settings(\.local)?\.json$|permission"
 # Safety paths a repo adds, keyed by its name: the code whose slip lets a
 # dangerous thing through.
 SAFETY_BY_REPO = {"languette": r"^languette/(guards/|(scan|run)\.py$)"}
-# A red check whose remedy is a label only the user puts on: the churn and
-# mixed-loops guards, called directly or through a reusable workflow.
-LABEL_GUARDS = re.compile(r"^check failing: (?:.+ / )?(churn|mixed-loops)\b")
+# A red check whose remedy is a label only the user puts on: the mixed-loops
+# guard, called directly or through a reusable workflow.
+LABEL_GUARDS = re.compile(r"^check failing: (?:.+ / )?(mixed-loops)\b")
 # critical-review's tag on a Decide thread.
 JUDGMENT = re.compile(r"\[judgment\]")
 # A review thread's leading tags, `🤖 [should] [easy] ...`: only these count.

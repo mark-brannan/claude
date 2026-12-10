@@ -322,7 +322,7 @@ audit_jq='
          elif .gate != "SUCCESS" and .base_red then "base-red"
          elif .gate != "SUCCESS" then "not-green"
          # The Mergify rule also wants `#check-failure=0`: a red check outside
-         # the gate (churn-guard, secret-scan) holds the label back correctly,
+         # the gate (secret-scan, mixed-loops) holds the label back correctly,
          # and reporting that PR as "green" would indict a rule that is right.
          elif (.failing_checks | length) > 0 then "checks-red"
          elif .unresolved > 0 then "threads-open"

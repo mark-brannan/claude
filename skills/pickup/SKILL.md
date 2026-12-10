@@ -286,7 +286,7 @@ paraphrase it into a second version that can drift from this one.
    with what it prints, conversations first. The session never merges the
    PR.
    One exception: a driver session whose parent card's log carries
-   `lane=autonomous` adds `merge`, `churn-ok` and `mixed-loops-ok`
+   `lane=autonomous` adds `merge` and `mixed-loops-ok`
    itself, where the diff stays inside the parent's driver brief, once
    the final reviews are clean, and names that brief by the parent's id
    in the PR body, except where the repo's own instructions forbid naming

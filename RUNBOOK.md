@@ -46,7 +46,6 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Audit the `awaiting-human` label](#audit-the-awaiting-human-label)
 - [Find out which session holds a branch](#find-out-which-session-holds-a-branch)
 - [Re-sign a PR's commits by hand](#re-sign-a-prs-commits-by-hand)
-- [Waive the churn gate on a PR](#waive-the-churn-gate-on-a-pr)
 - [Waive the mixed-loops gate on a PR](#waive-the-mixed-loops-gate-on-a-pr)
 - [Post a PR or issue comment from a file](#post-a-pr-or-issue-comment-from-a-file)
 
@@ -794,25 +793,6 @@ That runs the command and `git push --force-with-lease`. Anything else the
 brief recommends (a conflict, a hand-resolved merge, no key here) it prints
 and leaves alone, exit 1; do that step by hand. It worked when `pr-blockers
 <owner/repo#n>` no longer names an unsigned commit.
-
-## Waive the churn gate on a PR
-
-`churn-ok` is a human-applied label — the languette plugin's
-`guard-bypass-labels` blocks a session from adding it, so this is a step you run yourself, not Claude.
-
-```bash
-~/dotfiles/.local/bin/mark-as-churn-ok.sh <PR#>
-```
-
-Verify: `gh pr view <PR#> --json labels -q '.labels[].name'` lists
-`churn-ok`.
-
-If it fails with `'churn-ok' not found`, the label doesn't exist on the
-repo yet — create it once:
-
-```bash
-gh label create churn-ok --repo mark-brannan/dotfiles --color FBCA04 --description "Waives the churn-diff gate (human-applied only)"
-```
 
 ## Waive the mixed-loops gate on a PR
 
