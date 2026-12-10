@@ -5,7 +5,9 @@
 # recommends, after a fetch and before a leased push, on the checked-out
 # branch alone; every other recommendation is printed and left alone; a
 # brief that errors is shown, never swallowed into a bare line; a failed
-# fetch or command stops before the push; --dry-run touches nothing. The
+# fetch or command stops before the push; --dry-run touches nothing; a PR
+# whose commits brief as signed but GitHub refuses is named with each
+# reason's remedy, never "nothing to re-sign". The
 # brief and the acting subprocesses are injected, so no key is needed.
 import importlib.machinery
 import importlib.util
@@ -253,10 +255,13 @@ class SignPrTest(unittest.TestCase):
         return subprocess.run(["git", "-C", self.repo, *a], check=True, env=self.env,
                               capture_output=True, text=True).stdout.strip()
 
-    def go(self, spec, rec, pr=None, fail=(), cwd=None, extra=()):
+    def go(self, spec, rec, pr=None, fail=(), cwd=None, extra=(), commits=()):
         pr = dict({"headRefName": "chore/up", "baseRefName": "main", "isCrossRepository": False,
                    "state": "OPEN", "url": "https://github.com/me/boat/pull/7"}, **(pr or {}))
         seen = {}
+        listed = commits if commits is None else json.dumps(
+            [{"sha": sha, "commit": {"verification": {"verified": reason == "valid", "reason": reason}}}
+             for sha, reason in (commits or [(self.sha, "valid")])])
 
         def brief(root, br, base=None):
             seen.update(root=root, br=br, base=base,
@@ -264,7 +269,12 @@ class SignPrTest(unittest.TestCase):
                                             text=True).stdout.strip())
             return 0, f"worktrees: {root} (dead)\n" + brief_text(rec).split("\n", 1)[1].replace("feature", br)
 
-        gh = lambda a: subprocess.CompletedProcess(a, 0, json.dumps(pr), "")  # noqa: E731
+        def gh(a):
+            seen.setdefault("gh", []).append(a[:2])
+            if a[0] == "api":
+                return subprocess.CompletedProcess(a, 1 if listed is None else 0, listed or "", "")
+            return subprocess.CompletedProcess(a, 0, json.dumps(pr), "")
+
         run, out, err = Recorder(fail), io.StringIO(), io.StringIO()
         rc = sign_commits.sign_pr(spec, False, cwd=cwd or self.repo, brief=brief, run=run, out=out, err=err,
                                   gh=gh, home=self.home) if not extra else sign_commits.main(
@@ -329,6 +339,32 @@ class SignPrTest(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("nothing to re-sign on chore/up", out)
         self.assertEqual(self.left_behind(), [])
+
+    def test_signed_commits_github_refuses_are_named_with_their_remedy(self):
+        # branch_brief counts headers and briefs these as signed (claude 47e9c40, symphony#195).
+        rc, calls, out, err, seen = self.go("me/boat#7", CLEAN,
+                                            commits=[("a" * 40, "unknown_key"), ("b" * 40, "no_user"),
+                                                     ("c" * 40, "valid")])
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls, [["fetch", "--quiet", "origin"]])  # nothing rewritten, nothing pushed
+        self.assertNotIn("nothing to re-sign", out)
+        self.assertIn("aaaaaaa on chore/up carries a signature GitHub will not verify (reason: unknown_key)", err)
+        self.assertIn("as a Signing Key", err)
+        self.assertIn("bbbbbbb on chore/up", err)
+        self.assertIn("--reset-author", err)
+        self.assertNotIn("ccccccc", err)
+        self.assertEqual(self.left_behind(), [])
+
+    def test_an_unread_github_verdict_is_said_beside_nothing_to_re_sign(self):
+        rc, calls, out, err, seen = self.go("me/boat#7", CLEAN, commits=None)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("nothing to re-sign on chore/up by its signature headers", out)
+        self.assertIn("`pr-blockers me/boat#7` gives it", out)
+
+    def test_github_is_not_asked_when_the_brief_has_a_step(self):
+        rc, calls, out, err, seen = self.go("me/boat#7", REBASE)
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn(["api", "repos/me/boat/pulls/7/commits?per_page=100"], seen["gh"])
 
     def test_no_clone_is_refused_before_github_is_asked(self):
         rc, calls, out, err, seen = self.go("me/other#7", REBASE)

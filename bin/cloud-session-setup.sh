@@ -116,6 +116,7 @@ lib/hooktrace.py
 lib/libpath.py
 lib/critical_review.py
 lib/ghrest.py
+lib/sigfix.py
 lib/resolve_thread_rest.py
 lib/when.py
 lib/jsonl.py
