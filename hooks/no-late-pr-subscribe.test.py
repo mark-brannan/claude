@@ -64,6 +64,13 @@ class NoLatePrSubscribeTest(unittest.TestCase):
     def test_set_monitor_turning_auto_fix_on_late_is_denied(self):
         self.denied(self.big({"auto_fix": True, "url": "u"}))
 
+    def test_set_monitor_turning_auto_fix_on_early_passes(self):
+        t = self.dir / "t.jsonl"
+        t.write_text(usage_line(1000, 20000, 0) + "\n")
+        self.allowed(self.run_hook(payload=json.dumps({
+            "transcript_path": str(t), "tool_name": "mcp__ccd_pr__set_monitor",
+            "tool_input": {"auto_fix": True, "url": "u"}})))
+
     def test_set_monitor_off_or_archive_only_always_passes(self):
         self.allowed(self.big({"auto_fix": False, "address_comments": False}))
         self.allowed(self.big({"auto_archive_on_close": True}))
