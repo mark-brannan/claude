@@ -128,7 +128,8 @@ Every item this skill touches gets, and keeps:
     rating of the question, not of the user: it may be a poor question,
     or lack the context to answer. Record it
     (`~/.claude/bin/work-item log <id> deferred=<YYYY-MM-DD>`, then the
-    user's why, if any, as a second log line in their words) and send it
+    user's why, if any, as a second log line in their words, single-quoted,
+    with any `=` or `'` dropped, as above) and send it
     back to be rewritten before it is asked again
     (`~/.claude/bin/work-item log <id> owner=agent 'rewrite the question: deferred at the agora'`).
     Never re-ask it in the same sitting, and never ask why. The agent that
@@ -298,9 +299,9 @@ to the next item and does not stop to ask).
 On the word *confer*: record it on the card
 (<!-- format open; this is its pencil form -->
 `~/.claude/bin/work-item log <id> confer=<YYYY-MM-DD>`), and after it the
-user's opening words, if they gave any, verbatim as a second log line
-beginning `confer opening: ` (single-quoted, with no `=` or `'` in it, as
-above). Leave the card where it is,
+user's opening words, if they gave any, in their words, as a second log line
+beginning `confer opening: ` (single-quoted, with any `=` or `'` dropped,
+as above). Leave the card where it is,
 and move on. **Create nothing under `state/global/curia/`.** A curia question
 petitions the agora first; no lower-level session creates a curia. The
 agora is one gate of several; a curia opens only when
@@ -330,7 +331,8 @@ the end of the sitting, print its confer prompt, ready to paste:
 ```
 Confer on <short name>: <the card's question, one sentence> (<card link>).
 A one-off session — a discussion held in chat. If the card's log has a
-`confer opening:` line, those are the user's words: answer them first,
+`confer opening:` line right after its latest `confer=` line, those are the
+user's words: answer them first,
 and never put the card's own question to the user again. Otherwise set
 out the item, give your recommendation and one question about the item
 as text, never a permission ask; the user answers in their own words. Never use the
