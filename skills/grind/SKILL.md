@@ -1,7 +1,7 @@
 ---
 name: grind
-description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
-argument-hint: "<budget> [--until <time>] [--pr-cap N]"
+description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "/grind all" (what the whole backlog would cost, nothing filed), "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
+argument-hint: "<budget|all> [--until <time>] [--pr-cap N]"
 disable-model-invocation: true
 ---
 
@@ -35,6 +35,7 @@ split into plans, the batch's stops, and what a grind driver runs,
 | `$300` | dollars, as given |
 | `drain` | everything left before the reset, less `limits.grind.drain_reserve_pct` |
 | `pace` | the meter's lag behind an even spend to the reset; on pace, one line and no batch |
+| `all` | no budget: price the whole backlog and stop, no yes offered, no flag read (§5, "The whole backlog") |
 
 - `--until <time>` is the clock, read as local time at its next
   occurrence. Without the flag it is `limits.grind.hours` from the yes; 0
@@ -183,7 +184,8 @@ Write your whole section to <scratchpad>/survey/<slice>.md: counts; GREEN
 clusters by repo and theme, most valuable first, each with its ids, a size
 in worker sessions (one session is one PR), how an agent verifies it,
 what must come first, and every file two or more items would edit, by
-path; AMBER questions with the ids each would add; DEAD ids by reason.
+path; AMBER questions with the ids each would add and their sizes in
+worker sessions; RED ids, each card's `est:` beside it; DEAD ids by reason.
 Return one screen: the counts, the cluster names with sizes, the AMBER
 questions that would add most. Mark every guess.
 ```
@@ -237,6 +239,21 @@ config.json's `unattended_merge` as read now, its per-repo entries
 included, never a rule written for the night. Bring at most
 `limits.grind.questions` AMBER questions, each with a pick; unanswered,
 their items stay out.
+
+**The whole backlog.** `/grind all` surveys as §4 has it and cuts plans
+as above, then prices them here from the survey's sizes in worker
+sessions, by `spend`'s dollars per merged PR,
+with no drafting agents, no fill cut and no lock taken. Its account is
+§2's "survey so far" line from this session's `cost_usd`, then §2's
+proposal table with every GREEN plan, then a row of AMBER priced
+as if each question were answered, its count of questions beside it; a
+row of RED with the user's time summed from its cards' `est:`, the rest
+counted and marked unestimated; and DEAD's count. Under the table,
+each past grind log's share per parent against that parent's `actual=`
+line, as a range. It
+offers no yes, files nothing and writes no log: its last line is the
+order that would spend it, `/grind <GREEN total as % of week>` by §3's
+ratio, or `/grind $<GREEN total>` where §3 finds no meter.
 
 Show the §2 proposal and stop, as `/scoping` §5 stops. The yes covers the
 plans, the split, the models and the merge criteria as shown; a criterion
