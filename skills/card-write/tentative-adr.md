@@ -10,6 +10,6 @@ ruling card; the decision itself is the card's own
 sentence, and `judgment:` gates it as it gates any ruling card:
 
 ```markdown
-the decision, one sentence ([link](https://...)) kind: tentative ADR until: <date, event and link> settle: <what would settle it> repos: <repo(s) it touches> judgment: <values | risk | direction | legal | people>
+the decision, one sentence ([link](https://...)) kind: tentative ADR until: <date, event and link> settle: <what would settle it> repos: <repo(s) it touches> judgment: <values | risk | direction | legal | people> est: <the user's time, e.g. 5 min>
 ```
 
