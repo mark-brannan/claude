@@ -142,6 +142,13 @@ look, not a verdict.
 | Words per prompt, weekly | words / prompts | Am I saying more per touch? |
 | Characters per prompt, daily | chars / prompts, rounded | How long is a single touch? |
 
+### Your estimates (tab: Your time)
+
+| Chart | Formula | Question |
+|---|---|---|
+| Overall bias | geometric mean of actual / est over timed cards | Do my estimates run low or high? |
+| Estimate against actual | per done card with a timed `est:`; `took=` wins, else present minutes in its closing session | Which cards did I misjudge? |
+
 ### Agent work vs touches (tab: Work landed)
 
 | Chart | Formula | Question |
