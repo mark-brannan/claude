@@ -1181,3 +1181,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011436z
 - First-seen store keeps entries of collectors that did not run (github without --github) or broke; drops them otherwise Undo: drop the keep clause in merge() ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011439z
+- Session-start 'new' means not in the set shown last time; the first showing counts every item new Undo: count new by first_seen age in hand_line ([#556](https://github.com/mark-brannan/claude/pull/556))
