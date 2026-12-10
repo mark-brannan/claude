@@ -249,7 +249,7 @@ def step(a):
         first = first_line(handoff) or first_line(a.prompt)
         text = handoff or first
         until = a.until.strip() or handoff_until(handoff)
-        if len(until.split()) > 1 and not handoff_until(text):
+        if len(until.split()) > 1 and handoff_until(text) != until:
             text += f"\nuntil: {until}"
         brief = brief_for(text, pr, checkpoint_link(a.checkpoint, a.items))
         if len(first) > 72:
