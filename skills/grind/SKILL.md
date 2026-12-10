@@ -35,7 +35,7 @@ split into plans, the batch's stops, and what a grind driver runs,
 | `$300` | dollars, as given |
 | `drain` | everything left before the reset, less `limits.grind.drain_reserve_pct` |
 | `pace` | the meter's lag behind an even spend to the reset; on pace, one line and no batch |
-| `all` | no budget: price the whole backlog and stop, no yes offered (§5, "The whole backlog") |
+| `all` | no budget: price the whole backlog and stop, no yes offered, no flag read (§5, "The whole backlog") |
 
 - `--until <time>` is the clock, read as local time at its next
   occurrence. Without the flag it is `limits.grind.hours` from the yes; 0
