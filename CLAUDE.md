@@ -304,7 +304,7 @@ call can be a standing order applied correctly.
   small loop-two edit that is not substantive. Loop two is whatever
   changes a governing variable, wherever it lives: a requirement in a
   code constant, a test the design hinges on, a rubric. The PR half has
-  teeth: a per-repo guard, churn-guard-style, approximates that by path,
+  teeth: a per-repo guard approximates that by path,
   screens out mechanical edits, and lets a mix through only on my
   `mixed-loops-ok` label; no agent merges a mix on its own. Where the
   guard misses a mix or fires on a mechanical edit, say so in the PR;

@@ -173,9 +173,7 @@ direction, legal, people — so I can scan:
 `**direction** · what you did · undo: <the reversal> · [thread](link)`. A bot
 thread you answered with a default is one of these, so I see it without
 deciding it. My silence keeps them. Toil — names, structure, order,
-tooling, wording — is yours and goes nowhere. So is the churn guard: an overrun
-is one line in the PR body, never a line to me, a card or a question; a
-split happens only by agreement.
+tooling, wording — is yours and goes nowhere.
 
 **Decide** — a question only I can answer, that this PR cannot merge
 without. Kind first, then the ruling card's own line:
