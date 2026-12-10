@@ -43,12 +43,17 @@
 #      fetch in step 1.
 # --dry-run stops after step 2 and prints what 3 and 4 would run.
 #
+# The PR form also asks GitHub before saying there is nothing to re-sign: a
+# commit signed with a key GitHub does not know, or under an author email no
+# account owns, briefs as signed and still blocks the PR. Each such commit is
+# named with GitHub's reason and its remedy (lib/sigfix.py), and it exits 1.
+#
 # A tool for the person, not an allow rule for agents: no settings.json rule
 # names it, so an agent that tries it is judged like any other push.
 #
 # Exit: 0 pushed, or nothing to re-sign; 1 the brief recommends something this
-# does not run by itself, the branch is not the one checked out, or a step
-# failed; 2 usage.
+# does not run by itself, GitHub refuses a signature the brief counts, the
+# branch is not the one checked out, or a step failed; 2 usage.
 import json
 import os
 import re
@@ -62,6 +67,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 try:
     import gitrun  # noqa: E402
+    import sigfix  # noqa: E402
     import state  # noqa: E402
 except ImportError:
     sys.stderr.write("sign-commits: lib/ not found (looked beside the tool and in ~/.claude/lib)\n")
@@ -84,6 +90,22 @@ def recommendation(brief):
 
 
 PR_RE = re.compile(r"^(?:https://github\.com/)?(?:([\w.-]+)/([\w.-]+)(?:#|/pull/))?#?(\d+)/?$")
+
+
+def rejected(gh, slug, num):
+    """[(short sha, reason)] for the PR's commits GitHub will not verify, or
+    None when GitHub's answer could not be read. branch_brief counts signature
+    headers, so a commit signed with a key GitHub does not know, or by an
+    author email no account owns, briefs as signed; GitHub still refuses it."""
+    p = gh(["api", f"repos/{slug}/pulls/{num}/commits?per_page=100"])
+    try:
+        cs = json.loads(p.stdout) if p.returncode == 0 else None
+    except ValueError:
+        cs = None
+    if not isinstance(cs, list):
+        return None
+    vs = [((c.get("sha") or "")[:7], (c.get("commit") or {}).get("verification") or {}) for c in cs]
+    return [(sha, v.get("reason") or "unsigned") for sha, v in vs if not v.get("verified")]
 
 
 def origin_slug(root):
@@ -159,7 +181,15 @@ def sign_pr(spec, dry, cwd=None, brief=state.branch_brief, run=subprocess.run, o
         out.write("".join(ln.replace(scratch, head) for ln in text.splitlines(True) if not ln.startswith("worktrees: ")))
         cmd, rec = recommendation(text)
         if rec.startswith("nothing on the base"):
-            out.write(f"sign-commits: nothing to re-sign on {head}\n")
+            bad = rejected(gh, slug, num)
+            for short, reason in bad or ():
+                err.write(f"sign-commits: {short} on {head} carries a signature GitHub will not verify "
+                          f"(reason: {reason.lower()}); fix: {sigfix.fix(reason, head)}\n")
+            if bad:
+                return 1
+            out.write(f"sign-commits: nothing to re-sign on {head}"
+                      + ("" if bad == [] else f" by its signature headers; GitHub's verdict was unread, "
+                         f"`pr-blockers {slug}#{num}` gives it") + "\n")
             return 0
         if not cmd.startswith(RUNS):
             err.write(f"sign-commits: not a step this runs by itself -- {rec.replace(scratch, head) or 'no recommendation'}\n")

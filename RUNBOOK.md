@@ -794,6 +794,13 @@ brief recommends (a conflict, a hand-resolved merge, no key here) it prints
 and leaves alone, exit 1; do that step by hand. It worked when `pr-blockers
 <owner/repo#n>` no longer names an unsigned commit.
 
+A commit can carry a signature and still be refused: signed with a key GitHub
+does not hold as a signing key (`unknown_key`, a machine whose key was never
+added), or by an author email no account owns (`no_user`, often a repo-local
+identity a test left behind). The brief counts it as signed, so `sign-commits`
+asks GitHub, names each such commit with its reason and remedy, and exits 1;
+`pr-blockers` gives the same remedy on its line.
+
 ## Waive the mixed-loops gate on a PR
 
 `mixed-loops-ok` lets a design document and the implementation it governs land

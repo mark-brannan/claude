@@ -200,6 +200,17 @@ class Test(unittest.TestCase):
         for want in ("bbbbbbb", "coderabbitai[bot]", "unsigned", "state.py branch_brief"):
             self.assertIn(want, out)
 
+    def test_a_signed_but_unverified_commit_gets_its_own_remedy_not_branch_brief(self):
+        # branch_brief counts signature headers, so it calls these signed and recommends nothing.
+        for reason, want in (("UNKNOWN_KEY", "Signing Key at https://github.com/settings/ssh/new"),
+                             ("NO_USER", "git config --show-origin user.email"),
+                             ("GPGVERIFY_UNAVAILABLE", "could not check the signature just now")):
+            code, out = self.run_tool(view("BLOCKED"), page(commit("b", verified=False, reason=reason)))
+            self.assertEqual(code, 1)
+            self.assertIn(f"reason: {reason.lower()}", out)
+            self.assertIn(want, out)
+            self.assertNotIn("state.py branch_brief", out)
+
     def test_unexplained_blocked_says_so_plainly(self):
         code, out = self.run_tool(view("BLOCKED"), page(commit("a")))
         self.assertEqual(code, 1)
