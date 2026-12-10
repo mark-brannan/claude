@@ -244,8 +244,7 @@ SAFETY_BY_REPO = {"languette": r"^languette/(guards/|(scan|run)\.py$)"}
 # Repos whose user has opted out of looking at goldens, keyed by name, with the
 # golden paths. In one, a PR labelled goldens-large, or touching only golden
 # paths, is not rendered: the visual gate and a visual concern never reach the
-# user. searoom, 2026-12-09: "do not want to look at them until we get closer
-# to a more stable visual look".
+# user. Why: searoom's docs/decisions.md.
 GOLDENS_OPTOUT = {"searoom": r"^screenshots/goldens/"}
 # A red check whose remedy is a label only the user puts on: the mixed-loops
 # guard, called directly or through a reusable workflow.
