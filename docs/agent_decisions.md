@@ -1226,3 +1226,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t062437z
 - board-page responses carry a CSP blocking external fetches, plus nosniff and no-store Undo: drop the headers in _send ([#560](https://github.com/mark-brannan/claude/pull/560))
+
+### 20261210t062443z
+- board-page: a report with no heading in its first 40 lines is titled by its file name Undo: edit _heading in lib/board_page.py ([#560](https://github.com/mark-brannan/claude/pull/560))
