@@ -30,6 +30,10 @@ other model, that sub-agent aside, does every step itself.
 ~/.claude/bin/needs-a-hand --github --json
 ```
 
+GitHub's half of the list is the same from every machine, so one host
+reads it and the rest read only their own. With the argument `local`,
+drop `--github`.
+
 Each item has `id`, `source`, `text`, `first_seen`, `age_days`, and `url`
 where one helps. Exit 0 means an empty list: say so in one line and stop.
 Exit 2 means the tool broke: that is the digest's first row, still broken.
