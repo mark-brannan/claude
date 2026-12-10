@@ -160,7 +160,14 @@ def sync(clone, policy, quiet=False):
     untracked = set(names(gitrun.out("-c", "core.quotePath=off", "ls-files", "--others", "--exclude-standard", cwd=clone)))
     dirty = set(names(gitrun.out("-c", "core.quotePath=off", "diff", "--name-only", "HEAD", cwd=clone))) | untracked
     overlap = sorted(incoming & dirty)
+    lost = sorted(untracked & incoming)
     note = ""
+
+    def unstage(files):
+        """Untracked files this run staged for the backup go back to untracked."""
+        if files:
+            gitrun.run("rm", "-q", "--cached", "--", *files, cwd=clone)
+
     if overlap:
         listed = ", ".join(overlap[:3]) + (f" +{len(overlap) - 3}" if len(overlap) > 3 else "")
         if policy == "keep":
@@ -171,15 +178,15 @@ def sync(clone, policy, quiet=False):
                 named = ", ".join(theirs[:3]) + (f" +{len(theirs) - 3}" if len(theirs) > 3 else "")
                 return (f"{where} not synced: your changes to {named} clash with upstream; "
                         "commit, stash or discard them and the next sync takes it")
-        lost = sorted(untracked & incoming)
         if lost:  # stash create backs up only what the index knows: stage them, and
             # they are handled below as staged new files, saved in the backup ref
-            a = gitrun.run("add", "-f", "--", *lost, cwd=clone)
+            a = gitrun.run("add", "--", *lost, cwd=clone)
             if a.returncode:
                 return (f"{where} not synced: untracked {', '.join(lost[:3])} would be overwritten "
                         "by upstream and could not be backed up; move or add them")
         saved = gitrun.out("stash", "create", f"clone-sync backup of {listed}", cwd=clone)
         if not saved:
+            unstage(lost)
             return f"{where} not synced: could not back up your edits to {listed}"
         ref = f"refs/clone-sync/{time.strftime('%Y%m%dT%H%M%S')}"
         gitrun.run("update-ref", ref, saved, cwd=clone, check=True)
@@ -198,6 +205,9 @@ def sync(clone, policy, quiet=False):
         """Put replaced edits back, so a sync that did not happen loses nothing."""
         if note:
             gitrun.run("checkout", ref, "--", *overlap, cwd=clone)
+            # checkout staged all it wrote; ref^2 is the index as the backup found it
+            gitrun.run("restore", "--source", f"{ref}^2", "--staged", "--", *overlap, cwd=clone)
+            unstage(lost)
         return ""
 
     local = int(gitrun.out("rev-list", "--count", f"{up}..HEAD", cwd=clone) or 0)
