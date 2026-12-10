@@ -1187,3 +1187,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011443z
 - Alert 403/404 means not enabled, except a 'not accessible' message (missing permission), which is a broken-collector item Undo: edit _not_enabled in lib/needs_a_hand.py ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011448z
+- Hook-error items leave out the error text; self-check shows it Undo: add the latest error to hook_items text ([#556](https://github.com/mark-brannan/claude/pull/556))
