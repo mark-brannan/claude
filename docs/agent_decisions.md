@@ -1214,3 +1214,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t031847z
 - needs-a-hand: the Opus hand-off is a sub-agent of the Haiku run, given the new items' JSON lines; the unconfirmed week-one Haiku shadow sort is left out Undo: edit the skill section ([#558](https://github.com/mark-brannan/claude/pull/558))
+
+### 20261210t062404z
+- board-page snapshot rebuilds after 180 s even with no new item files Undo: change MAX_AGE in lib/board_page.py ([#560](https://github.com/mark-brannan/claude/pull/560))
