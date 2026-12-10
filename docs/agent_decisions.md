@@ -1250,3 +1250,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t201014z
 - touch-count: touches/PR adds unmatched GitHub events and whole-session user_turns; decisions printed beside, not added; events cut to the window; tolerance 300s ([#575](https://github.com/mark-brannan/claude/pull/575))
+
+### 20261210t202908z
+- work-item ensure returns a home's done or closed item rather than making a second one stop-item keeps the brief written once at the mint; a later hand-off does not rewrite it the hand-off's model line beats the session's model; effort outside low..max is - a pickup until: beats a hand-off until:; multi-word goes in the brief Undo: make a second item only when no live one exists ([#579](https://github.com/mark-brannan/claude/pull/579))
