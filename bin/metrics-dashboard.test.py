@@ -85,6 +85,19 @@ class DashboardFixture(unittest.TestCase):
         (sd / "items" / "1788912201d654192b.md").write_text(
             f"# Agora card\n\n## Log\n{day(2)[:10]}T09:00:00Z abcd1234 status=open owner=human-ruling repo=acme/widgets\n"
             f"{day(2)} abcd1234 status=done\n")
+        # Timed cards, opened and done the same day so no backlog count moves: one named in its closing
+        # session 20 minutes before done (no input data, so the window counts whole), one the user timed,
+        # one whose est: has no unit and is left out.
+        d1 = day(1)[:10]
+        (sd / "items" / "1791000001e57e57e5.md").write_text(
+            f"# Window-timed card\n\n## Brief\ndo it est: 5 min\n\n## Log\n{d1}T09:00:00Z e57e57e5 status=open owner=human-click\n"
+            f"{d1}T09:30:00Z e57e57e5 status=done\n")
+        (sd / "items" / "1791000002e57e57e5.md").write_text(
+            f"# User-timed card\n\n## Brief\nest: 10 min\n\n## Log\n{d1}T09:00:00Z e57e57e5 status=open owner=human-click\n"
+            f"{d1}T09:40:00Z e57e57e5 status=done took=5min\n")
+        (sd / "items" / "1791000003e57e57e5.md").write_text(
+            f"# Unitless card\n\n## Brief\nest: 18\n\n## Log\n{d1}T09:00:00Z e57e57e5 status=open owner=human-click\n"
+            f"{d1}T09:40:00Z e57e57e5 status=done\n")
         (sd / "log").mkdir()
         (sd / "log" / f"{day(2)[:10]}-agora-widgets.md").write_text("# Agora sitting\n\n## 1788912201d654192b\nruled.\n")
         projects = root / "projects" / "-fixture"
@@ -97,6 +110,8 @@ class DashboardFixture(unittest.TestCase):
             rec = {"type": "user", "isSidechain": False, "sessionId": sid, "cwd": "/fixture", "timestamp": day(ago),
                    "message": {"role": "user", "content": text}}
             (projects / f"{name}.jsonl").write_text(json.dumps(rec, separators=(",", ":")) + "\n")
+        (projects / "e57e57e5-0000.jsonl").write_text(json.dumps(
+            {"type": "assistant", "timestamp": f"{d1}T09:10:00Z", "message": {"content": "card 1791000001e57e57e5"}}) + "\n")
         cls.env = {**os.environ, "CLAUDE_STATE_REPO": str(repo), "HOME": str(root)}
         cls.db = root / "out" / "metrics.db"
         cls.out = root / "out" / "index.html"
@@ -127,6 +142,14 @@ class DashboardFixture(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         cls.tmp.cleanup()
+
+    def test_estimates_measure_each_card_and_the_bias_is_their_geometric_mean(self):
+        cx = sqlite3.connect(self.db)
+        self.assertEqual(sorted(r[0] for r in cx.execute("select item_id from card_est")),
+                         ["1791000001e57e57e5", "1791000002e57e57e5"])  # the unitless est is left out
+        self.assertEqual(self.tile("overall bias, geometric mean of actual ÷ est"), "estimates run 1.4× low")  # 4× and 0.5×
+        self.assertRegex(self.page, r"Window-timed card</td><td>[^<]*</td><td class=num>5 min</td><td class=num>20\.0 min</td><td>session window, no input data")
+        self.assertRegex(self.page, r"User-timed card</td><td>[^<]*</td><td class=num>10 min</td><td class=num>5\.0 min</td><td>you said")
 
     def tile(self, label):
         m = re.search(r'<div class="tile"><b>([^<]*)</b><span>' + re.escape(label) + r"</span>", self.page)

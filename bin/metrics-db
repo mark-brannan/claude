@@ -11,6 +11,7 @@
 #   metrics/permission-requests/*.jsonl one line per permission dialog -> permission_requests
 #   commits.jsonl                 commits by session and branch        -> commits
 #   items/*.md                    the board: one row per status line   -> item_events
+#   items/*.md + transcripts      your cards' est: against their closing session -> card_est
 #                                 allocation=/actual= lines            -> item_money; views card_cost, batch_cost
 #   log/*-agora*.md               one row per agora sitting, and the cards it names -> agora, agora_items
 #   curia*/*/roll.md              one row per `### <stamp>` of the user's words -> curia_roll
@@ -56,6 +57,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 try:
     import jsonl  # noqa: E402
     import when  # noqa: E402
+    import card_time  # noqa: E402
 except ImportError:
     sys.exit("metrics-db: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -111,6 +113,8 @@ create table if not exists commits(ts text, session_id text, repo text, branch t
 create table if not exists item_events(item_id text, ts text, session8 text, status text, owner text,
   repo text, parent text, model text, effort text, home text, title text);
 create table if not exists item_money(item_id text, ts text, kind text, usd real);
+create table if not exists card_est(item_id text primary key, title text, owner text, est_min real,
+  took_min real, done_ts text, session8 text, first_ts text);
 -- One session's cost lands on one card: the first it claimed. A card's full cost is its subtree's sum.
 create view if not exists session_card as
   select substr(session_id, 1, 8) as session8, item_id, cost_usd from (
@@ -326,6 +330,33 @@ def load_items(cx, sd):
     cx.executemany("insert into item_money values (?,?,?,?)", money)
     cx.execute("delete from item_events")
     cx.executemany("insert into item_events values (?,?,?,?,?,?,?,?,?,?,?)", rows)
+    return len(rows)
+
+def load_card_est(cx, sd, projects):
+    """One row per finished card of the user's (human-click, human-ruling)
+    whose brief carries a timed est:. first_ts is the first line of its
+    closing session's transcript that names it (lib/card_time.py)."""
+    rows = []
+    for p in glob.glob(os.path.join(sd, "items", "*.md")):
+        try:
+            text = open(p, encoding="utf-8").read()
+        except OSError:
+            continue
+        head, _, log = text.partition("\n## Log")
+        est = card_time.parse_est(head)
+        if est is None or not any(f"owner={o}" in log for o in card_time.HUMAN_OWNERS):
+            continue
+        done = [m for m in (LOG_RE.match(l) for l in log.splitlines()) if m and re.search(r"\bstatus=done\b", m.group(3))]
+        if not done:
+            continue
+        ts, s8, rest = done[-1].groups()
+        item_id = os.path.basename(p)[:-3]
+        title = next((l[2:].strip() for l in head.splitlines() if l.startswith("# ")), "")
+        paths = glob.glob(os.path.join(projects, "*", f"{s8}*.jsonl")) if re.fullmatch(r"[0-9a-f]{8}", s8) else []
+        rows.append((item_id, title, next(o for o in card_time.HUMAN_OWNERS if f"owner={o}" in log), est,
+                     card_time.parse_took(rest), ts, s8, card_time.first_mention(paths, item_id, title, before=ts)))
+    cx.execute("delete from card_est")
+    cx.executemany("insert into card_est values (?,?,?,?,?,?,?,?)", rows)
     return len(rows)
 
 # --- decision flow -------------------------------------------------------------
@@ -756,6 +787,7 @@ def main():
         unpriced, wf_calls, unchecked = workflow_coverage(cx, sd)
         cx.commit()
     report = {"sessions": load_sessions(cx, sd), **load_streams(cx, sd), "item_events": load_items(cx, sd),
+              "card_est": load_card_est(cx, sd, a.projects),
               "session_pr": load_session_pr(cx, sd),
               "decision_flow": load_decision_flow(cx, sd, clone_roots(os.environ.get("HOME", "")), fetch=a.github)}
     cx.commit()
