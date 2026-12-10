@@ -454,7 +454,7 @@ class WorkItemTest(unittest.TestCase):
                          "ensure needs the caller's id, found or not")
 
     def test_18b_ensures_at_once_make_one_item(self):
-        procs = [subprocess.Popen([sys.executable, str(WI), "ensure", "--id", f"17000001{n:02d}077c62eb",
+        procs = [subprocess.Popen([sys.executable, str(WI), "ensure", "--id", f"17000009{n:02d}077c62eb",
                                    "--home", "o/r#12", "--brief", LINK, f"Racer {n}"],
                                   env={**os.environ, "CLAUDE_CODE_SESSION_ID": A},
                                   stdout=subprocess.PIPE, text=True) for n in range(6)]
