@@ -1205,3 +1205,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t012850z
 - Session start gives the needs-a-hand list 2.5 s in all and each git call 1 s; past that the line is skipped and traced, the held line still shows Undo: change HAND_SECS and GIT_SECS in hooks/session-start-jobs.py ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t012855z
+- Revised: alert 404, or a 403 in GitHub's disabled-feature wording, means off; any other 403 (permission, rate limit, SAML) is a broken-collector item Undo: edit _not_enabled in lib/needs_a_hand.py ([#556](https://github.com/mark-brannan/claude/pull/556))
