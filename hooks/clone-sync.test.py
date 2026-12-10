@@ -250,7 +250,8 @@ class CloneSyncTest(unittest.TestCase):
     def test_mine_policy_replaces_a_rebuilt_output_of_unchanged_sources(self):
         # ~/workshop sat 61 commits behind for a day on rebuilt and archived outputs
         self.policy("mine")
-        self.push_files({"p/model.scad": "m1\n", "p/out/p.3mf": "build1\n"})
+        self.push_files({".gitattributes": "**/out/** linguist-generated\n",
+                         "p/model.scad": "m1\n", "p/out/p.3mf": "build1\n"})
         self.fire()
         self.write(self.top, "p/out/p.3mf", "local rebuild\n")
         (self.top / "p/out/printed").mkdir()
@@ -267,7 +268,8 @@ class CloneSyncTest(unittest.TestCase):
 
     def test_mine_policy_keeps_an_output_built_from_edited_sources(self):
         self.policy("mine")
-        self.push_files({"p/model.scad": "m1\n", "p/out/p.3mf": "build1\n"})
+        self.push_files({".gitattributes": "**/out/** linguist-generated\n",
+                         "p/model.scad": "m1\n", "p/out/p.3mf": "build1\n"})
         self.fire()
         self.write(self.top, "p/model.scad", "my edit\n")
         self.write(self.top, "p/out/p.3mf", "my build\n")
@@ -277,6 +279,47 @@ class CloneSyncTest(unittest.TestCase):
         self.assertEqual(self.head(self.top), before)
         self.assertEqual((self.top / "p/out/p.3mf").read_text(), "my build\n")
         self.assertIn("p/out/p.3mf", out["systemMessage"])
+
+    def test_mine_policy_keeps_a_file_the_repo_does_not_mark_generated(self):
+        # no folder name means "generated" here: only the repo's own attributes do
+        self.policy("mine")
+        self.push_files({"p/model.scad": "m1\n", "p/out/p.3mf": "build1\n"})
+        self.fire()
+        self.write(self.top, "p/out/p.3mf", "hand work\n")
+        before = self.head(self.top)
+        self.push_files({"p/out/p.3mf": "build2\n"})
+        out = self.fire()
+        self.assertEqual(self.head(self.top), before)
+        self.assertEqual((self.top / "p/out/p.3mf").read_text(), "hand work\n")
+        self.assertEqual(git(self.top, "for-each-ref", "refs/clone-sync").stdout, "")
+        self.assertIn("p/out/p.3mf", out["systemMessage"])
+
+    def test_mine_policy_replaces_a_marked_output_whatever_its_folder_is_called(self):
+        self.policy("mine")
+        self.push_files({".gitattributes": "*.gbr linguist-generated\n",
+                         "q/board.kicad_pcb": "b1\n", "q/fab/gerbers/top.gbr": "g1\n"})
+        self.fire()
+        self.write(self.top, "q/fab/gerbers/top.gbr", "local rebuild\n")
+        self.push_files({"q/board.kicad_pcb": "b2\n", "q/fab/gerbers/top.gbr": "g2\n"})
+        self.fire()
+        self.assertEqual(self.head(self.top), self.head(self.agent))
+        self.assertEqual((self.top / "q/fab/gerbers/top.gbr").read_text(), "g2\n")
+        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").stdout.split()[0]
+        self.assertEqual(git(self.top, "show", f"{ref}:q/fab/gerbers/top.gbr").stdout, "local rebuild\n")
+
+    def test_mine_policy_keeps_a_build_of_edited_sources_when_a_plain_file_sits_beside_it(self):
+        self.policy("mine")
+        self.push_files({".gitattributes": "*.gbr linguist-generated\n", "q/board.kicad_pcb": "b1\n",
+                         "q/fab/gerbers/top.gbr": "g1\n", "q/fab/gerbers/README.md": "notes\n"})
+        self.fire()
+        self.write(self.top, "q/board.kicad_pcb", "my edit\n")
+        self.write(self.top, "q/fab/gerbers/top.gbr", "my build\n")
+        before = self.head(self.top)
+        self.push_files({"q/fab/gerbers/top.gbr": "g2\n"})
+        out = self.fire()
+        self.assertEqual(self.head(self.top), before)
+        self.assertEqual((self.top / "q/fab/gerbers/top.gbr").read_text(), "my build\n")
+        self.assertIn("q/fab/gerbers/top.gbr", out["systemMessage"])
 
     def test_stop_is_silent_when_offline(self):
         git(self.top, "remote", "set-url", "origin", str(Path(self.tmp.name) / "gone.git"))
