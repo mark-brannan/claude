@@ -1187,6 +1187,33 @@ class PrtTest(unittest.TestCase):
             mod.sh = lambda args, stdin=None, check=True: types.SimpleNamespace(returncode=rc, stdout="", stderr=err)
             self.assertEqual(mod.is_visual("o/q"), want, err)
 
+    def test_16b_searoom_goldens_never_reach_the_user(self):
+        """searoom's goldens opt-out: a goldens-large or golden-only PR is not
+        rendered there, so it is not "you"; code beside the goldens, another
+        repo with the same shape, and other rendered searoom PRs are unchanged."""
+        T, S, V = self.T, "o/searoom", "o/v"
+        G = "screenshots/goldens/quiz-1280.png"
+        for name in ("searoom", "v"):
+            (T / "stub" / f"visual-{name}").write_text("")
+        (T / "stub" / "graphql-searoom.json").write_text(page([
+            node(1, repo=S, paths=(G,)),
+            node(2, repo=S, labels=("goldens-large",)),
+            node(3, repo=S, paths=(G, "src/render/a.ts")),
+            node(4, repo=S, paths=("src/render/a.ts",))]))
+        (T / "stub" / "graphql-v.json").write_text(page([
+            node(1, repo=V, paths=(G,)), node(2, repo=V, labels=("goldens-large",))]))
+        items = T / "searoom-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        p = self.plan("--repo", S, "--dry-run", env=env)
+        self.assertEqual([p[n]["rendered"] for n in (1, 2, 3, 4)], [False, False, True, True])
+        self.assertEqual((p[1]["next"], p[2]["next"]), ("merge", "merge"))
+        self.assertEqual((p[3]["next"], p[4]["next"]), ("you", "you"))
+        self.assertIn("no visual-clear verdict", p[3]["why"])
+        p = self.plan("--repo", V, "--dry-run", env=env)
+        self.assertEqual((p[1]["rendered"], p[2]["rendered"]), (True, True))
+        self.assertEqual((p[1]["next"], p[2]["next"]), ("you", "you"))
+
     def test_17_only_the_store_s_own_log_entries_count(self):
         """Text from a PR in an item (its title, its brief) never reads as a verdict, a round or a spend."""
         items = self.T / "forged-items"
