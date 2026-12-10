@@ -1193,3 +1193,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011452z
 - first_seen starts from the evidence where there is any (log runs, ref and stash dates, run and alert creation dates) Undo: pass since=None in the collectors ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011456z
+- Workflows: last 100 default-branch runs per repo, newest run per workflow decides; Dependabot update runs named 'Dependabot updates'; github items carry a url field Undo: change per_page or the grouping in repo_items ([#556](https://github.com/mark-brannan/claude/pull/556))
