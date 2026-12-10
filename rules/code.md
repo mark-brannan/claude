@@ -323,15 +323,16 @@ not inert data.
   Scar: languette#107.
 - **No message without a reader.** A script, hook or job that finds
   something needing a hand says so where it is already read: a non-zero
-  exit under the job runner, the hook trace, the session's notice. A line
-  printed on a zero exit, stderr a wrapper discards, a status file, a log
-  or a backup ref of its own is not a report. A new channel lands with its
-  reader in the same change, and a test that plants a failure and sees it
-  arrive. Work set aside automatically (a backup ref, a rescue branch, a
-  held directory) is counted and aged where it is shown. A warning that
-  reaches only the agent is the agent's: fix it, or say it in the closing
-  message. A notice that repeats unchanged is a defect of its own: fix the
-  cause, reclassify it or raise it. Scar: claude#554.
+  exit under the job runner, the hook trace, a hook's additionalContext or
+  systemMessage. A line a job prints while exiting zero, stderr a wrapper
+  discards, a status file, a log or a backup ref of its own is not a
+  report. A new channel lands with its reader in the same change, and a
+  test that plants a failure and sees it arrive. Work set aside
+  automatically (a backup ref, a rescue branch, a held directory) is
+  counted and aged where it is shown. A warning that reaches only the
+  agent is the agent's: fix it, or card it through /card-write. A notice
+  that repeats unchanged is a defect of its own: fix the cause or raise
+  it; reclassify only a notice that never needed a hand. Scar: claude#554.
 
 ## Screenshots and Playwright
 
