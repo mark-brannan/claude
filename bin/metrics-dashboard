@@ -19,6 +19,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 try:
     import when  # noqa: E402
     import lanes  # noqa: E402
+    import card_time  # noqa: E402
 except ImportError:
     sys.exit("metrics-dashboard: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -304,6 +305,47 @@ def session_minutes(rows):
             continue
         out[r["host"]].update(range(a, b + 1))
     return out
+
+def ratio_bar(r):
+    """actual ÷ estimate on a log scale, 1× in the middle, ±10× at the ends:
+    red where it took longer than estimated, blue where it took less."""
+    if not r:
+        return ""
+    x = max(-1.0, min(1.0, math.log10(r))) * 60
+    cls, lo = ("s7", 60) if x > 0 else ("s1", 60 + x)
+    return (f'<svg viewBox="0 0 160 12" width="160" height="12" role="img" aria-label="{r:.2g}×">'
+            f'<rect class="{cls}" x="{lo:.1f}" y="1" width="{abs(x):.1f}" height="10"/>'
+            f'<line class="base" x1="60" y1="0" x2="60" y2="12"/><text class="lbl" x="124" y="10">{r:.2g}×</text></svg>')
+
+def estimates_fig(q):
+    """Your cards' est: against the time they took (lib/card_time.py): a bias
+    tile and one row per card, newest first."""
+    if not q("select 1 from sqlite_master where name='card_est'"):
+        return [], "no timed cards yet"
+    cards = [dict(r) for r in q("select * from card_est order by done_ts desc")]
+    has_input = bool(q("select 1 from sqlite_master where name='input'"))
+    rows, ratios = [], []
+    for c in cards:
+        present = {}
+        if has_input and c["first_ts"]:
+            for r in q("select minute, max(coalesce(seen,0) - coalesce(afk,0)) p from input where minute between ? and ? group by minute",
+                       card_time.epoch_min(c["first_ts"]), card_time.epoch_min(c["done_ts"])):
+                present[r["minute"]] = max(r["p"], 0)
+        mins, how = card_time.measure(c, present)
+        r = mins / c["est_min"] if mins is not None and c["est_min"] else None
+        if r:
+            ratios.append(r)
+        rows.append((c["title"], c["done_ts"][:10], f'{c["est_min"]:g} min', "—" if mins is None else f"{mins:.1f} min", how, r))
+    b = card_time.bias(ratios)
+    head = "".join(f"<th>{h}</th>" for h in ("card", "done", "est", "actual", "how measured", "actual ÷ est"))
+    body = "".join(f"<tr><td>{html.escape(t)}</td><td>{d}</td><td class=num>{e}</td><td class=num>{a}</td>"
+                   f"<td>{html.escape(h)}</td><td>{ratio_bar(r)}</td></tr>" for t, d, e, a, h, r in rows)
+    word = card_time.bias_words(b)
+    tile_html = (f'<div class="tile"><b>{html.escape(word)}</b><span>overall bias, geometric mean of actual ÷ est</span>'
+                 f'<small>{len(ratios)} timed · {len(rows) - len(ratios)} untimed{" · too few to trust" if len(ratios) < 10 else ""}</small></div>')
+    table = (f'<figure class="wide"><figcaption>Your cards: estimate against actual</figcaption><table><thead><tr>{head}</tr></thead>'
+             f'<tbody>{body}</tbody></table></figure>') if rows else ""
+    return [tile_html, table], word
 
 def build(db, out, ndays):
     cx = sqlite3.connect(db); cx.row_factory = sqlite3.Row
@@ -707,6 +749,7 @@ def build(db, out, ndays):
             lines("Friction per 100 prompts, weekly", wkeys, [("friction/100", per_prompt("fr", 100.0, 1))], every=4),
             bars("Tool calls refused per week, by who refused", wkeys, [("classifier", series(weekly, "w", "bc")), ("settings rule or hook", series(weekly, "w", "br")), ("you declined", series(weekly, "w", "bu"))], every=4),
         ],
+        "estimates": estimates_fig(q)[0],
         "decisions": [
             lines("Decisions per keyboard hour, weekly", wkeys, [("decisions/h", ratio(weekly, "dec", "hh", nd=2))], every=4),
             bars("Decisions pushed per day, by type", dkeys, [("scoping", series(daily, "d", "ds")), ("inline", series(daily, "d", "di")), ("gate", series(daily, "d", "dg"))]),
@@ -768,6 +811,10 @@ def build(db, out, ndays):
         "open": "Issues and PRs are reconstructed from GitHub timestamps, so the history is complete; board cards start when the item store did.",
         "sessions": f"Daily series cover the last {ndays} days; weekly series the whole record.",
         "friction": "Per keyboard hour, so a busier week does not read as a rougher one. Engaged means 60 s or more at the keyboard; a repeat is friction on something already corrected.",
+        "estimates": ("Finished cards of yours whose brief carries est: <n> min|h. Actual is took=<n>min|h on the done line when you gave one; "
+                      "otherwise the minutes ActivityWatch saw you present between the first line of the closing session that names the card and its "
+                      "done line; the whole window when it saw nothing. Reads short for work done away from Claude, long for a session busy with "
+                      "other things. Red took longer than estimated, blue less; the bias is a geometric mean, so 2× over and 2× under cancel."),
         "decisions": "Decisions are measured, not alarmed: no wanted direction is set for them.",
         "flow": ("Your decisions against the machine's. A ruling is a board card owned human-ruling: opened when it takes that owner, "
                  "answered when it closes under it, at an agora when a sitting log within two days names it. Questions in sessions are the "
@@ -782,8 +829,8 @@ def build(db, out, ndays):
         "ci": ci_note,
     }
     titles = {"open": "Open work", "sessions": "Sessions", "friction": "Friction", "decisions": "Decisions", "flow": "Decision flow",
-              "typing": "Typing", "input": "Input", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks"}
-    layout = {"time": ["sessions", "typing", "input"], "friction": ["friction", "decisions", "flow"],
+              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks"}
+    layout = {"time": ["sessions", "typing", "input", "estimates"], "friction": ["friction", "decisions", "flow"],
               "work": ["open", "agent"], "cost": ["cost", "ci"]}
     figs["cost"].insert(0, lanes.window_html(db, model_name))
     section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid">{"".join(figs[k])}</div>'
