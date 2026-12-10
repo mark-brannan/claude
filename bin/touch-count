@@ -1,0 +1,393 @@
+#!/usr/bin/env python3
+# touch-count: a human's touches per merged PR for one repo and time window,
+# to compare ways of running agent work by the attention each costs
+# (dotfiles#553). A touch is a prompt the human typed or a GitHub action the
+# human's account took (merge, label, comment, review, push...).
+#
+# Usage: touch-count --repo OWNER/REPO --since TIME --until TIME
+#                    [--session SID]... [--login LOGIN] [--tolerance SECS]
+#                    [--max-prs N] [--state DIR] [--json]
+#
+#   --repo       the repo the run worked in
+#   --since/--until  the run's window, ISO 8601 (2026-12-10T05:43Z)
+#   --session    a session of the run (repeatable, a prefix will do); its
+#                prompts and decisions are counted. Default: every session that
+#                logged a write to the repo in the window.
+#   --login      the human's GitHub login; default `gh api user`
+#   --tolerance  seconds between a logged write and the GitHub event it made,
+#                either way, for the two to match; default 300
+#   --max-prs    read at most N merged PRs' timelines, default 30 (one gh call
+#                a PR: the quota is shared)
+#   --state      the state dir (holds metrics/), default the state repo's
+#   --json       print the counts and every event as JSON
+#
+# How: list the PRs merged in the window, read each one's timeline, keep the
+# events in the window that the human's login is the actor of (and the PR's
+# opening, when the human's login authored it). Agents running locally act
+# through that same login, so each such event is matched against the GitHub
+# write log (metrics/gh-writes, written by hooks/log-gh-writes.py): same repo,
+# a verb that can make that event, a target naming the PR (or no target to
+# name, as for graphql), within the tolerance. Each logged write matches one
+# event at most. What is left is the human's own. Every unmatched event is
+# printed, for checking by hand.
+#
+# touches/PR = (unmatched human GitHub events + the sessions' prompts) / merged
+# PRs. Decisions are printed beside them, not added: an answer to one arrives
+# as a prompt. Prompts are the session metrics' user_turns, whole sessions,
+# not cut to the window.
+#
+# What it cannot see is printed with the counts, every run (NOT_SEEN).
+#
+# Exit 0 on a report, 1 when GitHub could not be read, 2 on usage.
+# Python 3 stdlib only; needs gh logged in.
+import argparse
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import Counter
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import jsonl  # noqa: E402
+import when  # noqa: E402
+
+NAME = "touch-count"
+
+# Timeline events no one does on the PR itself: being mentioned or
+# subscribed, a reference from elsewhere, a commit (it names its git author,
+# not who pushed it), a deployment.
+PASSIVE = {"mentioned", "subscribed", "unsubscribed", "cross-referenced", "referenced",
+           "committed", "deployed", "deployment_environment_changed", "connected",
+           "disconnected", "comment_deleted"}
+
+# Which logged verbs can make which timeline event. A verb missing here may
+# still match an event not named below (ANY).
+API = "api "
+EVENT_VERBS = {
+    "opened": {"pr create", "api POST", "api POST graphql"},
+    "merged": {"pr merge", "api PUT", "api POST graphql"},
+    "closed": {"pr close", "api PATCH", "api POST graphql"},
+    "reopened": {"pr reopen", "api PATCH", "api POST graphql"},
+    "labeled": {"pr edit", "issue edit", "api POST", "api PUT", "api POST graphql"},
+    "unlabeled": {"pr edit", "issue edit", "api DELETE", "api PUT", "api POST graphql"},
+    "commented": {"pr comment", "issue comment", "pr close", "pr reopen", "issue close",
+                  "api POST", "api POST graphql"},
+    "reviewed": {"pr review", "api POST", "api POST graphql"},
+    "head_ref_force_pushed": {"git push"},
+    "head_ref_deleted": {"git push", "pr merge", "api DELETE"},
+    "head_ref_restored": {"git push", "api POST"},
+    "ready_for_review": {"pr ready", "api POST graphql"},
+    "convert_to_draft": {"pr ready", "api POST graphql"},
+    "review_requested": {"pr edit", "pr create", "api POST", "api POST graphql"},
+    "review_request_removed": {"pr edit", "api DELETE", "api POST graphql"},
+    "assigned": {"pr edit", "pr create", "api POST", "api POST graphql"},
+    "unassigned": {"pr edit", "api DELETE", "api POST graphql"},
+    "renamed": {"pr edit", "api PATCH", "api POST graphql"},
+    "base_ref_changed": {"pr edit", "api PATCH", "api POST graphql"},
+    "auto_merge_enabled": {"pr merge", "api POST graphql"},
+    "auto_squash_enabled": {"pr merge", "api POST graphql"},
+    "auto_rebase_enabled": {"pr merge", "api POST graphql"},
+    "auto_merge_disabled": {"pr merge", "api POST graphql"},
+    "milestoned": {"pr edit", "issue edit", "api PATCH", "api POST graphql"},
+    "demilestoned": {"pr edit", "issue edit", "api PATCH", "api POST graphql"},
+}
+
+NOT_SEEN = [
+    "GitHub writes the human made outside Claude, page views and dashboard clicks: "
+    "counted as the human's, never guessed at",
+    "a push of new commits (the timeline shows the commit and its git author, not who pushed it)",
+    "anything off these PRs: issues, other PRs, repo settings, comments elsewhere",
+    "prompts outside the sessions counted, and a prompt that answered nothing on GitHub",
+    "a session's writes whose log is not in this state dir yet (another machine, not pulled)",
+]
+
+
+def die(msg, code=2):
+    print(f"{NAME}: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def epoch(s):
+    """An ISO time as epoch seconds; seconds may be left off, and a time
+    without a zone is UTC."""
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d)(Z|[+-]\d\d:?\d\d)?", s)
+    if m:
+        s = m.group(1) + ":00" + (m.group(2) or "Z")
+    elif not re.search(r"(Z|[+-]\d\d:?\d\d)$", s):
+        s += "Z"
+    return when.epoch(s)
+
+
+def gh_json(args):
+    done = subprocess.run(["gh", *args], capture_output=True, text=True)
+    if done.returncode:
+        raise RuntimeError(f"gh {' '.join(args[:3])}: {done.stderr.strip()[:200]}")
+    return json.loads(done.stdout or "null")
+
+
+def merged_prs(repo, since, until, limit, gh=gh_json):
+    """(the first `limit` PRs merged in the window, by number; True when
+    more merged than that, so the counts cover only those)."""
+    q = f"merged:{when.stamp(since)}..{when.stamp(until)}"
+    rows = gh(["pr", "list", "-R", repo, "--state", "merged", "--search", q, "--limit", str(limit + 1),
+               "--json", "number,title,author,createdAt,mergedAt,headRefName"]) or []
+    rows = sorted(rows, key=lambda r: r.get("mergedAt") or "")
+    return sorted(rows[:limit], key=lambda r: r["number"]), len(rows) > limit
+
+
+def timeline(repo, n, gh=gh_json):
+    pages = gh(["api", "--paginate", "--slurp", f"repos/{repo}/issues/{n}/timeline?per_page=100"])
+    return [e for page in pages or [] for e in page]
+
+
+def human_login(gh=gh_json):
+    return gh(["api", "user"])["login"]
+
+
+def actor(e):
+    return ((e.get("actor") or e.get("user") or {}).get("login")) or ""
+
+
+def event_time(e):
+    return e.get("created_at") or e.get("submitted_at") or ""
+
+
+def event_note(e):
+    if e.get("label"):
+        return e["label"].get("name", "")
+    body = (e.get("body") or "").strip().replace("\n", " ")
+    return (body[:70] + "…") if len(body) > 70 else body
+
+
+def pr_events(pr, events, since, until):
+    """Every event on the PR inside the window, active ones only, as
+    {pr, event, actor, ts, note}. The PR's opening is one, by its author. A
+    `closed` that comes with the merge, same actor and second, is the merge."""
+    out = []
+    author = (pr.get("author") or {}).get("login", "")
+    if author.startswith("app/"):
+        author = author[4:] + "[bot]"
+    rows = [{"event": "opened", "actor": author, "ts": pr.get("createdAt", ""), "note": pr.get("title", "")}]
+    merges = {(actor(e), event_time(e)) for e in events if e.get("event") == "merged"}
+    for e in events:
+        kind = e.get("event") or ""
+        if kind in PASSIVE or not kind:
+            continue
+        if kind == "closed" and (actor(e), event_time(e)) in merges:
+            continue
+        rows.append({"event": kind, "actor": actor(e), "ts": event_time(e), "note": event_note(e)})
+    for r in rows:
+        if r["ts"] and since <= epoch(r["ts"]) <= until:
+            out.append({"pr": pr["number"], **r})
+    return out
+
+
+def read_writes(state, since, until, pad):
+    """The logged GitHub writes from every session, inside the window widened
+    by pad either side."""
+    out = []
+    for path in glob.glob(os.path.join(state, "metrics", "gh-writes", "*.jsonl")) + \
+            glob.glob(os.path.join(state, "metrics", "gh-writes", "*", "*.jsonl")):
+        for row in jsonl.read(path):
+            try:
+                t = epoch(row["ts"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if since - pad <= t <= until + pad:
+                out.append({**row, "t": t})
+    return sorted(out, key=lambda r: r["t"])
+
+
+def verb_class(w):
+    """The write's verb as EVENT_VERBS spells it: `api POST graphql` for a
+    graphql call, since it names no PR."""
+    v = w.get("verb", "")
+    if v.startswith(API) and (w.get("target") or "").strip("/") == "graphql":
+        return v + " graphql"
+    return v
+
+
+def names_pr(w, n, head):
+    """Does the write's target name PR n? A graphql call and a bare `git push`
+    name nothing and may match by time alone (None); a push names the PR by
+    its head branch."""
+    target = (w.get("target") or "").strip()
+    verb = w.get("verb", "")
+    if verb_class(w).endswith("graphql"):
+        return None
+    if verb == "git push":
+        if not target:
+            return None
+        refs = {p for tok in target.split() for p in tok.lstrip("+").split(":")}
+        return bool(head) and (head in refs or f"refs/heads/{head}" in refs)
+    if re.fullmatch(r"#?\d+", target):
+        return int(target.lstrip("#")) == n
+    m = re.search(r"/(?:pull|pulls|issues)/(\d+)(?:[/#?]|$)", target)
+    return bool(m) and int(m.group(1)) == n
+
+
+def same_repo(w, repo):
+    r = (w.get("repo") or "").lower()
+    return not r or r == repo.lower()
+
+
+def match(events, writes, repo, heads, tolerance):
+    """Pair each event with the nearest unused logged write that could have
+    made it. -> list of (event, write or None)."""
+    used, out = set(), []
+    for ev in sorted(events, key=lambda e: e["ts"]):
+        t = epoch(ev["ts"])
+        verbs = EVENT_VERBS.get(ev["event"])
+        best = None
+        for i, w in enumerate(writes):
+            if i in used or abs(w["t"] - t) > tolerance or not same_repo(w, repo):
+                continue
+            if verbs is not None and verb_class(w) not in verbs:
+                continue
+            named = names_pr(w, ev["pr"], heads.get(ev["pr"], ""))
+            if named is False:
+                continue
+            rank = (named is None, abs(w["t"] - t))  # a write that names the PR beats a time-only one
+            if best is None or rank < best[0]:
+                best = (rank, i)
+        if best is not None:
+            used.add(best[1])
+            out.append((ev, writes[best[1]]))
+        else:
+            out.append((ev, None))
+    return out
+
+
+def session_ids(writes, repo, since, until, given):
+    if given:
+        return given
+    return sorted({w.get("session_id", "") for w in writes
+                   if same_repo(w, repo) and w.get("repo") and since <= w["t"] <= until} - {""})
+
+
+def sessions_metrics(state, sids, since, until):
+    """(prompts, decisions, sessions found) for the sessions named; a prefix
+    names every session it starts."""
+    prompts, found = 0, []
+    for path in glob.glob(os.path.join(state, "metrics", "sessions", "*.json")) + \
+            glob.glob(os.path.join(state, "metrics", "sessions", "*", "*.json")):
+        sid = os.path.basename(path)[:-5]
+        if not any(sid.startswith(s) for s in sids):
+            continue
+        try:
+            with open(path, encoding="utf-8") as fh:
+                prompts += int(json.load(fh).get("user_turns") or 0)
+            found.append(sid)
+        except (OSError, ValueError, TypeError):
+            continue
+    decisions = 0
+    for path in glob.glob(os.path.join(state, "metrics", "decisions", "*.jsonl")) + \
+            glob.glob(os.path.join(state, "metrics", "decisions", "*", "*.jsonl")):
+        sid = os.path.basename(path)[:-6]
+        if not any(sid.startswith(s) for s in sids):
+            continue
+        for row in jsonl.read(path):
+            try:
+                if since <= epoch(row["ts"]) <= until:
+                    decisions += 1
+            except (KeyError, TypeError, ValueError):
+                continue
+    return prompts, decisions, sorted(found)
+
+
+def report(a, prs, capped, pairs, other, writes_in, sids, found, prompts, decisions, login):
+    merged = len(prs)
+    human = [ev for ev, w in pairs if w is None]
+    matched = [(ev, w) for ev, w in pairs if w is not None]
+    kinds = Counter(ev["event"] for ev in human)
+    touches = len(human) + prompts
+    per = f"{touches / merged:.1f}" if merged else "-"
+    lines = [
+        f"window {a.since}..{a.until}  repo {a.repo}  login {login}",
+        f"merged PRs     {merged:>4}  ({' '.join('#%d' % p['number'] for p in prs)})",
+        *([f"  capped at {a.max_prs} (--max-prs): more merged in the window; every count covers these only"]
+          if capped else []),
+        f"agent writes   {writes_in:>4}  (logged, this repo, in the window)",
+        f"  matched      {len(matched):>4}  (events on the human's login the log accounts for)",
+        f"human GitHub   {len(human):>4}" + (f"  ({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))})" if kinds else ""),
+        f"human prompts  {prompts:>4}  (user_turns of {len(found)} of {len(sids)} sessions, whole sessions)",
+        f"decisions      {decisions:>4}  (beside, not added)",
+        f"touches/PR     {per:>4}",
+        "",
+        "unmatched human events, each to check by hand:" if human else "unmatched human events: none",
+    ]
+    for ev in human:
+        lines.append(f"  #{ev['pr']:<5} {ev['ts']}  {ev['event']:<22} {ev['note']}")
+    lines += ["", "matched (event <- logged write):" if matched else "matched: none"]
+    for ev, w in matched:
+        lines.append(f"  #{ev['pr']:<5} {ev['ts']}  {ev['event']:<22} <- {w['ts']} {w.get('verb')} "
+                     f"{w.get('target', '')}  ({w.get('session_id', '')[:8]})")
+    lines += ["", "other actors on these PRs, in the window:"]
+    lines += [f"  {who:<28} {n}" for who, n in other.most_common()] or ["  none"]
+    lines += ["", "sessions: " + (" ".join(s[:8] for s in sids) or "none"), "", "not seen:"]
+    lines += [f"  - {s}" for s in NOT_SEEN]
+    return "\n".join(lines)
+
+
+def main(argv=None, gh=gh_json):
+    p = argparse.ArgumentParser(prog=NAME, description="A human's touches per merged PR.")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--since", required=True)
+    p.add_argument("--until", required=True)
+    p.add_argument("--session", action="append", default=[])
+    p.add_argument("--login")
+    p.add_argument("--tolerance", type=int, default=300)
+    p.add_argument("--max-prs", type=int, default=30)
+    p.add_argument("--state")
+    p.add_argument("--json", action="store_true")
+    a = p.parse_args(argv)
+    if not re.fullmatch(r"[\w.-]+/[\w.-]+", a.repo):
+        die(f"--repo wants OWNER/REPO, not {a.repo!r}")
+    try:
+        since, until = epoch(a.since), epoch(a.until)
+    except ValueError as e:
+        die(f"bad time: {e}")
+    if since >= until:
+        die("--since must come before --until")
+    if a.max_prs < 1:
+        die("--max-prs wants 1 or more")
+    state = a.state
+    if not state:
+        import state as st
+        state = st.state_dir()
+    try:
+        login = a.login or human_login(gh)
+        prs, capped = merged_prs(a.repo, since, until, a.max_prs, gh)
+        events = []
+        for pr in prs:
+            events += pr_events(pr, timeline(a.repo, pr["number"], gh), since, until)
+    except (RuntimeError, ValueError, KeyError, TypeError) as e:
+        die(f"could not read GitHub: {e}", 1)
+    writes = read_writes(state, since, until, a.tolerance)
+    mine = [e for e in events if e["actor"].lower() == login.lower()]
+    other = Counter(e["actor"] for e in events if e["actor"].lower() != login.lower())
+    heads = {pr["number"]: pr.get("headRefName", "") for pr in prs}
+    pairs = match(mine, writes, a.repo, heads, a.tolerance)
+    writes_in = sum(1 for w in writes if same_repo(w, a.repo) and w.get("repo") and since <= w["t"] <= until)
+    sids = session_ids(writes, a.repo, since, until, a.session)
+    prompts, decisions, found = sessions_metrics(state, sids, since, until)
+    if a.json:
+        print(json.dumps({
+            "repo": a.repo, "since": a.since, "until": a.until, "login": login,
+            "merged": [p["number"] for p in prs], "capped": capped, "agent_writes": writes_in,
+            "human_github": [ev for ev, w in pairs if w is None],
+            "matched": [{"event": ev, "write": {k: v for k, v in w.items() if k != "t"}} for ev, w in pairs if w],
+            "other_actors": dict(other), "sessions": sids, "sessions_found": found,
+            "prompts": prompts, "decisions": decisions, "not_seen": NOT_SEEN,
+        }, indent=2))
+    else:
+        print(report(a, prs, capped, pairs, other, writes_in, sids, found, prompts, decisions, login))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
