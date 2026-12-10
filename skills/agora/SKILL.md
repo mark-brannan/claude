@@ -129,11 +129,13 @@ Every item this skill touches gets, and keeps:
     lack the context to answer, or come at a poor time. Record it
     (`~/.claude/bin/work-item log <id> deferred=<YYYY-MM-DD>`, then the
     user's why, if any, as a second log line in their words, single-quoted,
-    with any `=` or `'` dropped, as above) and send it
-    back to be rewritten before it is asked again
-    (`~/.claude/bin/work-item log <id> owner=agent 'rewrite the question: deferred at the agora'`).
-    Never re-ask it in the same sitting, and never ask why. The agent that
-    rewrites the question logs `owner=human-ruling` to send it back.
+    with any `=` or `'` dropped, as above) and send it to an agent to look
+    at again before it is asked again
+    (`~/.claude/bin/work-item log <id> owner=agent 'review the question: deferred at the agora'`).
+    It may need a rewrite, or only a later sitting or a different place in
+    the ranking; the agent judges which from the why and the card.
+    Never re-ask it in the same sitting, and never ask why. The agent logs
+    `owner=human-ruling` to send it back.
   - **Confer** — the user's word, typed; the item leaves the sitting for a
     one-off confer session (see below). Not a failure of the item; a
     rating of its difficulty and possibly of the question's quality.
