@@ -6,6 +6,12 @@ Opt-in per clone: config.json's `clone_sync.clones` maps a clone path to what
 to do with the user's uncommitted edits to a file that upstream also changed:
 
   keep      leave the clone alone and say which files are in the way
+  mine      the user works in the clone itself (builds, commits, stashes):
+            an edit or new file of theirs is never touched, and a clash
+            leaves the clone alone and names the files. One exception: a
+            file in a directory named `out`, when nothing else under that
+            directory's parent changed, is a rebuilt output of upstream's
+            own sources, and is replaced as `upstream` replaces it
   upstream  save the edits under refs/clone-sync/<stamp> and take upstream's;
             an untracked file upstream now tracks is saved the same way.
             Nothing drops those refs, they are the operator's to prune
@@ -50,8 +56,8 @@ def clones():
     out = []
     for path, policy in conf.items():
         p = os.path.realpath(os.path.expanduser(path))
-        if policy not in ("keep", "upstream"):
-            lib_state.trace_failure("clone-sync", "config", ValueError(f"clone_sync.clones[{path!r}] = {policy!r}, not keep or upstream"), stage="config", once=True)
+        if policy not in ("keep", "mine", "upstream"):
+            lib_state.trace_failure("clone-sync", "config", ValueError(f"clone_sync.clones[{path!r}] = {policy!r}, not keep, mine or upstream"), stage="config", once=True)
         elif os.path.isdir(os.path.join(p, ".git")):
             out.append((p, policy))
     return out
@@ -117,6 +123,18 @@ def parked(clone):
             f"They are parked in git stash; run `git -C {where} stash pop` to restore them")
 
 
+def rebuilt(name, dirty):
+    """True for a file under an `out` directory whose sources, everything else
+    under that directory's parent, are unchanged: upstream's copy is what a
+    build of the sources upstream brings would write."""
+    parts = name.split("/")
+    if "out" not in parts[:-1]:
+        return False
+    root = "/".join(parts[:parts.index("out")])
+    root = root + "/" if root else ""
+    return not any(d.startswith(root) and not d[len(root):].startswith("out/") for d in dirty)
+
+
 def sync(clone, policy, quiet=False):
     """One line saying what happened, or None when nothing worth saying.
     quiet (Stop, which the user did not cause) says nothing on a failed fetch."""
@@ -147,6 +165,12 @@ def sync(clone, policy, quiet=False):
         listed = ", ".join(overlap[:3]) + (f" +{len(overlap) - 3}" if len(overlap) > 3 else "")
         if policy == "keep":
             return f"{where} not synced: your uncommitted edits to {listed} clash with upstream"
+        if policy == "mine":
+            theirs = sorted(n for n in overlap if not rebuilt(n, dirty))
+            if theirs:
+                named = ", ".join(theirs[:3]) + (f" +{len(theirs) - 3}" if len(theirs) > 3 else "")
+                return (f"{where} not synced: your changes to {named} clash with upstream; "
+                        "commit, stash or discard them and the next sync takes it")
         lost = sorted(untracked & incoming)
         if lost:  # stash create backs up only what the index knows: stage them, and
             # they are handled below as staged new files, saved in the backup ref

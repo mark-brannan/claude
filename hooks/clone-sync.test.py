@@ -213,7 +213,7 @@ class CloneSyncTest(unittest.TestCase):
         self.assertIn(ref, out["systemMessage"])
 
     def test_keep_policy_names_an_untracked_file_upstream_adds(self):
-        for p in ("keep",):
+        for p in ("keep", "mine"):
             with self.subTest(policy=p):
                 self.policy(p)
                 self.write(self.top, "c.txt", "mine\n")
@@ -227,6 +227,56 @@ class CloneSyncTest(unittest.TestCase):
                 self.assertEqual(self.head(self.top), before)
                 self.assertIn("c.txt", out["systemMessage"])
                 self.assertEqual((self.top / "c.txt").read_text(), "mine\n")
+
+    def push_files(self, files):
+        for name, text in files.items():
+            (self.agent / name).parent.mkdir(parents=True, exist_ok=True)
+            self.write(self.agent, name, text)
+            git(self.agent, "add", name)
+        git(self.agent, "commit", "-qm", "push files")
+        git(self.agent, "push", "-q", "origin", "main")
+
+    def test_mine_policy_never_touches_the_users_edit(self):
+        self.policy("mine")
+        self.write(self.top, "a.txt", "mine\n")
+        before = self.head(self.top)
+        self.land("a.txt")
+        out = self.fire()
+        self.assertEqual(self.head(self.top), before)
+        self.assertEqual((self.top / "a.txt").read_text(), "mine\n")
+        self.assertIn("a.txt", out["systemMessage"])
+        self.assertEqual(git(self.top, "for-each-ref", "refs/clone-sync").stdout, "")
+
+    def test_mine_policy_replaces_a_rebuilt_output_of_unchanged_sources(self):
+        # ~/workshop sat 61 commits behind for a day on rebuilt and archived outputs
+        self.policy("mine")
+        self.push_files({"p/model.scad": "m1\n", "p/out/p.3mf": "build1\n"})
+        self.fire()
+        self.write(self.top, "p/out/p.3mf", "local rebuild\n")
+        (self.top / "p/out/printed").mkdir()
+        self.write(self.top, "p/out/printed/x.3mf", "archived\n")
+        self.write(self.top, "b.txt", "my unrelated edit\n")
+        self.push_files({"p/model.scad": "m2\n", "p/out/p.3mf": "build2\n",
+                         "p/out/printed/x.3mf": "archived upstream\n"})
+        self.fire()
+        self.assertEqual(self.head(self.top), self.head(self.agent))
+        self.assertEqual((self.top / "p/out/p.3mf").read_text(), "build2\n")
+        self.assertEqual((self.top / "b.txt").read_text(), "my unrelated edit\n")
+        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").stdout.split()[0]
+        self.assertEqual(git(self.top, "show", f"{ref}:p/out/printed/x.3mf").stdout, "archived\n")
+
+    def test_mine_policy_keeps_an_output_built_from_edited_sources(self):
+        self.policy("mine")
+        self.push_files({"p/model.scad": "m1\n", "p/out/p.3mf": "build1\n"})
+        self.fire()
+        self.write(self.top, "p/model.scad", "my edit\n")
+        self.write(self.top, "p/out/p.3mf", "my build\n")
+        before = self.head(self.top)
+        self.push_files({"p/out/p.3mf": "build2\n"})
+        out = self.fire()
+        self.assertEqual(self.head(self.top), before)
+        self.assertEqual((self.top / "p/out/p.3mf").read_text(), "my build\n")
+        self.assertIn("p/out/p.3mf", out["systemMessage"])
 
     def test_stop_is_silent_when_offline(self):
         git(self.top, "remote", "set-url", "origin", str(Path(self.tmp.name) / "gone.git"))
