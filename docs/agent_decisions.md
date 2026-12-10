@@ -1175,3 +1175,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t011428z
 - Logic in lib/needs_a_hand.py, imported by the tool, the session-start hook and self-check; bin/needs-a-hand is a thin wrapper Undo: move lib/needs_a_hand.py into bin/needs-a-hand and load it by path ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t011432z
+- Extended hooks/session-start-jobs.py rather than adding a ninth SessionStart hook Undo: move hand_line into its own SessionStart hook ([#556](https://github.com/mark-brannan/claude/pull/556))
