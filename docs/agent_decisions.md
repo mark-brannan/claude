@@ -1208,3 +1208,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t012855z
 - Revised: alert 404, or a 403 in GitHub's disabled-feature wording, means off; any other 403 (permission, rate limit, SAML) is a broken-collector item Undo: edit _not_enabled in lib/needs_a_hand.py ([#556](https://github.com/mark-brannan/claude/pull/556))
+
+### 20261210t013310z
+- clone-sync: kept the nearest-folder rule for a generated file's project over the reviewer's first-path-component rule; known gap is a notes-only folder between an output and its sources, where the build is replaced and kept in the backup ref Undo: revert PR 557, or swap the rule in hooks/clone-sync.py rebuilt() ([#557](https://github.com/mark-brannan/claude/pull/557))
