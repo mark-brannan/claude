@@ -7,7 +7,8 @@ to do with the user's uncommitted edits to a file that upstream also changed:
 
   keep      leave the clone alone and say which files are in the way
   upstream  save the edits under refs/clone-sync/<stamp> and take upstream's;
-            nothing drops those refs, they are the operator's to prune
+            an untracked file upstream now tracks is saved the same way.
+            Nothing drops those refs, they are the operator's to prune
 
 Fires after a Bash call that pushes, merges a PR or waits on one
 (`pr-blockers`), after the GitHub MCP merge, and on Stop (an armed auto-merge
@@ -147,9 +148,12 @@ def sync(clone, policy, quiet=False):
         if policy == "keep":
             return f"{where} not synced: your uncommitted edits to {listed} clash with upstream"
         lost = sorted(untracked & incoming)
-        if lost:  # stash create cannot back up an untracked file
-            return (f"{where} not synced: untracked {', '.join(lost[:3])} would be overwritten "
-                    "by upstream; move or add them")
+        if lost:  # stash create backs up only what the index knows: stage them, and
+            # they are handled below as staged new files, saved in the backup ref
+            a = gitrun.run("add", "-f", "--", *lost, cwd=clone)
+            if a.returncode:
+                return (f"{where} not synced: untracked {', '.join(lost[:3])} would be overwritten "
+                        "by upstream and could not be backed up; move or add them")
         saved = gitrun.out("stash", "create", f"clone-sync backup of {listed}", cwd=clone)
         if not saved:
             return f"{where} not synced: could not back up your edits to {listed}"

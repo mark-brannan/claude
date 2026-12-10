@@ -192,8 +192,28 @@ class CloneSyncTest(unittest.TestCase):
         traced = list((Path(self.tmp.name) / "state").rglob("*.jsonl"))
         self.assertTrue(traced and "did not reapply" in traced[0].read_text())
 
-    def test_untracked_file_upstream_adds_is_named(self):
-        for p in ("keep", "upstream"):
+    def test_upstream_policy_backs_up_an_untracked_file_upstream_adds(self):
+        # ~/workshop sat 61 commits behind for a day: a print archive written in the
+        # clone was later committed, and every sync refused on the untracked copy.
+        self.policy("upstream")
+        self.write(self.top, "a.txt", "mine\n")
+        self.write(self.top, "c.txt", "mine\n")
+        self.write(self.agent, "c.txt", "upstream\n")
+        git(self.agent, "add", "c.txt")
+        git(self.agent, "commit", "-qm", "add c.txt")
+        git(self.agent, "push", "-q", "origin", "main")
+        self.land("a.txt")
+        out = self.fire()
+        self.assertEqual(self.head(self.top), self.head(self.agent))
+        self.assertEqual((self.top / "c.txt").read_text(), "upstream\n")
+        self.assertEqual(git(self.top, "status", "--porcelain").stdout, "")
+        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").stdout.split()[0]
+        self.assertEqual(git(self.top, "show", f"{ref}:c.txt").stdout, "mine\n")
+        self.assertEqual(git(self.top, "show", f"{ref}:a.txt").stdout, "mine\n")
+        self.assertIn(ref, out["systemMessage"])
+
+    def test_keep_policy_names_an_untracked_file_upstream_adds(self):
+        for p in ("keep",):
             with self.subTest(policy=p):
                 self.policy(p)
                 self.write(self.top, "c.txt", "mine\n")
