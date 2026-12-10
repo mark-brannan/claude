@@ -98,6 +98,18 @@ class DashboardFixture(unittest.TestCase):
         (sd / "items" / "1791000003e57e57e5.md").write_text(
             f"# Unitless card\n\n## Brief\nest: 18\n\n## Log\n{d1}T09:00:00Z e57e57e5 status=open owner=human-click\n"
             f"{d1}T09:40:00Z e57e57e5 status=done\n")
+        # Agent cards, opened and done the same day: a batch priced by the session that claimed it (typed-prior,
+        # $2 against $4), a child with a brief estimate and a logged actual ($8 against $4), one whose actual is
+        # a guess and stays unmeasured, one with a scaled estimate ($1 against $2 raw, $1 scaled).
+        agent = lambda name, brief, *log: (sd / "items" / f"{name}.md").write_text(
+            f"# {name} title\n\n## Brief\n{brief}\n\n## Log\n{d1}T08:00:00Z a9e5a9e5 status=open owner=agent\n"
+            + "".join(f"{d1}T{l}\n" for l in log))
+        agent("agent-batch", "", "08:01:00Z a9e5a9e5 allocation=4usd", "08:02:00Z typed-pr status=claimed",
+              "11:00:00Z a9e5a9e5 status=done")
+        agent("brief-child", "Do it. Estimate ~$4.", "08:00:30Z a9e5a9e5 status=open parent=agent-batch",
+              "10:00:00Z a9e5a9e5 status=done actual=8usd")
+        agent("guess-child", "", "08:01:00Z a9e5a9e5 estimate=5usd", "10:00:00Z a9e5a9e5 status=done actual=3usd (guess)")
+        agent("scaled-child", "", "08:01:00Z a9e5a9e5 estimate=2usd scaled=1usd", "10:00:00Z a9e5a9e5 status=done actual=1usd")
         (sd / "log").mkdir()
         (sd / "log" / f"{day(2)[:10]}-agora-widgets.md").write_text("# Agora sitting\n\n## 1788912201d654192b\nruled.\n")
         projects = root / "projects" / "-fixture"
@@ -150,6 +162,21 @@ class DashboardFixture(unittest.TestCase):
         self.assertEqual(self.tile("overall bias, geometric mean of actual ÷ est"), "estimates run 1.4× low")  # 4× and 0.5×
         self.assertRegex(self.page, r"Window-timed card</td><td>[^<]*</td><td class=num>5 min</td><td class=num>20\.0 min</td><td>session window, no input data")
         self.assertRegex(self.page, r"User-timed card</td><td>[^<]*</td><td class=num>10 min</td><td class=num>5\.0 min</td><td>you said")
+
+    def test_agent_estimates_measure_sessions_then_logged_and_skip_guesses(self):
+        cx = sqlite3.connect(self.db)
+        self.assertEqual(sorted(cx.execute("select item_id, kind, est_usd, scaled_usd, logged_usd from agent_est")),
+                         [("agent-batch", "batch", 4.0, None, None), ("brief-child", "child", 4.0, None, 8.0),
+                          ("guess-child", "child", 5.0, None, None), ("scaled-child", "child", 2.0, 1.0, 1.0)])
+        rows = {c["item_id"]: (c["actual_usd"], c["how"]) for c in md.agent_est.measured(cx)}
+        self.assertEqual(rows, {"agent-batch": (2.0, "sessions, floor"), "brief-child": (8.0, "logged"),
+                                "guess-child": (None, "unmeasured"), "scaled-child": (1.0, "logged")})
+        self.assertEqual(self.tile("batches: bias, actual ÷ est"), "none measured")  # its only batch is a sessions floor
+        self.assertEqual(self.tile("children: bias, actual ÷ est"), "estimates on target")  # 2× and 0.5×
+        self.assertEqual(self.tile("children: typical miss"), "2.0×")
+        self.assertEqual(self.tile("children, scaled: bias, actual ÷ est"), "estimates on target")  # only the scaled card: 1 ÷ 1
+        self.assertIn("brief-child title", self.page)
+        self.assertNotIn("guess-child title", self.page)  # unmeasured cards are counted, not listed
 
     def tile(self, label):
         m = re.search(r'<div class="tile"><b>([^<]*)</b><span>' + re.escape(label) + r"</span>", self.page)

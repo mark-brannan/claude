@@ -149,6 +149,14 @@ look, not a verdict.
 | Overall bias | geometric mean of actual / est over timed cards | Do my estimates run low or high? |
 | Estimate against actual | per done card with a timed `est:`; `took=` wins, else present minutes in its closing session | Which cards did I misjudge? |
 
+### Agent estimates (tab: Your time)
+
+| Chart | Formula | Question |
+|---|---|---|
+| Bias, batches and children | geometric mean of actual / est over the last 30 days; raw, and scaled when any card carries `scaled=` | Do agent dollar estimates run low or high? |
+| Typical miss | 2^median(\|log2(actual / est)\|), and the count within 2× | How far off is a typical estimate, either way? |
+| Estimate against actual | per card: `allocation=`, else `estimate=`, else `Estimate $<n>` in the brief; actual is the larger of priced sessions and a logged `actual=` | Which cards were misjudged? |
+
 ### Agent work vs touches (tab: Work landed)
 
 | Chart | Formula | Question |

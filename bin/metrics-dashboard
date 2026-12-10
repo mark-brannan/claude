@@ -21,6 +21,7 @@ try:
     import when  # noqa: E402
     import lanes  # noqa: E402
     import card_time  # noqa: E402
+    import agent_est  # noqa: E402
     import cards  # noqa: E402
 except ImportError:
     sys.exit("metrics-dashboard: lib/ not found (looked beside the tool and in ~/.claude/lib)")
@@ -348,6 +349,37 @@ def estimates_fig(q):
     table = (f'<figure class="wide"><figcaption>Your cards: estimate against actual</figcaption><table><thead><tr>{head}</tr></thead>'
              f'<tbody>{body}</tbody></table></figure>') if rows else ""
     return [tile_html, table], word
+
+def agent_estimates_fig(cx):
+    """Agent cards' dollar estimates against what they cost (lib/agent_est.py):
+    bias and typical-miss tiles per kind over the window, raw and, when any
+    card carries one, scaled; one row per measured card, newest first."""
+    every = agent_est.measured(cx)
+    rows = [c for c in every if c["actual_usd"]]
+    has_scaled = any(c["scaled_usd"] for c in rows)
+    tiles = []
+    for kind, name in (("batch", "batches"), ("child", "children")):
+        cols = [("est_usd", "")] + ([("scaled_usd", ", scaled")] if has_scaled else [])
+        for col, tag in cols:
+            st = agent_est.stats([c["actual_usd"] / c[col] for c in rows if c["kind"] == kind and agent_est.counts(c) and c[col]])
+            unmeasured = sum(1 for c in every if c["kind"] == kind and not c["actual_usd"])
+            floors = sum(1 for c in rows if c["kind"] == kind and c["how"] == agent_est.FLOOR)
+            small = (f'{st["n"]} measured · {unmeasured} unmeasured{f" · {floors} floor only" if floors else ""} · {st["within2"]} within 2×'
+                     f'{" · too few to trust" if st["n"] < agent_est.TRUST_N else ""}')
+            word = card_time.bias_words(st["bias"]) if st["n"] else "none measured"
+            miss = f'{st["miss"]:.1f}×' if st["miss"] else "—"
+            tiles.append(f'<div class="tile"><b>{html.escape(word)}</b><span>{name}{tag}: bias, actual ÷ est</span><small>{small}</small></div>')
+            tiles.append(f'<div class="tile"><b>{miss}</b><span>{name}{tag}: typical miss</span><small>{small}</small></div>')
+    usd = lambda v: "—" if v is None else f"${v:,.2f}"
+    heads = ["card", "kind", "done", "est"] + (["scaled"] if has_scaled else []) + ["actual", "how measured", "actual ÷ est"]
+    body = "".join(
+        f'<tr><td>{html.escape(c["title"])}</td><td>{c["kind"]}</td><td>{c["done_ts"][:10]}</td><td class=num>{usd(c["est_usd"])}</td>'
+        + (f'<td class=num>{usd(c["scaled_usd"])}</td>' if has_scaled else "")
+        + f'<td class=num>{usd(c["actual_usd"])}</td><td>{c["how"]}</td>'
+        f'<td>{ratio_bar(c["actual_usd"] / c["est_usd"])}</td></tr>' for c in rows)
+    table = (f'<figure class="wide"><figcaption>Agent cards: dollar estimate against actual, last {agent_est.WINDOW_DAYS} days</figcaption>'
+             f'<table><thead><tr>{"".join(f"<th>{h}</th>" for h in heads)}</tr></thead><tbody>{body}</tbody></table></figure>') if rows else ""
+    return tiles + [table]
 
 def build(db, out, ndays):
     cx = sqlite3.connect(db); cx.row_factory = sqlite3.Row
@@ -752,6 +784,7 @@ def build(db, out, ndays):
             bars("Tool calls refused per week, by who refused", wkeys, [("classifier", series(weekly, "w", "bc")), ("settings rule or hook", series(weekly, "w", "br")), ("you declined", series(weekly, "w", "bu"))], every=4),
         ],
         "estimates": estimates_fig(q)[0],
+        "agent_estimates": agent_estimates_fig(cx),
         "decisions": [
             lines("Decisions per keyboard hour, weekly", wkeys, [("decisions/h", ratio(weekly, "dec", "hh", nd=2))], every=4),
             bars("Decisions pushed per day, by type", dkeys, [("scoping", series(daily, "d", "ds")), ("inline", series(daily, "d", "di")), ("gate", series(daily, "d", "dg"))]),
@@ -817,6 +850,11 @@ def build(db, out, ndays):
                       "otherwise the minutes ActivityWatch saw you present between the first line of the closing session that names the card and its "
                       "done line; the whole window when it saw nothing. Reads short for work done away from Claude, long for a session busy with "
                       "other things. Red took longer than estimated, blue less; the bias is a geometric mean, so 2× over and 2× under cancel."),
+        "agent_estimates": (f"Agent cards done in the last {agent_est.WINDOW_DAYS} days with a dollar estimate: allocation= on a batch parent, "
+                            "else estimate= on a child's log, else Estimate $<n> in its brief. Actual is the larger of the priced sessions whose first claim was "
+                            "the card or one under it (sessions) and the latest actual= logged on it, never one marked a guess or partial "
+                            "(logged). A batch with sessions only is a floor, missing its Workflow agents and CI: listed, not counted. Scaled is the same guess times the measured ratio (agent_est.py ratio), recorded beside the raw one. "
+                            "Bias is a geometric mean; typical miss is 2 to the median |log2 actual ÷ est|, how far off a typical card is either way."),
         "decisions": "Decisions are measured, not alarmed: no wanted direction is set for them.",
         "flow": ("Your decisions against the machine's. A ruling is a board card owned human-ruling: opened when it takes that owner, "
                  "answered when it closes under it, at an agora when a sitting log within two days names it. Questions in sessions are the "
@@ -831,8 +869,8 @@ def build(db, out, ndays):
         "ci": ci_note,
     }
     titles = {"open": "Open work", "sessions": "Sessions", "friction": "Friction", "decisions": "Decisions", "flow": "Decision flow",
-              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks"}
-    layout = {"time": ["sessions", "typing", "input", "estimates"], "friction": ["friction", "decisions", "flow"],
+              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks"}
+    layout = {"time": ["sessions", "typing", "input", "estimates", "agent_estimates"], "friction": ["friction", "decisions", "flow"],
               "work": ["open", "agent"], "cost": ["cost", "ci"]}
     figs["cost"].insert(0, lanes.window_html(db, model_name))
     section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid">{"".join(figs[k])}</div>'
