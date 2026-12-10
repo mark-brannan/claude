@@ -432,6 +432,37 @@ class WorkItemTest(unittest.TestCase):
         ok(A, "claim", it)
         self.assertEqual(ok(B, "by-home", "o/r#8").split("\t"), [it, "claimed", "077c62eb"])
 
+    def test_18_ensure_makes_one_item_per_home(self):
+        def items():
+            return {p.name for p in self.dir.glob("*.md")}
+        before = items()
+        made = ok(A, "ensure", "--id", "1700000007077c62eb", "--home", "o/r#9", "--model", "opus",
+                  "--effort", "high", "--brief", LINK, "Ensured")
+        self.assertEqual(made, "1700000007077c62eb", "none homed there: it is made with the caller's id")
+        self.assertEqual(fact(made, "home"), "o/r#9", "the made item carries the home")
+        again = ok(B, "ensure", "--id", "1700000008077c62eb", "--home", "o/r#9", "--brief", LINK, "Again")
+        self.assertEqual(again, made, "a second ensure on the home finds the first")
+        self.assertEqual(items(), before | {f"{made}.md"}, "two ensures on one home make one item")
+        ok(A, "log", made, "status=ready")
+        ok(A, "claim", made)
+        ok(A, "log", made, "status=done", "evidence=" + LINK)
+        self.assertEqual(ok(B, "ensure", "--id", "1700000009077c62eb", "--home", "o/r#9", "--brief", LINK, "Done"),
+                         made, "a done item is still the home's one item")
+        self.assertEqual(run(A, "ensure", "--id", "1700000010077c62eb", "--brief", LINK, "No home").returncode, 2,
+                         "ensure needs a home")
+        self.assertEqual(run(A, "ensure", "--home", "o/r#10", "--brief", LINK, "No id").returncode, 2,
+                         "ensure needs the caller's id, found or not")
+
+    def test_18b_ensures_at_once_make_one_item(self):
+        procs = [subprocess.Popen([sys.executable, str(WI), "ensure", "--id", f"17000001{n:02d}077c62eb",
+                                   "--home", "o/r#12", "--brief", LINK, f"Racer {n}"],
+                                  env={**os.environ, "CLAUDE_CODE_SESSION_ID": A},
+                                  stdout=subprocess.PIPE, text=True) for n in range(6)]
+        ids = {p.communicate()[0].strip() for p in procs}
+        self.assertEqual(len(ids), 1, "six ensures at once on one home print one id")
+        self.assertEqual(ok(A, "by-home", "o/r#12").split("\t")[0], ids.pop(), "and that is the one item there")
+        self.assertEqual(len(ok(A, "by-home", "o/r#12").splitlines()), 1, "and only one was made")
+
     def test_11_lookup(self):
         self.assertEqual(run(A, "show", "1790000000ffffffff").returncode, 1, "an unknown id is not found")
         self.assertEqual(run(A, "fold", "179000").returncode, 2, "a malformed id is refused")
