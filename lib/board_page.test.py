@@ -7,6 +7,7 @@ HTTP requests. No network beyond 127.0.0.1. Cost per push: about a second.
 import http.client
 import json
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -129,6 +130,13 @@ class Tree(unittest.TestCase):
         (self.root / "research/away.md").symlink_to(Path(self.tmp.name, "outside.md"))
         self.assertIsNone(bp.doc_path(self.root, "research/leak.md"))
         self.assertIsNone(bp.doc_path(self.root, "research/away.md"))
+
+    def test_a_broken_symlink_leaves_the_rest_standing(self):
+        (self.root / "research/dangling.md").symlink_to(self.root / "research/missing.md")
+        (self.root / "curia/alpha/dangling.md").symlink_to(self.root / "curia/alpha/missing.md")
+        paths = [x["path"] for x in bp.reports(self.root)]
+        self.assertIn("research/r1.md", paths)
+        self.assertEqual({x["name"] for x in bp.curia(self.root)}, {"alpha", "beta"})
 
     def test_build_reads_the_state_repo(self):
         repo = Path(self.tmp.name, "repo")
@@ -270,6 +278,23 @@ class Cli(unittest.TestCase):
         out = subprocess.run([sys.executable, str(HERE.parent / "bin/board-page"), "url"], capture_output=True,
                              text=True, env=dict(os.environ, BOARD_PAGE_PORT="9999"), check=True).stdout
         self.assertEqual(out.strip(), "http://localhost:9999/")
+
+    def test_ensure_then_stop(self):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            old = bp.LOG_DIR
+            bp.LOG_DIR = Path(tmp)
+            try:
+                self.assertFalse(bp.stop(port))  # no pid file: nothing to do
+                bp.ensure(port, tool=str(HERE.parent / "bin/board-page"))
+                self.assertTrue(bp.running(port))
+                self.assertTrue(bp.stop(port))
+                self.assertFalse(bp.running(port))
+                self.assertFalse((Path(tmp) / "server.pid").exists())
+            finally:
+                bp.LOG_DIR = old
 
     def test_bad_usage_exits_2(self):
         p = subprocess.run([sys.executable, str(HERE.parent / "bin/board-page"), "nope"], capture_output=True)

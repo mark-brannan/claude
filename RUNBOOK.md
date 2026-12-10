@@ -24,7 +24,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Prune old session scratch dirs](#prune-old-session-scratch-dirs)
 - [See what needs a hand](#see-what-needs-a-hand)
 - [Open the metrics dashboard](#open-the-metrics-dashboard)
-- Open the board page (decisions, click work, curia, reports): `~/.claude/bin/board-page ensure`
+- Open the board page of cards, curia and reports: `~/.claude/bin/board-page ensure`; `stop` first after an update
 - [Read the pickup items](#read-the-pickup-items)
 - [Bring the telemetry stack up or down](#bring-the-telemetry-stack-up-or-down)
 - Restore edits clone-sync replaced: the `git -C <clone> checkout refs/clone-sync/<stamp> -- <files>` line it printed

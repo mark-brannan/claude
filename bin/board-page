@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""board-page serve [port] | ensure | url
+"""board-page serve [port] | ensure | stop | url
 
 A local, read-only web page of the user's open board cards (decisions and
 click work), curia and recent agent reports, at http://localhost:8741/.
@@ -7,6 +7,7 @@ The server and the page live in lib/board_page.py.
 
   serve [port]  run the server in the foreground
   ensure        start it detached unless it already answers, then print the URL
+  stop          stop the detached server, so the next ensure serves updated code
   url           print the URL
 
 BOARD_PAGE_PORT overrides the port (8741); the detached server logs to
@@ -38,6 +39,13 @@ def main(argv):
             print(f"board-page: {e}", file=sys.stderr)
             return 1
         print(bp.url())
+        return 0
+    if cmd == "stop" and not rest:
+        try:
+            bp.stop()
+        except RuntimeError as e:
+            print(f"board-page: {e}", file=sys.stderr)
+            return 1
         return 0
     if cmd == "url" and not rest:
         print(bp.url())
