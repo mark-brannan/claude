@@ -39,7 +39,8 @@
 # future whole-tree sweep writes (docs/work-item-lifecycle.md).
 #
 # Defaults (dotfiles#510): a flat folder;
-# a holder the registry here knows is read by lib/state.py's liveness (dead or
+# a holder whose background job reads done has let go; one the registry here
+# knows is read by lib/state.py's liveness (dead or
 # parked has let go; live or waiting holds); any other holder (the log records
 # no machine, so another machine's, a sub-agent) has let go after
 # WORK_ITEM_STALE_SECS (an hour) silent on the item; a GATE --
@@ -164,6 +165,25 @@ def fmt(x):
 _VERDICT = {}
 
 
+def job_done(holder):
+    """True when the holder's background job says it is finished: the client's
+    <jobs>/<sid8>/state.json reads state done. Such a session stays alive and
+    idle in the registry, so the process test reads it live, and a relayed
+    driver could not close the children its predecessor claimed. A missing or
+    unreadable file proves nothing. CLAUDE_JOBS_DIR points the tests at a
+    fixture."""
+    import json
+    if not re.fullmatch(r"[0-9a-f]{8}", holder):
+        return False  # the jobs folder is keyed by sid8; anything else is no job
+    d = os.environ.get("CLAUDE_JOBS_DIR") or os.path.expanduser("~/.claude/jobs")
+    try:
+        with open(os.path.join(d, holder, "state.json"), encoding="utf-8") as fh:
+            st = json.load(fh)
+    except (OSError, ValueError):
+        return False
+    return isinstance(st, dict) and st.get("state") == "done"
+
+
 def holder_gone(holder, last, cutoff):
     """True when the holder has let go. The log records no machine, only the
     sid8, so "on this machine" is "the registry here has a session with that
@@ -171,7 +191,10 @@ def holder_gone(holder, last, cutoff):
     the age. A sid8 the registry does not know (another machine's, a running
     sub-agent, a local session whose entry is gone) holds until <cutoff>
     passes its last line. The log records no machine, so none gets a shorter
-    window."""
+    window. Before either: a holder whose job reads done has let go, alive or
+    not, seen or not (job_done)."""
+    if job_done(holder):
+        return True
     if holder not in _VERDICT:
         try:
             import sidlive
