@@ -12,11 +12,27 @@ session runs it on request; a scheduled task may run it daily, unattended.
 Either way, ask nothing mid-run: every call below is either inside the fix
 boundary or a card.
 
+## The daily run starts small
+
+Most days nothing is new, so the daily task runs on Haiku, and a run on
+Haiku does only the first pass: §1, then §4's card lookup for each item.
+When every item already has a card, it writes the digest, each row
+"carded" or "waiting on the user" with the card's link, and stops.
+Anything new goes to one Opus
+sub-agent, given the new items' lines from the JSON and briefed
+`Model: opus · Effort: medium`; it works them through §2 to §4 and
+returns digest rows, and Haiku writes one digest from both. A run on any
+other model, that sub-agent aside, does every step itself.
+
 ## 1. Read the list
 
 ```sh
 ~/.claude/bin/needs-a-hand --github --json
 ```
+
+GitHub's half of the list is the same from every machine, so one host
+reads it and the rest read only their own. With the argument `local`,
+drop `--github`.
 
 Each item has `id`, `source`, `text`, `first_seen`, `age_days`, and `url`
 where one helps. Exit 0 means an empty list: say so in one line and stop.
