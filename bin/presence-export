@@ -24,8 +24,8 @@
 #
 # Usage: presence-export [--days N] [--state DIR] [--url URL] [--entity ID] [--device NAME] [--quiet]
 # Exit 0 on success and when no token is set or HA does not answer (a host
-# off the home network has nothing to export), 1 when HA refuses the request,
-# 3 when the state repo cannot be found.
+# off the home network has nothing to export), 1 when HA refuses the request
+# or answers something other than JSON, 3 when the state repo cannot be found.
 # Python 3 stdlib only.
 import argparse, datetime, json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
 

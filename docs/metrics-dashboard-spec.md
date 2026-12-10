@@ -142,8 +142,11 @@ look, not a verdict.
 | Chart | Formula | Question |
 |---|---|---|
 | Hours per day: keyboard vs active input vs present vs at desk | keyboard hours; minutes at 20+ keys; present / 3600; at desk / 3600 | How much of my time at the desk is at the keyboard? |
+| Keys per day: inside a session vs outside | key presses in minutes between a session's start and end on its host; the rest | How much of my typing goes to Claude? |
+| Present hours per day, by foreground app | window seconds per category / 3600; claude, terminal, github, browser, other | What is in front of me while I am there? |
+| Clicks per day | mouse clicks | How much pointing? |
 
-At desk is an addition beside present, not a change to it. A day with no radar minute is a gap.
+A day with no radar minute is a gap.
 
 ### Typing (tab: Your time)
 
