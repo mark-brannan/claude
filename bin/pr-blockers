@@ -556,7 +556,7 @@ def main(argv):
         if len(parsed) > 1:
             print(f"== {ref[0]}/{ref[1]}#{ref[2]} ==")
         lines, rc = attempt(ref, leave_easy, review)
-        if len(parsed) > 1 and not lines:
+        if len(parsed) > 1 and not lines and not rc:
             print("none")
         worst = max(worst, rc or report(lines))
     return worst
