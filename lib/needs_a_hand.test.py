@@ -170,7 +170,7 @@ class Store(Base):
     def test_a_collector_that_did_not_run_or_broke_keeps_its_old_entries(self):
         self.job("j", exit=1)
         old = {"gh1": {"collector": "github", "scope": "github:x", "first_seen": stamp(NOW - DAY)},
-               "cl1": {"collector": "clones", "scope": "clones", "first_seen": stamp(NOW - DAY)}}
+               "cl1": {"collector": "clones", "scope": "clones:/home/u/workshop", "first_seen": stamp(NOW - DAY)}}
         (self.home / "store").mkdir()
         (self.home / "store/items.json").write_text(json.dumps({"items": old}))
         self.cfg = {"clone_sync": "not a dict"}

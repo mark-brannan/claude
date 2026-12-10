@@ -1,15 +1,16 @@
 ---
 name: needs-a-hand
-description: The daily triage of everything on this machine that needs a hand — failed or stale jobs, hook errors, state-repo rescue branches, clone backups, failing workflows and security alert counts. Fixes what is toil through a two-way door, cards the rest once per cause, and ends with a digest. Run unattended once a day by a scheduled session, or on "/needs-a-hand", "what needs a hand", "triage the warnings". Not for pruning cards (/sweep) or writing one by hand (/card-write).
+description: Triage everything on this machine that needs a hand — failed or stale jobs, hook errors, state-repo rescue branches, clone backups, failing workflows and security alert counts. Fixes what is toil through a two-way door, cards the rest once per cause, and ends with a digest. Use on "/needs-a-hand", "what needs a hand", "triage the warnings"; a scheduled task may run it daily. Not for pruning cards (/sweep) or writing one by hand (/card-write).
 ---
 
 # Triage what needs a hand
 
 Errors and warnings land where nobody reads them. `needs-a-hand` gathers
 them into one list; this skill works the list down so each item ends fixed,
-carded, or waiting on the user, never just seen again tomorrow. It runs
-unattended: nobody answers a question mid-run, so every call below is
-either inside the fix boundary or a card.
+carded, or waiting on the user, never just seen again tomorrow. Any
+session runs it on request; a scheduled task may run it daily, unattended.
+Either way, ask nothing mid-run: every call below is either inside the fix
+boundary or a card.
 
 ## 1. Read the list
 

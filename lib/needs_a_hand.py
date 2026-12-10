@@ -517,17 +517,19 @@ def _date(it, stored, now):
 def merge(found, ran, now, d, save=True, wait=2):
     """Date each item from the store and, with save, write the store back:
     this run's items, plus the old entries of every collector that did not
-    run and every scope that broke. Oldest first. Without the lock within
+    run or broke as a whole, and of every scope that broke. Oldest first. Without the lock within
     wait seconds, the items are dated from the store as it stands and
     nothing is written."""
     path = os.path.join(d, "items.json")
     broken = {i["scope"] for i in found if i["broken"]}
+    dead = {i["collector"] for i in found if i["broken"] and i["scope"] == i["collector"]}  # broke as a whole
     ran = set(ran) | {"store"}  # the store's own item lasts one run: the next write mends it
 
     def apply(stored):
         for it in found:
             _date(it, stored.get(it["id"]), now)
-        keep = {k: v for k, v in stored.items() if v.get("collector") not in ran or v.get("scope") in broken}
+        keep = {k: v for k, v in stored.items()
+                if v.get("collector") not in ran or v.get("collector") in dead or v.get("scope") in broken}
         keep.update({i["id"]: {"collector": i["collector"], "scope": i["scope"], "source": i["source"],
                                "text": i["text"], "first_seen": i["first_seen"], "last_seen": i["last_seen"]}
                      for i in found})
