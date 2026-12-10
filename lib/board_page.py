@@ -167,23 +167,24 @@ def security_count(root):
 
 
 def doc_path(root, rel):
-    """The file /doc may serve for rel, or None: a .md under DOC_DIRS, never
-    a NEVER or dot segment, and still inside its folder once resolved."""
-    if not root or not rel or "\\" in rel or rel.startswith("/"):
+    """The file /doc may serve for rel, or None: a .md found by walking
+    DOC_DIRS (never a NEVER or dot segment) and still inside its folder once
+    resolved. The request only picks from the walk; no path is built from it."""
+    if not root or not rel:
         return None
-    parts = Path(rel).parts
-    if len(parts) < 2 or parts[0] not in DOC_DIRS or not _visible(parts) or ".." in parts:
-        return None
-    if not rel.endswith(".md"):
-        return None
-    try:
-        top = Path(root, parts[0]).resolve()
-        p = Path(root, rel).resolve()
-    except OSError:
-        return None
-    if not p.is_relative_to(top) or not _visible(p.relative_to(top).parts) or not p.is_file():
-        return None
-    return p
+    for top in DOC_DIRS:
+        base = Path(root, top)
+        for f in _files(base):
+            if f.suffix != ".md" or f.relative_to(root).as_posix() != rel:
+                continue
+            try:
+                real, real_top = f.resolve(), base.resolve()
+            except OSError:
+                return None
+            if real.is_relative_to(real_top) and _visible(real.relative_to(real_top).parts) and real.is_file():
+                return real
+            return None
+    return None
 
 
 def build(state_mod=None):
