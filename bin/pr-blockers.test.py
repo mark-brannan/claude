@@ -671,6 +671,13 @@ class Test(unittest.TestCase):
             self.assertEqual(run("o/r#5", "https://github.com/o/r/pull/5"), (0, ["== o/r#5 ==", "none"] * 2))
             self.assertEqual(run("o/r#7", "o/r#5")[0], 1)
             self.assertEqual(run("o/r#5", "nonsense")[0], 2)
+            (self.T / "view.9.json").write_text(json.dumps(view(pr_state="MERGED")))
+            try:  # a merged ref (3) never hides a blocked one (1); it prints no `none`
+                code, out = run("o/r#9", "o/r#7")
+                self.assertEqual((code, out[:2], len(out)), (1, ["== o/r#9 ==", "== o/r#7 =="], 3))
+                self.assertEqual(run("o/r#5", "o/r#9"), (3, ["== o/r#5 ==", "none", "== o/r#9 =="]))
+            finally:
+                (self.T / "view.9.json").unlink()
         finally:
             (self.T / "view.7.json").unlink()
 

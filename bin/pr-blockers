@@ -3,7 +3,9 @@
 #
 # Several refs in one run (not with --wait): each gets a block, a `== <owner/repo#n> ==`
 # line then its blocker lines (or `none`), in the order given; the exit code is the
-# largest any one PR earned (0 clean, 1 blockers, 2 unreadable, 3 not open). One ref
+# worst any one PR earned, 2 unreadable, then 1 blockers, then 3 not open, then 0 clean,
+# so a merged ref never hides a blocked or unreadable one; a PR that is unreadable or not
+# open prints its header and no `none`, its reason on stderr. One ref
 # prints as below, with no header.
 #
 # One line per thing that keeps the pull request from merging, each naming its
@@ -469,6 +471,7 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
 USAGE = "usage: pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>...\n"
 WAITING = ("check pending:", "GitHub has not yet computed")  # lines that time alone may clear
 IDLE = ("the PR is a draft", "CI review")  # lines that neither stop a wait nor clear with time
+WORST = {0: 0, 3: 1, 1: 2, 2: 3, 4: 4}  # several refs: what the caller must act on, last is worst
 FIXERS = "fixer's:"  # --leave-easy: not the caller's, so no exit code and no stop to a wait
 
 
@@ -556,9 +559,9 @@ def main(argv):
         if len(parsed) > 1:
             print(f"== {ref[0]}/{ref[1]}#{ref[2]} ==")
         lines, rc = attempt(ref, leave_easy, review)
-        if len(parsed) > 1 and not lines:
+        if len(parsed) > 1 and not lines and not rc:
             print("none")
-        worst = max(worst, rc or report(lines))
+        worst = max(worst, rc or report(lines), key=WORST.get)
     return worst
 
 
