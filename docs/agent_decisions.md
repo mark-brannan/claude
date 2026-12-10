@@ -1247,3 +1247,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t085919z
 - agora story layout: part names and order from the user's example agora dialog question capped near 120 characters a dismissed agora dialog is read as a defer a deferred agora card goes back to the agent queue for a rewrite a ruling's writes go out with the next agora item confer-start prompt line rides in the skill PR as a mix Undo: edit skills/agora/SKILL.md on the PR ([#565](https://github.com/mark-brannan/claude/pull/565))
+
+### 20261210t201014z
+- touch-count: touches/PR adds unmatched GitHub events and whole-session user_turns; decisions printed beside, not added; events cut to the window; tolerance 300s ([#575](https://github.com/mark-brannan/claude/pull/575))
