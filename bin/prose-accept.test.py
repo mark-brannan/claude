@@ -84,6 +84,32 @@ class ParseTest(unittest.TestCase):
         self.assertIsNone(pa.parse_verdict("no json", 1))
 
 
+class RepoFeaturesTest(unittest.TestCase):
+    """Every shipped prose/*.feature parses, so a slip in one fails the suite."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def test_every_feature_file_parses(self):
+        files = sorted((self.ROOT / "prose").glob("*.feature"))
+        self.assertTrue(files, "no prose/*.feature found")
+        for f in files:
+            with self.subTest(feature=f.name):
+                scs = pa.parse_feature(f.read_text(encoding="utf-8"), f.name)
+                self.assertTrue(scs)
+                for sc in scs:
+                    self.assertTrue(sc["situation"] and sc["question"] and sc["label"], sc["id"])
+
+    def test_a_deleted_docstring_mark_is_caught(self):
+        for f in sorted((self.ROOT / "prose").glob("*.feature")):
+            lines = f.read_text(encoding="utf-8").splitlines()
+            marks = [i for i, l in enumerate(lines) if l.strip() == '"""']
+            for i in marks:
+                with self.subTest(feature=f.name, line=i + 1):
+                    broken = "\n".join(lines[:i] + lines[i + 1:])
+                    with self.assertRaises(ValueError):
+                        pa.parse_feature(broken, f.name)
+
+
 class RunTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
