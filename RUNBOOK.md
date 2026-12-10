@@ -43,6 +43,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Find all PRs awaiting human review](#find-all-prs-awaiting-human-review)
 - List the review threads and PRs that need you, across the vended repos: `~/.claude/bin/review-subset`
 - Count the week's fixer commits and signed rejections across the vended repos: `~/.claude/bin/fixer-audit` (`--write` files it under the state repo's `reports/`; `--json` for machines)
+- Count a run's human touches per merged PR, the agent's logged GitHub writes subtracted: `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]` (its header says what it cannot see)
 - [Audit the `awaiting-human` label](#audit-the-awaiting-human-label)
 - [Find out which session holds a branch](#find-out-which-session-holds-a-branch)
 - [Re-sign a PR's commits by hand](#re-sign-a-prs-commits-by-hand)
