@@ -150,7 +150,7 @@ def sync(clone, policy, quiet=False):
         lost = sorted(untracked & incoming)
         if lost:  # stash create backs up only what the index knows: stage them, and
             # they are handled below as staged new files, saved in the backup ref
-            a = gitrun.run("add", "-f", "--", *lost, cwd=clone)
+            a = gitrun.run("add", "--", *lost, cwd=clone)
             if a.returncode:
                 return (f"{where} not synced: untracked {', '.join(lost[:3])} would be overwritten "
                         "by upstream and could not be backed up; move or add them")
