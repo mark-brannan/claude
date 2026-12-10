@@ -103,7 +103,9 @@ Every item this skill touches gets, and keeps:
   number / a named choice, plus the five fields `default`, `undo`,
   `until`, `risk`, `evidence`. Not "figure out X"; that is unscoped work, sent back
   to be scoped. A card may carry more than one question; each is its own
-  sentence and gets its own dialog, never two joined in one.
+  sentence and gets its own dialog, never two joined in one. Each question
+  gets its own outcome, logged as it lands; the card retires only after its
+  last, and stays open while any was deferred or sent to a confer.
 - **Output** — exactly one of:
   - **Ruling** — the user answers; the ruling is written at once where
     [Where a ruling lands](#where-a-ruling-lands) says. The card retires in the same turn, per
@@ -129,7 +131,8 @@ Every item this skill touches gets, and keeps:
     user's why, if any, as a second log line in their words) and send it
     back to be rewritten before it is asked again
     (`~/.claude/bin/work-item log <id> owner=agent 'rewrite the question: deferred at the agora'`).
-    Never re-ask it in the same sitting, and never ask why.
+    Never re-ask it in the same sitting, and never ask why. The agent that
+    rewrites the question logs `owner=human-ruling` to send it back.
   - **Confer** — the user's word, typed; the item leaves the sitting for a
     one-off confer session (see below). Not a failure of the item; a
     rating of its difficulty and possibly of the question's quality.
