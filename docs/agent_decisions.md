@@ -1217,3 +1217,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t062404z
 - board-page snapshot rebuilds after 180 s even with no new item files Undo: change MAX_AGE in lib/board_page.py ([#560](https://github.com/mark-brannan/claude/pull/560))
+
+### 20261210t062417z
+- board-page: a decision card's default: runs to its next field, link syntax stripped, capped at 280 characters Undo: edit default_of in lib/board_page.py ([#560](https://github.com/mark-brannan/claude/pull/560))
