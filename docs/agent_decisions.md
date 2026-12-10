@@ -1211,3 +1211,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t013310z
 - clone-sync: kept the nearest-folder rule for a generated file's project over the reviewer's first-path-component rule; known gap is a notes-only folder between an output and its sources, where the build is replaced and kept in the backup ref Undo: revert PR 557, or swap the rule in hooks/clone-sync.py rebuilt() ([#557](https://github.com/mark-brannan/claude/pull/557))
+
+### 20261210t031847z
+- needs-a-hand: the Opus hand-off is a sub-agent of the Haiku run, given the new items' JSON lines; the unconfirmed week-one Haiku shadow sort is left out Undo: edit the skill section ([#558](https://github.com/mark-brannan/claude/pull/558))
