@@ -1238,3 +1238,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t064057z
 - grind pace measures even spend at the batch's end, not at launch Undo: measure at launch ([#561](https://github.com/mark-brannan/claude/pull/561))
+
+### 20261210t064102z
+- Monday night uses grind drain, not pace Undo: run pace on Monday too ([#561](https://github.com/mark-brannan/claude/pull/561))
