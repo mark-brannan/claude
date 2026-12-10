@@ -14,13 +14,14 @@ boundary or a card.
 
 ## The daily run starts small
 
-Most days nothing is new, so the scheduled run starts on Haiku and does
-only the first pass: §1, then step 4's card lookup for each item. When
-every item already has a card, it writes the digest, every row "carded"
-with its link, and stops. Anything new goes to one Opus sub-agent, given
-the new items' lines from the JSON; it works them through §2 to §4 and
-returns digest rows, and Haiku writes one digest from both. A run on
-request does every step on the session's own model.
+Most days nothing is new, so the daily task runs on Haiku, and a run on
+Haiku does only the first pass: §1, then §4's card lookup for each item.
+When every item already has a card, it writes the digest, every row
+"carded" with its link, and stops. Anything new goes to one Opus
+sub-agent, given the new items' lines from the JSON and briefed
+`Model: opus · Effort: medium`; it works them through §2 to §4 and
+returns digest rows, and Haiku writes one digest from both. A run on any
+other model does every step itself.
 
 ## 1. Read the list
 
