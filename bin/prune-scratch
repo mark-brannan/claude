@@ -202,6 +202,35 @@ def size(top):
     return total
 
 
+def remove(path):
+    """rmtree, then once more after making every dir in it owner-writable:
+    a session can leave a read-only dir (apt's downloads are), which
+    blocks unlinking what is inside it. Returns the paths still left."""
+    for attempt in (1, 2):
+        failed = []
+        note = lambda f, p, e: failed.append(p)  # noqa: E731
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(path, onexc=note)
+        else:
+            shutil.rmtree(path, onerror=note)
+        if not failed or attempt == 2:
+            return failed
+        # Top-down, each subdir opened up before the walk lists it.
+        owner_rwx(path)
+        for d, dirs, _files in os.walk(path):
+            for n in dirs:
+                owner_rwx(os.path.join(d, n))
+
+
+def owner_rwx(d):
+    try:
+        st = os.lstat(d)
+        if not os.path.islink(d):
+            os.chmod(d, st.st_mode | 0o700)
+    except OSError:
+        pass
+
+
 def human(n):
     for unit in ("B", "K", "M", "G"):
         if n < 1024:
@@ -282,12 +311,7 @@ def main(argv=None, cwds_provider=proccwd.live_cwds, sessions_provider=registere
                 continue
             n = size(path)
             if args.delete:
-                failed = []
-                note = lambda f, p, e: failed.append(p)  # noqa: E731
-                if sys.version_info >= (3, 12):
-                    shutil.rmtree(path, onexc=note)
-                else:
-                    shutil.rmtree(path, onerror=note)
+                failed = remove(path)
                 if failed:
                     errors += 1
                     print(f"prune-scratch: {path}: {len(failed)} path(s) not removed, first {failed[0]}",
