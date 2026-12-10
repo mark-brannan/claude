@@ -138,7 +138,7 @@ over 100, config's estimate, and say which. A share larger than what is
 left, 100 less `percentUsed` less `limits.grind.drain_reserve_pct`, is
 cut to that, and the proposal says so. `pace` is a percent: the share of
 the week elapsed since the last reset, at the time the batch would end
-(the clock, or the reset when that is sooner), less `percentUsed`. Zero or
+(the clock, or the reset when that is sooner; with no clock, now), less `percentUsed`. Zero or
 less: print `pace: meter N%, even spend M%, on pace` and stop, before the
 survey; above zero, the proposal's budget line shows both figures. With no meter (the CLI, or a
 status other than `ok`), a percent or `drain` cannot be converted: say so
