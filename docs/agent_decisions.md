@@ -1163,3 +1163,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t005028z
 - Placed the no-message-without-a-reader rule under Design in rules/code.md, not in the standing orders Undo: move the bullet to another section or file ([#555](https://github.com/mark-brannan/claude/pull/555))
+
+### 20261210t011418z
+- Triage fix boundary: allowed only when its undo is one command, it deletes nothing and it overwrites no uncommitted work; it never deletes refs, branches, stashes or directories, forces anything, touches hand edits, dismisses alerts or merges PRs Undo: edit step 3 of skills/needs-a-hand/SKILL.md ([#556](https://github.com/mark-brannan/claude/pull/556))
