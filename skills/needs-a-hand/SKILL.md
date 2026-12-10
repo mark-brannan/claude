@@ -16,12 +16,13 @@ boundary or a card.
 
 Most days nothing is new, so the daily task runs on Haiku, and a run on
 Haiku does only the first pass: §1, then §4's card lookup for each item.
-When every item already has a card, it writes the digest, every row
-"carded" with its link, and stops. Anything new goes to one Opus
+When every item already has a card, it writes the digest, each row
+"carded" or "waiting on the user" with the card's link, and stops.
+Anything new goes to one Opus
 sub-agent, given the new items' lines from the JSON and briefed
 `Model: opus · Effort: medium`; it works them through §2 to §4 and
 returns digest rows, and Haiku writes one digest from both. A run on any
-other model does every step itself.
+other model, that sub-agent aside, does every step itself.
 
 ## 1. Read the list
 
