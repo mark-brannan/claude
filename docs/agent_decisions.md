@@ -1202,3 +1202,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t012134z
 - clone-sync: a generated file's project is the nearest directory above it that holds a file the repo does not mark generated Undo: revert the commit on PR 557 ([#557](https://github.com/mark-brannan/claude/pull/557))
+
+### 20261210t012850z
+- Session start gives the needs-a-hand list 2.5 s in all and each git call 1 s; past that the line is skipped and traced, the held line still shows Undo: change HAND_SECS and GIT_SECS in hooks/session-start-jobs.py ([#556](https://github.com/mark-brannan/claude/pull/556))
