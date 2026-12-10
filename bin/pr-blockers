@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-# pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>
+# pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>...
+#
+# Several refs in one run (not with --wait): each gets a block, a `== <owner/repo#n> ==`
+# line then its blocker lines (or `none`), in the order given; the exit code is the
+# largest any one PR earned (0 clean, 1 blockers, 2 unreadable, 3 not open). One ref
+# prints as below, with no header.
 #
 # One line per thing that keeps the pull request from merging, each naming its
 # cause and its remedy. Exit 0 when there are none, 1 when there are, 2 when
@@ -461,7 +466,7 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
     return out
 
 
-USAGE = "usage: pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>\n"
+USAGE = "usage: pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>...\n"
 WAITING = ("check pending:", "GitHub has not yet computed")  # lines that time alone may clear
 IDLE = ("the PR is a draft", "CI review")  # lines that neither stop a wait nor clear with time
 FIXERS = "fixer's:"  # --leave-easy: not the caller's, so no exit code and no stop to a wait
@@ -540,14 +545,21 @@ def main(argv):
             return 2
         else:
             refs.append(a)
-    if len(refs) != 1 or ("--timeout" in argv and not do_wait):
+    if not refs or (do_wait and len(refs) > 1) or ("--timeout" in argv and not do_wait):
         sys.stderr.write(USAGE)
         return 2
-    ref = parse(refs[0])
+    parsed = [parse(r) for r in refs]
     if do_wait:
-        return wait(ref, timeout, leave_easy, review)
-    lines, rc = attempt(ref, leave_easy, review)
-    return rc or report(lines)
+        return wait(parsed[0], timeout, leave_easy, review)
+    worst = 0
+    for ref in parsed:
+        if len(parsed) > 1:
+            print(f"== {ref[0]}/{ref[1]}#{ref[2]} ==")
+        lines, rc = attempt(ref, leave_easy, review)
+        if len(parsed) > 1 and not lines:
+            print("none")
+        worst = max(worst, rc or report(lines))
+    return worst
 
 
 if __name__ == "__main__":

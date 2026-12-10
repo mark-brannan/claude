@@ -61,7 +61,7 @@ elif a[:2] == ["pr", "view"]:
             sys.exit(1)
         print(json.dumps(seq[min(n, len(seq) - 1)]))
     else:
-        print(open(d + "/view.json").read())
+        print(open(d + ("/view.%s.json" % a[2] if os.path.exists(d + "/view.%s.json" % a[2]) else "/view.json")).read())
 elif a[:2] == ["api", "graphql"]:
     if os.path.exists(d + "/ratelimit"):
         sys.stderr.write("gh: API rate limit exceeded for user ID 1 (HTTP 403)\n")
@@ -648,6 +648,35 @@ class Test(unittest.TestCase):
                                             runs=[triage()])
         self.assertEqual((code, reads), (1, 2), "the skip neither stops the wait nor clears with it")
         self.assertIn("CI review skipped", out)
+
+    def test_several_refs_each_get_a_block_and_the_worst_code_wins(self):
+        ok = {"name": "ci", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        bad = {"name": "ci", "status": "COMPLETED", "conclusion": "FAILURE"}
+        (self.T / "view.7.json").write_text(json.dumps(view(checks=[bad])))
+        try:
+            def run(*refs):
+                (self.T / "view.json").write_text(json.dumps(view(checks=[ok])))
+                (self.T / "threads.json").write_text(threads())
+                (self.T / "runs.json").write_text(head_runs())
+                (self.T / "commits.json").write_text(page(commit("a")))
+                (self.T / "rest.json").write_text("{}")
+                p = subprocess.run([sys.executable, str(TOOL), *refs], capture_output=True, text=True, env=self.env)
+                return p.returncode, p.stdout.splitlines()
+            code, out = run("o/r#5", "o/r#7")
+            self.assertEqual(code, 1)
+            self.assertEqual(out[:2], ["== o/r#5 ==", "none"])
+            self.assertEqual(out[2], "== o/r#7 ==")
+            self.assertEqual(len(out), 4)
+            self.assertIn("ci", out[3])
+            self.assertEqual(run("o/r#5", "https://github.com/o/r/pull/5"), (0, ["== o/r#5 ==", "none"] * 2))
+            self.assertEqual(run("o/r#7", "o/r#5")[0], 1)
+            self.assertEqual(run("o/r#5", "nonsense")[0], 2)
+        finally:
+            (self.T / "view.7.json").unlink()
+
+    def test_several_refs_cannot_wait(self):
+        p = subprocess.run([sys.executable, str(TOOL), "--wait", "o/r#5", "o/r#6"], capture_output=True, text=True, env=self.env)
+        self.assertEqual((p.returncode, p.stdout), (2, ""))
 
     def test_bad_ref_exits_two(self):
         self.assertEqual(self.run_tool(view(), page(), ref="nonsense")[0], 2)
