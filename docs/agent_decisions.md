@@ -1244,3 +1244,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t082807z
 - claude#564: estimates panel placed on the Your time tab, not #559's Your cards tab (unmerged); bias is a geometric mean, 'too few to trust' under 10 timed cards ([#564](https://github.com/mark-brannan/claude/pull/564))
+
+### 20261210t085919z
+- agora story layout: part names and order from the user's example agora dialog question capped near 120 characters a dismissed agora dialog is read as a defer a deferred agora card goes back to the agent queue for a rewrite a ruling's writes go out with the next agora item confer-start prompt line rides in the skill PR as a mix Undo: edit skills/agora/SKILL.md on the PR ([#565](https://github.com/mark-brannan/claude/pull/565))
