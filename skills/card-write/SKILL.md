@@ -220,6 +220,28 @@ bug surfaced, not the repo that fixes it — takes `--repo <owner/name>` for
 the repo that fixes it: `worklist` routes a card to the repo it names, and
 falls back to the link's repo without it.
 
+## The words
+
+A card is read cold, by someone who was not in the session and cannot ask it.
+
+- **The field's language.** Research and use the correct language of the
+  card's domain, the way its professionals or experts talk, and use the
+  words in the way that they do. It may not be jargon as such: in aerospace
+  under DO-178 and DO-330 it is "certification" and "qual" (tool
+  qualification); in a religious community one word, "faith", carries
+  meanings far enough apart to shape who can persuade whom.
+- **A coined term is owned at its first use.** A word or meaning you
+  invented is introduced with a clear statement that it is yours: "Along
+  the X wall I've placed what I'm calling the cavelier-potatoes (since they
+  look like potatoes dressed as knights with a shield raised)". It is two
+  words or more, never one, and hyphenated so it is visible.
+- **No repo-and-number reference in a title.** Not "colregs-engine#191" or
+  "signalk-lint#47": the reader does not remember what those are, has no
+  quick way to look them up, and the number would not tell them what they
+  need to know if they did. Name the subject in words; the link lives in
+  the brief. This holds for an `agent` card too: the user reads those
+  sometimes, and words an agent reads cold work best in plain language.
+
 ## Check it before you write it
 
 Nothing lints a card at write time; these are yours to hold. A card:
@@ -237,7 +259,10 @@ Nothing lints a card at write time; these are yours to hold. A card:
 5. if `human-click`, has `why you:`, and `why this:` unless `why you:` is
    `learn`;
 6. if either, has `est:`, the user's time, not an agent's: a number and
-   `min` or `h` (`est: 2 min`).
+   `min` or `h` (`est: 2 min`);
+7. has no repo-and-number, bare `#n`, `PR n` or `issue n` in its title;
+8. introduces each term it coined with a statement that it is yours ("what
+   I'm calling the foo-bar"), the term two words or more and hyphenated.
 
 After writing, `~/.claude/bin/work-item show <id>` prints the file, and
 `~/.claude/bin/work-item list | grep <id>` shows the card line a reader sees.

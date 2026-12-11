@@ -599,8 +599,13 @@ class StopContinuityTest(unittest.TestCase):
         self.has("no PR: the brief links the checkpoint",
                  r"^Checkpoint: \[checkpoint\]\(\.\./log/auto/.*c9c8c7c6\.md\)$", NOPR)
         self.hasnt("no PR: no home line", "home=", NOPR)
-        self.assertEqual(brief_of(NOPR).split("\n")[0], "Finish the fixture work.",
-                         "14.6: the brief is the hand-off's first line, not the prompt's")
+        self.assertEqual(brief_of(NOPR).split("\n\nCheckpoint: ")[0],
+                         "Finish the fixture work.\nlink: https://example.invalid/card\nmodel: sonnet\neffort: low",
+                         "14.6: the brief is the whole hand-off, not the prompt")
+        nfold = wi("c9c8c7c6", "fold", Path(NOPR).stem)
+        self.assertEqual(re.findall(r"^(?:model|effort|until)=.*$", nfold, re.M),
+                         ["model=sonnet", "effort=low", "until="],
+                         "14.6: the hand-off's model and effort are the item's; no until: line, no until")
         n5 = nlog(NOPR)
         w.run_hook("c9c8c7c6-0000-1111-2222", WORK)
         self.assertEqual(len(mine("c9c8c7c6")), 1, "14.2: a no-PR mint is found again; no second item")
@@ -611,9 +616,26 @@ class StopContinuityTest(unittest.TestCase):
         w.run_hook("f1f2f3f4-0000-1111-2222", WORK)
         hand_off("f1f2f3f4", "Finish the taken work.\nlink: https://example.invalid/card\nmodel: sonnet\neffort: low")
         tf = sorted(glob.glob(f"{w.PICKD}/*-f1f2f3f4.md"))[0]
-        Path(tf).write_text(re.sub(r"^status: open$", "status: taken", read(tf), flags=re.M))
+        Path(tf).write_text(re.sub(r"^status: open$", "status: taken\nuntil: 2026-12-31", read(tf), flags=re.M))
         w.run_hook("f1f2f3f4-0000-1111-2222", WORK)
         self.assertEqual(len(mine("f1f2f3f4")), 1, "14.14: a taken hand-off mints its item")
+        self.assertIn("until=2026-12-31\n", wi("f1f2f3f4", "fold", Path(mine("f1f2f3f4")[0]).stem),
+                      "14.6: a one-word until: on the pickup item is the item's until")
+
+        # An until: that is an event, with spaces, cannot be one word: it
+        # goes in the brief, and the Model/Effort line of the standing orders reads as well.
+        w.run_hook("f5f6f7f8-0000-1111-2222", WORK)
+        hand_off("f5f6f7f8", "Ship the parser.\nlink: https://example.invalid/card\nModel: opus · Effort: high")
+        ef = sorted(glob.glob(f"{w.PICKD}/*-f5f6f7f8.md"))[0]
+        Path(ef).write_text(re.sub(r"^status: open$", "status: open\nuntil: the lexer lands", read(ef), flags=re.M))
+        w.run_hook("f5f6f7f8-0000-1111-2222", WORK)
+        EV = mine("f5f6f7f8")[0]
+        self.assertEqual(brief_of(EV).split("\n\nCheckpoint: ")[0],
+                         "Ship the parser.\nlink: https://example.invalid/card\nModel: opus · Effort: high\n"
+                         "until: the lexer lands", "14.6: an event until: is the brief's last line")
+        efold = wi("f5f6f7f8", "fold", Path(EV).stem)
+        self.assertEqual(re.findall(r"^(?:model|effort|until)=.*$", efold, re.M),
+                         ["model=opus", "effort=high", "until="], "14.6: and no until= fact")
 
         # 14.10: a hand-off whose link is a PR writes onto that PR's item.
         w.run_hook("c1c2c3c4-0000-1111-2222", WORK)

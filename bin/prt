@@ -1222,7 +1222,9 @@ def ensure_item(f, repo):
     if i:
         return i, "found"
     i = new_id()
-    work_item("create", "--id", i, "--owner", "agent", "--repo", repo, "--brief", "-", f["title"],
+    # A card's title names its subject in words, never the ref (card-write skill).
+    title = f.get("title") or rest(f"repos/{repo}/pulls/{ref_of(f['ref'])[2]}")["title"]
+    work_item("create", "--id", i, "--owner", "agent", "--repo", repo, "--brief", "-", title,
               stdin=f"Triage {f['url']}: one critical review, fixes to the fixup contract.\n")
     work_item("log", i, f"home={f['ref']}")
     return i, "created"
@@ -1616,7 +1618,7 @@ def spent(args):
     usd, tokens = cost(args[1:])
     # A digest's PR may have no item yet: make it, so the run's ledger counts the spend.
     owner, name, n = parse_ref(args[0])
-    i, _ = ensure_item({"ref": args[0], "title": args[0],
+    i, _ = ensure_item({"ref": args[0],
                         "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
     cr = critical_review()
     row = cr.agent_row(agent_transcript(args[1]), args[0], run)
@@ -1661,7 +1663,7 @@ def decide(args):
              f"until: {args[0]} merges risk: {field['risk']} judgment: {kind}\n")
     i = new_id()
     work_item("create", "--id", i, "--owner", "human-ruling", "--repo", f"{owner}/{name}",
-              "--brief", "-", f"{args[0]}: {q[:70]}", stdin=brief)
+              "--brief", "-", q[:70], stdin=brief)
     work_item("log", i, "status=ready")
     print(i)
     return 0
@@ -1690,7 +1692,7 @@ def verdict(args):
     kind, value = (("visual", args[2].split("-")[1]) if args[2].startswith("visual") else
                    ("review", "done") if args[2] == "reviewed" else ("substantive", args[2]))
     owner, name, n = parse_ref(args[0])
-    i, _ = ensure_item({"ref": args[0], "title": args[0],
+    i, _ = ensure_item({"ref": args[0],
                         "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
     work_item("log", i, "prt", "verdict", f"kind={kind}", f"sha={args[1]}", f"value={value}",
               f"by={by}", *([f"note={note}"] if note else []))

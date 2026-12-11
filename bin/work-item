@@ -5,6 +5,9 @@
 #   work-item create --id <id> [--owner <o>] [--repo <r>] [--parent <id>]
 #                    [--model <m>] [--effort <e>] [--points <n>] [--home <o/r#n>]
 #                    [--brief <text>|-] <title>    write the item, print its id
+#   work-item ensure --home <o/r#n> --id <id> [create's options] <title>
+#                                                  the one item homed there: print
+#                                                  its id, creating it only if none
 #   work-item brief <id> [--points <n>] <text>|-   replace the brief, log `briefed`
 #   work-item log <id> <word>...                   append one log line
 #   work-item claim <id>                           take it: `status=claimed`
@@ -280,6 +283,23 @@ def fold(path, cutoff=""):
             ("created", created), ("updated", updated)]
 
 
+def hold_lock(key, what):
+    """Hold the write lock named <key> for the rest of the process, waiting up
+    to 10s; the open file, which must stay referenced to keep the lock."""
+    p = Path(os.environ.get("TMPDIR") or "/tmp") / f"work-item.{key}.lock"
+    try:
+        fh = open(p, "a")
+    except OSError:
+        refuse(f"could not open the lock {p}")
+    try:
+        import lock as filelock
+    except ImportError:
+        die("lib/lock.py not found (looked beside the tool and in ~/.claude/lib)")
+    if not filelock.acquire(fh, wait=10):
+        refuse(f"{what} is locked by another writer")
+    return fh
+
+
 class Item:
     def __init__(self, item_id):
         if not is_item_id(item_id):
@@ -295,17 +315,7 @@ class Item:
 
     def lock(self):
         """Hold the item's write lock for the rest of the process, waiting up to 10s."""
-        p = Path(os.environ.get("TMPDIR") or "/tmp") / f"work-item.{self.id}.lock"
-        try:
-            self.lockf = open(p, "a")
-        except OSError:
-            refuse(f"could not open the lock {p}")
-        try:
-            import lock as filelock
-        except ImportError:
-            die("lib/lock.py not found (looked beside the tool and in ~/.claude/lib)")
-        if not filelock.acquire(self.lockf, wait=10):
-            refuse(f"item {self.id} is locked by another writer")
+        self.lockf = hold_lock(self.id, f"item {self.id}")
 
     def facts(self):
         try:
@@ -506,7 +516,8 @@ def replayed(path, body, now):
     return bool(m) and have == body.replace(now, m[1])
 
 
-def create(args):
+def parse_create(args):
+    """create's and ensure's options and title, checked: (opt, brief, has_brief, title)."""
     opt = {"id": "", "owner": "agent", "repo": "-", "parent": "-", "model": "-",
            "effort": "-", "points": "", "home": ""}
     brief, has_brief = "", False
@@ -536,12 +547,53 @@ def create(args):
         die(f"parent is an item id, got [{opt['parent']}]")
     if opt["points"]:
         points_ok(opt["points"])
+    if opt["home"] and not HOME.fullmatch(opt["home"]):
+        die(f"home is owner/repo#n, got [{opt['home']}]")
+    return opt, brief, has_brief, title
+
+
+def lock_home(home):
+    """Hold <home>'s lock, so a find-then-create on it is one step for every writer."""
+    return hold_lock("home." + re.sub(r"[^\w.-]", "_", home), home)
+
+
+def create(args):
+    opt, brief, has_brief, title = parse_create(args)
     if opt["home"]:
-        if not HOME.fullmatch(opt["home"]):
-            die(f"home is owner/repo#n, got [{opt['home']}]")
+        _held = lock_home(opt["home"])  # noqa: F841
         for f in open_homed(opt["home"]):
             refuse(f"{opt['home']} is already the home of open item {f['id']} "
                    f"({f['title']}); claim that one")
+    write_item(opt, brief, has_brief, title)
+
+
+def homed_one(home):
+    """The item homed at <home> a caller writes onto, folded, or None: the
+    newest still live, else the newest finished, so one home keeps one item."""
+    rows = list(open_homed(home, every=True))
+    live = [f for f in rows if f["status"] not in ("done", "closed")]
+    return max(live or rows, key=lambda f: f["id"]) if rows else None
+
+
+def ensure(args):
+    """Find or make the one item homed at --home: print the id of the one
+    there (done or closed counts; a caller may claim it again), else create
+    it with the caller's --id. The home's lock makes two at once make one."""
+    opt, brief, has_brief, title = parse_create(args)
+    if not opt["home"]:
+        die("ensure takes --home <owner/repo#n>")
+    if not opt["id"]:
+        die("ensure takes --id <id>: the caller's own id, from card-id new")
+    me()  # a run outside a session is refused before anything is found or made
+    _held = lock_home(opt["home"])  # noqa: F841
+    found = homed_one(opt["home"])
+    if found:
+        print(found["id"])
+        return
+    write_item(opt, brief, has_brief, title)
+
+
+def write_item(opt, brief, has_brief, title):
     sid = me()
     if not LINK.search(brief):
         refuse("the brief carries no link: an http link or owner/repo#n, "
@@ -580,6 +632,8 @@ def main(argv):
     cmd, args = (argv[0], argv[1:]) if argv else ("", [])
     if cmd == "create":
         return create(args)
+    if cmd == "ensure":
+        return ensure(args)
     if cmd == "list":
         return list_items(args)
     if cmd == "by-home":
