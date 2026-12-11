@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-# pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>
+# pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>...
+#
+# Several refs in one run (not with --wait): each gets a block, a `== <owner/repo#n> ==`
+# line then its blocker lines (or `none`), in the order given; the exit code is the
+# worst any one PR earned, 2 unreadable, then 1 blockers, then 3 not open, then 0 clean,
+# so a merged ref never hides a blocked or unreadable one; a PR that is unreadable or not
+# open prints its header and no `none`, its reason on stderr. One ref
+# prints as below, with no header.
 #
 # One line per thing that keeps the pull request from merging, each naming its
 # cause and its remedy. Exit 0 when there are none, 1 when there are, 2 when
@@ -65,7 +72,6 @@ import base64
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import time
@@ -77,8 +83,9 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 try:
     import ghrest  # noqa: E402
+    import sigfix  # noqa: E402
 except ImportError:
-    sys.stderr.write("pr-blockers: lib/ghrest.py not found (looked beside the tool and in ~/.claude/lib)\n")
+    sys.stderr.write("pr-blockers: lib/ghrest.py or lib/sigfix.py not found (looked beside the tool and in ~/.claude/lib)\n")
     sys.exit(2)
 
 FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
@@ -430,8 +437,9 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
         v = c.get("signature") or {}
         if not v.get("isValid"):
             who = ((c["author"].get("user") or {}).get("login")) or c["author"]["name"]
-            out.append(f"unsigned commit {c['oid'][:7]} by {who} (reason: {(v.get('state') or 'unsigned').lower()}); "
-                       f"the ruleset requires verified signatures; fix: run `python3 ~/.claude/lib/state.py branch_brief <repo-root> {shlex.quote(head)}` and do what its recommend line says")
+            reason = (v.get("state") or "unsigned").lower()
+            out.append(f"unsigned commit {c['oid'][:7]} by {who} (reason: {reason}); "
+                       f"the ruleset requires verified signatures; fix: {sigfix.fix(reason, head)}")
     if pr["mergeable"] == "CONFLICTING" or state == "DIRTY":
         conflicts.append("merge conflict with the base; fix: merge the base into the branch, resolve, never linearize afterwards")
     # BEHIND is not a line: the fixup contract (pickup skill, section 6) leaves
@@ -461,9 +469,10 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
     return out
 
 
-USAGE = "usage: pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>\n"
+USAGE = "usage: pr-blockers [--wait [--timeout SECONDS]] [--leave-easy] [--ci-review] <owner/repo#n | PR URL>...\n"
 WAITING = ("check pending:", "GitHub has not yet computed")  # lines that time alone may clear
 IDLE = ("the PR is a draft", "CI review")  # lines that neither stop a wait nor clear with time
+WORST = {0: 0, 3: 1, 1: 2, 2: 3, 4: 4}  # several refs: what the caller must act on, last is worst
 FIXERS = "fixer's:"  # --leave-easy: not the caller's, so no exit code and no stop to a wait
 
 
@@ -540,14 +549,21 @@ def main(argv):
             return 2
         else:
             refs.append(a)
-    if len(refs) != 1 or ("--timeout" in argv and not do_wait):
+    if not refs or (do_wait and len(refs) > 1) or ("--timeout" in argv and not do_wait):
         sys.stderr.write(USAGE)
         return 2
-    ref = parse(refs[0])
+    parsed = [parse(r) for r in refs]
     if do_wait:
-        return wait(ref, timeout, leave_easy, review)
-    lines, rc = attempt(ref, leave_easy, review)
-    return rc or report(lines)
+        return wait(parsed[0], timeout, leave_easy, review)
+    worst = 0
+    for ref in parsed:
+        if len(parsed) > 1:
+            print(f"== {ref[0]}/{ref[1]}#{ref[2]} ==")
+        lines, rc = attempt(ref, leave_easy, review)
+        if len(parsed) > 1 and not lines and not rc:
+            print("none")
+        worst = max(worst, rc or report(lines), key=WORST.get)
+    return worst
 
 
 if __name__ == "__main__":
