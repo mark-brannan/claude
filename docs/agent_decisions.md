@@ -1268,3 +1268,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261211t083550z
 - brief.md names both reader roles the user offered, side by side, neither picked over the other Undo: delete one role from skills/agora/brief.md ([#583](https://github.com/mark-brannan/claude/pull/583))
+
+### 20261211t083554z
+- the reader and the two word rules live in brief.md, so /scoping's header takes them too Undo: move the reader paragraph and its two rules to skills/agora/SKILL.md ([#583](https://github.com/mark-brannan/claude/pull/583))
