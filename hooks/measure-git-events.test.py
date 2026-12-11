@@ -116,15 +116,25 @@ class MeasureGitEventsTest(unittest.TestCase):
                              ("branch", name, "myrepo", "main"), cmd)
 
     def test_branch_created_after_git_global_options(self):
-        for cmd, name in (("git -C /tmp/x branch feat/a", "feat/a"),
+        for cmd, name in (("git -C . branch feat/a", "feat/a"),
                           ("git -c user.name=x branch feat/b", "feat/b"),
-                          ("git -C /tmp/x -c k=v checkout -b feat/c", "feat/c"),
-                          ("git -C /tmp/x switch -c feat/d", "feat/d"),
+                          ("git -C . -c k=v checkout -b feat/c", "feat/c"),
+                          ("git -C . switch -c feat/d", "feat/d"),
                           ("git --no-pager branch feat/e", "feat/e")):
             self.assertEqual(self.run_hook(cmd)[-1]["created_branch"], name, cmd)
 
+    def test_dash_C_repo_names_the_repo_it_ran_in(self):
+        other = self.home / "otherrepo"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "trunk")
+        git(other, "commit", "-q", "--allow-empty", "-m", "x")
+        outside = self.home / "outside"
+        outside.mkdir()
+        r = self.run_hook(f"git -C {other} branch feat/z", cwd=outside)[-1]
+        self.assertEqual((r["created_branch"], r["repo"], r["branch"]), ("feat/z", "otherrepo", "trunk"))
+
     def test_global_options_do_not_make_other_commands_branches(self):
-        for cmd in ("git -C /tmp/x branch -d old", "git -C /tmp/x checkout main", "git -c k=v branch"):
+        for cmd in ("git -C . branch -d old", "git -C . checkout main", "git -c k=v branch"):
             self.run_hook(cmd)
         self.assertEqual(self.rows(), [])
 
