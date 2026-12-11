@@ -233,7 +233,7 @@ a PR or comments on an issue just to record a private ruling.
 
 ## The story, then the dialog
 
-**The first question**, in the user's words: at the agora "the first
+**Two questions**, in the user's words: at the agora "the first
 question is 'do I have the information needed to understand this question
 and what is at stake?' then the implicit question to me is 'what is the
 answer?'" The story answers the first; the dialog asks only the second.
