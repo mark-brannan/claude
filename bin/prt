@@ -839,7 +839,8 @@ def read_twins(f):
                    for c in checks):
             return f
         runs = ghrest.rest_pages(run, f"{r}/actions/runs?head_sha={sha}", "workflow_runs")
-        names = twin_excused(checks, runs, ghrest.rest(run, f"{r}/commits/{sha}/status").get("statuses") or [])
+        statuses = ghrest.rest(run, f"{r}/commits/{sha}/status").get("statuses") or []
+        names = twin_excused(checks, runs, statuses)
     except (KeyError, TypeError, AttributeError, ValueError):
         return f
     if not names:
@@ -848,7 +849,8 @@ def read_twins(f):
     if not behind:
         return f
     f["behind"] = behind
-    f["ci"] = "pending" if any(c["status"] != "completed" for c in checks) else "green"
+    f["ci"] = ("pending" if any(c["status"] != "completed" for c in checks)
+               or any(s.get("state") == "pending" for s in statuses) else "green")
     f["fix_first"] = f["conflicting"]
     f["ci_twins"] = names
     if f["blockers"]:
