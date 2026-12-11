@@ -3,7 +3,7 @@
 # (skills/grind), as one tested tool: the same thing written as a shell loop
 # in a prompt is a permission dialog, and a program nobody ran.
 #
-#   grind-watch batch [--pr-cap N] [--stop-usd <dollars>] [--once] <parent-id>...
+#   grind-watch batch [--pr-cap N] [--stop-usd <dollars>] [--idle-minutes N] [--once] <parent-id>...
 #   grind-watch driver --session <id> [--agents <dir>] [--clock <epoch seconds>]
 #                      [--stop-usd <dollars>] [--once]
 #   grind-watch stopped [--clock <epoch seconds>] <parent-id>
@@ -31,6 +31,20 @@
 #   GONE <parent> <session>      on two passes the registry here held no such
 #                                session, so driver-start refuses a successor:
 #                                it may run on another machine
+#   BLOCKED <parent> <session> <n>m <detail>
+#                                the driver's job state (state.json under
+#                                ~/.claude/jobs/<first 8 of the session>, or
+#                                CLAUDE_JOBS_DIR) reads `blocked` and has not
+#                                changed for --idle-minutes (default 30);
+#                                <detail> is the job's own `needs`, else its
+#                                `detail`. A job that says blocked is not
+#                                at a permission prompt, so WAITING never
+#                                names it.
+#   IDLE <parent> <session> <n>m  the job is `working` with tempo `idle` and
+#                                the parent's newest log line is --idle-minutes
+#                                old or more: a driver that does nothing and
+#                                says nothing. Each prints once per driver
+#                                session; a successor is read afresh.
 #   CAP <n> of the batch's PRs wait on the user
 #                                with --pr-cap N over 0: N or more of the PRs
 #                                the parents' `outcome=left|waiting|denied
@@ -70,6 +84,7 @@
 # Exit 2 too on usage, a parent with no item file, or a config that cannot be
 # read. Python 3 stdlib only.
 import argparse
+import calendar
 import glob
 import json
 import math
@@ -97,6 +112,7 @@ EVENT = re.compile(r"(?:stall|stop|walk)=|status=done|child=[^ ]+ outcome=denied
 DRIVER = re.compile(r"(?:^| )driver_session=([^ ]+)")
 WAITS = re.compile(r"outcome=(?:left|waiting|denied) pr=([^ ]+)")
 REF = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
+STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
 TAIL = 40  # transcript records read for the last tool call
 
 
@@ -214,12 +230,52 @@ def driver_liveness(sid):
         return "gone"
 
 
-def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop_usd=None, cost=None):
+def utc(text):
+    """Epoch seconds of an ISO UTC stamp (`2026-12-10T14:50:18Z`, fractions
+    and zone letters ignored), or None."""
+    m = STAMP.match(text) if isinstance(text, str) else None
+    if not m:
+        return None
+    return calendar.timegm(time.strptime(m.group(), "%Y-%m-%dT%H:%M:%S"))
+
+
+def driver_job(sid):
+    """The driver session's job state.json as a dict, or None."""
+    d = os.environ.get("CLAUDE_JOBS_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "jobs")
+    try:
+        with open(os.path.join(d, sid[:8], "state.json"), encoding="utf-8") as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return v if isinstance(v, dict) else None
+
+
+def silent_driver(job, newest, now, idle):
+    """(word, minutes) when the job says blocked, or idles with no parent log
+    line, for idle minutes or more; else None."""
+    if not job:
+        return None
+    if job.get("state") == "blocked":
+        since = utc(job.get("updatedAt"))
+        word = "BLOCKED"
+    elif job.get("state") == "working" and job.get("tempo") == "idle":
+        since, word = newest, "IDLE"
+    else:
+        return None
+    if since is None or now - since < idle * 60:
+        return None
+    return word, int((now - since) // 60)
+
+
+def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop_usd=None, cost=None,
+               job=driver_job, now=None, idle=30):
     """One pass over the parents: {parent id: (item path, its Seen)}."""
     waits, sessions = set(), set()
+    now = time.time() if now is None else now
     for parent, (path, seen) in parents.items():
-        done, sid = False, "-"
+        done, sid, newest = False, "-", None
         for line, facts in log_lines(path):
+            newest = utc(line) or newest
             if EVENT.match(facts):
                 seen.say(f"{parent} {line}")
             done = done or facts.startswith("status=done")
@@ -229,6 +285,11 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
             waits.update(WAITS.findall(facts))
         if done:
             continue
+        quiet = silent_driver(job(sid), newest, now, idle) if sid != "-" else None
+        if quiet and seen.note(f"{quiet[0].lower()} {parent} {sid}"):
+            j = job(sid)
+            what = " ".join(str(j.get("needs") or j.get("detail") or "").split())[:120]
+            print(f"{quiet[0]} {parent} {sid} {quiet[1]}m {what}".rstrip(), flush=True)
         verdict = "dead" if sid == "-" else liveness(sid)
         if verdict == "waiting":
             seen.say(f"WAITING {parent} {sid}")
@@ -377,6 +438,7 @@ def main(argv):
     b = sub.add_parser("batch")
     b.add_argument("--pr-cap", type=int, default=0)
     b.add_argument("--stop-usd", type=float)
+    b.add_argument("--idle-minutes", type=float, default=30.0)
     b.add_argument("--once", action="store_true")
     b.add_argument("parents", nargs="+")
     d = sub.add_parser("driver")
@@ -406,7 +468,7 @@ def main(argv):
     if a.cmd == "batch":
         items = items_dir()
         parents = {parent: (item_path(items, parent), Seen.of(parent)) for parent in a.parents}
-        return loop(a.once, lambda: batch_pass(parents, a.pr_cap, stop_usd=a.stop_usd))
+        return loop(a.once, lambda: batch_pass(parents, a.pr_cap, stop_usd=a.stop_usd, idle=a.idle_minutes))
     minutes, seen = stall_minutes(), Seen.of(key(a.session, "session id"))
     return loop(a.once, lambda: driver_pass(seen, agents_dirs(a.agents, a.session), minutes, a.clock,
                                             a.stop_usd, live_cost(a.session) if a.stop_usd is not None else None,
