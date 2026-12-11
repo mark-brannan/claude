@@ -266,6 +266,36 @@ class ScopingLockTest(unittest.TestCase):
         self.assertEqual(subprocess.run([sys.executable, "-c", HELD, str(lock)]).returncode, 1,
                          "and the lock is released after each command")
 
+    def test_15_a_deleted_then_untracked_file_does_not_wedge_the_pull(self):
+        # The Stop hook drops a session's live metrics file and commits the
+        # deletion; metrics-live.py writes it again, untracked, on the next
+        # event. Until that commit is pushed, origin still tracks the path, so
+        # the rebase's checkout of origin would overwrite it and git refuses.
+        S = self.S
+        git("clone", "-q", "origin.git", "h", cwd=S)
+        git("clone", "-q", "origin.git", "i", cwd=S)
+        live = "state/global/metrics/live/ab/ab12-sid.json"
+        (S / "h" / live).parent.mkdir(parents=True)
+        (S / "h" / live).write_text('{"turn": 1}\n')
+        for args in (["add", live], ["commit", "-qm", "live file"], ["push", "-q", "origin", "HEAD:main"]):
+            git(*args, cwd=S / "h")
+        git("rm", "-q", live, cwd=S / "h")
+        git("commit", "-qm", "stop: drop the live file", cwd=S / "h")
+        (S / "h" / live).parent.mkdir(parents=True, exist_ok=True)  # git rm took the empty dir
+        (S / "h" / live).write_text('{"turn": 2}\n')
+        # Origin moves on, so the pull is a real rebase.
+        git("pull", "-q", "--rebase", cwd=S / "i")
+        git("commit", "-q", "--allow-empty", "-m", "another machine", cwd=S / "i")
+        git("push", "-q", "origin", "HEAD:main", cwd=S / "i")
+        rc, out = self.run_sl("h", "take", "state/global/curia/aside", "sid-aside", "read")
+        self.assertEqual(0, rc, out)
+        self.assertEqual('{"turn": 2}\n', (S / "h" / live).read_text(), "the writer's copy is back")
+        self.assertIn(live, subprocess.run(["git", "ls-files", "--others"], cwd=S / "h",
+                                           capture_output=True, text=True).stdout, "untracked, as it was")
+        gd = S / "h" / ".git"
+        self.assertFalse((gd / "claude-pull-aside").exists(), "nothing left aside")
+        self.assertIn("released:", self.run_sl("h", "release", "state/global/curia/aside", "sid-aside")[1])
+
 
 if __name__ == "__main__":
     unittest.main()
