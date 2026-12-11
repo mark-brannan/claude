@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Stop: block a turn that hands the user a demo line for a PR in any form but
-the repo's one exact Try it line. The line is the one the shared show-dont-tell
-check asks for in the PR body (mark-brannan/.github, tryItLine in
-.github/scripts/show-dont-tell.mjs): fetch the PR head onto refs/pr/N, add or
+the repo's one exact Try it line, lib/try_it.py's copy of the one the shared show-dont-tell
+check asks for in the PR body: fetch the PR head onto refs/pr/N, add or
 move a detached worktree, install, serve on 10000 + N, all on one line.
 
 Why: the check sees the PR body, never the chat. Agents handed the user
@@ -26,12 +25,13 @@ sys.dont_write_bytecode = True
 
 import lib_state  # noqa: E402  (puts lib/ on sys.path; reads the event)
 
-CONFIG = ".github/show-dont-tell.yml"
+from try_it import CONFIG, parse_config, try_it_line  # noqa: E402  (lib/)
 SHAPES = [
     re.compile(r"pull/(\d+)/head"),
     re.compile(r"\bgh pr checkout\s+(\d+)\b"),
     re.compile(r"\bnpm run try-it\s+(?:--\s+)?(\d+)\b"),
     re.compile(r"\btry-pr\s+\S+\s+(\d+)\b"),
+    re.compile(r"\btry-it\s+(?:-C\s+\S+\s+)?(\d+)\b"),
 ]
 REASON = (
     "demo-line-gate: this turn hands over a demo line that is not the repo's Try it line:\n"
@@ -43,34 +43,6 @@ REASON = (
     "If you quoted the other line as an example, not as one to run, end the turn again; "
     "this gate does not fire twice."
 )
-
-
-def parse_config(text):
-    """checkout:, install:, serve: as show-dont-tell.mjs's parseConfig reads them."""
-    out = {}
-    for raw in text.splitlines():
-        line = re.sub(r"(^|\s)#.*$", "", raw).rstrip()
-        m = re.match(r"^(checkout|install|serve):\s*(.*)$", line)
-        if m:
-            out[m.group(1)] = re.sub(r"^([\"'])(.*)\1$", r"\2", m.group(2).strip())
-    return out
-
-
-def try_it_line(pr, checkout, install, serve):
-    """A copy of tryItLine in show-dont-tell.mjs. Each side's test pins its own
-    literal, so a change to one does not turn the other red; a drift shows as
-    a refused line whose reason quotes the wanted one (.github#114 thread)."""
-    port = 10000 + int(pr)
-    wt = f"{checkout}/.claude/worktrees/pr-{pr}"
-    parts = [
-        f"git -C {checkout} fetch origin +pull/{pr}/head:refs/pr/{pr}",
-        f"{{ [ -d {wt} ] || git -C {checkout} worktree add --detach {wt} refs/pr/{pr}; }}",
-        f"git -C {wt} checkout -q --detach refs/pr/{pr}",
-        f"cd {wt}",
-        install,
-        serve.replace("{port}", str(port)),
-    ]
-    return " && ".join(p for p in parts if p)
 
 
 def code_lines(msg):
