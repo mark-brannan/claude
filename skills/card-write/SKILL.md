@@ -259,8 +259,9 @@ Nothing lints a card at write time; these are yours to hold. A card:
    `learn`;
 6. if either, has `est:`, the user's time, not an agent's: a number and
    `min` or `h` (`est: 2 min`);
-7. has no `owner/repo#n`, `repo#n` or `PR n` in its title;
-8. introduces each term it coined with "what I'm calling", hyphenated.
+7. has no repo-and-number, bare `#n`, `PR n` or `issue n` in its title;
+8. introduces each term it coined with a statement that it is yours ("what
+   I'm calling the foo-bar"), the term two words or more and hyphenated.
 
 After writing, `~/.claude/bin/work-item show <id>` prints the file, and
 `~/.claude/bin/work-item list | grep <id>` shows the card line a reader sees.
