@@ -175,6 +175,40 @@ class SpendTest(unittest.TestCase):
             self.assertAlmostEqual(sum(v["cost"] for v in out[k].values()), 15.25, msg=k)
         self.assertIn("4 headless runs, $2.25", out["summary"])
 
+    def test_refresh_fetches_ci_reviews_so_a_new_artifact_lands_on_its_pr(self):
+        sd = self.sd
+
+        class FakeMdb:
+            SCHEMA = "create table if not exists meta(k text primary key, v text);"
+            calls = []
+
+            @staticmethod
+            def state_dir():
+                return sd
+
+            @classmethod
+            def load_github(cls, cx):
+                cls.calls.append("load_github")
+                return 0, 0, 0
+
+            @classmethod
+            def fetch_ci_reviews(cls, cx, sd_):
+                cls.calls.append("fetch_ci_reviews")
+                d = Path(sd_, "metrics", "headless-runs")
+                d.mkdir(parents=True)
+                (d / "ci-1.jsonl").write_text(json.dumps(
+                    {"ts": "2026-10-15T01:50:00Z", "what": "claude-review", "repo": "acme/widgets", "pr": 7,
+                     "total_cost_usd": 2.5}) + "\n")
+
+        before = self.run_json()["pr"]["acme/widgets#7"]["cost"]
+        real, spend.load_metrics_db = spend.load_metrics_db, lambda: FakeMdb
+        try:
+            after = self.run_json("--refresh")["pr"]["acme/widgets#7"]["cost"]
+        finally:
+            spend.load_metrics_db = real
+        self.assertEqual(FakeMdb.calls, ["load_github", "fetch_ci_reviews"])
+        self.assertAlmostEqual(after - before, 2.5)
+
     def test_hostile_cost_is_zero(self):
         self.write_runs([
             '{"ts": "2026-10-15T01:40:00Z", "what": "a", "total_cost_usd": NaN}',

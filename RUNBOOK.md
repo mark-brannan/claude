@@ -508,6 +508,9 @@ NucBoxK12, 2026-11-06, mostly GitHub calls):
 ~/.claude/bin/metrics-db --github --quiet
 ```
 
+`spend --refresh` does the same GitHub load and harvest of CI review artifacts, so a grind
+walk's `spend --by pr --refresh` shows the CI cost of PRs opened since the last scheduled run.
+
 ## See the board's cards
 
 `cards-page` prints every board card as one dark HTML page, read live from the
