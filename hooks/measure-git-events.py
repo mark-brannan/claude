@@ -107,7 +107,7 @@ def main():
         return
     c = GIT_C.search(cmd)
     if c:
-        cwd = os.path.join(cwd, os.path.expanduser(c.group(1).strip("'\"")))
+        cwd = os.path.join(cwd, os.path.expanduser(os.path.expandvars(c.group(1).strip("'\""))))
     if not gitrun.ok("rev-parse", "--git-dir", cwd=cwd):
         return
     top = gitrun.run("rev-parse", "--show-toplevel", cwd=cwd)
