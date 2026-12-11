@@ -12,6 +12,7 @@
 #
 # Cost per push: well under a second, a step in CI's existing tool-tests job,
 # so no new job and nothing drawn from the account's concurrent-job cap.
+import collections
 import contextlib
 import io
 import json
@@ -144,14 +145,48 @@ class CriticalReviewTest(unittest.TestCase):
         for coders, line in ((("Sonnet 5.5",), "coder=sonnet reviewer=opus"),
                              (("Opus 5.5",), "coder=opus reviewer=fable"),
                              # mixed: a fixer's commits outnumber the coder's; both are excluded
-                             (("Opus 5.5", "Fable 1", "Fable 1"), "coder=fable,opus reviewer=sonnet")):
+                             (("Opus 5.5", "Fable 1", "Fable 1"),
+                              "coder=fable,opus reviewer=opus "
+                              "(every family of (opus, fable) coded this PR; opus is the least present)")):
             self.text = "body\n" + "\n".join(trailer.format(m) for m in coders)
             self.assertEqual(self.reviewer(), line)
         self.text = "\n".join(trailer.format(m) for m in ("Opus", "Opus", "Fable", "Sonnet", "Haiku"))
         self.assertEqual(self.reviewer(), "coder=fable,haiku,opus,sonnet reviewer=fable "
-                         "(every family coded this PR; fable is the least present)")
+                         "(every family of (opus, fable) coded this PR; fable is the least present)")
         self.text = "Co-Authored-By: Pat <pat@example.com>"
         self.assertIn("coder=unknown reviewer=opus (no trailer names", self.reviewer())
+
+    def test_each_tier_rule_of_the_ci_review(self):
+        pick = cr.pick_reviewer
+        C = collections.Counter
+        # deep: the tier's family (opus) stands while it coded none of the PR
+        self.assertEqual(pick(C(sonnet=2, haiku=1), "deep"), ("opus", ""))
+        # deep: opus coded it, fable reviews
+        self.assertEqual(pick(C(opus=1), "deep"), ("fable", ""))
+        # deep on a fable tier: fable stands unless it coded it, then opus, never below
+        self.assertEqual(pick(C(sonnet=1), "deep", "fable"), ("fable", ""))
+        self.assertEqual(pick(C(fable=1), "deep", "fable"), ("opus", ""))
+        # deep, both coded: the least present of the two, never sonnet or haiku
+        self.assertEqual(pick(C(opus=1, fable=3, sonnet=0), "deep")[0], "opus")
+        self.assertEqual(pick(C(opus=2, fable=1), "deep")[0], "fable")
+        # default: the tier's model stands whoever coded the PR
+        self.assertEqual(pick(C(sonnet=1), "default"), ("sonnet", ""))
+        self.assertEqual(pick(C(opus=1, fable=1), "default"), ("sonnet", ""))
+        self.assertEqual(pick(C(opus=1), "default", "opus"), ("opus", ""))
+        # default: Haiku reviews no PR another family coded; Sonnet stands in
+        self.assertEqual(pick(C(opus=1), "default", "haiku")[0], "sonnet")
+        self.assertEqual(pick(C(haiku=1), "default", "haiku"), ("haiku", ""))
+        self.assertEqual(pick(C(), "default", "haiku")[0], "haiku")
+        # no trailer names the coder: the tier's model, with the note
+        self.assertIn("pass --coder", pick(C(), "deep")[1])
+
+    def test_the_cli_takes_the_tier(self):
+        self.text = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+        self.assertEqual(self.reviewer("--tier", "default"), "coder=opus reviewer=sonnet")
+        self.assertEqual(self.reviewer("--tier", "deep", "--tier-model", "fable"), "coder=opus reviewer=fable")
+        self.assertRaises(SystemExit, self.reviewer, "--tier", "shallow")
+        self.assertRaises(SystemExit, self.reviewer, "--tier-model", "gpt")
+        self.assertRaises(SystemExit, self.reviewer, "--bogus", "x")
 
     def test_the_drivers_coder_adds_to_trailers_and_gh_failure_exits(self):
         self.text = "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
