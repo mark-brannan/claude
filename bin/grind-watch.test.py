@@ -83,7 +83,7 @@ class Base(unittest.TestCase):
             fn()
         return out.getvalue().splitlines()
 
-    def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None):
+    def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None, jobs=None, at=None, idle=30):
         """One pass by a watch armed afresh: each parent's seen file is read anew."""
         self.reads = []
 
@@ -93,7 +93,8 @@ class Base(unittest.TestCase):
         parents = {p: (path, gw.Seen(str(self.tmp / (p + ".seen")))) for p, path in paths.items()}
         return self.said(lambda: gw.batch_pass(parents, cap, liveness=lambda sid: (live or {}).get(sid, "live"),
                                                read_state=read_state, stop_usd=stop_usd,
-                                               cost=lambda sid: (costs or {}).get(sid)))
+                                               cost=lambda sid: (costs or {}).get(sid),
+                                               job=lambda sid: (jobs or {}).get(sid), now=at or self.now, idle=idle))
 
     def agent(self, name, records, age_minutes, raw=""):
         path = self.agents / "workflows" / "wf_1" / f"agent-{name}.jsonl"
@@ -143,6 +144,70 @@ class BatchTest(Base):
         self.assertEqual(self.batch(paths, live=live), [])
         self.assertEqual(self.batch(paths, live=live), [f"DEAD {P1} s-new"])
         self.assertEqual(self.batch(paths, live=live), [])
+
+    def test_the_2026_12_10_drivers_that_sat_blocked_are_named(self):
+        """The two batch-2 parents' logs as they ran (trimmed to the driver lines
+        and the last line before the silence), and the job states the two
+        drivers held; the watch printed nothing for either that day."""
+        p1, p2 = "179690777137952a72", "1796907751b456351a"
+        paths = {
+            p1: self.item(p1,
+                          "2026-12-10T14:04:07Z 380a0609 driver_session=e916ff2b-ce11-4186-8d2e-e3a4d5ac12b5 relayed_from=380a0609",
+                          "2026-12-10T14:37:34Z e916ff2b stop",
+                          "2026-12-10T14:50:18Z e916ff2b relay_state: driver e916ff2b launched nothing; no child dispatched. No room"),
+            p2: self.item(p2,
+                          "2026-12-10T22:05:40Z 2ae4ab2e driver_session=3cd2359d-bf3b-407b-815d-f31a7266e075 relayed_from=2ae4ab2e",
+                          "2026-12-10T22:10:59Z 3cd2359d close_pending: walk logged, held cards 27/28 done")}
+        jobs = {"e916ff2b-ce11-4186-8d2e-e3a4d5ac12b5": {"state": "blocked", "tempo": "blocked",
+                                                         "detail": "awaiting driver restart",
+                                                         "updatedAt": "2026-12-10T14:50:30.000Z"},
+                "3cd2359d-bf3b-407b-815d-f31a7266e075": {"state": "blocked", "tempo": "blocked",
+                                                         "detail": "session 2ae4ab2e stuck on approval dialog",
+                                                         "needs": "end or answer session 2ae4ab2e (stuck on 'approve SendMessage' dialog)",
+                                                         "updatedAt": "2026-12-10T22:12:00.000Z"}}
+        at = gw.utc("2026-12-10T23:00:00Z")
+        got = self.batch(paths, jobs=jobs, at=at)
+        self.assertEqual(got, [
+            f"BLOCKED {p1} e916ff2b-ce11-4186-8d2e-e3a4d5ac12b5 489m awaiting driver restart",
+            f"BLOCKED {p2} 3cd2359d-bf3b-407b-815d-f31a7266e075 48m end or answer session 2ae4ab2e (stuck on 'approve SendMessage' dialog)"])
+        self.assertEqual(self.batch(paths, jobs=jobs, at=at + 600), [])
+
+    def test_a_blocked_job_inside_the_window_a_working_one_and_a_done_one_are_not_named(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-1")}
+        at = gw.utc("2026-12-04T10:20:00Z")
+        for job in ({"state": "blocked", "updatedAt": "2026-12-04T10:00:00Z"},
+                    {"state": "working", "tempo": "active"},
+                    {"state": "done", "tempo": "idle", "updatedAt": "2026-12-04T09:00:00Z"},
+                    {"state": "blocked"}, None):
+            self.assertEqual(self.batch(paths, jobs={"s-1": job}, at=at, idle=30), [], job)
+        self.assertEqual(self.batch(paths, jobs={"s-1": {"state": "blocked", "updatedAt": "2026-12-04T10:00:00Z"}},
+                                    at=at, idle=15), [f"BLOCKED {P1} s-1 20m"])
+
+    def test_an_idle_job_with_no_parent_log_line_is_named_once_and_a_log_line_clears_it(self):
+        job = {"s-1": {"state": "working", "tempo": "idle"}}
+        quiet = self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-1")
+        paths = {P1: quiet}
+        self.assertEqual(self.batch(paths, jobs=job, at=gw.utc("2026-12-04T10:20:00Z")), [])
+        self.assertEqual(self.batch(paths, jobs=job, at=gw.utc("2026-12-04T10:40:00Z")), [f"IDLE {P1} s-1 39m"])
+        self.assertEqual(self.batch(paths, jobs=job, at=gw.utc("2026-12-04T11:40:00Z")), [])
+        paths = {P2: self.item(P2, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-1",
+                               "2026-12-04T10:30:00Z s-1 child=1 pr=o/r#1")}
+        self.assertEqual(self.batch(paths, jobs=job, at=gw.utc("2026-12-04T10:40:00Z")), [])
+
+    def test_a_done_parent_is_not_read_for_a_blocked_driver(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-1",
+                               "2026-12-04T10:05:00Z s-1 status=done evidence=x")}
+        job = {"s-1": {"state": "blocked", "updatedAt": "2026-12-04T10:00:00Z"}}
+        self.assertEqual(self.batch(paths, jobs=job, at=gw.utc("2026-12-04T12:00:00Z")),
+                         [f"{P1} 2026-12-04T10:05:00Z s-1 status=done evidence=x"])
+
+    def test_the_job_state_is_read_from_the_jobs_folder_by_the_sessions_first_eight(self):
+        d = self.tmp / "jobs" / "e916ff2b"
+        d.mkdir(parents=True)
+        (d / "state.json").write_text(json.dumps({"state": "blocked"}))
+        with mock.patch.dict(os.environ, {"CLAUDE_JOBS_DIR": str(self.tmp / "jobs")}):
+            self.assertEqual(gw.driver_job("e916ff2b-ce11"), {"state": "blocked"})
+            self.assertIsNone(gw.driver_job("ffffffff-0000"))
 
     def test_a_driver_the_registry_does_not_hold_is_gone_not_dead(self):
         paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-elsewhere")}
