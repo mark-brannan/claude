@@ -5,11 +5,13 @@
 # machine and from another; the holder's own re-take keeps the original time,
 # so it never extends the lease; check reads the clock; a lapsed lock is
 # retaken by its holder or taken over by another, saying whose it was;
-# release never removes another's lock. The steps share one origin and run
-# in order, so they are numbered.
+# release never removes another's lock; and no take or release touches the
+# clone's tree, branch or stash list, whatever state other writers left it
+# in. The steps share one origin and run in order, so they are numbered.
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -71,8 +73,10 @@ class ScopingLockTest(unittest.TestCase):
                            capture_output=True, text=True)
         return p.returncode, p.stdout + p.stderr
 
-    def lock(self):
-        return (self.S / "a" / D / "LOCK").read_text()
+    def lock(self, repo="a", d=D):
+        """The lock as the clone's remote-tracking copy of origin has it."""
+        return subprocess.run(["git", "show", f"origin/main:{d}/LOCK"], cwd=self.S / repo,
+                              capture_output=True, text=True).stdout
 
     def test_01_read_of(self):
         rc, out = self.run_sl("a", "read-of", self.record)
@@ -89,9 +93,10 @@ class ScopingLockTest(unittest.TestCase):
         line = self.lock()
         self.assertRegex(line, rf"^sid-one [0-9T:-]+Z {re.escape(self.read_at)}\n$",
                          "one line: session, time, the record commit taken after the sync")
-        shown = subprocess.run(["git", "show", f"origin/main:{D}/LOCK"], cwd=self.S / "a",
+        shown = subprocess.run(["git", "--git-dir", str(self.S / "origin.git"), "show", f"main:{D}/LOCK"],
                                capture_output=True, text=True).stdout
         self.assertEqual(line, shown, "the lock reached origin")
+        self.assertFalse((self.S / "a" / D / "LOCK").exists(), "and nothing was written to the tree")
         self.assertIn("live sid-one", self.run_sl("a", "read", D)[1])
         type(self).line = line
 
@@ -130,7 +135,7 @@ class ScopingLockTest(unittest.TestCase):
     def test_07_release_is_the_holders_alone(self):
         rc, _ = self.run_sl("b", "release", D, "sid-three")
         self.assertEqual(1, rc)
-        self.assertTrue((self.S / "a" / D / "LOCK").is_file())
+        self.assertIn("sid-one", self.lock("b"), "the lock stays on origin")
 
     def test_08_lapsed_lock_is_taken_over(self):
         rc, out = self.run_sl("b", "take", D, "sid-three", "x", lease=0)
@@ -203,29 +208,21 @@ class ScopingLockTest(unittest.TestCase):
         self.assertEqual(0, p.returncode, p.stderr)
 
     def test_12_a_stale_rebase_dir_costs_nothing(self):
-        # A rebase killed before it began leaves rebase-merge/autostash alone:
-        # `pull --rebase` refuses to start and `rebase --abort` refuses too.
-        # The first take must clear it, pull again and succeed.
+        # A rebase killed before it began leaves rebase-merge/autostash alone.
+        # The take never rebases, so the dir neither stops it nor is touched:
+        # clearing it is the pull's owner's business.
         S = self.S
-        git("clone", "-q", "origin.git", "d", cwd=S)
-        d2 = D + "-stale"
-        (S / "d" / d2).mkdir(parents=True)
-        (S / "d" / d2 / "digest.md").write_text("record\n")
-        for args in (["add", "."], ["commit", "-qm", "stale-case"], ["push", "-q", "origin", "HEAD:main"]):
-            git(*args, cwd=S / "d")
         git("clone", "-q", "origin.git", "e", cwd=S)
-        # A local commit and an origin that moved make the pull a real rebase.
-        git("commit", "-q", "--allow-empty", "-m", "local", cwd=S / "e")
-        git("commit", "-q", "--allow-empty", "-m", "origin-ahead", cwd=S / "d")
-        git("push", "-q", "origin", "HEAD:main", cwd=S / "d")
+        d2 = D + "-stale"
         gd = Path(subprocess.run(["git", "rev-parse", "--absolute-git-dir"], cwd=S / "e",
                                  capture_output=True, text=True, check=True).stdout.strip())
         (gd / "rebase-merge").mkdir()
         (gd / "rebase-merge" / "autostash").write_text(
             subprocess.run(["git", "rev-parse", "HEAD"], cwd=S / "e", capture_output=True, text=True).stdout)
-        rc, out = self.run_sl("e", "take", d2, "sid-stale", str(S / "e" / d2 / "digest.md"))
+        rc, out = self.run_sl("e", "take", d2, "sid-stale", "read")
         self.assertEqual(0, rc, out)
-        self.assertFalse((gd / "rebase-merge").is_dir(), "the stale dir is cleared")
+        self.assertTrue((gd / "rebase-merge" / "autostash").is_file(), "the stale dir is left as it was")
+        self.assertIn("sid-stale", self.lock("e", d2))
 
     def test_13_waits_on_the_push_lock(self):
         # scoping-lock runs git in the same clone as the Stop hook and session
@@ -265,6 +262,91 @@ class ScopingLockTest(unittest.TestCase):
         self.assertEqual([c for c in seen if c.startswith("free")], [], "no git call ran outside the lock")
         self.assertEqual(subprocess.run([sys.executable, "-c", HELD, str(lock)]).returncode, 1,
                          "and the lock is released after each command")
+
+    def test_15_the_clone_is_never_touched(self):
+        # Everything that made `pull --rebase --autostash` wedge or orphan an
+        # autostash, at once: a tracked file with edits, an untracked file at a
+        # path origin tracks (a live metrics file whose deletion is committed
+        # but not pushed), and a local commit that conflicts with origin's.
+        # Take and release go through all of it and leave every bit as it was.
+        S = self.S
+        git("clone", "-q", "origin.git", "h", cwd=S)
+        git("clone", "-q", "origin.git", "i", cwd=S)
+        h = S / "h"
+        live, x = "state/global/metrics/live/ab/ab12-sid.json", "state/global/clash.md"
+        (h / live).parent.mkdir(parents=True)
+        (h / live).write_text('{"turn": 1}\n')
+        for args in (["add", live], ["commit", "-qm", "live file"], ["push", "-q", "origin", "HEAD:main"]):
+            git(*args, cwd=h)
+        git("rm", "-q", live, cwd=h)
+        git("commit", "-qm", "stop: drop the live file", cwd=h)
+        (h / x).write_text("h\n")
+        git("add", x, cwd=h)
+        git("commit", "-qm", "h's clash", cwd=h)
+        (h / live).parent.mkdir(parents=True, exist_ok=True)
+        (h / live).write_text('{"turn": 2}\n')
+        with open(h / D / "digest.md", "a") as f:
+            f.write("an edit in progress\n")
+        git("pull", "-q", "--rebase", cwd=S / "i")
+        (S / "i" / x).write_text("i\n")
+        for args in (["add", x], ["commit", "-qm", "i's clash"], ["push", "-q", "origin", "HEAD:main"]):
+            git(*args, cwd=S / "i")
+
+        def snapshot():
+            run = lambda *a: subprocess.run(["git", *a], cwd=h, capture_output=True, text=True).stdout
+            return (run("rev-parse", "HEAD"), run("status", "--porcelain", "--untracked-files=all"),
+                    run("stash", "list"), (h / live).read_text(), (h / D / "digest.md").read_text(),
+                    (h / x).read_text())
+        before = snapshot()
+        aside = "state/global/curia/aside"
+        rc, out = self.run_sl("h", "take", aside, "sid-aside", str(h / D / "digest.md"))
+        self.assertEqual(0, rc, out)
+        self.assertRegex(self.lock("h", aside), r"^sid-aside \S+ [0-9a-f]+\+dirty\n$", "the edit is marked")
+        self.assertEqual(before, snapshot(), "take left the clone as it was")
+        self.assertIn("released:", self.run_sl("h", "release", aside, "sid-aside")[1])
+        self.assertEqual("", self.lock("h", aside))
+        self.assertEqual(before, snapshot(), "release left the clone as it was")
+        self.assertFalse((h / ".git" / "rebase-merge").exists(), "no rebase started")
+
+    def test_16_a_race_reads_the_lock_again(self):
+        # Origin moves between the fetch and the push: the push is refused,
+        # the take fetches again and decides on the new tip, so another
+        # session's lock that landed in between is seen, not overwritten.
+        S = self.S
+        git("clone", "-q", "origin.git", "m", cwd=S)
+        race = "state/global/curia/race"
+        shim = S / "m-bin"
+        shim.mkdir()
+        once = S / "m-once"
+        real = shutil.which("git")
+        # On m's first push, another session takes the lock from clone a first.
+        q = shlex.quote
+        (shim / "git").write_text(
+            f'#!/bin/sh\nif [ "$1" = push ] && [ ! -e {q(str(once))} ]; then touch {q(str(once))}; '
+            f'CLAUDE_STATE_REPO={q(str(S / "a"))} PATH={q(os.environ["PATH"])} '
+            f'{q(sys.executable)} {q(str(SL))} take {race} sid-first read >/dev/null 2>&1; fi\n'
+            f'exec {q(real)} "$@"\n')
+        (shim / "git").chmod(0o755)
+        git("remote", "set-url", "origin", str(S / "origin.git"), cwd=S / "a")
+        rc, out = self.run_sl("m", "take", race, "sid-second", "read", PATH=f"{shim}:{os.environ['PATH']}")
+        self.assertEqual((1, True), (rc, "held: sid-first" in out), out)
+        self.assertIn("sid-first", self.lock("m", race))
+
+    def test_17_a_record_behind_origin_is_named(self):
+        # The take no longer pulls, so the record this clone read can trail
+        # one another machine pushed; the take says so and still takes.
+        S = self.S
+        git("clone", "-q", "origin.git", "n", cwd=S)
+        git("clone", "-q", "origin.git", "o", cwd=S)
+        with open(S / "o" / D / "digest.md", "a") as f:
+            f.write("a ruling from elsewhere\n")
+        for args in (["commit", "-qam", "elsewhere"], ["push", "-q", "origin", "HEAD:main"]):
+            git(*args, cwd=S / "o")
+        rc, out = self.run_sl("n", "take", "state/global/curia/behind", "sid-behind", str(S / "n" / D / "digest.md"))
+        self.assertEqual(0, rc, out)
+        self.assertIn(f"record behind origin: {D}/digest.md", out)
+        rc, out = self.run_sl("o", "take", "state/global/curia/behind2", "sid-current", str(S / "o" / D / "digest.md"))
+        self.assertNotIn("record behind", out, "a clone with the record's last commit says nothing")
 
 
 if __name__ == "__main__":

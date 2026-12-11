@@ -10,6 +10,10 @@
 #                reads config.json's unattended_merge block)
 #         fix    an agent can move it: a conflict, a red check, bot threads,
 #                unsigned commits, or a fixup-hard PR's one retry on opus.
+#                A red that only a push-event run shows, where the
+#                pull_request-event run of the same job on the head passed
+#                and the branch is behind its base, is not a red check: it
+#                tested the stale branch alone, and the queue updates it.
 #                From its third round with a [blocker] or [should] bot
 #                thread open, the fixer is opus. `push` says how the round
 #                may push: `last` when its bot threads are all [nit] or
@@ -792,6 +796,70 @@ def read_blockers(f):
     return f
 
 
+def twin_excused(check_runs, workflow_runs, statuses):
+    """The failing check names a push-event run alone shows red, when the
+    pull_request-event run of the same job in the same workflow passed on
+    the same head; None when any red on the head is not such a twin. A
+    rerun's latest run is the one that counts."""
+    if any(s.get("state") in ("failure", "error") for s in statuses):
+        return None
+    runs = {w["check_suite_id"]: w for w in workflow_runs}
+    latest = {}
+    for c in check_runs:
+        w = runs.get((c.get("check_suite") or {}).get("id"))
+        key = (w and w.get("path"), w and w.get("event"), c["name"])
+        if (c.get("started_at") or "") >= (latest.get(key, {}).get("started_at") or ""):
+            latest[key] = c
+    # Passed means ran and succeeded: a skipped twin tested nothing.
+    passed = {(k[0], k[2]) for k, c in latest.items() if k[1] == "pull_request"
+              and c["status"] == "completed" and c["conclusion"] == "success"}
+    red = [(k, c) for k, c in latest.items() if c["status"] == "completed"
+           and c["conclusion"] not in ("success", "neutral", "skipped")]
+    if not red or any(k[1] != "push" or (k[0], k[2]) not in passed for k, _ in red):
+        return None
+    return sorted({k[2] for k, _ in red})
+
+
+def read_twins(f):
+    """A red head whose only reds are push-event twins of passing
+    pull_request-event runs, on a branch behind its base, reads as its other
+    checks do: the push run tested the branch alone, behind main, and the
+    pull_request run tested the merge with main. Any read that fails keeps
+    it red."""
+    if f["ci"] != "red" or not f["head_oid"]:
+        return f
+    def run(args):
+        p = sh(["gh", *args], check=False)
+        if p.returncode != 0:
+            raise ValueError(p.stderr)
+        return p.stdout
+    try:
+        sha, r = f["head_oid"], f"repos/{f['repo']}"
+        checks = ghrest.rest_pages(run, f"{r}/commits/{sha}/check-runs", "check_runs")
+        if not any(c["status"] == "completed" and c["conclusion"] not in ("success", "neutral", "skipped")
+                   for c in checks):
+            return f
+        runs = ghrest.rest_pages(run, f"{r}/actions/runs?head_sha={sha}", "workflow_runs")
+        statuses = ghrest.rest(run, f"{r}/commits/{sha}/status").get("statuses") or []
+        names = twin_excused(checks, runs, statuses)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return f
+    if not names:
+        return f
+    behind = behind_by(f["repo"], f)
+    if not behind:
+        return f
+    f["behind"] = behind
+    f["ci"] = ("pending" if any(c["status"] != "completed" for c in checks)
+               or any(s.get("state") == "pending" for s in statuses) else "green")
+    f["fix_first"] = f["conflicting"]
+    f["ci_twins"] = names
+    if f["blockers"]:
+        f["blockers"] = [l for l in f["blockers"]
+                         if not any(l.startswith(f"check failing: {n} (") for n in names)]
+    return f
+
+
 # pr-blockers --ci-review's line for a head the review skipped at its per-PR cap.
 CAPPED = re.compile(r"CI review skipped head [0-9a-f]+: cap: ")
 
@@ -1143,6 +1211,8 @@ def state_of(f):
              "current" if f["behind"] == 0 else
              f"behind {f['behind']}" if f["behind"] else "behind ?",
              f["ci"]]
+    if f.get("ci_twins"):
+        parts.append("push-event red only: " + ",".join(f["ci_twins"]))
     if f["bot_threads"]:
         parts.append(f"{f['bot_threads']} bot thread(s)")
     if f["pencils"]:
@@ -1324,6 +1394,7 @@ def read_all(f, cards):
     if f["unread"] and f["ci"] == "unread":
         return f
     read_blockers(f)
+    read_twins(f)
     f["carded"] = None if cards is None else any(links(f["url"], r) for r in cards)
     if f["approved_at"] or "merge" in f["labels"]:
         read_yes(f)
