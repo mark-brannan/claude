@@ -82,11 +82,10 @@ The user's words (claude#526, 2026-12-04): prose accept "should not block
 PRs right now"; such a comment is "deferred to an issue or a card", and the
 form is not to be made on future PRs "until AFTER we build such a
 mechanism and have solidly adopted the practice. This is still new as a
-practice." A regression scenario added as a feature file that exercises
-the prose is acceptable when trivial, and its wording and expectation
-should closely match the shape of the scenario that triggered the PR
-through its root-cause analysis; offering that is allowed, requiring it is
-not.
+practice." A trivial regression scenario as a feature file, its wording
+and expectation shaped like the scenario that triggered the PR through
+its root-cause analysis, may be offered as a plain `[nit]` on the changed
+governing line, tagged `@draft`; never as a `[should]` or `[blocker]`.
 
 **Easy.** A finding you judge easy and unambiguous carries a second tag,
 `[easy]`, right after the first: `🤖 [nit] [easy] <what is wrong>`. Easy is a
