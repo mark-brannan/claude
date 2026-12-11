@@ -29,6 +29,8 @@ READMEs say where things are and how to view them; they do not define.
 | API-equivalent $ | The Stop hook's estimate of a session's cost at API list price, pricing its four token counts per model. A weight for comparing sessions, models and weeks, not a bill. A sub-agent's spend lands on its own model. |
 | Cold context | Context tokens written to the cache instead of re-read from it. A write is priced far above a re-read; a gap past the cache window makes the next turn cold for the whole context. |
 | Context tokens | Cache-read + cache-creation + uncached input tokens. |
+| Present | Seconds ActivityWatch's afk watcher did not call away, on any host that exports input. |
+| At desk | Seconds the desk radar's Home Assistant sensor read "on". Unknown or unavailable is no data. |
 
 ## Windows
 
@@ -74,6 +76,8 @@ Delta colour: green when the change moves in the wanted direction.
 | API-equivalent $, 7d | sum of session `cost_usd`, rounded | down | What does the work cost? |
 | cold context share, 7d | 100 x cache-creation / (cache-creation + cache-read) tokens | down | How much context is paid for at the write price? |
 | context per turn, 7d | context tokens / assistant turns, in thousands | down | How heavy is each turn? |
+| hours at desk (radar), 7d | at-desk seconds / 3600 | none | How long do I sit at the computer? |
+| days with radar data, 7d | days with any radar minute | up | How much of the window does the radar cover? |
 
 ## Sections and charts
 
@@ -132,6 +136,17 @@ look, not a verdict.
 | Pencil calls per week, by repo | pencil entries by stamp week; four biggest repos named | Where does the machine decide? |
 | Pencil calls per decision of yours, weekly | pencil calls / the four channels above | Is the human/machine mix shifting? |
 | By repo: last 28 days vs the 28 before | pencil calls, rulings opened and answered, pencil per answer | Where is it shifting? |
+
+### Input (tab: Your time)
+
+| Chart | Formula | Question |
+|---|---|---|
+| Hours per day: keyboard vs active input vs present vs at desk | keyboard hours; minutes at 20+ keys; present / 3600; at desk / 3600 | How much of my time at the desk is at the keyboard? |
+| Keys per day: inside a session vs outside | key presses in minutes between a session's start and end on its host; the rest | How much of my typing goes to Claude? |
+| Present hours per day, by foreground app | window seconds per category / 3600; claude, terminal, github, browser, other | What is in front of me while I am there? |
+| Clicks per day | mouse clicks | How much pointing? |
+
+A day with no radar minute is a gap.
 
 ### Typing (tab: Your time)
 

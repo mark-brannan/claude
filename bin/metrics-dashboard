@@ -695,6 +695,13 @@ def build(db, out, ndays):
         c = r["category"] if r["category"] in INPUT_CATS else "other"
         fg[c][minute_day(r["minute"])] += (r["seconds"] or 0) / 3600.0
     cover = sorted({minute_day(r["minute"]) for r in inp})
+    # presence: one row per device-minute a radar sensor knew on or off (presence-export)
+    has_presence = bool(q("select 1 from sqlite_master where name='presence'"))
+    pres = q("select minute, max(present) as present from presence where minute >= ? group by minute", lo) if has_presence else []
+    at_desk = defaultdict(float)
+    for r in pres:
+        at_desk[minute_day(r["minute"])] += (r["present"] or 0) / 3600.0
+    radar_cover = sorted(set(at_desk))
     r1 = lambda dd: {k: round(v, 1) for k, v in dd.items()}
     def in7(dd, a, b): return sum(v for k, v in dd.items() if dkeys[a] <= k <= dkeys[b])
     r0 = lambda v: None if v is None else round(v)
@@ -728,6 +735,8 @@ def build(db, out, ndays):
         ("time", tile("chars to Claude per key, 7d", round(win(TH7, a7, b7) / in7(keys_in, a7, b7), 2) if in7(keys_in, a7, b7) else None,
              round(win(TH7, a14, b14) / in7(keys_in, a14, b14), 2) if in7(keys_in, a14, b14) else None, good="up")),
         ("time", tile("days with input data, 7d", sum(1 for d in cover if dkeys[a7] <= d <= dkeys[b7]), sum(1 for d in cover if dkeys[a14] <= d <= dkeys[b14]), good="up")),
+        ("time", tile("hours at desk (radar), 7d", round(in7(at_desk, a7, b7), 1) if any(dkeys[a7] <= d <= dkeys[b7] for d in radar_cover) else None, round(in7(at_desk, a14, b14), 1) if any(dkeys[a14] <= d <= dkeys[b14] for d in radar_cover) else None, good=None)),
+        ("time", tile("days with radar data, 7d", sum(1 for d in radar_cover if dkeys[a7] <= d <= dkeys[b7]), sum(1 for d in radar_cover if dkeys[a14] <= d <= dkeys[b14]), good="up")),
         ("work", tile("open issues", open_on("issue", dkeys[-1]), open_on("issue", dkeys[-8]), good="down")),
         ("work", tile("open PRs", open_on("pr", dkeys[-1]), open_on("pr", dkeys[-8]), good="down")),
         ("friction", tile("rulings waiting", cards_open(dkeys[-1], "human-ruling"), cards_open(dkeys[-8], "human-ruling") if dkeys[-8] >= card_first else None, good="down")),
@@ -811,7 +820,7 @@ def build(db, out, ndays):
             lines("Characters per prompt, daily mean", dkeys, [("chars/prompt", {r["d"]: round(r["c"] / r["p"]) for r in typing_d if r["p"]})]),
         ],
         "input": [
-            lines("Hours per day: keyboard vs active input vs present", dkeys, [("keyboard", series(daily, "d", "hh")), ("active input", r1(active)), ("present", r1(present))], unit="h"),
+            lines("Hours per day: keyboard vs active input vs present vs at desk", dkeys, [("keyboard", series(daily, "d", "hh")), ("active input", r1(active)), ("present", r1(present)), ("at desk (radar)", r1(at_desk))], unit="h"),
             bars("Keys per day: inside a session vs outside", dkeys, [("inside a session", dict(keys_in)), ("outside", dict(keys_out))]),
             bars("Present hours per day, by foreground app", dkeys, [(c, r1(fg[c])) for c in INPUT_CATS + ["other"]], unit="h"),
             lines("Clicks per day", dkeys, [("clicks", dict(clicks_d))]),
@@ -863,7 +872,7 @@ def build(db, out, ndays):
                  "direction: a shift is a prompt to look (load, rules, a hard problem), not a verdict. Ruling repos come from the card's "
                  "repo=; session questions carry no repo, so the table leaves them out."),
         "typing": "Prompts the user typed into interactive sessions, from the local transcripts. Harness-injected and headless prompts are excluded; pasted blocks are not counted as typing. Each transcript is counted on the day its first prompt was typed, so a session that runs past midnight or is resumed later keeps all its prompts on that first day.",
-        "input": f"Per-minute counts from ActivityWatch on each host that exports them (input-export); counts and app categories only. A minute is active input at {ACTIVE_KEYS_PER_MIN}+ key presses; present is time ActivityWatch did not call away. A session's minutes are those between its start and end on the host whose home holds its cwd. Days with no data are gaps, never zeros; the coverage tile says how many there were.",
+        "input": f"Per-minute counts from ActivityWatch on each host that exports them (input-export); counts and app categories only. A minute is active input at {ACTIVE_KEYS_PER_MIN}+ key presses; present is time ActivityWatch did not call away. At desk is time the desk radar (presence-export, from Home Assistant) said someone was there. A session's minutes are those between its start and end on the host whose home holds its cwd. Days with no data are gaps, never zeros, for the radar as for ActivityWatch; the coverage tiles say how many there were.",
         "agent": "A touch is one typed prompt. A PR's touches are the prompts typed into every session that committed on its branch. Words per merged PR divides all words typed in the week by the PRs merged in it.",
         "cost": cost_note + "Dollars are the Stop hook's estimate at API list price, pricing each session's four token counts per model (hooks/session-metrics.jq): a weight for comparing sessions, models and weeks, not a bill. A sub-agent's spend lands on its own model. Cold context and context per turn are split by session length, because a one-shot fixer and a long sitting are different work and their mean says nothing about either. Cold context is the share of context tokens written to the cache instead of re-read from it; a write is priced far above a re-read, and a gap past the cache window makes the next turn cold for the whole context. A merged PR's dollars are those of the sessions that committed on its branch, each session's figure split evenly across the branches it committed on; PRs with no session are left out of the mean.",
         "ci": ci_note,
