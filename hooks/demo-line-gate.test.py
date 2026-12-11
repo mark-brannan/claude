@@ -66,6 +66,8 @@ class DemoLineGateTest(unittest.TestCase):
         self.assert_blocks(fence("npm run try-it -- 221"))
         self.assert_blocks("Paste ` npm run try-it -- 221` in the repo.")
         self.assert_blocks(fence("try-pr searoom 221"))
+        self.assert_blocks(fence("try-it 221"))
+        self.assert_blocks(fence("try-it -C ~/searoom 221 --apply"))
         self.assert_blocks(fence(LINE.replace("10221", "10231")))
 
     def test_wrapped_line_blocks(self):
