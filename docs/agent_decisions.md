@@ -1253,3 +1253,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261210t202908z
 - work-item ensure returns a home's done or closed item rather than making a second one stop-item keeps the brief written once at the mint; a later hand-off does not rewrite it the hand-off's model line beats the session's model; effort outside low..max is - a pickup until: beats a hand-off until:; multi-word goes in the brief Undo: make a second item only when no live one exists ([#579](https://github.com/mark-brannan/claude/pull/579))
+
+### 20261211t014532z
+- view-server keeps /__shop_view__ health path and signature for compatibility view-server plugins are symlinks reloaded on mtime no socket activation: Restart=always restarts in about 1 s ([#581](https://github.com/mark-brannan/claude/pull/581))
