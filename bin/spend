@@ -16,8 +16,9 @@
 #
 # The PR table is read from the database, never fetched per session. `--refresh`
 # runs metrics-db's own GitHub load (about one GraphQL call per 100 items per
-# repo, ~70 calls for the current account) and then reads it; without it no
-# GitHub call is made.
+# repo, ~70 calls for the current account), then copies any CI review artifacts not
+# yet on disk (one listing call per repo, one download per new artifact), and then
+# reads both; without it no GitHub call is made.
 #
 # Usage: spend [--since WHEN] [--until DATE] [--tz ZONE] [--by pr,repo,day,hour,bot]
 #              [--top N] [--refresh] [--state DIR] [--db FILE] [--json]
@@ -260,7 +261,7 @@ def main(argv=None):
     ap.add_argument("--tz", help="IANA zone for day and hour buckets (default: local)")
     ap.add_argument("--by", default="pr,repo,day,hour", help="comma list of pr, repo, day, hour, bot")
     ap.add_argument("--top", type=int, default=15, help="PR rows to show (0 = all)")
-    ap.add_argument("--refresh", action="store_true", help="refresh the PR table first (metrics-db --github)")
+    ap.add_argument("--refresh", action="store_true", help="refresh the PR table and the CI review costs first (metrics-db --github)")
     ap.add_argument("--state", help="state dir (default: metrics-db's)")
     ap.add_argument("--db", help="metrics.db (default: under the state dir)")
     ap.add_argument("--json", action="store_true")
@@ -285,6 +286,7 @@ def main(argv=None):
         cx.executescript(mdb.SCHEMA)
         n, calls, repos = mdb.load_github(cx)
         cx.commit()
+        mdb.fetch_ci_reviews(cx, sd)  # the CI review cost of PRs opened since the scheduled harvest
         cx.close()
         print(f"refreshed {n} issues and PRs from {repos} repos in {calls} calls", file=sys.stderr)
 
