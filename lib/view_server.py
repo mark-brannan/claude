@@ -15,7 +15,8 @@ loads, and reloads when it changes, on each request. A plugin defines:
 
 Built in: the health path (``HEALTH``, answering ``SIGNATURE``) and ``/cards``, the user's board cards
 live from ``cards-page``. Every request not addressed to ``localhost`` or ``127.0.0.1`` is refused, so a
-page on another site cannot reach the server through a rebound DNS name. Dot files are never served.
+page on another site cannot reach the server through a rebound DNS name. Which files are sent, dot files
+included, is the plugin's rule.
 
 Standard library only, so hooks can load it without a venv.
 """
@@ -154,7 +155,9 @@ def front(mods: list[object]) -> bytes | None:
     homes = [(m, h) for m in mods if (h := _ask(m, "home"))]
     if len(homes) == 1:
         mod, home = homes[0]
-        return _ask(mod, "page", Path(home).resolve())
+        body = _ask(mod, "page", Path(home).resolve())
+        if body is not None:
+            return body
     links = "".join(f'<li><a href="{quote(Path(h).resolve().as_posix())}/">{html.escape(Path(h).name)}</a>'
                     for _, h in homes) or '<li class="dim">no repo has registered a plugin</li>'
     return (f"<!doctype html><meta charset=utf-8><title>{NAME}</title><style>{STYLE}</style>"
@@ -186,7 +189,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path == CARDS:
             q = parse_qs(urlsplit(self.path).query)
             repo = q.get("repo", [""])[0]
-            if repo and not re.fullmatch(r"[\w-][\w.-]*/[\w-][\w.-]*", repo):
+            parts = repo.split("/")  # not one pattern across the slash: CodeQL reads that as backtracking
+            if repo and not (len(parts) == 2 and all(re.fullmatch(r"[\w.-]+", s) and s[0] != "." for s in parts)):
                 self.send_error(400, "repo is owner/name")
                 return None
             return self._page(cards_page(repo, "embed" in q))
@@ -317,10 +321,14 @@ def install(port: int = PORT) -> str:
     first, by the pid ``ensure`` wrote, so the supervised one can take the port.
     """
     python = os.path.realpath(sys.executable)
-    if shutil.which("systemctl") and subprocess.run(["systemctl", "--user", "is-system-running"],
-                                                    capture_output=True).returncode in (0, 1):
+    live = HOME / ".claude/bin" / NAME  # outlives the checkout ``install`` happens to run from
+    cli = live if live.is_file() else CLI
+    # The word, not the exit code: it exits 1 both when degraded and with no user manager to ask.
+    state = subprocess.run(["systemctl", "--user", "is-system-running"], capture_output=True, text=True,
+                           timeout=20).stdout.strip() if shutil.which("systemctl") else ""
+    if state in ("initializing", "starting", "running", "degraded"):
         UNIT.parent.mkdir(parents=True, exist_ok=True)
-        UNIT.write_text(unit_text(CLI, python, port))
+        UNIT.write_text(unit_text(cli, python, port))
         _stop_detached()
         for cmd in (["daemon-reload"], ["enable", f"{NAME}.service"], ["restart", f"{NAME}.service"]):
             subprocess.run(["systemctl", "--user", *cmd], check=True, capture_output=True, timeout=30)
@@ -330,7 +338,7 @@ def install(port: int = PORT) -> str:
         AGENT.parent.mkdir(parents=True, exist_ok=True)
         domain = f"gui/{os.getuid()}"
         subprocess.run(["launchctl", "bootout", f"{domain}/{LABEL}"], capture_output=True)
-        AGENT.write_bytes(agent_plist(CLI, python, port))
+        AGENT.write_bytes(agent_plist(cli, python, port))
         _stop_detached()
         subprocess.run(["launchctl", "bootstrap", domain, str(AGENT)], check=True, capture_output=True, timeout=30)
         how = f"launchd agent {AGENT}"
@@ -345,8 +353,14 @@ def _stop_detached() -> None:
     pidfile = STATE / "server.pid"
     try:
         pid = int(pidfile.read_text())
+        # The file outlives its server (a reboot, say), and the pid may be anyone's by now.
+        command = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "command="],
+                                 capture_output=True, text=True, timeout=10).stdout
+        if f"{NAME} serve " not in command:
+            pidfile.unlink(missing_ok=True)
+            return
         os.kill(pid, 15)
-    except (OSError, ValueError):
+    except (OSError, ValueError, subprocess.SubprocessError):
         return
     pidfile.unlink(missing_ok=True)
     for _ in range(50):

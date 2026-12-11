@@ -2,6 +2,7 @@
 # Tests for view_server.py. Run: python3 lib/view_server.test.py
 import os
 import socket
+import subprocess
 import sys
 import tempfile
 import threading
@@ -77,6 +78,14 @@ class Served(unittest.TestCase):
 
     def test_root_opens_the_one_plugins_home_page(self):
         self.assertEqual(self.get("/"), (200, b"<h1>home page</h1>"))
+
+    def test_root_lists_links_when_the_one_home_has_no_page(self):
+        src = self.tmp / "plug.py"
+        src.write_text(PLUGIN.format(root=str(self.tmp)).replace("if path == ROOT else None", "if False else None"))
+        os.utime(src, (time.time() + 5, time.time() + 5))
+        status, body = self.get("/")
+        self.assertEqual(status, 200)
+        self.assertIn(f'href="{self.tmp}/"'.encode(), body)
 
     def test_an_edited_plugin_is_reloaded_without_a_restart(self):
         src = self.tmp / "plug.py"
@@ -163,6 +172,51 @@ class Keeping(unittest.TestCase):
                 self.assertEqual(int((Path(state) / "server.pid").read_text()), pid)
             finally:
                 os.kill(pid, 15)
+
+    def install(self, state, home):
+        """``install`` on a faked systemd box whose manager answers ``state``; returns the unit written."""
+        done = lambda a, **k: subprocess.CompletedProcess(a, 1, stdout=f"{state}\n")
+        with mock.patch.object(vs, "HOME", home), mock.patch.object(vs, "UNIT", home / "unit"), \
+             mock.patch.object(vs, "STATE", home), mock.patch.object(vs, "_wait", return_value=True), \
+             mock.patch.object(vs.shutil, "which", side_effect=lambda n: n if n == "systemctl" else None), \
+             mock.patch.object(vs.subprocess, "run", side_effect=done), \
+             mock.patch.object(vs.sys, "platform", "linux"):
+            vs.install()
+        return (home / "unit").read_text()
+
+    def test_install_names_the_live_copy_when_there_is_one(self):
+        home = Path(tempfile.mkdtemp())
+        self.assertIn(f" {vs.CLI} serve ", self.install("degraded", home))
+        live = home / ".claude/bin/view-server"
+        live.parent.mkdir(parents=True)
+        live.write_text("")
+        self.assertIn(f" {live} serve ", self.install("running", home))
+
+    def test_install_without_a_user_manager_says_so(self):
+        with self.assertRaisesRegex(RuntimeError, "no systemd user manager"):
+            self.install("offline", Path(tempfile.mkdtemp()))
+
+    def test_a_stale_pid_file_kills_nothing(self):
+        other = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        try:
+            with tempfile.TemporaryDirectory() as state, mock.patch.object(vs, "STATE", Path(state)):
+                (Path(state) / "server.pid").write_text(f"{other.pid}\n")
+                vs._stop_detached()
+                self.assertIsNone(other.poll())
+                self.assertFalse((Path(state) / "server.pid").exists())
+        finally:
+            other.kill()
+            other.wait()
+
+    def test_stop_detached_stops_our_own_server(self):
+        port = free_port()
+        with tempfile.TemporaryDirectory() as state, mock.patch.object(vs, "STATE", Path(state)), \
+             mock.patch.object(vs, "supervisor", return_value=None):
+            vs.ensure(port)
+            pid = int((Path(state) / "server.pid").read_text())
+            threading.Thread(target=os.waitpid, args=(pid, 0), daemon=True).start()  # reap our own child
+            vs._stop_detached()
+            self.assertIs(vs.running(port), False)
 
     def test_ensure_refuses_a_port_held_by_something_else(self):
         with mock.patch.object(vs, "running", return_value=None), self.assertRaises(RuntimeError):
