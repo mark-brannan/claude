@@ -65,7 +65,7 @@
     "safety_paths": "owner-yes",
     "visual": "agent-check",
     "visual_large": "agent-check",
-    "repos": {}
+    "repos": {"signalk-noaa-space-weather": {"visual": "owner-yes", "visual_large": "owner-yes"}}
   },
   "plan": {
     "week_usd": 2000,

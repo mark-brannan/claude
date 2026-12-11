@@ -137,7 +137,9 @@ def answer(a, S, print, leave, err):
         else:
             key = "-".join(x.replace("/", "-") for x in (kind, repo, ident, tail) if x)
             print(fixture("rest-" + key + ".json", '{"check_runs": []}' if tail == "check-runs" else
-                          '{"state": "pending", "statuses": []}' if tail == "status" else "[]"))
+                          '{"state": "pending", "statuses": []}' if tail == "status" else
+                          '{"number": %s, "title": "pr %s"}' % (ident, ident) if kind == "pulls" and ident
+                          and ident.isdigit() and not tail else "[]"))
     elif a[0] == "api" and "/compare/" in a[1]:
         base = a[1].split("/compare/")[1].split("...")[0]
         emit(fixture("compare-" + base + ".json",
@@ -694,6 +696,7 @@ class PrtTest(unittest.TestCase):
         self.assertIn("status=ready", text)
         self.assertIn(f"until: {REPO}#6 merges", text)
         self.assertIn("judgment: direction", text)
+        self.assertEqual(text.splitlines()[0].lstrip("# "), "Ship it?", "the title is the question, never the ref")
         self.prt("decide", f"{REPO}#6", "-", stdin="- **taste** · x? default: a · undo: b · risk: c",
                  code=1)
 
@@ -832,6 +835,8 @@ class PrtTest(unittest.TestCase):
         self.assertEqual([row[k] for k in ("fixed", "look_at", "pencil", "decide")], [1, 0, 2, 0])
         # A digest's PR has no item yet: spent makes one, so the run's ledger counts it.
         self.prt("spent", f"{REPO}#4", "a1", "--run", "prt-y")
+        made = next(f.read_text() for f in (self.T / "items").glob("*.md") if "run=prt-y" in f.read_text())
+        self.assertIn("pr 4", made, "the card it makes is titled by the PR's title")
         self.assertIn("cost tokens=1000000 usd=2.0 by=prt run=prt-y",
                       "".join(f.read_text() for f in (self.T / "items").glob("*.md")))
         # The estimate still reads the cost line with model= and effort= on it.
@@ -1186,6 +1191,35 @@ class PrtTest(unittest.TestCase):
             mod._visual.clear()
             mod.sh = lambda args, stdin=None, check=True: types.SimpleNamespace(returncode=rc, stdout="", stderr=err)
             self.assertEqual(mod.is_visual("o/q"), want, err)
+
+    def test_16b_searoom_goldens_never_reach_the_user(self):
+        """searoom's goldens opt-out: a goldens-large or golden-only PR is not
+        rendered there, so it is not "you"; code beside the goldens, another
+        repo with the same shape, and other rendered searoom PRs are unchanged."""
+        T, S, V = self.T, "o/searoom", "o/v"
+        G = "screenshots/goldens/quiz-1280.png"
+        for name in ("searoom", "v"):
+            (T / "stub" / f"visual-{name}").write_text("")
+        (T / "stub" / "graphql-searoom.json").write_text(page([
+            node(1, repo=S, paths=(G,)),
+            node(2, repo=S, paths=(G, "screenshots/goldens/b.png"), labels=("goldens-large",)),
+            node(3, repo=S, paths=(G, "src/render/a.ts")),
+            node(4, repo=S, paths=("src/render/a.ts",)),
+            node(5, repo=S, paths=(G, "src/render/a.ts"), labels=("goldens-large",))]))
+        (T / "stub" / "graphql-v.json").write_text(page([
+            node(1, repo=V, paths=(G,)), node(2, repo=V, labels=("goldens-large",))]))
+        items = T / "searoom-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        p = self.plan("--repo", S, "--dry-run", env=env)
+        self.assertEqual([p[n]["rendered"] for n in (1, 2, 3, 4, 5)], [False, False, True, True, True])
+        self.assertEqual((p[1]["next"], p[2]["next"]), ("merge", "merge"))
+        self.assertEqual((p[3]["next"], p[4]["next"]), ("you", "you"))
+        self.assertNotEqual(p[5]["next"], "merge")
+        self.assertIn("no visual-clear verdict", p[3]["why"])
+        p = self.plan("--repo", V, "--dry-run", env=env)
+        self.assertEqual((p[1]["rendered"], p[2]["rendered"]), (True, True))
+        self.assertEqual((p[1]["next"], p[2]["next"]), ("you", "you"))
 
     def test_17_only_the_store_s_own_log_entries_count(self):
         """Text from a PR in an item (its title, its brief) never reads as a verdict, a round or a spend."""

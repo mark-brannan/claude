@@ -116,6 +116,7 @@ lib/hooktrace.py
 lib/libpath.py
 lib/critical_review.py
 lib/ghrest.py
+lib/sigfix.py
 lib/resolve_thread_rest.py
 lib/when.py
 lib/jsonl.py
@@ -127,6 +128,8 @@ lib/pr_record.py
 lib/needs_a_hand.py
 lib/board_page.py
 lib/cards.py
+lib/view_server.py
+bin/view-server
 hooks/curia-roll.py
 hooks/curia_words.py
 hooks/session-metrics.jq
