@@ -225,7 +225,10 @@ when the script returns; it prints no line twice:
   branch as its prompt says.
 
 A Workflow lives in the session that launched it, so the relay of
-`/pickup` §1 happens only between runs. A notice that is not the
+`/pickup` §1 happens only between runs. A driver that says it is winding
+down or wants a hand-off starts no new worker, fixer or sub-agent and
+resumes none: the running ones finish and land, then the hand-off is
+written. It never stops one partway (`/pickup` §1). A notice that is not the
 Workflow's, the watch's or the user's goes to a fresh sub-agent as its
 task; the driver reads the one line it returns.
 
