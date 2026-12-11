@@ -37,7 +37,7 @@ DRAFT = re.compile(r"(^|\s)--draft(\s|$)", re.M)
 # Branch created: all four forms -- `checkout -b`, `switch -c`, `worktree add
 # -b`, and bare `git branch <name>` (never -d/-D/-m/--list/-a).
 # Global options git takes before the subcommand (`-C dir`, `-c k=v`, flags).
-GIT = (r"\bgit(?P<opts>(?:[^\S\n]+(?:-[Cc][^\S\n]+[^\s;&|]+|--?[\w-]+(?:=[^\s;&|]+)?))*)[^\S\n]+")
+GIT = (r"\bgit(?P<opts>(?:[^\S\n]+(?:-[Cc][^\S\n]+[^\s;&|]+|-[\w-]+(?:=[^\s;&|]+)?))*)[^\S\n]+")
 NEW_BRANCH = (
     re.compile(r".*" + GIT + r"(?:checkout[^\S\n]+-b|switch[^\S\n]+-c|worktree[^\S\n]+add[^\S\n]+-b)"
                r"[^\S\n]+(?P<name>[^\s;&|]+)"),
