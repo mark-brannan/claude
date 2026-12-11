@@ -144,7 +144,7 @@ class CriticalReviewTest(unittest.TestCase):
         trailer = "Co-Authored-By: Claude {} <noreply@anthropic.com>"
         for coders, line in ((("Sonnet 5.5",), "coder=sonnet reviewer=opus"),
                              (("Opus 5.5",), "coder=opus reviewer=fable"),
-                             # mixed: a fixer's commits outnumber the coder's; both are excluded
+                             # mixed: a fixer's commits outnumber the coder's; the less present of opus and fable reviews
                              (("Opus 5.5", "Fable 1", "Fable 1"),
                               "coder=fable,opus reviewer=opus "
                               "(every family of (opus, fable) coded this PR; opus is the least present)")):
