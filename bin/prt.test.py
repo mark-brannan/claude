@@ -1394,6 +1394,64 @@ class PrtTest(unittest.TestCase):
         pb.touches_workflows = lambda *a: 1 / 0
         self.assertIsNone(mod.read_review(mod.facts("o/r", node(1)))["review_capped"])
 
+    def test_21_a_push_event_twin_s_red_beside_a_green_pr_event_run_reads_green(self):
+        """searoom#295, head b059838: CI's push run 48529758532 failed goldens on the
+        branch's stale images; its pull_request run 48529769732 passed it; 8 behind main."""
+        import types
+        mod = load_prt()
+        sha = "b059838f407899fe9df762934b33052c0d2a175b"
+        push, pr_ev, sweep = 131188705252, 131188734246, 131189841656
+        runs = [{"id": 48529758532, "check_suite_id": push, "event": "push", "path": ".github/workflows/ci.yml"},
+                {"id": 48529769732, "check_suite_id": pr_ev, "event": "pull_request", "path": ".github/workflows/ci.yml"},
+                {"id": 48530179840, "check_suite_id": sweep, "event": "pull_request", "path": ".github/workflows/sweep.yml"}]
+
+        def cr(name, suite, conclusion, at):
+            return {"name": name, "status": "completed", "conclusion": conclusion,
+                    "started_at": f"2026-12-10T10:{at}Z", "check_suite": {"id": suite}}
+        checks = [cr("goldens", push, "failure", "53:46"), cr("goldens", pr_ev, "success", "53:50"),
+                  cr("check", push, "success", "53:46"), cr("check", pr_ev, "success", "53:57"),
+                  cr("golden-diff", push, "skipped", "53:44"), cr("sweep", sweep, "skipped", "56:13")]
+        self.assertEqual(mod.twin_excused(checks, runs, []), ["goldens"])
+        # A red the pull_request run shares, a push-only job, a failing status, a rerun: not excused.
+        self.assertIsNone(mod.twin_excused(checks[:1] + [cr("goldens", pr_ev, "failure", "53:50")], runs, []))
+        self.assertIsNone(mod.twin_excused([cr("deploy", push, "failure", "53:46")], runs, []))
+        self.assertIsNone(mod.twin_excused([cr("deploy", push, "failure", "53:46"),
+                                            cr("deploy", pr_ev, "skipped", "53:50")], runs, []))
+        self.assertIsNone(mod.twin_excused(checks, runs, [{"state": "failure"}]))
+        self.assertIsNone(mod.twin_excused(checks + [cr("goldens", pr_ev, "failure", "59:00")], runs, []))
+
+        statuses = []
+
+        def answer(behind, fail=()):
+            def sh(args, stdin=None, check=True):
+                path = args[2]
+                out = ("" if any(x in path for x in fail) else
+                       json.dumps({"check_runs": checks}) if "/check-runs" in path else
+                       json.dumps({"workflow_runs": runs}) if "/actions/runs" in path else
+                       json.dumps({"state": "pending", "statuses": statuses}) if "/status" in path else
+                       str(behind) if "/compare/" in path else "")
+                return types.SimpleNamespace(returncode=0 if out else 1, stdout=out, stderr="")
+            return sh
+
+        def read(behind, fail=()):
+            mod.sh = answer(behind, fail)
+            f = mod.facts("mark-brannan/searoom", node(295, ci="FAILURE") | {"headRefOid": sha})
+            f["blockers"] = ["check failing: goldens (failure); fix: read its log and repair the cause"]
+            mod.read_twins(f)
+            return f
+
+        f = read(8)
+        self.assertEqual((f["ci"], f["fix_first"], f["behind"], f["blockers"]), ("green", False, 8, []))
+        self.assertEqual(mod.fix_work(f), [])
+        self.assertIn("push-event red only: goldens", mod.state_of(f))
+        statuses.append({"context": "codecov", "state": "pending"})
+        self.assertEqual(read(8)["ci"], "pending")
+        statuses.clear()
+        # Current with main, or any read that fails: the red stands.
+        self.assertEqual(read(0)["ci"], "red")
+        for what in ("/check-runs", "/actions/runs", "/status", "/compare/"):
+            self.assertEqual(read(8, (what,))["ci"], "red", what)
+
     def test_11_fixer_prompt_turns_a_bot_finding_on_a_governing_doc_into_a_decide(self):
         root = Path(__file__).resolve().parent.parent / "skills"
         for name in ("prt", "critical-review"):
