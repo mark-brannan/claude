@@ -25,9 +25,9 @@ A GATE, NOT A CONVENIENCE: anything that stops the lock being read from
 origin, taken and pushed -- no state repo on lib/state.py's search path, no
 origin, a failed fetch, a push rejected for any reason but a moved tip --
 exits 2 and the run stops. A $CLAUDE_STATE_REPO with no .git is not an
-error: the search goes on down that path, as it does for the shell hooks. The lock is pushed at
-once, not left for the Stop hook's debounced push, because a lock another
-machine cannot see is no lock.
+error: the search goes on down that path, as it does for the shell hooks.
+The lock is pushed at once, not left for the Stop hook's debounced push,
+because a lock another machine cannot see is no lock.
 
 A lease, not a hold: a scoping runs 10 to 25 minutes,
 and the lock lapses SCOPING_LOCK_STALE_SECS (default 25m) after it was
