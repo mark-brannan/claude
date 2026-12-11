@@ -142,9 +142,84 @@ def locked(fn):
         return fn()
 
 
+# An untracked file at a path the pull checks out makes `pull --rebase`
+# refuse ("untracked working tree files would be overwritten"), and every
+# later sync fails the same way. A live metrics file does this routinely:
+# the Stop hook (hooks/stop-continuity.py) drops a session's
+# metrics/live/<xx>/<sid>.json and commits the deletion, metrics-live.py
+# writes it again untracked on the next event, and until that commit is
+# pushed origin still tracks the path. Copied from the Stop hook's
+# set_aside_collisions/restore_aside, same aside dir, so a copy either one
+# left behind is put back by the other.
+def set_aside_collisions(upstream="@{u}"):
+    """Move each such file into the git dir; returns [(path, aside, only_if_absent)].
+    A killed run's leftover is the oldest copy: dropped where the disk has
+    one, else put back only where the path is still absent after the pull."""
+    root = f"{SR}/.git/claude-pull-aside"
+    moved = []
+    for d, _, names in os.walk(root):
+        for n in names:
+            src = os.path.join(d, n)
+            rel = os.path.relpath(src, root).split(os.sep, 1)[-1]
+            if os.path.lexists(f"{SR}/{rel}"):
+                try:
+                    os.remove(src)
+                except OSError:
+                    pass
+            else:
+                moved.append((rel, src, True))
+    if not git("fetch", "-q", "origin", timeout=60):
+        return moved
+    incoming = gitrun.exact("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", upstream, cwd=SR)
+    replayed = gitrun.exact("log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=A",
+                            f"{upstream}..HEAD", cwd=SR)
+    others = gitrun.exact("ls-files", "-z", "--others", "--exclude-standard", cwd=SR)
+    if incoming.returncode or replayed.returncode or others.returncode:
+        return moved
+    paths = set(incoming.stdout.split("\0")) | set(replayed.stdout.split("\0"))
+    base = f"{root}/{os.getpid()}"
+    for f in sorted(paths & set(others.stdout.split("\0")) - {""}):
+        dst = f"{base}/{f}"
+        try:
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.replace(f"{SR}/{f}", dst)
+            moved.append((f, dst, False))
+        except OSError:
+            pass
+    return moved
+
+
+def restore_aside(moved):
+    """Put each file back: untracked again if the pull failed, or over the
+    incoming copy as a local change. A file that cannot go back stays aside
+    for the next run."""
+    for f, src, only_if_absent in moved:
+        try:
+            if only_if_absent and os.path.lexists(f"{SR}/{f}"):
+                os.remove(src)
+                continue
+            os.makedirs(os.path.dirname(f"{SR}/{f}"), exist_ok=True)
+            os.replace(src, f"{SR}/{f}")
+        except OSError:
+            pass
+    for d, _, _ in os.walk(f"{SR}/.git/claude-pull-aside", topdown=False):
+        try:
+            os.rmdir(d)  # empty ones only
+        except OSError:
+            pass
+
+
 def sync():
     """Bring origin's copy of every lock in before reading this one. The
     caller holds the push lock."""
+    aside = set_aside_collisions()
+    try:
+        return pull()
+    finally:
+        restore_aside(aside)
+
+
+def pull():
     if git("pull", "--rebase", "--autostash", "-q", timeout=120):
         return True
     # --abort refuses a rebase-merge dir left holding only an autostash (a
