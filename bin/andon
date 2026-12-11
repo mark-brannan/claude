@@ -177,7 +177,7 @@ def pull(cancel=False):
 
 def status():
     if MARK.exists():
-        print(f"PULLED {MARK.read_text().strip()}  (andon reset to resume)")
+        print(f"PULLED {mark_line()}  (andon reset to resume)")
     else:
         print("running: cord not pulled")
     sys.stdout.flush()

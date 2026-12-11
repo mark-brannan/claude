@@ -225,8 +225,8 @@ No brief → [state repo not found](#session-state-went-to-claudestateglobal).
 Every agent on this machine frozen and every cord linked here pulled, from any terminal:
 
 ```bash
-~/.claude/bin/andon pull           # freeze: pause what pauses, snapshot, name what runs on; then asks (or offers) the cancel
-~/.claude/bin/andon pull --cancel  # the same, then every cord stopped for real; exit 1: stop the named ones by hand
+~/.claude/bin/andon pull           # freeze: pause, snapshot, name what runs on, offer the cancel; exit 1: a cord runs on
+~/.claude/bin/andon pull --cancel  # the same, then every cord stopped for real; exit 1: stop those by hand
 ~/.claude/bin/andon                # pulled or not, and what each cord sees
 ~/.claude/bin/andon reset          # yours alone: agents and machines may start again
 ```

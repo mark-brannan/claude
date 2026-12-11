@@ -147,6 +147,7 @@ class Andon(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.log("printer"), ["pause", "status"])
         self.assertIn("mark: unreadable: ", self.snapshot())
+        self.assertIn("PULLED unreadable: ", self.run_("status").stdout)
 
     def test_second_pull_keeps_the_first_mark(self):
         self.run_("pull")
