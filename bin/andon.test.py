@@ -1,15 +1,21 @@
 #!/usr/bin/env python3
 # Tests for andon. Run: python3 bin/andon.test.py
 #
-# What matters: pull leaves the mark before any cord runs, runs every cord's
-# stop at once, and exits 0 only when every cord confirmed; a cord that fails
-# or hangs is named and the pull exits 1, the others still stopped; each
-# cord's line prints as it lands, never held by a slower one; a cord
+# What matters: pull leaves the mark before any cord runs, then freezes: each
+# cord's pause, then its status into a snapshot file, and no stop without the
+# cancel; a cord that can't pause is named and runs on, and the pull exits 1;
+# the cancel comes after the freeze and snapshot, from --cancel or a y at a
+# terminal, and with no terminal it is only offered; the cancel runs every
+# cord's stop at once and exits 0 only when every cord confirmed; a cord that
+# fails or hangs is named and the pull exits 1, the others still stopped;
+# each cord's line prints as it lands, never held by a slower one; a cord
 # that fails the trust check is named, never run and never skipped; a mark
-# that cannot be written still lets every cord run; a second pull keeps the
-# first mark; with no cords the mark still stands; status reads the mark and each cord; reset
-# clears the mark. Cords are stub scripts.
+# that cannot be written still lets every cord run, and its snapshot is
+# printed; a second pull keeps the first mark; with no cords the mark still
+# stands; status reads the mark and each cord; reset clears the mark. Cords
+# are stub scripts.
 import os
+import pty
 import subprocess
 import sys
 import tempfile
@@ -30,49 +36,95 @@ class Andon(unittest.TestCase):
         p.write_text(f"#!/bin/sh\necho \"$1\" >> {self.tmp}/{name}.log\n{body}\n")
         p.chmod(0o755)
 
-    def run_(self, *args):
+    def run_(self, *args, stdin=subprocess.DEVNULL):
         env = dict(os.environ, ANDON_STATE=str(self.tmp / "state"), ANDON_CORDS=str(self.cords))
-        return subprocess.run([sys.executable, str(TOOL), *args], env=env, capture_output=True, text=True)
+        return subprocess.run([sys.executable, str(TOOL), *args], env=env, capture_output=True, text=True, stdin=stdin)
 
-    def test_pull_stops_every_cord_and_marks(self):
-        self.cord("printer", f'[ -e {self.tmp}/state/pulled ] && echo "stopped, mark seen"')
-        self.cord("router", "echo stopped")
+    def log(self, name):
+        return (self.tmp / f"{name}.log").read_text().split()
+
+    def snapshot(self):
+        (shot,) = (self.tmp / "state/snapshots").iterdir()
+        return shot.read_text()
+
+    def test_pull_freezes_and_snapshots_without_stopping(self):
+        self.cord("printer", f'[ -e {self.tmp}/state/pulled ] && echo "$1 done, mark seen"')
+        self.cord("router", 'echo "router $1"')
         r = self.run_("pull")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("mark seen", r.stdout)
-        self.assertEqual((self.tmp / "router.log").read_text(), "stop\n")
+        self.assertIn("printer      PAUSED   pause done, mark seen", r.stdout)
+        self.assertIn("andon pull --cancel", r.stdout)
+        self.assertNotIn("STOPPED", r.stdout)
+        self.assertEqual(self.log("router"), ["pause", "status"])
+        shot = self.snapshot()
+        self.assertIn("router: paused (router pause); status: router status", shot)
+        self.assertIn("mark: ", shot)
+
+    def test_a_cord_that_cannot_pause_is_named_and_runs_on(self):
+        self.cord("heater", '[ "$1" = pause ] && { echo "usage: heater stop|status" >&2; exit 64; }; echo "heater at 60C"')
+        self.cord("printer", "echo ok")
+        r = self.run_("pull")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("heater       RUNS ON  usage: heater stop|status", r.stdout)
+        self.assertIn("1 cord(s) not paused, still running: heater.", r.stdout)
+        self.assertEqual(self.log("heater"), ["pause", "status"])
+        self.assertIn("heater: runs on (usage: heater stop|status); status: heater at 60C", self.snapshot())
+
+    def test_cancel_comes_after_the_freeze_and_snapshot(self):
+        self.cord("printer", f'[ "$1" = stop ] && ls {self.tmp}/state/snapshots; echo "$1 ok"')
+        r = self.run_("pull", "--cancel")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.log("printer"), ["pause", "status", "stop"])
+        self.assertIn("printer      STOPPED  stop ok", r.stdout)
+        self.assertLess(r.stdout.index("Snapshot:"), r.stdout.index("Cancel: stopping"))
+
+    def test_a_terminal_is_asked_and_its_y_cancels(self):
+        for answer, verbs in (("y", ["pause", "status", "stop"]), ("", ["pause", "status"])):
+            (self.tmp / "printer.log").unlink(missing_ok=True)
+            self.cord("printer", "echo ok")
+            main, tty = pty.openpty()
+            os.write(main, f"{answer}\n".encode())
+            try:
+                r = self.run_("pull", stdin=tty)
+            finally:
+                os.close(tty)
+                os.close(main)
+            self.assertIn("[y/N]", r.stdout)
+            self.assertEqual(self.log("printer"), verbs, answer)
 
     def test_one_failing_cord_fails_the_pull_but_not_the_others(self):
-        self.cord("a", "echo no route; exit 1")
+        self.cord("a", '[ "$1" = stop ] && { echo no route; exit 1; }; echo ok')
         self.cord("b", "echo stopped")
-        r = self.run_("pull")
+        r = self.run_("pull", "--cancel")
         self.assertEqual(r.returncode, 1)
         self.assertIn("stop them by hand", r.stdout)
-        self.assertTrue((self.tmp / "b.log").exists())
+        self.assertIn("stop", self.log("b"))
 
     def test_cords_run_in_parallel(self):
         # Each cord logs its start and end; parallel means each started before the other ended.
         for n in ("a", "b"):
             self.cord(n, f"python3 -c 'import time;print(time.time())' > {self.tmp}/{n}.start; sleep 1; python3 -c 'import time;print(time.time())' > {self.tmp}/{n}.end; echo ok")
-        self.assertEqual(self.run_("pull").returncode, 0)
+        self.assertEqual(self.run_("pull", "--cancel").returncode, 0)
         t = {f"{n}.{e}": float((self.tmp / f"{n}.{e}").read_text()) for n in "ab" for e in ("start", "end")}
         self.assertLess(t["a.start"], t["b.end"])
         self.assertLess(t["b.start"], t["a.end"])
 
     def test_a_cord_line_prints_as_it_lands(self):
         # "a" sorts first but is slow; its wait must not hold "b"'s line.
-        self.cord("a", "sleep 1; echo slow stopped")
-        self.cord("b", "echo fast stopped")
-        out = self.run_("pull").stdout
-        self.assertLess(out.index("fast stopped"), out.index("slow stopped"), out)
+        self.cord("a", 'sleep 1; echo "slow $1"')
+        self.cord("b", 'echo "fast $1"')
+        out = self.run_("pull", "--cancel").stdout
+        self.assertLess(out.index("fast pause"), out.index("slow pause"), out)
+        self.assertLess(out.index("fast stop"), out.index("slow stop"), out)
 
     def test_untrusted_cord_is_named_not_skipped(self):
         self.cord("groupw", "echo stopped")
         (self.cords / "groupw").chmod(0o775)
         self.cord("noexec", "echo stopped")
         (self.cords / "noexec").chmod(0o644)
-        r = self.run_("pull")
+        r = self.run_("pull", "--cancel")
         self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("groupw       RUNS ON  not run: writable by others", r.stdout)
         self.assertIn("groupw       NOT CONFIRMED  not run: writable by others", r.stdout)
         self.assertIn("noexec       NOT CONFIRMED  not run: not executable", r.stdout)
         self.assertFalse((self.tmp / "groupw.log").exists())
@@ -84,7 +136,9 @@ class Andon(unittest.TestCase):
         r = self.run_("pull")
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("MARK NOT WRITTEN", r.stdout)
-        self.assertTrue((self.tmp / "printer.log").exists())
+        self.assertIn("SNAPSHOT NOT WRITTEN", r.stdout)
+        self.assertIn("printer: paused (stopped); status: stopped", r.stdout)
+        self.assertEqual(self.log("printer"), ["pause", "status"])
 
     def test_second_pull_keeps_the_first_mark(self):
         self.run_("pull")
@@ -108,6 +162,7 @@ class Andon(unittest.TestCase):
 
     def test_unknown_verb(self):
         self.assertEqual(self.run_("pull", "k2").returncode, 64)
+        self.assertEqual(self.run_("pull", "--cancel", "now").returncode, 64)
 
 
 if __name__ == "__main__":
