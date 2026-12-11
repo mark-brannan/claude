@@ -3,6 +3,10 @@
 Shared by `/agora` (a card's brief) and `/scoping` (a proposal's header):
 anything the user rules on cold. Each skill says what it adds.
 
+**The standard**, in the user's words: "My standard is not 'can an agent
+read this card with all the context and act on it?' it is 'Can I read this
+with zero context and understand it at a glance?'"
+
 **The brief** is framed on the user's hand on the thing, not the card or
 the code, in plain words, defining any term the user wouldn't use:
 
