@@ -9,14 +9,23 @@ LIVE, which stays the soft sitting marker it is. Its format:
 
 the same one-line shape as LIVE, plus <read>: the commit of the record the
 run read, so a later run can tell whether the record moved since. Given the
-record's path, `take` takes its commit after syncing, never before; given
-anything else (an issue's updatedAt), it records that as is.
+record's path, `take` records the commit this clone has for it (+dirty when
+the file has edits); given anything else (an issue's updatedAt), it records
+that as is.
+
+The lock lives on origin, not in this clone's tree. `take` and `release`
+fetch, read the lock on origin's tip, and push one commit built on that tip
+from a temporary index; `check` and `read` read the remote-tracking copy,
+local and with no fetch. No checkout, stash, reset or rebase ever touches
+the clone's tree, branch or stash list: other sessions write there, and an
+autostash a failed pull leaves behind is their work orphaned. The tree's
+copy of LOCK arrives with the next ordinary pull.
 
 A GATE, NOT A CONVENIENCE: anything that stops the lock being read from
 origin, taken and pushed -- no state repo on lib/state.py's search path, no
-origin, a pull that will not rebase, a rejected push -- exits 2 and the run
-stops. A $CLAUDE_STATE_REPO with no .git is not an error: the search goes on
-down that path, as it does for the shell hooks. The lock is pushed at
+origin, a failed fetch, a push rejected for any reason but a moved tip --
+exits 2 and the run stops. A $CLAUDE_STATE_REPO with no .git is not an
+error: the search goes on down that path, as it does for the shell hooks. The lock is pushed at
 once, not left for the Stop hook's debounced push, because a lock another
 machine cannot see is no lock.
 
@@ -37,11 +46,11 @@ Usage:
                                                   0 taken, kept or retaken,
                                                   1 held (names the holder),
                                                   2 could not take
-  scoping-lock check   <dir> <session-id>         the clock, local, no sync:
+  scoping-lock check   <dir> <session-id>         the clock, local, no fetch:
                                                   0 `ours <age>m of <lease>m`,
                                                   1 `held <sid> <age>m`,
                                                   3 `lapsed <age>m` or `free`: take before writing
-  scoping-lock read    <dir>      `free`, or `live|stale <sid> <at> <read> <age>m`
+  scoping-lock read    <dir>      local, no fetch: `free`, or `live|stale <sid> <at> <read> <age>m`
   scoping-lock release <dir> <session-id>         removes this session's lock only
   scoping-lock read-of <file>     <sha>, or <sha>+dirty when the file has edits
 
@@ -50,6 +59,7 @@ state/global/curia/<id> for a curia, state/global/scoping/<key> otherwise.
 """
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -131,10 +141,9 @@ def describe(line):
 
 def locked(fn):
     """fn() under lib/state.py's push lock, the one every actor that runs git
-    in this clone shares, held for the whole of fn: the sync, the write, the
-    commit, the push and a failed push's reset never interleave with the Stop
-    hook's. Exits 2 when the lock is not taken in time; die() inside fn
-    releases it on the way out."""
+    in this clone shares, held for the whole of fn: its fetches, objects and
+    push never interleave with the Stop hook's git calls. Exits 2 when the
+    lock is not taken in time; die() inside fn releases it on the way out."""
     import state
     with state.push_lock(repo=str(SR)) as held:
         if not held:
@@ -142,114 +151,79 @@ def locked(fn):
         return fn()
 
 
-# An untracked file at a path the pull checks out makes `pull --rebase`
-# refuse ("untracked working tree files would be overwritten"), and every
-# later sync fails the same way. A live metrics file does this routinely:
-# the Stop hook (hooks/stop-continuity.py) drops a session's
-# metrics/live/<xx>/<sid>.json and commits the deletion, metrics-live.py
-# writes it again untracked on the next event, and until that commit is
-# pushed origin still tracks the path. Copied from the Stop hook's
-# set_aside_collisions/restore_aside, same aside dir, so a copy either one
-# left behind is put back by the other.
-def set_aside_collisions(upstream="@{u}"):
-    """Move each such file into the git dir; returns [(path, aside, only_if_absent)].
-    A killed run's leftover is the oldest copy: dropped where the disk has
-    one, else put back only where the path is still absent after the pull."""
-    root = f"{SR}/.git/claude-pull-aside"
-    moved = []
-    for d, _, names in os.walk(root):
-        for n in names:
-            src = os.path.join(d, n)
-            rel = os.path.relpath(src, root).split(os.sep, 1)[-1]
-            if os.path.lexists(f"{SR}/{rel}"):
-                try:
-                    os.remove(src)
-                except OSError:
-                    pass
-            else:
-                moved.append((rel, src, True))
+BRANCH = "main"  # the branch every machine reads the lock from, unless origin/HEAD names another
+TRIES = 3
+
+
+def branch():
+    head = git_out("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    return head.split("/", 1)[1] if head.startswith("origin/") else BRANCH
+
+
+def fetch_tip():
+    """origin's tip of the lock branch after a fetch; None when origin cannot
+    be read. A fetch moves only remote-tracking refs, never the tree."""
     if not git("fetch", "-q", "origin", timeout=60):
-        return moved
-    incoming = gitrun.exact("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", upstream, cwd=SR)
-    replayed = gitrun.exact("log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=A",
-                            f"{upstream}..HEAD", cwd=SR)
-    others = gitrun.exact("ls-files", "-z", "--others", "--exclude-standard", cwd=SR)
-    if incoming.returncode or replayed.returncode or others.returncode:
-        return moved
-    paths = set(incoming.stdout.split("\0")) | set(replayed.stdout.split("\0"))
-    base = f"{root}/{os.getpid()}"
-    for f in sorted(paths & set(others.stdout.split("\0")) - {""}):
-        dst = f"{base}/{f}"
-        try:
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            os.replace(f"{SR}/{f}", dst)
-            moved.append((f, dst, False))
-        except OSError:
-            pass
-    return moved
+        return None
+    return git_out("rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch()}^{{commit}}") or None
 
 
-def restore_aside(moved):
-    """Put each file back: untracked again if the pull failed, or over the
-    incoming copy as a local change. A file that cannot go back stays aside
-    for the next run."""
-    for f, src, only_if_absent in moved:
-        try:
-            if only_if_absent and os.path.lexists(f"{SR}/{f}"):
-                os.remove(src)
-                continue
-            os.makedirs(os.path.dirname(f"{SR}/{f}"), exist_ok=True)
-            os.replace(src, f"{SR}/{f}")
-        except OSError:
-            pass
-    for d, _, _ in os.walk(f"{SR}/.git/claude-pull-aside", topdown=False):
-        try:
-            os.rmdir(d)  # empty ones only
-        except OSError:
-            pass
+def lock_at(tip, lock):
+    """The lock's line on commit tip, or None when there is none."""
+    r = gitrun.run("show", f"{tip}:{lock}", cwd=SR)
+    return r.stdout if r.returncode == 0 else None
 
 
-def sync():
-    """Bring origin's copy of every lock in before reading this one. The
-    caller holds the push lock."""
-    aside = set_aside_collisions()
-    try:
-        return pull()
-    finally:
-        restore_aside(aside)
+def commit_on(tip, lock, text, message):
+    """A commit on tip that writes the lock (text) or removes it (None), built
+    in a temporary index: no checkout, stash, reset or rebase touches the
+    clone's tree, its branch or its stash list."""
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
+        steps = [("read-tree", tip)]
+        if text is None:
+            steps.append(("update-index", "--force-remove", "--", str(lock)))
+        else:
+            blob = gitrun.run("hash-object", "-w", "--stdin", cwd=SR, input=text)
+            if blob.returncode:
+                return None
+            steps.append(("update-index", "--add", "--cacheinfo", f"100644,{blob.stdout.strip()},{lock}"))
+        for step in steps:
+            if gitrun.run(*step, cwd=SR, env=env).returncode:
+                return None
+        tree = gitrun.run("write-tree", cwd=SR, env=env)
+    if tree.returncode:
+        return None
+    return git_out("-c", f"user.name={os.environ.get('GIT_AUTHOR_NAME', 'Claude')}",
+                   "-c", f"user.email={os.environ.get('GIT_AUTHOR_EMAIL', 'noreply@anthropic.com')}",
+                   "commit-tree", tree.stdout.strip(), "-p", tip, "-m", message) or None
 
 
-def pull():
-    if git("pull", "--rebase", "--autostash", "-q", timeout=120):
-        return True
-    # --abort refuses a rebase-merge dir left holding only an autostash (a
-    # rebase killed before it began); --quit clears it, keeps HEAD and the
-    # tree, and saves the autostash to the stash list. Either way the clone
-    # is clean again, so one more pull settles a stale dir on this call.
-    if not git("rebase", "--abort") and git("rebase", "--quit"):
-        if git("pull", "--rebase", "--autostash", "-q", timeout=120):
-            return True
-        git("rebase", "--abort")
-    return False
-
-
-def push():
-    """Mirrors stop-continuity.py: two tries, never leave a rebase wedged."""
-    for attempt in (1, 2):
-        sync()
-        if git("push", "-q", "origin", "HEAD", timeout=120):
-            return True
-        time.sleep(attempt)
-    return False
-
-
-def commit_lock(lock, message):
-    """Commit only that one path. A re-take that wrote the same line has nothing to commit."""
-    if git("diff", "--quiet", "HEAD", "--", str(lock)) and git("ls-files", "--error-unmatch", "--", str(lock)):
-        return True
-    return git("-c", f"user.name={os.environ.get('GIT_AUTHOR_NAME', 'Claude')}",
-               "-c", f"user.email={os.environ.get('GIT_AUTHOR_EMAIL', 'noreply@anthropic.com')}",
-               "-c", "commit.gpgsign=false", "commit", "-q", "--only", "-m", message, "--", str(lock))
+def publish(lock, decide):
+    """Read the lock on origin's tip, let decide(line) say what to write, and
+    push that one commit as origin's branch. decide returns (rc, text,
+    message): text None removes the lock, rc not None stops with nothing
+    pushed. A push lost to a moved tip reads the lock again on the new tip.
+    Returns decide's rc, 0 once pushed, or 2 when origin cannot be read or
+    written."""
+    tip = fetch_tip()
+    for _ in range(TRIES):
+        if not tip:
+            return 2
+        rc, text, message = decide(lock_at(tip, lock))
+        if rc is not None:
+            return rc
+        new = commit_on(tip, lock, text, message)
+        if not new:
+            die(f"cannot build the commit for {lock}")
+        if git("push", "-q", "origin", f"{new}:refs/heads/{branch()}", timeout=120):
+            git("update-ref", f"refs/remotes/origin/{branch()}", new)
+            return 0
+        moved = fetch_tip()
+        if moved == tip:  # not a race: auth, a hook or the network
+            return 2
+        tip = moved
+    return 2
 
 
 def read_of(f):
@@ -261,56 +235,65 @@ def read_of(f):
 
 
 def take(lock, sid, read_at):
-    if not sync():
-        die("cannot sync with origin; a lock another machine cannot see is no lock")
     rf = Path(read_at) if Path(read_at).is_absolute() else SR / read_at
     if rf.is_file():
         read_at = read_of(rf)
-    path = SR / lock
-    at, done = when.stamp(), "taken"
-    if path.is_file():
-        state, holder, held_at, held_read, age = describe(path.read_text())
-        if holder != sid:
-            if state == "live":
-                print(f"held: {holder} since {held_at}, read {held_read}, {age}m ago ({lock})")
-                return 1
-            print(f"stale: {holder} since {held_at}, {age}m ago; taking it over")
-        elif state == "live":
-            at, done = held_at, f"kept, {age}m of {LEASE // 60}m"
-            if held_read != read_at:
-                print(f"read moved: {held_read} -> {read_at}")
-        else:
-            done = "retaken"
+    said = {}
+
+    def decide(line):
+        said.clear()  # a retry decides afresh on the new tip
+        at, done = when.stamp(), "taken"
+        if line is not None:
+            state, holder, held_at, held_read, age = describe(line)
+            if holder != sid:
+                if state == "live":
+                    print(f"held: {holder} since {held_at}, read {held_read}, {age}m ago ({lock})")
+                    return 1, None, None
+                said["stale"] = f"stale: {holder} since {held_at}, {age}m ago; taking it over"
+            elif state == "live":
+                at, done = held_at, f"kept, {age}m of {LEASE // 60}m"
+                if held_read != read_at:
+                    said["moved"] = f"read moved: {held_read} -> {read_at}"
+            else:
+                done = "retaken"
+        said["done"] = done
+        text = f"{sid} {at} {read_at}\n"
+        if text == line:  # a re-take that writes the same line has nothing to push
+            return 0, None, None
+        return None, text, f"scoping lock: take {lock} ({sid[:8]})"
+
+    rc = publish(lock, decide)
+    for k in ("stale", "moved"):
+        if k in said and rc == 0:
+            print(said[k])
+    if rc == 2:
+        die("lock not pushed, so not taken; another machine may hold it, or origin cannot be reached")
+    if rc == 0:
+        print(f"{said['done']}: {lock}")
+        if rf.is_file():
+            behind(rf)
+    return rc
+
+
+def behind(rf):
+    """Say so when origin has a commit of the record this clone lacks. The
+    take no longer pulls, so the record read here can trail another
+    machine's; the next ordinary pull brings it."""
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{sid} {at} {read_at}\n")
-    except OSError as e:
-        die(f"cannot write {lock}: {e}")
-    before = git_out("rev-parse", "HEAD")
-    if not (git("add", "--", str(lock)) and commit_lock(lock, f"scoping lock: take {lock} ({sid[:8]})")):
-        die(f"cannot commit {lock}")
-    ours = git_out("rev-parse", "HEAD")
-    if not push():
-        # A lost race or a dead origin. An unpushed lock commit left here would
-        # conflict with the winner's on every later pull, so drop it.
-        if ours != before and git_out("rev-parse", "HEAD") == ours:
-            git("reset", "-q", "--keep", before)
-        die("lock not pushed, so not taken; another machine may hold it. Run read after the next sync")
-    # Two sessions on this machine can both pass the check above; the file says who won.
-    winner = path.read_text().split()[0]
-    if winner != sid:
-        print(f"held: {winner} ({lock})")
-        return 1
-    print(f"{done}: {lock}")
-    return 0
+        rel = rf.resolve().relative_to(SR.resolve())
+    except ValueError:
+        return
+    theirs = git_out("log", "-1", "--format=%h", f"refs/remotes/origin/{branch()}", "--", str(rel))
+    if theirs and not git("merge-base", "--is-ancestor", theirs, "HEAD"):
+        print(f"record behind origin: {rel} has {theirs} there; pull before reading it")
 
 
 def check(lock, sid):
-    path = SR / lock
-    if not path.is_file():
+    line = lock_at(f"refs/remotes/origin/{branch()}", lock)
+    if line is None:
         print("free")
         return 3
-    state, holder, _, _, age = describe(path.read_text())
+    state, holder, _, _, age = describe(line)
     if holder == sid:
         if state == "live":
             print(f"ours {age}m of {LEASE // 60}m")
@@ -325,24 +308,25 @@ def check(lock, sid):
 
 
 def release(lock, sid):
-    if not sync():
-        die("cannot sync with origin")
-    path = SR / lock
-    if not path.is_file():
-        print("free")
-        return 0
-    holder = (path.read_text().split() or ["?"])[0]
-    if holder != sid:
-        print(f"not ours: {holder} holds {lock}; left in place")
-        return 1
-    if not git("rm", "-q", "--", str(lock)):
-        path.unlink(missing_ok=True)
-    if not commit_lock(lock, f"scoping lock: release {lock} ({sid[:8]})"):
-        die("cannot commit the release")
-    if not push():
-        die("release committed but not pushed; the next Stop pushes it")
-    print(f"released: {lock}")
-    return 0
+    said = {}
+
+    def decide(line):
+        if line is None:
+            said["out"] = "free"
+            return 0, None, None
+        holder = (line.split() or ["?"])[0]
+        if holder != sid:
+            print(f"not ours: {holder} holds {lock}; left in place")
+            return 1, None, None
+        said["out"] = f"released: {lock}"
+        return None, None, f"scoping lock: release {lock} ({sid[:8]})"
+
+    rc = publish(lock, decide)
+    if rc == 2:
+        die("release not pushed: origin cannot be read or written; the lease lapses on its own")
+    if rc == 0:
+        print(said["out"])
+    return rc
 
 
 def main(argv):
@@ -359,9 +343,9 @@ def main(argv):
         die("no state repo on lib/state.py's search path")
     lock = lock_of(args[0])
     if cmd == "read":
-        path = SR / lock
-        if path.is_file():
-            print("{} {} {} {} {}m".format(*describe(path.read_text())))
+        line = lock_at(f"refs/remotes/origin/{branch()}", lock)
+        if line is not None:
+            print("{} {} {} {} {}m".format(*describe(line)))
         else:
             print("free")
         return 0
