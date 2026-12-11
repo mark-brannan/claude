@@ -33,8 +33,9 @@ the code:
 - **Each answer's cost** — in the user's time and experience.
 
 It is held in tension with the user's time, and that cost is measured, not
-estimated: prose stays under ~120 words (pencil), about 30 seconds of
-reading, counted with `wc -w`, table rows (`^|`) left out, and the
-count said. A table, chart or graph the user can scan without reading
+estimated: prose stays under ~120 words (pencil), counted with `wc -w`, table
+rows (`^|`) left out, and the count said. Answers to such briefs have taken a
+76-89 s median (measured), the deciding dominating the reading.
+A table, chart or graph the user can scan without reading
 all of it doesn't count against the cap and beats prose; the decision still leads in one sentence. A brief that
 won't fit is a confer, not a longer brief.
