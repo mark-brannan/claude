@@ -181,9 +181,16 @@ def remote_owner(work_root, remote):
 
 
 def holds(work_root, oid):
-    """True when oid is a commit in HEAD's history."""
-    return (isinstance(oid, str) and re.fullmatch(r"[0-9a-f]{40,64}", oid) is not None
-            and git(work_root, "merge-base", "--is-ancestor", oid, "HEAD")[0])
+    """True when oid is HEAD or the tip of HEAD's upstream. Not any commit in
+    HEAD's history: a fork PR whose head already landed on main is in every
+    branch's history and would home them all."""
+    if not (isinstance(oid, str) and re.fullmatch(r"[0-9a-f]{40,64}", oid)):
+        return False
+    for ref in ("HEAD", "@{upstream}"):
+        ok, tip = git(work_root, "rev-parse", "--verify", "-q", f"{ref}^{{commit}}")
+        if ok and tip == oid:
+            return True
+    return False
 
 
 def find_home(work_root, branch, board):

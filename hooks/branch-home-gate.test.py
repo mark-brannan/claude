@@ -233,7 +233,9 @@ class Gate(unittest.TestCase):
         (self.WORK / "h").write_text("three\n")
         gitq(self.WORK, "add", "--", "h")
         gitq(self.WORK, "commit", "-m", "three")
-        self.assertEqual(self.stop("checkout2", GH_PRS=theirs % head)[0], "silent", "the PR's head is in the history")
+        self.assertEqual(self.stop("checkout2", GH_PRS=theirs % head)[0], "silent", "the PR's head is the upstream tip")
+        gitq(self.WORK, "push", "origin", "fix-x")
+        self.assertEqual(self.stop("checkout2b", GH_PRS=theirs % head)[0], "block", "a head only in the history (already on main) is a stranger's")
         self.assertEqual(self.stop("checkout3", GH_PRS=theirs % ("0" * 40))[0], "block", "an unrelated head is a stranger's")
         self.assertEqual(self.stop("checkout4", GH_PRS=theirs % "--all")[0], "block", "an odd oid is no home")
 
