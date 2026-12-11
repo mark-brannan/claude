@@ -246,6 +246,28 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.stop("onmain1", GH_PRS=theirs % merged)[0], "block",
                          "a stranger's PR head already on main is in every branch's history")
 
+    def test_fork_pr_head_on_another_remotes_main_homes_no_branch(self):
+        # origin is a fork whose main is stale; the stranger's head is on upstream's main.
+        self.repo("claude/other")
+        up = self.T / "upstream.git"
+        shutil.rmtree(up, ignore_errors=True)
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(up)], check=True)
+        gitq(self.WORK, "remote", "add", "upstream", str(up))
+        (self.WORK / "u").write_text("up\n")
+        gitq(self.WORK, "add", "--", "u")
+        gitq(self.WORK, "commit", "-m", "up")
+        landed = subprocess.run(["git", "-C", str(self.WORK), "rev-parse", "HEAD"], check=True,
+                                capture_output=True, text=True).stdout.strip()
+        gitq(self.WORK, "push", "upstream", "HEAD:refs/heads/main")
+        gitq(self.WORK, "fetch", "-q", "upstream")
+        (self.WORK / "v").write_text("mine\n")
+        gitq(self.WORK, "add", "--", "v")
+        gitq(self.WORK, "commit", "-m", "mine")
+        theirs = ('[{"url":"https://github.com/o/r/pull/9","isCrossRepository":true,'
+                  '"headRepositoryOwner":{"login":"stranger"},"headRefOid":"%s"}]')
+        self.assertEqual(self.stop("onmain2", GH_PRS=theirs % landed)[0], "block",
+                         "a head on another remote's main is no home either")
+
     def test_stacked_branch_published_under_its_own_name_is_not_homed_by_its_base(self):
         self.repo("claude/remote-name")
         gitq(self.WORK, "branch", "-m", "pr-399-local")

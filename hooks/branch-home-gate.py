@@ -180,12 +180,22 @@ def remote_owner(work_root, remote):
     return m.group(1).lower() if m else ""
 
 
+def on_default(work_root, oid, base):
+    """True when some remote's default branch (base, or any remote's HEAD,
+    main or master) holds oid."""
+    refs = [base]
+    for r in git(work_root, "remote")[1].split():
+        refs += [f"{r}/HEAD", f"{r}/main", f"{r}/master"]
+    return any(git(work_root, "rev-parse", "--verify", "-q", ref)[0]
+               and git(work_root, "merge-base", "--is-ancestor", oid, ref)[0] for ref in refs)
+
+
 def holds(work_root, oid, base):
-    """True when oid is in HEAD's history but not yet on the default branch:
+    """True when oid is in HEAD's history but not yet on a default branch:
     a fork PR whose head already landed there is in every branch's history."""
     return (isinstance(oid, str) and re.fullmatch(r"[0-9a-f]{40,64}", oid) is not None
             and git(work_root, "merge-base", "--is-ancestor", oid, "HEAD")[0]
-            and not git(work_root, "merge-base", "--is-ancestor", oid, base)[0])
+            and not on_default(work_root, oid, base))
 
 
 def find_home(work_root, branch, board, base):
