@@ -140,6 +140,14 @@ class Andon(unittest.TestCase):
         self.assertIn("printer: paused (stopped); status: stopped", r.stdout)
         self.assertEqual(self.log("printer"), ["pause", "status"])
 
+    def test_unreadable_mark_still_freezes(self):
+        self.cord("printer", "echo ok")
+        (self.tmp / "state/pulled").mkdir(parents=True)  # stands, but reads fail
+        r = self.run_("pull")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.log("printer"), ["pause", "status"])
+        self.assertIn("mark: unreadable: ", self.snapshot())
+
     def test_second_pull_keeps_the_first_mark(self):
         self.run_("pull")
         (self.tmp / "state/pulled").write_text("2000-01-01T00:00:00+0000 solace /first\n")

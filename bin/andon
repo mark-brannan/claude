@@ -105,6 +105,14 @@ def pause_then_status(cord, _verb):
     return name, rc, line, run(cord, "status")[2]
 
 
+def mark_line():
+    """The mark's text for the snapshot; a read that fails is recorded, never a reason to skip the freeze."""
+    try:
+        return MARK.read_text().strip()
+    except OSError as e:
+        return f"unreadable: {e.strerror or e}"
+
+
 def snapshot(lines):
     """Write the frozen state to a fresh file and say where; print it when it can't be written."""
     path = STATE / "snapshots" / f"{time.strftime('%Y%m%dT%H%M%S')}-{os.getpid()}.txt"
@@ -144,7 +152,7 @@ def pull(cancel=False):
         print(f"  no cords in {CORDS}: no machine was paused or stopped")
         return 0 if marked else 1
     print("Freeze: pausing what pauses for free; what can't runs on.", flush=True)
-    shot = [f"mark: {MARK.read_text().strip() if marked else 'not written'}"]
+    shot = [f"mark: {mark_line() if marked else 'not written'}"]
     running = []
     for name, rc, line, state in each("pause", pause_then_status):
         if rc != 0:
