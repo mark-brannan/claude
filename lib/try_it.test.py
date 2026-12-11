@@ -34,6 +34,7 @@ class TryIt(unittest.TestCase):
         out = try_it.set_section(body, block())
         self.assertLess(out.index("Head: abc"), out.index("## Try it"))
         self.assertLess(out.index(LINE), out.index("\U0001f916"))
+        self.assertEqual(try_it.set_section(out, block()), out)
 
     def test_replaces_a_stale_section_and_keeps_what_follows(self):
         body = ("Summary.\n\n## Try it\n\n```bash\nold line\n## not a heading in a fence\n```\n\n"

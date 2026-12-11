@@ -10,6 +10,8 @@ the block, and hooks/demo-line-gate.py, which refuses any other demo line in
 chat. Stdlib only.
 """
 import re
+import subprocess
+from pathlib import Path
 
 CONFIG = ".github/show-dont-tell.yml"
 
@@ -24,6 +26,27 @@ def parse_config(text):
         if m:
             out[m.group(1)] = re.sub(r"^([\"'])(.*)\1$", r"\2", m.group(2).strip())
     return out
+
+
+def _git(cwd, *args):
+    try:
+        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True,
+                              text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def origin_name(cwd):
+    """The GitHub repository's name, as the CI check reads it from REPO; the
+    clone's directory name can differ (~/.claude is mark-brannan/claude)."""
+    url = _git(cwd, "remote", "get-url", "origin").rstrip("/")
+    name = re.sub(r"\.git$", "", re.split(r"[/:]", url)[-1]) if url else ""
+    return name or Path(_git(cwd, "rev-parse", "--show-toplevel") or cwd).name
+
+
+def checkout_of(cfg, cwd):
+    """checkout: as set, else ~/<origin repo name>, as the CI check defaults it."""
+    return cfg.get("checkout") or f"~/{origin_name(cwd)}"
 
 
 def port(pr):
@@ -74,8 +97,8 @@ _HEADING = re.compile(r"^(#{1,6})\s*Try it\b.*$", re.M)
 def set_section(body, block):
     """body with its Try it section replaced by block, or block added before
     a trailing attribution line (one opening with the robot emoji) or at the
-    end. A section runs to the next heading of its level or higher; a fence
-    inside it does not end it."""
+    end. A section runs to the next heading of its level or higher, or to an
+    attribution line; a fence inside it does not end it."""
     body = (body or "").replace("\r\n", "\n")
     m = _HEADING.search(body)
     if m:
@@ -85,7 +108,7 @@ def set_section(body, block):
             if line.lstrip().startswith("```"):
                 fence = not fence
             h = re.match(r"^(#{1,6})\s", line)
-            if not fence and h and len(h.group(1)) <= level:
+            if not fence and (line.startswith("\U0001f916") or (h and len(h.group(1)) <= level)):
                 end = pos
                 break
             pos += len(line) + 1

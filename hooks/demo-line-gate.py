@@ -12,7 +12,7 @@ inside the repo), and the user had to correct each one.
 Fires only where the session's repo opts in: its .github/show-dont-tell.yml
 sets `serve:`. A candidate is a line of code (a fence, or an inline span) in
 the turn's last message that names a PR number in a demo shape: pull/N/head,
-`gh pr checkout N`, `npm run try-it -- N`, `try-pr <repo> N`. A candidate that
+`gh pr checkout N`, `npm run try-it -- N`, `try-pr <repo> N`, `try-it [-C <repo>] N`. A candidate that
 is not the exact line for its N blocks once, and the reason carries the exact
 line. stop_hook_active on the retry exits 0, so a quoted bad example costs one
 extra stop, never a trap. Any error exits 0, traced (lib/hooktrace.py).
@@ -25,7 +25,7 @@ sys.dont_write_bytecode = True
 
 import lib_state  # noqa: E402  (puts lib/ on sys.path; reads the event)
 
-from try_it import CONFIG, parse_config, try_it_line  # noqa: E402  (lib/)
+from try_it import CONFIG, checkout_of, parse_config, try_it_line  # noqa: E402  (lib/)
 SHAPES = [
     re.compile(r"pull/(\d+)/head"),
     re.compile(r"\bgh pr checkout\s+(\d+)\b"),
@@ -69,7 +69,7 @@ def code_lines(msg):
 
 def misfits(msg, cfg, cwd):
     """(bad line, the exact line) for the first candidate that misses."""
-    checkout = cfg.get("checkout") or f"~/{origin_name(cwd)}"
+    checkout = checkout_of(cfg, cwd)
     for line in code_lines(msg):
         for shape in SHAPES:
             m = shape.search(line)
@@ -84,14 +84,6 @@ def misfits(msg, cfg, cwd):
 def git(cwd, *args):
     import gitrun  # lib/, on sys.path once lib_state is imported
     return gitrun.out("-C", cwd, *args, timeout=5)
-
-
-def origin_name(cwd):
-    """The GitHub repository's name, as the CI check reads it from REPO; the
-    clone's directory name can differ (~/.claude is mark-brannan/claude)."""
-    url = git(cwd, "remote", "get-url", "origin").rstrip("/")
-    name = re.sub(r"\.git$", "", re.split(r"[/:]", url)[-1]) if url else ""
-    return name or Path(git(cwd, "rev-parse", "--show-toplevel") or cwd).name
 
 
 def repo_config(cwd):

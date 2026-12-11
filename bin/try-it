@@ -41,8 +41,8 @@ def main(argv=None):
         return 1
     path = Path(top) / try_it.CONFIG
     cfg = try_it.parse_config(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    if not cfg.get("serve") or not cfg.get("checkout"):
-        print(f"try-it: {path} sets no serve: and checkout:, so this repo has no Try it line",
+    if not cfg.get("serve"):
+        print(f"try-it: {path} sets no serve:, so this repo has no Try it line",
               file=sys.stderr)
         return 1
     try:
@@ -50,7 +50,7 @@ def main(argv=None):
     except subprocess.CalledProcessError as e:
         print(f"try-it: gh pr view {a.pr}: {e.stderr.strip()}", file=sys.stderr)
         return 1
-    block = try_it.try_it_block(a.pr, pr["headRefOid"], cfg["checkout"],
+    block = try_it.try_it_block(a.pr, pr["headRefOid"], try_it.checkout_of(cfg, top),
                                 cfg.get("install", ""), cfg["serve"])
     if not a.apply:
         sys.stdout.write(block)
