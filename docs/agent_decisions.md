@@ -1280,3 +1280,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261211t130534z
 - prt ignores a push-event red only when the pull_request-event run of the same job on the same SHA passed and the branch is behind main Undo: revert ([#589](https://github.com/mark-brannan/claude/pull/589))
+
+### 20261211t131130z
+- prune-worktrees speed from parallel repo sweeps only; no cross-run cache, no check skipped prune-worktrees uses 8 workers, a guess not measured against other counts Undo: revert ([#590](https://github.com/mark-brannan/claude/pull/590))
