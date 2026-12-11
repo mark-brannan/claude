@@ -1256,3 +1256,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261211t014532z
 - view-server keeps /__shop_view__ health path and signature for compatibility view-server plugins are symlinks reloaded on mtime no socket activation: Restart=always restarts in about 1 s ([#581](https://github.com/mark-brannan/claude/pull/581))
+
+### 20261211t035630z
+- view-server install checks the pid is still a view-server before killing it, instead of the review suggestion to gate on the port answering Undo: revert the check in _stop_detached ([#581](https://github.com/mark-brannan/claude/pull/581))
