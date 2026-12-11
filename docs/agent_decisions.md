@@ -1262,3 +1262,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261211t064831z
 - Zero-context standard placed in skills/agora/brief.md only, not repeated in SKILL.md Dropped the old intro provenance line in favour of the user's quote Left blind defaults unglossed ([#583](https://github.com/mark-brannan/claude/pull/583))
+
+### 20261211t065047z
+- card-write: the three word rules go in a new section before the check list, mirrored as check items 7 and 8 Undo: revert the hunk ([#584](https://github.com/mark-brannan/claude/pull/584))
