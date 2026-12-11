@@ -1259,3 +1259,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261211t035630z
 - view-server install checks the pid is still a view-server before killing it, instead of the review suggestion to gate on the port answering Undo: revert the check in _stop_detached ([#581](https://github.com/mark-brannan/claude/pull/581))
+
+### 20261211t064831z
+- Zero-context standard placed in skills/agora/brief.md only, not repeated in SKILL.md Dropped the old intro provenance line in favour of the user's quote Left blind defaults unglossed ([#583](https://github.com/mark-brannan/claude/pull/583))
