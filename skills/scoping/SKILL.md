@@ -144,16 +144,16 @@ Build nothing.
 
 **The cheap-rows trial** (pen, 2026-11-07; the models are pencil). For a
 curia or an ADR, a read-only sub-agent on a cheap model fills the rulings
-table's rows of step 4 (ruling, pen or pencil, files, state today, in
-flight), under the same prompt rules as the sweep above. The rows land as
-`inputs/<date>-scoping-rows.md` (an ADR's, in its lock folder, where step 4
-homes the proposal). The scoping session opens on that file, not the
-ledger, and writes only verdicts and work items.
+table's rows of step 4 (ruling, §, pen or pencil, files, state today, in
+flight), under the same prompt rules as the sweep above; the session writes
+the rows it returns to `inputs/<date>-scoping-rows.md` (an ADR's, in its
+lock folder, where step 4 homes the proposal), then opens on that file, not
+the ledger, and writes only verdicts and work items.
 
-- **Models** (pencil, 2026-11-07): Haiku for the rows by default; the
-  verdicts and work items on whatever the session runs.
-- **Basis to beat:** the last three Opus scoping runs peaked at 121k to
-  140k context and cost $7 to $8 each (metrics.db).
+- **Models** (pencil, 2026-11-07): Haiku for the rows by default; verdicts
+  and work items on the session's model.
+- **Basis to beat:** 121k to 140k peak context, $7 to $8 a run (three Opus
+  runs before 2026-11-07, metrics.db).
 - **When no sub-agent can start,** the session fills the rows itself and
   says the trial did not run.
 
