@@ -141,6 +141,10 @@ class MeasureGitEventsTest(unittest.TestCase):
         r = self.run_hook(f"git -C /nonexistent status; git -C {other} branch feat/q")[-1]
         self.assertEqual((r["created_branch"], r["repo"]), ("feat/q", "otherrepo"))
 
+    def test_dash_C_of_an_earlier_git_is_not_used_for_a_plain_branch(self):
+        r = self.run_hook("git -C /nonexistent status; git branch feat/p")[-1]
+        self.assertEqual((r["created_branch"], r["repo"]), ("feat/p", "myrepo"))
+
     def test_dash_C_expands_home(self):
         r = self.run_hook('git -C "$HOME/myrepo" branch feat/h', cwd=self.home)[-1]
         self.assertEqual((r["created_branch"], r["repo"]), ("feat/h", "myrepo"))

@@ -37,14 +37,14 @@ DRAFT = re.compile(r"(^|\s)--draft(\s|$)", re.M)
 # Branch created: all four forms -- `checkout -b`, `switch -c`, `worktree add
 # -b`, and bare `git branch <name>` (never -d/-D/-m/--list/-a).
 # Global options git takes before the subcommand (`-C dir`, `-c k=v`, flags).
-GIT = (r"\bgit(?:[^\S\n]+(?:-[Cc][^\S\n]+[^\s;&|]+|--?[\w-]+(?:=[^\s;&|]+)?))*[^\S\n]+")
+GIT = (r"\bgit(?P<opts>(?:[^\S\n]+(?:-[Cc][^\S\n]+[^\s;&|]+|--?[\w-]+(?:=[^\s;&|]+)?))*)[^\S\n]+")
 NEW_BRANCH = (
     re.compile(r".*" + GIT + r"(?:checkout[^\S\n]+-b|switch[^\S\n]+-c|worktree[^\S\n]+add[^\S\n]+-b)"
-               r"[^\S\n]+([^\s;&|]+)"),
-    re.compile(r".*" + GIT + r"branch[^\S\n]+([^-\n][^\s;&|]*)"),
+               r"[^\S\n]+(?P<name>[^\s;&|]+)"),
+    re.compile(r".*" + GIT + r"branch[^\S\n]+(?P<name>[^-\n][^\s;&|]*)"),
 )
-# The last `git -C <dir>` before the subcommand: where the command ran.
-GIT_C = re.compile(r".*\bgit(?:[^\S\n]+(?:-[Cc][^\S\n]+[^\s;&|]+|--?[\w-]+(?:=[^\s;&|]+)?))*?[^\S\n]+-C[^\S\n]+([^\s;&|]+)")
+# A `-C <dir>` among the options of the git that made the branch: where it ran.
+GIT_C = re.compile(r"(?:^|[^\S\n])-C[^\S\n]+([^\s;&|]+)")
 CHERRY_PICKED = re.compile(r"^\(cherry picked from commit ([a-f0-9]*)", re.M)
 
 
@@ -105,9 +105,10 @@ def main():
     cmd = text(alt(ti.get("command"), ""))
     if not GIT_OR_PR.search(cmd) or not cwd:
         return
-    c = GIT_C.search(cmd)
+    m = NEW_BRANCH[0].search(cmd) or NEW_BRANCH[1].search(cmd)
+    c = GIT_C.findall(m.group("opts")) if m else []
     if c:
-        cwd = os.path.join(cwd, os.path.expanduser(os.path.expandvars(c.group(1).strip("'\""))))
+        cwd = os.path.join(cwd, os.path.expanduser(os.path.expandvars(c[-1].strip("'\""))))
     if not gitrun.ok("rev-parse", "--git-dir", cwd=cwd):
         return
     top = gitrun.run("rev-parse", "--show-toplevel", cwd=cwd)
@@ -117,9 +118,8 @@ def main():
     if GH_PR_CREATE.search(cmd):
         emit("pr", repo, branch, {"title": "", "base": "", "draft": bool(DRAFT.search(cmd))})
 
-    m = NEW_BRANCH[0].search(cmd) or NEW_BRANCH[1].search(cmd)
     if m:
-        emit("branch", repo, branch, {"created_branch": m.group(1)})
+        emit("branch", repo, branch, {"created_branch": m.group("name")})
 
     # Identified from the commit trailer, not from the command, so a
     # `git commit` finishing a conflicted pick still counts.
