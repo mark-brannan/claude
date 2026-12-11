@@ -107,10 +107,8 @@ tracks difficulty, never effort.
 - **Render in the window.** "Render X" means show it inline with
   `show_widget` (load via ToolSearch; skip `read_me`), never a code block or
   a file link. Mermaid: pin the CDN script with SRI, and no `;` in message text.
-- **Every reference is a link I can click from where I sit.** A PR or an
-  issue is its full URL, never `repo#42` or a bare `#42`. A file is its
-  GitHub URL once pushed, else its absolute path; never a path relative
-  to some other repo, which the app reads against this session's folder.
+- **References click from anywhere.** PR or issue: `[repo#42](full URL)`;
+  bare `#42` only in a GitHub body of its own repo. File: `view-server url <path>`.
 - **No unprompted asides.** A keeper goes in a checkpoint file, silently.
   Output relayed from local commands (`/context` etc.) is not a prompt; say nothing.
 - No praise, no restating my question, no recap of what I watched, no pad.
