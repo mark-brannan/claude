@@ -115,6 +115,19 @@ class MeasureGitEventsTest(unittest.TestCase):
             self.assertEqual((r["kind"], r["created_branch"], r["repo"], r["branch"]),
                              ("branch", name, "myrepo", "main"), cmd)
 
+    def test_branch_created_after_git_global_options(self):
+        for cmd, name in (("git -C /tmp/x branch feat/a", "feat/a"),
+                          ("git -c user.name=x branch feat/b", "feat/b"),
+                          ("git -C /tmp/x -c k=v checkout -b feat/c", "feat/c"),
+                          ("git -C /tmp/x switch -c feat/d", "feat/d"),
+                          ("git --no-pager branch feat/e", "feat/e")):
+            self.assertEqual(self.run_hook(cmd)[-1]["created_branch"], name, cmd)
+
+    def test_global_options_do_not_make_other_commands_branches(self):
+        for cmd in ("git -C /tmp/x branch -d old", "git -C /tmp/x checkout main", "git -c k=v branch"):
+            self.run_hook(cmd)
+        self.assertEqual(self.rows(), [])
+
     def test_branch_name_ends_at_a_shell_operator(self):
         for cmd in ("git checkout -b feat;ls", "git checkout -b feat&&ls", "git checkout -b feat|cat"):
             self.log.unlink(missing_ok=True)
