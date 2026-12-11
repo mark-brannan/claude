@@ -233,11 +233,18 @@ class Gate(unittest.TestCase):
         (self.WORK / "h").write_text("three\n")
         gitq(self.WORK, "add", "--", "h")
         gitq(self.WORK, "commit", "-m", "three")
-        self.assertEqual(self.stop("checkout2", GH_PRS=theirs % head)[0], "silent", "the PR's head is the upstream tip")
-        gitq(self.WORK, "push", "origin", "fix-x")
-        self.assertEqual(self.stop("checkout2b", GH_PRS=theirs % head)[0], "block", "a head only in the history (already on main) is a stranger's")
+        self.assertEqual(self.stop("checkout2", GH_PRS=theirs % head)[0], "silent", "the PR's head is in the history")
         self.assertEqual(self.stop("checkout3", GH_PRS=theirs % ("0" * 40))[0], "block", "an unrelated head is a stranger's")
         self.assertEqual(self.stop("checkout4", GH_PRS=theirs % "--all")[0], "block", "an odd oid is no home")
+
+    def test_fork_pr_head_on_main_homes_no_branch(self):
+        self.repo("claude/other")
+        merged = subprocess.run(["git", "-C", str(self.ORIGIN), "rev-parse", "main"], check=True,
+                                capture_output=True, text=True).stdout.strip()
+        theirs = ('[{"url":"https://github.com/o/r/pull/7","isCrossRepository":true,'
+                  '"headRepositoryOwner":{"login":"stranger"},"headRefOid":"%s"}]')
+        self.assertEqual(self.stop("onmain1", GH_PRS=theirs % merged)[0], "block",
+                         "a stranger's PR head already on main is in every branch's history")
 
     def test_stacked_branch_published_under_its_own_name_is_not_homed_by_its_base(self):
         self.repo("claude/remote-name")
