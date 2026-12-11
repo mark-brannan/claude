@@ -285,9 +285,9 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
             waits.update(WAITS.findall(facts))
         if done:
             continue
-        quiet = silent_driver(job(sid), newest, now, idle) if sid != "-" else None
+        j = job(sid) if sid != "-" else None
+        quiet = silent_driver(j, newest, now, idle)
         if quiet and seen.note(f"{quiet[0].lower()} {parent} {sid}"):
-            j = job(sid)
             what = " ".join(str(j.get("needs") or j.get("detail") or "").split())[:120]
             print(f"{quiet[0]} {parent} {sid} {quiet[1]}m {what}".rstrip(), flush=True)
         verdict = "dead" if sid == "-" else liveness(sid)
