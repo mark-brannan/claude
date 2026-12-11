@@ -495,7 +495,7 @@ the shared `headless-run-cost` action, a `headless-run` upload nor a call of the
 is not in `metrics/dashboard/workflow-verdicts.json`; warm, one call per repo. Exit status is unchanged.
 
 A scheduled job in dotfiles' `~/.config/jobs` rebuilds both every four hours, and it is
-the only thing that harvests the CI artifacts before they expire. `~/.local/bin/cron-jobs install`
+the only scheduled harvest of the CI artifacts before they expire. `~/.local/bin/cron-jobs install`
 puts it on a machine.
 
 Verify: `cron-jobs status` shows its last run at exit 0, and the page's header shows a `built`
