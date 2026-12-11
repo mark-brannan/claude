@@ -137,7 +137,9 @@ def answer(a, S, print, leave, err):
         else:
             key = "-".join(x.replace("/", "-") for x in (kind, repo, ident, tail) if x)
             print(fixture("rest-" + key + ".json", '{"check_runs": []}' if tail == "check-runs" else
-                          '{"state": "pending", "statuses": []}' if tail == "status" else "[]"))
+                          '{"state": "pending", "statuses": []}' if tail == "status" else
+                          '{"number": %s, "title": "pr %s"}' % (ident, ident) if kind == "pulls" and ident
+                          and ident.isdigit() and not tail else "[]"))
     elif a[0] == "api" and "/compare/" in a[1]:
         base = a[1].split("/compare/")[1].split("...")[0]
         emit(fixture("compare-" + base + ".json",
@@ -694,6 +696,7 @@ class PrtTest(unittest.TestCase):
         self.assertIn("status=ready", text)
         self.assertIn(f"until: {REPO}#6 merges", text)
         self.assertIn("judgment: direction", text)
+        self.assertEqual(text.splitlines()[0].lstrip("# "), "Ship it?", "the title is the question, never the ref")
         self.prt("decide", f"{REPO}#6", "-", stdin="- **taste** · x? default: a · undo: b · risk: c",
                  code=1)
 
@@ -832,6 +835,8 @@ class PrtTest(unittest.TestCase):
         self.assertEqual([row[k] for k in ("fixed", "look_at", "pencil", "decide")], [1, 0, 2, 0])
         # A digest's PR has no item yet: spent makes one, so the run's ledger counts it.
         self.prt("spent", f"{REPO}#4", "a1", "--run", "prt-y")
+        made = next(f.read_text() for f in (self.T / "items").glob("*.md") if "run=prt-y" in f.read_text())
+        self.assertIn("pr 4", made, "the card it makes is titled by the PR's title")
         self.assertIn("cost tokens=1000000 usd=2.0 by=prt run=prt-y",
                       "".join(f.read_text() for f in (self.T / "items").glob("*.md")))
         # The estimate still reads the cost line with model= and effort= on it.
