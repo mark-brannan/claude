@@ -44,7 +44,7 @@ NEW_BRANCH = (
     re.compile(r".*" + GIT + r"branch[^\S\n]+([^-\n][^\s;&|]*)"),
 )
 # The last `git -C <dir>` before the subcommand: where the command ran.
-GIT_C = re.compile(r"\bgit(?:[^\S\n]+(?:-[Cc][^\S\n]+[^\s;&|]+|--?[\w-]+(?:=[^\s;&|]+)?))*?[^\S\n]+-C[^\S\n]+([^\s;&|]+)")
+GIT_C = re.compile(r".*\bgit(?:[^\S\n]+(?:-[Cc][^\S\n]+[^\s;&|]+|--?[\w-]+(?:=[^\s;&|]+)?))*?[^\S\n]+-C[^\S\n]+([^\s;&|]+)")
 CHERRY_PICKED = re.compile(r"^\(cherry picked from commit ([a-f0-9]*)", re.M)
 
 
@@ -107,7 +107,7 @@ def main():
         return
     c = GIT_C.search(cmd)
     if c:
-        cwd = os.path.join(cwd, os.path.expanduser(c.group(1).strip("'\"")))
+        cwd = os.path.join(cwd, os.path.expanduser(os.path.expandvars(c.group(1).strip("'\""))))
     if not gitrun.ok("rev-parse", "--git-dir", cwd=cwd):
         return
     top = gitrun.run("rev-parse", "--show-toplevel", cwd=cwd)

@@ -133,6 +133,18 @@ class MeasureGitEventsTest(unittest.TestCase):
         r = self.run_hook(f"git -C {other} branch feat/z", cwd=outside)[-1]
         self.assertEqual((r["created_branch"], r["repo"], r["branch"]), ("feat/z", "otherrepo", "trunk"))
 
+    def test_dash_C_chained_commands_use_the_matching_git(self):
+        other = self.home / "otherrepo"
+        other.mkdir()
+        git(other, "init", "-q", "-b", "trunk")
+        git(other, "commit", "-q", "--allow-empty", "-m", "x")
+        r = self.run_hook(f"git -C /nonexistent status; git -C {other} branch feat/q")[-1]
+        self.assertEqual((r["created_branch"], r["repo"]), ("feat/q", "otherrepo"))
+
+    def test_dash_C_expands_home(self):
+        r = self.run_hook('git -C "$HOME/myrepo" branch feat/h', cwd=self.home)[-1]
+        self.assertEqual((r["created_branch"], r["repo"]), ("feat/h", "myrepo"))
+
     def test_global_options_do_not_make_other_commands_branches(self):
         for cmd in ("git -C . branch -d old", "git -C . checkout main", "git -c k=v branch"):
             self.run_hook(cmd)
