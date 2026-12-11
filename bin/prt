@@ -10,6 +10,10 @@
 #                reads config.json's unattended_merge block)
 #         fix    an agent can move it: a conflict, a red check, bot threads,
 #                unsigned commits, or a fixup-hard PR's one retry on opus.
+#                A red that only a push-event run shows, where the
+#                pull_request-event run of the same job on the head passed
+#                and the branch is behind its base, is not a red check: it
+#                tested the stale branch alone, and the queue updates it.
 #                From its third round with a [blocker] or [should] bot
 #                thread open, the fixer is opus. `push` says how the round
 #                may push: `last` when its bot threads are all [nit] or
@@ -241,6 +245,12 @@ SAFETY = r"(^|/)hooks/|(^|/)settings(\.local)?\.json$|permission"
 # Safety paths a repo adds, keyed by its name: the code whose slip lets a
 # dangerous thing through.
 SAFETY_BY_REPO = {"languette": r"^languette/(guards/|(scan|run)\.py$)"}
+# Repos whose user has opted out of looking at goldens, keyed by name, with the
+# golden paths. In one, a PR labelled goldens-large, or touching only golden
+# paths (the label counts only when every path read is one), is not rendered:
+# the visual gate and a visual concern never reach the
+# user. Why: searoom's docs/decisions.md.
+GOLDENS_OPTOUT = {"searoom": r"^screenshots/goldens/"}
 # A red check whose remedy is a label only the user puts on: the mixed-loops
 # guard, called directly or through a reusable workflow.
 LABEL_GUARDS = re.compile(r"^check failing: (?:.+ / )?(mixed-loops)\b")
@@ -680,6 +690,7 @@ def facts(repo, pr):
     if pr["files"]["totalCount"] > len(paths):
         desk.append("files unread")
     safety = safety_rx(repo)
+    golden = GOLDENS_OPTOUT.get(repo.split("/")[-1], r"(?!)")
     login = (pr["author"] or {}).get("login") or ""
     bot_author = is_bot(pr["author"]) and login not in agents
     release = "autorelease: pending" in labels or pr["headRefName"].startswith("release-please--")
@@ -700,6 +711,9 @@ def facts(repo, pr):
          "pencils": len(pencils), "depends_on": depends, "desk": desk,
          "governing": [p for p in desk_paths if any(re.search(rx, p) for _, rx, g in DESK if g)],
          "safety": [p for p in paths if re.search(safety, p)],
+         "goldens_read": bool(paths) and all(re.search(golden, p) for p in paths),
+         "goldens_only": bool(paths) and pr["files"]["totalCount"] == len(paths)
+         and all(re.search(golden, p) for p in paths),
          "base_oid": pr.get("baseRefOid") or "", "approved_at": approved,
          "owner_yes": False, "yes_stale": "", "ci_form": False,
          "labels": sorted(labels), "behind": None, "draft": pr["isDraft"],
@@ -754,7 +768,7 @@ def unread_facts(repo, pr, err):
          "human_threads": 0, "judgment_threads": 0, "severe_threads": 0, "light_threads": 0,
          "threads_unread": True, "changes_requested": [], **ROUND_DEFAULTS,
          "human_asks": [], "pencils": 0, "depends_on": [], "desk": ["files unread"], "governing": [],
-         "safety": [], "base_oid": "", "approved_at": [], "owner_yes": False, "yes_stale": "",
+         "safety": [], "goldens_read": False, "goldens_only": False, "base_oid": "", "approved_at": [], "owner_yes": False, "yes_stale": "",
          "ci_form": False, "labels": [], "behind": None, "draft": False, "fork": False, "author": "",
          "bot_author": False, "release": False, "dependency": False, "auto_merge": "", "claims": [],
          "blockers": [], "carded": False, "rounds": 0, "retries": 0,
@@ -779,6 +793,70 @@ def read_blockers(f):
         f["blockers"], f["blockers_err"] = None, "not open" if rc == 3 else "unreadable"
     else:
         f["blockers"] = lines
+    return f
+
+
+def twin_excused(check_runs, workflow_runs, statuses):
+    """The failing check names a push-event run alone shows red, when the
+    pull_request-event run of the same job in the same workflow passed on
+    the same head; None when any red on the head is not such a twin. A
+    rerun's latest run is the one that counts."""
+    if any(s.get("state") in ("failure", "error") for s in statuses):
+        return None
+    runs = {w["check_suite_id"]: w for w in workflow_runs}
+    latest = {}
+    for c in check_runs:
+        w = runs.get((c.get("check_suite") or {}).get("id"))
+        key = (w and w.get("path"), w and w.get("event"), c["name"])
+        if (c.get("started_at") or "") >= (latest.get(key, {}).get("started_at") or ""):
+            latest[key] = c
+    # Passed means ran and succeeded: a skipped twin tested nothing.
+    passed = {(k[0], k[2]) for k, c in latest.items() if k[1] == "pull_request"
+              and c["status"] == "completed" and c["conclusion"] == "success"}
+    red = [(k, c) for k, c in latest.items() if c["status"] == "completed"
+           and c["conclusion"] not in ("success", "neutral", "skipped")]
+    if not red or any(k[1] != "push" or (k[0], k[2]) not in passed for k, _ in red):
+        return None
+    return sorted({k[2] for k, _ in red})
+
+
+def read_twins(f):
+    """A red head whose only reds are push-event twins of passing
+    pull_request-event runs, on a branch behind its base, reads as its other
+    checks do: the push run tested the branch alone, behind main, and the
+    pull_request run tested the merge with main. Any read that fails keeps
+    it red."""
+    if f["ci"] != "red" or not f["head_oid"]:
+        return f
+    def run(args):
+        p = sh(["gh", *args], check=False)
+        if p.returncode != 0:
+            raise ValueError(p.stderr)
+        return p.stdout
+    try:
+        sha, r = f["head_oid"], f"repos/{f['repo']}"
+        checks = ghrest.rest_pages(run, f"{r}/commits/{sha}/check-runs", "check_runs")
+        if not any(c["status"] == "completed" and c["conclusion"] not in ("success", "neutral", "skipped")
+                   for c in checks):
+            return f
+        runs = ghrest.rest_pages(run, f"{r}/actions/runs?head_sha={sha}", "workflow_runs")
+        statuses = ghrest.rest(run, f"{r}/commits/{sha}/status").get("statuses") or []
+        names = twin_excused(checks, runs, statuses)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return f
+    if not names:
+        return f
+    behind = behind_by(f["repo"], f)
+    if not behind:
+        return f
+    f["behind"] = behind
+    f["ci"] = ("pending" if any(c["status"] != "completed" for c in checks)
+               or any(s.get("state") == "pending" for s in statuses) else "green")
+    f["fix_first"] = f["conflicting"]
+    f["ci_twins"] = names
+    if f["blockers"]:
+        f["blockers"] = [l for l in f["blockers"]
+                         if not any(l.startswith(f"check failing: {n} (") for n in names)]
     return f
 
 
@@ -902,6 +980,9 @@ def read_rendered(f):
     field of its check run a reader can trust, so it is not read: a result
     that cannot be read counts as rendered."""
     f["rendered"] = f["fork"] or is_visual(f["repo"])
+    if (f["rendered"] and not f["fork"] and f["repo"].split("/")[-1] in GOLDENS_OPTOUT
+            and (f["goldens_only"] or ("goldens-large" in f["labels"] and f["goldens_read"]))):
+        f["rendered"] = False
     return f
 
 
@@ -1130,6 +1211,8 @@ def state_of(f):
              "current" if f["behind"] == 0 else
              f"behind {f['behind']}" if f["behind"] else "behind ?",
              f["ci"]]
+    if f.get("ci_twins"):
+        parts.append("push-event red only: " + ",".join(f["ci_twins"]))
     if f["bot_threads"]:
         parts.append(f"{f['bot_threads']} bot thread(s)")
     if f["pencils"]:
@@ -1209,7 +1292,9 @@ def ensure_item(f, repo):
     if i:
         return i, "found"
     i = new_id()
-    work_item("create", "--id", i, "--owner", "agent", "--repo", repo, "--brief", "-", f["title"],
+    # A card's title names its subject in words, never the ref (card-write skill).
+    title = f.get("title") or rest(f"repos/{repo}/pulls/{ref_of(f['ref'])[2]}")["title"]
+    work_item("create", "--id", i, "--owner", "agent", "--repo", repo, "--brief", "-", title,
               stdin=f"Triage {f['url']}: one critical review, fixes to the fixup contract.\n")
     work_item("log", i, f"home={f['ref']}")
     return i, "created"
@@ -1309,6 +1394,7 @@ def read_all(f, cards):
     if f["unread"] and f["ci"] == "unread":
         return f
     read_blockers(f)
+    read_twins(f)
     f["carded"] = None if cards is None else any(links(f["url"], r) for r in cards)
     if f["approved_at"] or "merge" in f["labels"]:
         read_yes(f)
@@ -1603,7 +1689,7 @@ def spent(args):
     usd, tokens = cost(args[1:])
     # A digest's PR may have no item yet: make it, so the run's ledger counts the spend.
     owner, name, n = parse_ref(args[0])
-    i, _ = ensure_item({"ref": args[0], "title": args[0],
+    i, _ = ensure_item({"ref": args[0],
                         "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
     cr = critical_review()
     row = cr.agent_row(agent_transcript(args[1]), args[0], run)
@@ -1648,7 +1734,7 @@ def decide(args):
              f"until: {args[0]} merges risk: {field['risk']} judgment: {kind}\n")
     i = new_id()
     work_item("create", "--id", i, "--owner", "human-ruling", "--repo", f"{owner}/{name}",
-              "--brief", "-", f"{args[0]}: {q[:70]}", stdin=brief)
+              "--brief", "-", q[:70], stdin=brief)
     work_item("log", i, "status=ready")
     print(i)
     return 0
@@ -1677,7 +1763,7 @@ def verdict(args):
     kind, value = (("visual", args[2].split("-")[1]) if args[2].startswith("visual") else
                    ("review", "done") if args[2] == "reviewed" else ("substantive", args[2]))
     owner, name, n = parse_ref(args[0])
-    i, _ = ensure_item({"ref": args[0], "title": args[0],
+    i, _ = ensure_item({"ref": args[0],
                         "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
     work_item("log", i, "prt", "verdict", f"kind={kind}", f"sha={args[1]}", f"value={value}",
               f"by={by}", *([f"note={note}"] if note else []))

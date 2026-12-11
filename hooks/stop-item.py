@@ -25,11 +25,14 @@ Which item, in order:
 A mint is `open`, owner `agent`. Never `ready`, no status line ever.
 
 What it writes (pencil):
-  - a minted item's brief is written once, at the mint: the first line of
-    the hand-off when the session wrote one, else of the prompt that Stop
+  - a minted item's brief is written once, at the mint: the whole hand-off
+    when the session wrote one, else the first line of the prompt that Stop
     sees, with one link line: the PR when there is one, else the session's
-    checkpoint log in the state repo. Never rewritten. Later Stops log only
-    `stop`, with `home=` when the PR changed.
+    checkpoint log in the state repo. Never rewritten. Its model and effort
+    are the hand-off's `model:` and `effort:` (the session's model without
+    one), and its `until` the pickup item's `until:`, else the hand-off's:
+    one word is logged as `until=`, an event with spaces goes in the brief.
+    Later Stops log only `stop`, with `home=` when the PR changed.
   - a claimed item keeps its brief; it gets a `stop` line on its first
     Stop and again on a later Stop once its last is a quarter of the lapse
     old, so a reader on another machine sees the claim live, and `home=`
@@ -126,6 +129,28 @@ def continues(handoff):
     return bool(handoff.strip())
 
 
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+
+
+def handoff_fact(handoff, key):
+    """The first word after `<key>:` in the hand-off, lowercased, else '': the
+    handoff skill's `model: sonnet` line, or `Model: opus · Effort: high`."""
+    m = re.search(rf"(?i)(?<![\w-]){key}:[ \t]*([\w.-]+)", handoff or "")
+    return m[1].lower() if m else ""
+
+
+def effort_of(handoff):
+    e = handoff_fact(handoff, "effort")
+    e = {"med": "medium"}.get(e, e)
+    return e if e in EFFORTS else "-"
+
+
+def handoff_until(handoff):
+    """The rest of the hand-off's `until:` line, else ''."""
+    m = re.search(r"(?im)^[ \t]*until:[ \t]*(.*?)[ \t]*$", handoff or "")
+    return m[1] if m else ""
+
+
 def handoff_home(handoff):
     """The PR a hand-off's `link:` line names, as o/r#n, else ''."""
     m = re.search(r"^link:\s*(\S+)", handoff or "", re.M)
@@ -220,17 +245,25 @@ def step(a):
         if not home and not continues(a.handoff):
             return "no item: no PR, and the session states no work continues"
         item = ids.new_item_id(time.time())
-        first = first_line(a.handoff) or first_line(a.prompt)
-        brief = brief_for(first, pr, checkpoint_link(a.checkpoint, a.items))
+        handoff = a.handoff.strip() if continues(a.handoff) else ""
+        first = first_line(handoff) or first_line(a.prompt)
+        text = handoff or first
+        until = a.until.strip() or handoff_until(handoff)
+        if len(until.split()) > 1 and handoff_until(text) != until:
+            text += f"\nuntil: {until}"
+        brief = brief_for(text, pr, checkpoint_link(a.checkpoint, a.items))
         if len(first) > 72:
             first = first[:71].rstrip() + "…"
         title = f"{a.repo or 'session'}: {first}" if first else f"{a.repo or 'session'} session {sid8}"
+        model = short_model(handoff_fact(handoff, "model"))
         work_item(env, "create", "--id", item, "--owner", "agent",
-                  "--repo", github_repo(a.work_root) or "-", "--model", short_model(a.model),
-                  "--brief", "-", title, stdin=brief)
+                  "--repo", github_repo(a.work_root) or "-",
+                  "--model", model if model != "-" else short_model(a.model),
+                  "--effort", effort_of(handoff), "--brief", "-", title, stdin=brief)
         # The `stop` line is how later Stops find the mint (find_item).
-        work_item(env, "log", item, "stop", *([f"home={home}"] if home else []))
-        return f"{item}: minted" + (f", home={home}" if home else "")
+        facts = ([f"home={home}"] if home else []) + ([f"until={until}"] if len(until.split()) == 1 else [])
+        work_item(env, "log", item, "stop", *facts)
+        return f"{item}: minted" + "".join(f", {w}" for w in facts)
 
     path = os.path.join(a.items, f"{item}.md")
     facts = dict(l.split("=", 1) for l in work_item(env, "fold", item).splitlines() if "=" in l)
@@ -258,7 +291,7 @@ def step(a):
 def main(argv):
     p = argparse.ArgumentParser(description="Write the session's work item.")
     for name in ("session", "items", "prompt", "pr", "checkpoint", "work-root",
-                 "repo", "model", "handoff"):
+                 "repo", "model", "handoff", "until"):
         p.add_argument(f"--{name}", default="")
     try:
         a = p.parse_args(argv)

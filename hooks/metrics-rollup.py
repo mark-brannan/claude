@@ -109,6 +109,8 @@ def load(paths):
                     break
                 v, i = dec.raw_decode(text, i)
                 vals.append(v)
+        except FileNotFoundError:
+            continue  # gone since the listing (a pull or prune moved it): nothing to roll up
         except (OSError, ValueError) as e:
             lib_state.trace_failure("metrics-rollup", "", e, stage=f"skip-file {p}")
             continue

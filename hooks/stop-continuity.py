@@ -500,6 +500,7 @@ class Stop:
         self.pi_branch_line = "none"
         self.pi_pr = "none"
         self.handoff = ""    # the hand-off a model wrote into the pickup item
+        self.until = ""      # and the until: its header carries
 
     def s(self, *keys, default=""):
         """$(printf '%s' "$metrics" | jq -r '.session.<keys> // <default>')"""
@@ -1203,6 +1204,7 @@ class Stop:
         # no empty line for an item that has none.
         if old_until:
             text += f"until: {old_until}\n"
+        self.until = old_until
         text += f"prompt: {prompt}\n---\n{body}\n"
         tmp = f"{f}.{os.getpid()}"
         try:
@@ -1226,7 +1228,8 @@ class Stop:
                           f"--items={self.SD}/items", f"--pr={self.pi_pr}", f"--checkpoint={self.ckpt}",
                           f"--work-root={self.pick_root}", f"--repo={self.pick_repo}",
                           f"--prompt={self.s('last_prompt')}",
-                          f"--model={self.s('model')}", f"--handoff={self.handoff}"], 60, capture=True)[1]
+                          f"--model={self.s('model')}", f"--handoff={self.handoff}",
+                          f"--until={self.until}"], 60, capture=True)[1]
         append(self.ckpt, f"\n## Session item\n\n{si_out or 'failed: stop-item.py did not run'}\n")
 
     # ------------------------------------------------------- curia digests

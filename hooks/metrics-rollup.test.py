@@ -128,6 +128,13 @@ class MetricsRollupTest(unittest.TestCase):
         self.assertIn("bad.json", rows[0]["stage"])
         self.assertIn("JSONDecodeError", rows[0]["error"])
 
+    def test_file_gone_since_the_listing_is_skipped_untraced(self):
+        self.put("sessions/a.json", {"session_id": "a"})
+        (self.m / "sessions/gone.json").symlink_to(self.m / "sessions/nowhere.json")
+        r = self.run_hook()
+        self.assertEqual([s["session_id"] for s in r["sessions"]], ["a"])
+        self.assertEqual(self.traced(), [])
+
     def test_nag_state_files_are_skipped_silently(self):
         self.put("sessions/a.json", {"session_id": "a"})
         self.put("live/48/x.nag.json", self.CONFLICTED)
