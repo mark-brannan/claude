@@ -1283,3 +1283,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261211t131130z
 - prune-worktrees speed from parallel repo sweeps only; no cross-run cache, no check skipped prune-worktrees uses 8 workers, a guess not measured against other counts Undo: revert ([#590](https://github.com/mark-brannan/claude/pull/590))
+
+### 20261211t223646z
+- demo-line-gate refuses a bare try-it N handed over as a demo line, like npm run try-it Undo: drop the try-it shape from SHAPES in hooks/demo-line-gate.py ([#602](https://github.com/mark-brannan/claude/pull/602))
