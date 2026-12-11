@@ -239,7 +239,8 @@ A card is read cold, by someone who was not in the session and cannot ask it.
   "signalk-lint#47": the reader does not remember what those are, has no
   quick way to look them up, and the number would not tell them what they
   need to know if they did. Name the subject in words; the link lives in
-  the brief.
+  the brief. This holds for an `agent` card too: the user reads those
+  sometimes, and words an agent reads cold work best in plain language.
 
 ## Check it before you write it
 
