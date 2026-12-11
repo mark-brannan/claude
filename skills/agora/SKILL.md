@@ -233,10 +233,26 @@ a PR or comments on an issue just to record a private ruling.
 
 ## The story, then the dialog
 
-The user's form, from the curia-loop roll, 2026-12-10: no long text
-inside the dialog. What the user needs in order to answer comes first, as
-an ordinary chat message with formatting and whitespace; the dialog
-under it holds a short, focused question and nothing else.
+**Two questions**, in the user's words: at the agora "the first
+question is 'do I have the information needed to understand this question
+and what is at stake?' then the implicit question to me is 'what is the
+answer?'" The story answers the first; the dialog asks only the second.
+No "blind defaults", no "What say you?" or "How shall they answer?":
+"these are just trash questions for the agora."
+
+**What is at stake is told by purpose**, the way `/arete-check` reasons
+it: trace the item up its chain of aims, from the epic through the
+project and the repo to the overarching values and the kind of life
+lived. The story names the aims the answers would serve differently, in
+the record's words, and leaves out a rung where every answer comes to
+the same thing.
+
+**No long text in the dialog**, in the user's words: "I do not like to
+have long text inside the ask user question dialogue. If there is a
+preamble, or context, then I want it before with nice formatting and
+whitespace." What the user needs in order to answer comes first, as an
+ordinary chat message; the dialog under it holds a short, focused
+question and nothing else.
 
 **The story** is the brief, laid out for reading, in this order. A part
 with nothing to say is left out, never padded.
@@ -252,7 +268,8 @@ the agent or the user ran into. A user story or plain background.>
 <Examples, known cases, a table, a chart: whatever lets the user see
 it. Lists and tables over paragraphs.>
 
-What's at stake.  <What each answer unblocks, costs or risks.>
+What's at stake.  <What each answer unblocks, costs or risks, and the
+higher aim it serves or sets back.>
 
 Not known.  <What nobody has checked, said plainly.>
 
