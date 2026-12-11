@@ -30,7 +30,7 @@ def _in_worktree(path: Path) -> bool:
 
 
 def allows(path: Path) -> bool:
-    if ".git" in path.parts or path.name.startswith(".env"):
+    if any(p.lower() == ".git" for p in path.parts) or path.name.lower().startswith(".env"):  # Mac disks ignore case
         return False
     if HOME not in path.parents:
         return False

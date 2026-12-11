@@ -41,6 +41,8 @@ class Allows(unittest.TestCase):
                   self.home / "claude/README.md",
                   self.home / "claude/.claude/worktrees",
                   self.state / ".git/config",
+                  self.state / ".GIT/config",
+                  self.home / "claude/.claude/worktrees/w1/.ENV",
                   self.home / "claude/.claude/worktrees/w1/.env.local",
                   Path("/etc/passwd")):
             self.assertFalse(layer.allows(p), p)
