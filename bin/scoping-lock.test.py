@@ -266,6 +266,76 @@ class ScopingLockTest(unittest.TestCase):
         self.assertEqual(subprocess.run([sys.executable, "-c", HELD, str(lock)]).returncode, 1,
                          "and the lock is released after each command")
 
+    def test_15_a_deleted_then_untracked_file_does_not_wedge_the_pull(self):
+        # The Stop hook drops a session's live metrics file and commits the
+        # deletion; metrics-live.py writes it again, untracked, on the next
+        # event. Until that commit is pushed, origin still tracks the path, so
+        # the rebase's checkout of origin would overwrite it and git refuses.
+        S = self.S
+        git("clone", "-q", "origin.git", "h", cwd=S)
+        git("clone", "-q", "origin.git", "i", cwd=S)
+        live = "state/global/metrics/live/ab/ab12-sid.json"
+        (S / "h" / live).parent.mkdir(parents=True)
+        (S / "h" / live).write_text('{"turn": 1}\n')
+        for args in (["add", live], ["commit", "-qm", "live file"], ["push", "-q", "origin", "HEAD:main"]):
+            git(*args, cwd=S / "h")
+        git("rm", "-q", live, cwd=S / "h")
+        git("commit", "-qm", "stop: drop the live file", cwd=S / "h")
+        (S / "h" / live).parent.mkdir(parents=True, exist_ok=True)  # git rm took the empty dir
+        (S / "h" / live).write_text('{"turn": 2}\n')
+        # Origin moves on, so the pull is a real rebase.
+        git("pull", "-q", "--rebase", cwd=S / "i")
+        git("commit", "-q", "--allow-empty", "-m", "another machine", cwd=S / "i")
+        git("push", "-q", "origin", "HEAD:main", cwd=S / "i")
+        rc, out = self.run_sl("h", "take", "state/global/curia/aside", "sid-aside", "read")
+        self.assertEqual(0, rc, out)
+        self.assertEqual('{"turn": 2}\n', (S / "h" / live).read_text(), "the writer's copy is back")
+        self.assertIn(live, subprocess.run(["git", "ls-files", "--others"], cwd=S / "h",
+                                           capture_output=True, text=True).stdout, "untracked, as it was")
+        gd = S / "h" / ".git"
+        self.assertFalse((gd / "claude-pull-aside").exists(), "nothing left aside")
+        self.assertIn("released:", self.run_sl("h", "release", "state/global/curia/aside", "sid-aside")[1])
+        # A killed run's leftover: dropped where the path is back on disk,
+        # restored where it is still absent.
+        left = gd / "claude-pull-aside" / "999"
+        gone = "state/global/metrics/live/cd/cd34-sid.json"
+        for f, body in ((live, '{"turn": 0}\n'), (gone, '{"turn": 9}\n')):
+            (left / f).parent.mkdir(parents=True, exist_ok=True)
+            (left / f).write_text(body)
+        self.assertEqual(0, self.run_sl("h", "release", "state/global/curia/aside", "sid-aside")[0])
+        self.assertEqual('{"turn": 2}\n', (S / "h" / live).read_text(), "the newer copy on disk wins")
+        self.assertEqual('{"turn": 9}\n', (S / "h" / gone).read_text(), "an absent path gets the leftover")
+        self.assertFalse((gd / "claude-pull-aside").exists(), "nothing left aside")
+
+    def test_16_a_failed_pull_puts_the_file_back(self):
+        # The same deleted-then-untracked file, but the rebase conflicts and
+        # is aborted: the take fails closed and the writer's copy is back.
+        S = self.S
+        git("clone", "-q", "origin.git", "j", cwd=S)
+        git("clone", "-q", "origin.git", "k", cwd=S)
+        live, x = "state/global/metrics/live/ef/ef56-sid.json", "state/global/clash.md"
+        (S / "j" / live).parent.mkdir(parents=True)
+        (S / "j" / live).write_text('{"turn": 1}\n')
+        for args in (["add", live], ["commit", "-qm", "live file"], ["push", "-q", "origin", "HEAD:main"]):
+            git(*args, cwd=S / "j")
+        git("rm", "-q", live, cwd=S / "j")
+        git("commit", "-qm", "stop: drop the live file", cwd=S / "j")
+        (S / "j" / x).write_text("j\n")
+        git("add", x, cwd=S / "j")
+        git("commit", "-qm", "j's clash", cwd=S / "j")
+        (S / "j" / live).parent.mkdir(parents=True, exist_ok=True)
+        (S / "j" / live).write_text('{"turn": 2}\n')
+        git("pull", "-q", "--rebase", cwd=S / "k")
+        (S / "k" / x).write_text("k\n")
+        for args in (["add", x], ["commit", "-qm", "k's clash"], ["push", "-q", "origin", "HEAD:main"]):
+            git(*args, cwd=S / "k")
+        rc, out = self.run_sl("j", "take", "state/global/curia/clash", "sid-clash", "read")
+        self.assertEqual((2, True), (rc, "cannot sync" in out), out)
+        self.assertEqual('{"turn": 2}\n', (S / "j" / live).read_text(), "the writer's copy is back")
+        self.assertIn(live, subprocess.run(["git", "ls-files", "--others"], cwd=S / "j",
+                                           capture_output=True, text=True).stdout, "untracked, as it was")
+        self.assertFalse((S / "j" / ".git" / "claude-pull-aside").exists(), "nothing left aside")
+
 
 if __name__ == "__main__":
     unittest.main()
