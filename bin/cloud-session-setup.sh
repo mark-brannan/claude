@@ -128,6 +128,8 @@ lib/pr_record.py
 lib/needs_a_hand.py
 lib/board_page.py
 lib/cards.py
+lib/view_server.py
+bin/view-server
 hooks/curia-roll.py
 hooks/curia_words.py
 hooks/session-metrics.jq

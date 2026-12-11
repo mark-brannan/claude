@@ -156,6 +156,18 @@ class PruneScratch(unittest.TestCase):
         self.run_tool("--delete")
         self.assertFalse(os.path.exists(os.path.dirname(p)))
 
+    def test_read_only_dir_inside_is_still_removed(self):
+        p = self.session("ro")
+        ro = os.path.join(p, "cache", "debs")
+        os.makedirs(ro)
+        open(os.path.join(ro, "a.deb"), "w").close()
+        os.chmod(ro, 0o555)
+        os.chmod(os.path.join(p, "cache"), 0o500)
+        backdate(p, 30)
+        rc, out = self.run_tool("--delete")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(os.path.exists(p), out)
+
     def test_unreadable_cwds_removes_nothing(self):
         s = self.tree()
         rc, out = self.run_tool("--delete", cwds=None)

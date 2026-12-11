@@ -394,7 +394,7 @@ def _not_enabled(err):
     """A 404, or a 403 in GitHub's words for a feature turned off; any other
     403 (no permission, a rate limit, SAML) is the check breaking."""
     s = str(err)
-    return "HTTP 404" in s or ("HTTP 403" in s and re.search(r"disabled|must be enabled", s, re.I) is not None)
+    return "HTTP 404" in s or ("HTTP 403" in s and re.search(r"disabled|must be enabled|not enabled", s, re.I) is not None)
 
 
 def repo_items(name, home, run=gh):
