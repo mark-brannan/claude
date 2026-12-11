@@ -116,11 +116,14 @@ grows fastest.
   Only the session holding the parent can relay; it keeps the batch's name.
   The successor reads the parent card and its log and nothing else.
 - **A winding-down driver adds no work.** From the moment the driver says
-  it is winding down or wants a hand-off, it starts no new worker, fixer
-  or sub-agent and resumes none. It lets the running ones finish and land,
-  and only then writes the hand-off, so the successor inherits nothing
-  half-done. It never stops an agent partway: that leaves conflicts and
-  duplicate work.
+  it is winding down or wants a hand-off, it starts no new child and no
+  new sub-agent for a notice, and resumes none. A running child finishes,
+  its own fix rounds included, and returns its outcome (`queued` and
+  `left` count); only then does the driver write the hand-off, so the
+  successor inherits nothing half-done. It never stops an agent partway:
+  that leaves conflicts and duplicate work. A hung one (`STALL`) is the
+  exception: it ends `left: hung`, is not resumed, and is named in the
+  hand-off.
 
 ## 2. Restate it, in three lines
 
