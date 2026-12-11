@@ -1415,8 +1415,12 @@ class PrtTest(unittest.TestCase):
         # A red the pull_request run shares, a push-only job, a failing status, a rerun: not excused.
         self.assertIsNone(mod.twin_excused(checks[:1] + [cr("goldens", pr_ev, "failure", "53:50")], runs, []))
         self.assertIsNone(mod.twin_excused([cr("deploy", push, "failure", "53:46")], runs, []))
+        self.assertIsNone(mod.twin_excused([cr("deploy", push, "failure", "53:46"),
+                                            cr("deploy", pr_ev, "skipped", "53:50")], runs, []))
         self.assertIsNone(mod.twin_excused(checks, runs, [{"state": "failure"}]))
         self.assertIsNone(mod.twin_excused(checks + [cr("goldens", pr_ev, "failure", "59:00")], runs, []))
+
+        statuses = []
 
         def answer(behind, fail=()):
             def sh(args, stdin=None, check=True):
@@ -1424,7 +1428,7 @@ class PrtTest(unittest.TestCase):
                 out = ("" if any(x in path for x in fail) else
                        json.dumps({"check_runs": checks}) if "/check-runs" in path else
                        json.dumps({"workflow_runs": runs}) if "/actions/runs" in path else
-                       json.dumps({"state": "success", "statuses": []}) if "/status" in path else
+                       json.dumps({"state": "pending", "statuses": statuses}) if "/status" in path else
                        str(behind) if "/compare/" in path else "")
                 return types.SimpleNamespace(returncode=0 if out else 1, stdout=out, stderr="")
             return sh
@@ -1440,6 +1444,9 @@ class PrtTest(unittest.TestCase):
         self.assertEqual((f["ci"], f["fix_first"], f["behind"], f["blockers"]), ("green", False, 8, []))
         self.assertEqual(mod.fix_work(f), [])
         self.assertIn("push-event red only: goldens", mod.state_of(f))
+        statuses.append({"context": "codecov", "state": "pending"})
+        self.assertEqual(read(8)["ci"], "pending")
+        statuses.clear()
         # Current with main, or any read that fails: the red stands.
         self.assertEqual(read(0)["ci"], "red")
         for what in ("/check-runs", "/actions/runs", "/status", "/compare/"):
