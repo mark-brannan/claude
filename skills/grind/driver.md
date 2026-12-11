@@ -15,6 +15,9 @@ Load the `workflow-authoring` skill, then write one script for the plan.
 First make the driver's own worktree of the state repo,
 `~/.claude/bin/worker-start -C <state repo checkout> --new grind-<parent-id>`:
 the walk, the arete brief and a report plan's reports are written there.
+The driver reaches it with `git -C` and absolute paths and never calls
+EnterWorktree: that strands every sub-agent already running, whose Bash
+the harness then refuses from the shared checkout, `cd` or not.
 
 - **Children come from the cards,** read before the script is written:
   number, repo, model, effort, the `After:` line and its kind,
