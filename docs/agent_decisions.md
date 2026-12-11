@@ -1265,3 +1265,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261211t065047z
 - card-write: the three word rules go in a new section before the check list, mirrored as check items 7 and 8 Undo: revert the hunk ([#584](https://github.com/mark-brannan/claude/pull/584))
+
+### 20261211t083550z
+- brief.md names both reader roles the user offered, side by side, neither picked over the other Undo: delete one role from skills/agora/brief.md ([#583](https://github.com/mark-brannan/claude/pull/583))
