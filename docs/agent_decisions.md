@@ -1274,3 +1274,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261211t083557z
 - the purpose rule names only the aims the answers would serve differently, so a card does not recite every rung Undo: delete the sentence's second half in skills/agora/SKILL.md ([#583](https://github.com/mark-brannan/claude/pull/583))
+
+### 20261211t125628z
+- scoping-lock copies the Stop hook's set-aside routine rather than sharing it; no hook edit Undo: revert the PR ([#587](https://github.com/mark-brannan/claude/pull/587))
