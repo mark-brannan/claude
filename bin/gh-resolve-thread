@@ -22,7 +22,8 @@
 # detached at or past the head commit of an open PR whose head is not yet on
 # its base and lives in the PR's own repo, not a fork: a prt fixer's
 # worktree, and also a worktree a finished session or sub-agent released by
-# detaching, or a stacked branch's checkout for its parent PR. Anywhere else they refuse and name the raw reply call, which auto
+# detaching, or a stacked branch's checkout for its parent PR. Anywhere else
+# they refuse and name the raw reply call, which auto
 # mode then judges.
 #
 # A cloud session answers GraphQL with HTTP 403. There the thread is named by
