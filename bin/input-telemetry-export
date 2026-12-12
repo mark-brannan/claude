@@ -10,8 +10,8 @@
 #   desk.input.keys, .clicks, .scroll, .move   counts in that 5 s
 #   desk.input.afk                             seconds away, 0 to 5
 #   desk.input.window{category}                seconds in that category, 0 to 5
-# Every point carries the resource attribute host.name. VictoriaMetrics stores
-# the dots as underscores (desk_input_keys). A bucket with no point is no data,
+# Every point carries the resource attribute host.name. VictoriaMetrics keeps
+# the dots (desk.input.keys). A bucket with no point is no data,
 # never zero input. The bucket still in progress is never sent.
 #
 # input-export's per-minute files are untouched: this tool shares its category
