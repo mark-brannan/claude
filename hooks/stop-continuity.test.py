@@ -1000,7 +1000,8 @@ class StopContinuityTest(unittest.TestCase):
 
         # --- secret-shaped new files: held back and named, the rest salvaged
         # The wip ref is pushed, and `.gitignore` was the only filter on `add
-        # -A`. A credential stays on disk and the note names it; the salvage
+        # -A`. A credential new since HEAD, untracked or staged by the
+        # session, stays on disk and the note names it; the salvage
         # itself is never refused for it. The public half of a key pair is
         # ordinary work.
         secrets = [".env", ".env.local", "id_ed25519", "x.pem", "x.key", "ID_RSA", "sub/secrets/token"]
@@ -1009,6 +1010,9 @@ class StopContinuityTest(unittest.TestCase):
             (SWORK / p).write_text("hunter2\n")
         (SWORK / "id_ed25519.pub").write_text("ssh-ed25519 AAAA t\n")
         (SWORK / "new-work.txt").write_text("ordinary\n")
+        # Staged by the session itself is no different: new since HEAD.
+        w.gitq(SWORK, "add", ".env")
+        w.gitq(SWORK, "add", "-N", "x.key")
         snapshot()
         CKPT = stop_salvage()
         self.has("secret-shaped files: the rest salvaged", rf"salvaged to .{WIP}. and pushed it", CKPT)

@@ -1046,12 +1046,19 @@ class Stop:
         # moved straight off again, below, before anything is pushed. The
         # branch never keeps it.
         #
-        # A new file shaped like a credential (secret_shaped) is unstaged
-        # again before the commit: the wip ref is pushed, and `.gitignore` is
-        # the only other filter on `add -A`. It stays on disk, and every note
-        # from here on names it; the rest of the salvage goes ahead.
-        held = [f for f in gitrun.exact("-C", work_root, "ls-files", "-z", "--others",
-                                        "--exclude-standard").stdout.split("\0")
+        # A file new since HEAD and shaped like a credential (secret_shaped)
+        # is unstaged again before the commit, however it came to be staged
+        # (untracked, or a session's own `git add`): the wip ref is pushed, and
+        # `.gitignore` is the only other filter on `add -A`. It stays on disk,
+        # and every note from here on names it; the rest of the salvage goes
+        # ahead. A file HEAD already has is in history and salvages as before.
+        wip_ref = f"wip/{sid}"
+        head_before = git("-C", work_root, "rev-parse", "HEAD")[1]
+        if not head_before or not git_ok("-C", work_root, "add", "-A"):
+            git_ok("-C", work_root, "reset", "-q")
+            return self.sc_note("refused: could not stage the files — files left as they were")
+        held = [f for f in gitrun.exact("-C", work_root, "diff", "--cached", "-z", "--name-only",
+                                        "--no-renames", "--diff-filter=A", "HEAD").stdout.split("\0")
                 if f and secret_shaped(f)]
         held_tail = ("; held back as secret-shaped, on disk only and never committed: "
                      + ", ".join(f"`{f}`" for f in held)) if held else ""
@@ -1059,11 +1066,6 @@ class Stop:
         def note(msg):
             return self.sc_note(msg + held_tail)
 
-        wip_ref = f"wip/{sid}"
-        head_before = git("-C", work_root, "rev-parse", "HEAD")[1]
-        if not head_before or not git_ok("-C", work_root, "add", "-A"):
-            git_ok("-C", work_root, "reset", "-q")
-            return note("refused: could not stage the files — files left as they were")
         if held and not git_ok("--literal-pathspecs", "-C", work_root, "reset", "-q", "--", *held):
             git_ok("-C", work_root, "reset", "-q")
             return note("refused: could not unstage the secret-shaped files — nothing committed, "
