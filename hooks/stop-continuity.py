@@ -383,13 +383,13 @@ def inside(path, root):
     return p == r or p.startswith(r.rstrip("/") + "/")
 
 
-def secret_shaped(path):
-    """Whether a repo-relative path looks like a credential (SECRET_NAMES)."""
     parts = path.lower().split("/")
     name = parts[-1]
+    if any(d in SECRET_DIRS for d in parts[:-1]) or parts[-2:] == [".docker", "config.json"]:
+        return True
     if name.startswith("id_") and name.endswith(".pub"):
         return False  # the public half of an ssh key pair
-    if any(fnmatch.fnmatchcase(name, pat) for pat in SECRET_NAMES):
+    return any(fnmatch.fnmatchcase(name, pat) for pat in SECRET_NAMES)
         return True
     return any(d in SECRET_DIRS for d in parts[:-1]) or parts[-2:] == [".docker", "config.json"]
 
