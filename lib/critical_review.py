@@ -56,8 +56,9 @@ USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_crea
 
 
 FAMILIES = ("fable", "opus", "sonnet", "haiku")
-# The reviewer is the first of these that coded none of the PR.
-PREFERENCE = ("opus", "fable", "sonnet", "haiku")
+# What each tier runs on when the caller names no model (the CI workflow's
+# defaults); the deep tier is also what a review typed in a session takes.
+TIER_FAMILY = {"deep": "opus", "default": "sonnet"}
 # `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
 TRAILER = re.compile(r"^co-authored-by:\s*(.*?)\s*<[^>]*anthropic[^>]*>", re.I | re.M)
 # The line `reviewer` prints, which the row reads back from the review's window.
@@ -75,14 +76,29 @@ def coders(text):
     return collections.Counter(f for f in map(family, TRAILER.findall(text or "")) if f)
 
 
-def pick_reviewer(present):
-    """(reviewer, note): the first family in PREFERENCE not in present. When
-    every family is present, the least present one, and a note saying so."""
-    free = [f for f in PREFERENCE if not present.get(f)]
+def pick_reviewer(present, tier="deep", tier_family=None):
+    """(reviewer, note), by the CI review's rules (mark-brannan/.github
+    claude-review.yml, whose tier step this ports). The tier names a family
+    (tier_family; TIER_FAMILY's when None) and a switch goes up, never down,
+    and only on the deep tier: the tier's family stands while it coded none of
+    the PR; else the first of (opus, fable) that coded none of it, Fable's
+    tier stepping to Opus first; when both coded it, the least present. The
+    default tier's family stands whoever coded the PR, except that Haiku
+    reviews no PR another family coded: Sonnet stands in."""
+    fam = tier_family or TIER_FAMILY[tier]
+    note = "" if present else "no trailer names the coder; pass --coder"
+    if tier != "deep":
+        if fam == "haiku" and any(present.get(f) for f in ("fable", "opus", "sonnet")):
+            return "sonnet", "Haiku reviews no PR another family coded; Sonnet stands in"
+        return fam, note
+    if not present.get(fam):
+        return fam, note
+    order = ("fable", "opus") if fam == "fable" else ("opus", "fable")
+    free = [f for f in order if not present.get(f)]
     if free:
-        return free[0], "" if present else "no trailer names the coder; pass --coder"
-    least = min(PREFERENCE, key=lambda f: present[f])
-    return least, f"every family coded this PR; {least} is the least present"
+        return free[0], ""
+    least = min(order, key=lambda f: present[f])
+    return least, f"every family of ({', '.join(order)}) coded this PR; {least} is the least present"
 
 
 def pr_text(pr):
@@ -363,20 +379,30 @@ def save_agent(row):
 
 
 def main(argv):
-    """`reviewer <PR> [--coder <model>]`: print the coder's families and the reviewer's.
-    The excluded set is --coder plus the PR's trailer families."""
-    if len(argv) not in (2, 4) or argv[0] != "reviewer" or argv[2:3] not in ([], ["--coder"]):
-        sys.exit("usage: critical_review.py reviewer <PR> [--coder <model>]")
+    """`reviewer <PR> [--coder <model>] [--tier default|deep] [--tier-model <model>]`:
+    print the coder's families and the reviewer's. The excluded set is --coder
+    plus the PR's trailer families. A review typed in a session is deep."""
+    usage = ("usage: critical_review.py reviewer <PR> [--coder <model>] "
+             "[--tier default|deep] [--tier-model <model>]")
+    if len(argv) < 2 or argv[0] != "reviewer" or len(argv) % 2:
+        sys.exit(usage)
+    opts = dict(zip(argv[2::2], argv[3::2]))
+    if len(opts) != len(argv[2:]) // 2 or set(opts) - {"--coder", "--tier", "--tier-model"}:
+        sys.exit(usage)
+    tier = opts.get("--tier", "deep")
+    if tier not in TIER_FAMILY:
+        sys.exit(f"--tier {tier}: not a tier ({', '.join(TIER_FAMILY)})")
+    for flag in ("--coder", "--tier-model"):
+        if flag in opts and not family(opts[flag]):
+            sys.exit(f"{flag} {opts[flag]}: not a model family ({', '.join(FAMILIES)})")
     present = collections.Counter()
-    if len(argv) == 4:
-        if not family(argv[3]):
-            sys.exit(f"--coder {argv[3]}: not a model family ({', '.join(FAMILIES)})")
-        present[family(argv[3])] += 1
+    if "--coder" in opts:
+        present[family(opts["--coder"])] += 1
     text = pr_text(argv[1])
-    if text is None and len(argv) == 2:
+    if text is None and "--coder" not in opts:
         sys.exit(f"gh could not read {argv[1]}")
     present += coders(text)
-    reviewer, note = pick_reviewer(present)
+    reviewer, note = pick_reviewer(present, tier, family(opts.get("--tier-model")))
     print(f"coder={','.join(sorted(present)) or 'unknown'} reviewer={reviewer}"
           + (f" ({note})" if note else ""))
 
