@@ -139,5 +139,59 @@ class TakeoverTest(unittest.TestCase):
         self.assertEqual(r.returncode, 2)
 
 
+class VerdictCacheTest(TakeoverTest):
+    """verdict() in one process: each registry file opens once, and the
+    answers are state.holder_liveness's."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(HERE))
+        import sidlive
+        import state
+        self.sidlive, self.state = sidlive, state
+        self.saved = {k: os.environ.get(k) for k in ("CLAUDE_SESSIONS_DIR", "CLAUDE_PROC_ROOT")}
+        os.environ["CLAUDE_SESSIONS_DIR"], os.environ["CLAUDE_PROC_ROOT"] = str(self.reg), str(self.proc)
+        sidlive.reread()
+
+    def tearDown(self):
+        for k, v in self.saved.items():
+            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+        self.sidlive.reread()
+        super().tearDown()
+
+    def test_each_registry_file_opens_once_per_run(self):
+        ids = [f"{n:08x}-0000-0000-0000-000000000000" for n in range(6)]
+        for sid in ids:
+            self.session(sid)
+        opened = []
+        real = open
+
+        def counting(path, *a, **k):
+            if str(path).startswith(str(self.reg)):
+                opened.append(str(path))
+            return real(path, *a, **k)
+
+        builtins = __import__("builtins")
+        builtins.open = counting
+        try:
+            for sid in ids:
+                self.sidlive.verdict(sid[:8])
+            self.sidlive.verdict("ffffffff")
+        finally:
+            builtins.open = real
+        self.assertEqual(len(opened), 6)
+        self.assertEqual(len(set(opened)), 6)
+
+    def test_verdicts_match_holder_liveness(self):
+        self.session(HOLDER, status="busy")
+        self.session("dddddddd-dead", alive=False)
+        self.session("eeeeeeee-idle")
+        self.prompted_elsewhere()
+        for sid in (HOLDER, "dddddddd-dead", "eeeeeeee-idle", "cccccccc-other", "nobody"):
+            want = self.state.holder_liveness(sid, 0, str(self.reg), str(self.proc))
+            got = self.sidlive.verdicts(sid[:8]).get(sid)
+            self.assertEqual(got, None if sid == "nobody" else want, sid)
+
+
 if __name__ == "__main__":
     unittest.main()

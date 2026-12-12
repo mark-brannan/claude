@@ -29,10 +29,41 @@ TAKEOVER_NOTICE at a writer."""
 import os
 import subprocess
 import sys
+import time
 
 import state
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+
+
+_ROWS = {}
+
+
+def _rows(reg):
+    """The registry's entries, read once per process per directory: a
+    `work-item list` asks for a verdict per holder, and each read opens
+    every file in the directory. A process is short; reread() drops it."""
+    if reg not in _ROWS:
+        _ROWS[reg] = state._registry(reg)
+    return _ROWS[reg]
+
+
+def reread():
+    _ROWS.clear()
+
+
+def _liveness(sid, grace, rows, proc):
+    """state.holder_liveness for a session id, over rows already read."""
+    now_ms = time.time() * 1000
+    best = "dead"
+    for e in rows:
+        if e.get("sessionId") != sid:
+            continue
+        others = [o for o in rows if o.get("pid") != e.get("pid") and o.get("sessionId") != sid]
+        v = state._entry_liveness(e, others, grace, proc, now_ms)
+        if state._LIVENESS_RANK[v] > state._LIVENESS_RANK[best]:
+            best = v
+    return best
 
 
 def verdicts(target, grace=0, worktree=False):
@@ -44,14 +75,14 @@ def verdicts(target, grace=0, worktree=False):
         return {}
     reg = os.environ.get("CLAUDE_SESSIONS_DIR") or state.sessions_dir()
     proc = os.environ.get("CLAUDE_PROC_ROOT") or "/proc"
-    rows = [e for e in state._registry(reg) if isinstance(e.get("sessionId"), str) and e["sessionId"]]
+    rows = [e for e in _rows(reg) if isinstance(e.get("sessionId"), str) and e["sessionId"]]
     if worktree:
         t = os.path.realpath(target)
         ids = {e["sessionId"] for e in rows
                if isinstance(e.get("cwd"), str) and state._worktree_of(e["cwd"], t) == t}
     else:
         ids = {e["sessionId"] for e in rows if e["sessionId"].startswith(target)}
-    return {i: state.holder_liveness(i, grace, reg, proc) for i in ids}
+    return {i: _liveness(i, grace, _rows(reg), proc) for i in ids}
 
 
 def verdict(prefix, grace=0):
