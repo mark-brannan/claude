@@ -1004,7 +1004,8 @@ class StopContinuityTest(unittest.TestCase):
         # session, stays on disk and the note names it; the salvage
         # itself is never refused for it. The public half of a key pair is
         # ordinary work.
-        secrets = [".env", ".env.local", "id_ed25519", "x.pem", "x.key", "ID_RSA", "sub/secrets/token"]
+        secrets = [".env", ".env.local", "id_ed25519", "x.pem", "x.key", "ID_RSA", "sub/secrets/token",
+                   "sub/secrets/id_rsa.pub"]
         for p in secrets:
             (SWORK / p).parent.mkdir(parents=True, exist_ok=True)
             (SWORK / p).write_text("hunter2\n")
