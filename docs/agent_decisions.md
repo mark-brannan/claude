@@ -1319,3 +1319,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t131808z
 - the Stop salvage salvages .env.example, .env.sample and .env.template as committed placeholders, an exception to the .env.* shape Undo: drop the placeholder exemption in secret_shaped ([#608](https://github.com/mark-brannan/claude/pull/608))
+
+### 20261212t132514z
+- friction pass skips a session whose every prompt record is promptSource sdk with no origin object only the friction pass skips it; user_turns, decisions and last_prompt unchanged ([#612](https://github.com/mark-brannan/claude/pull/612))
