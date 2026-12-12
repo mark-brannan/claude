@@ -153,9 +153,10 @@ run's ratio. The meter does not see a running batch's spend until it is
 spent, and a second order would buy the same lag twice. Zero or
 less: print `pace: meter N%, even spend M%, on pace` and stop, before the
 survey; above zero, the proposal's budget line shows both figures. With no meter (the CLI, or a
-status other than `ok`), a percent or `drain` cannot be converted: say so
-in one line and take dollars. Under `--unattended` there is no one to
-take them from: log the line and stop, no batch.
+status other than `ok`), a percent converts by the last ratio a grind log
+recorded, or `plan.week_usd` over 100, and the proposal says which;
+`pace` and `drain` read `percentUsed` and cannot run: say so in one line
+and stop.
 
 Those dollars count CI's review runs, and a driver's live figure does
 not. CI's part is measured from the same output,
