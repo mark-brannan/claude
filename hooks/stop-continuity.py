@@ -391,6 +391,8 @@ def secret_shaped(path):
         return True
     if name.startswith("id_") and name.endswith(".pub"):
         return False  # the public half of an ssh key pair; the name globs only
+    if name in (".env.example", ".env.sample", ".env.template"):
+        return False  # a committed placeholder, not the values
     return any(fnmatch.fnmatchcase(name, pat) for pat in SECRET_NAMES)
 
 

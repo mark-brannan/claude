@@ -1010,6 +1010,7 @@ class StopContinuityTest(unittest.TestCase):
             (SWORK / p).parent.mkdir(parents=True, exist_ok=True)
             (SWORK / p).write_text("hunter2\n")
         (SWORK / "id_ed25519.pub").write_text("ssh-ed25519 AAAA t\n")
+        (SWORK / ".env.example").write_text("TOKEN=\n")  # a placeholder, committed on purpose
         (SWORK / "new-work.txt").write_text("ordinary\n")
         # Staged by the session itself is no different: new since HEAD.
         w.gitq(SWORK, "add", ".env")
@@ -1020,16 +1021,18 @@ class StopContinuityTest(unittest.TestCase):
         for p in secrets:
             self.has(f"secret-shaped files: {p} named as held back", rf"held back as secret-shaped.*`{re.escape(p)}`",
                      CKPT)
-        salvaged("secret-shaped files", "?? .aws/\n?? .docker/\n?? .env\n?? .env.local\n?? ID_RSA\n?? id_ed25519\n?? id_ed25519.pub\n"
+        salvaged("secret-shaped files", "?? .aws/\n?? .docker/\n?? .env\n?? .env.example\n?? .env.local\n?? ID_RSA\n?? id_ed25519\n?? id_ed25519.pub\n"
                                         "?? new-work.txt\n?? sub/\n?? x.key\n?? x.pem")
         on_wip = w.git(SORIGIN, "ls-tree", "-r", "--name-only", WIP).split("\n")
         self.assertIn("new-work.txt", on_wip, "the ordinary new file is on the wip ref")
         self.assertIn("id_ed25519.pub", on_wip, "the public key is on the wip ref")
+        self.assertIn(".env.example", on_wip, "the placeholder .env.example is on the wip ref")
         for p in secrets:
             self.assertNotIn(p, on_wip, f"{p} is not on the wip ref")
             self.assertTrue((SWORK / p).exists(), f"{p} is still on disk")
         (SWORK / "new-work.txt").unlink()
         (SWORK / "id_ed25519.pub").unlink()
+        (SWORK / ".env.example").unlink()
 
         # ... and when the secrets are all that is dirty: nothing committed,
         # nothing pushed, the paths still named.
