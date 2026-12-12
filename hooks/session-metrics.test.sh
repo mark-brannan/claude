@@ -276,6 +276,11 @@ eq "a person's rebuke in a desktop session counts" '1' "$(sdk_fric "you idiot, n
 eq "a session with one human prompt is read as before" '2' \
    "$({ fq "$grader"; pu "$grader"; fa; fq "you idiot"; pu "you idiot" '{"kind":"human"}'; fa; } \
       | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total')"
+# A prompt record with no promptSource (an older or resumed transcript) among
+# sdk ones keeps the session a person's: both prompts are read as before.
+eq "a prompt record without promptSource among sdk ones keeps the session a person's" '2' \
+   "$({ fq "$grader"; pu "$grader"; fa; fq "you idiot"; pu "you idiot" | jq -c 'del(.promptSource, .turnOrigin)'; fa; } \
+      | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total')"
 # A harness that types a person's words as "sdk" with no origin, but marks the
 # turn human, is still the user speaking.
 eq "an sdk prompt whose turnOrigin is human still counts" '1' \

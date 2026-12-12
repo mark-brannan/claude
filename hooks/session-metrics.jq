@@ -220,9 +220,12 @@ to_entries as $E
 # the state repo's state/global/log/2026-08-21-friction-metric-spec.md
 
 # A script-driven session (`claude -p`, the SDK) is not the user speaking: every prompt
-# record has promptSource "sdk", no `origin` object and a turnOrigin other than "human".
+# record (a non-sidechain user record that is not a tool result) has promptSource
+# "sdk", no `origin` object and a turnOrigin other than "human"; a record with no
+# promptSource keeps the session a person's.
 | ([ $E[].value | select(.type == "user" and (.isSidechain | not)
-                         and (.promptSource // "") != "") ]
+                         and (.message.content | type == "string"
+                              or any(.[]?; .type == "text"))) ]
    | length > 0 and all(.promptSource == "sdk" and ((.origin | type) != "object")
                         and (.turnOrigin // "") != "human")) as $headless
 
