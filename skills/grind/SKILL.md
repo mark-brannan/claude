@@ -1,6 +1,6 @@
 ---
 name: grind
-description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "/grind pace --unattended" (a scheduled run, no yes), "/grind all" (what the whole backlog would cost, nothing filed), "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
+description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "/grind pace --unattended" (the order is the yes), "/grind all" (what the whole backlog would cost, nothing filed), "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
 argument-hint: "<budget|all> [--until <time>] [--pr-cap N] [--unattended]"
 disable-model-invocation: true
 ---
@@ -45,10 +45,8 @@ split into plans, the batch's stops, and what a grind driver runs,
 - `--pr-cap N` ends new work once N of the batch's PRs are open and
   waiting on the user, counted across the plans. No flag, no cap:
   `limits.grind.pr_cap` is 0.
-- `--unattended` is the order for a scheduled run: the order is the yes.
-  It goes only with `pace`, the one budget that limits itself when the
-  same order runs again; any other budget, say so in one line and stop.
-  §5 says what that yes takes.
+- `--unattended` makes the order the yes, with any budget; §5 says what
+  that yes takes.
 
 The budget, the clock and the flags are the only stops. A stop ends new
 work: no child starts after it, a child already started runs to its end,
