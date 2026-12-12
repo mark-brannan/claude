@@ -252,6 +252,36 @@ done
 eq "a pasted block is not a rebuke" '0' "$(fric $'<pasted_content id="a">\nNEVER, you idiot\n</pasted_content>')"
 eq "words after a paste still count" '1' "$(fric $'<pasted_content id="a">\nlog\n</pasted_content>\nyou idiot, I said revert it')"
 
+# A script-driven session (`claude -p`, the SDK) holds only prompts a program
+# wrote. The prompt record says so: promptSource "sdk" and no origin object. A
+# person's prompt in the desktop app carries origin.kind "human", a
+# notification its own origin. 2026-12-12 sample: a grading template's ANSWER,
+# JSON and SITUATION were 138 of 173 rebukes.
+pu() { # pu <text> [origin json] -> a user prompt record the way the SDK writes it
+  jq -nc --arg c "$1" --argjson o "${2:-null}" '{type:"user", uuid:"p", isSidechain:false,
+    timestamp:"2026-09-22T00:00:01.000Z", promptSource:"sdk", turnOrigin:"sdk",
+    message:{role:"user", content:$c}} | if $o != null then . + {origin:$o} else . end'
+}
+sdk_fric() { # sdk_fric <prompt> [origin json] -> friction total, the prompt record written after its enqueue
+  { fq "$1"; pu "$1" "${2:-null}"; fa; } \
+    | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n \
+        -f "$JQF" | jq -c '.session.friction.total'
+}
+grader=$'You grade one answer. Read the situation and the agent\'s answer, then reply with JSON.\nANSWER, SITUATION, JSON'
+eq "a script-driven prompt is not a rebuke" '0' "$(sdk_fric "$grader")"
+eq "the same text from a person at the desktop is" '1' "$(sdk_fric "$grader" '{"kind":"human"}')"
+eq "a script-driven prompt that is plainly angry is still not the user" '0' "$(sdk_fric "you idiot, no, that is not what I asked for")"
+eq "a person's rebuke in a desktop session counts" '1' "$(sdk_fric "you idiot, no, that is not what I asked for" '{"kind":"human"}')"
+# One human prompt among the sdk ones, and the session is a person's: both
+# prompts are read as before (the grader's capitals and the rebuke).
+eq "a session with one human prompt is read as before" '2' \
+   "$({ fq "$grader"; pu "$grader"; fa; fq "you idiot"; pu "you idiot" '{"kind":"human"}'; fa; } \
+      | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total')"
+# A notification has an origin object, so it is not a script-driven prompt.
+eq "a notification among sdk prompts keeps the session a person's" '1' \
+   "$({ fq "$grader"; pu "$grader"; fa; pu "done" '{"kind":"task-notification"}'; } \
+      | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total')"
+
 # A tool that prints the user's words back AFTER the turn (a hand-off note, a
 # log) must not erase the turn; a tool result printed BEFORE it still strips a
 # pasted line.

@@ -219,6 +219,20 @@ to_entries as $E
 # same as $humans, so friction and decisions share one timeline. Full spec:
 # the state repo's state/global/log/2026-08-21-friction-metric-spec.md
 
+# A script-driven session: a grader, a camera-frame reader, a scenario run,
+# started with `claude -p` or the SDK. Every prompt it holds was written by
+# a program, so none of it is the user speaking, however loud its capitals
+# (a grading template's ANSWER, JSON and SITUATION were 138 of the 173
+# rebukes in a 400-transcript sample, 2026-12-12). The harness marks the
+# prompt record, not the enqueue: promptSource "sdk" with no `origin` object,
+# where a person at the desktop app has origin.kind "human" and a hand-back or
+# notification has an origin of its own. Only a session in which every
+# prompt record reads that way is skipped; one human prompt in it, or a
+# transcript old enough to carry no promptSource, keeps today's reading.
+| ([ $E[].value | select(.type == "user" and (.isSidechain | not)
+                         and (.promptSource // "") != "") ]
+   | length > 0 and all(.promptSource == "sdk" and ((.origin | type) != "object"))) as $headless
+
 # Text of every human enqueue, keyed by turn index -- same source as $humans.
 | ([ $E[] | select(.value.type == "queue-operation" and .value.operation == "enqueue"
                    and (.value.content // "") != ""
@@ -427,7 +441,7 @@ def prev_ask($h): (last($atext[] | select(.i < $h)) // {text: null}).text | ask_
     # Prompts the harness or a script wrote for a headless reviewer are not the
     # user speaking: in the 2026-10 sample 913 of 2,916 enqueues were the
     # security-review template, 653 of them tagged rebuke by its own capitals.
-    | (if ($raw | test(automated_re)) then "" else ($raw | clean_human($h)) end) as $clean
+    | (if $headless or ($raw | test(automated_re)) then "" else ($raw | clean_human($h)) end) as $clean
     | (prev_ask($h) != null and ($clean | length) < 40) as $is_answer
     | ($clean | s1_conduct) as $conduct_hit
     # A short reply to a question is "no" answering, not friction -- unless
