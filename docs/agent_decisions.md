@@ -1307,3 +1307,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t124544z
 - Also fixed the REST twin lib/resolve_thread_rest.py (same detached rule, same gap); branch-name path left unchanged for fork PRs ([#610](https://github.com/mark-brannan/claude/pull/610))
+
+### 20261212t125019z
+- the Stop salvage's secret screen covers every file new since HEAD, staged by the session or untracked, and a rename into a secret shape counts as new Undo: read held from ls-files --others again ([#608](https://github.com/mark-brannan/claude/pull/608))
