@@ -1817,7 +1817,10 @@ def push_state(SR, cloud, backoff=3):
     the tree (onto()), as bin/scoping-lock builds its own, so nothing touches
     the clone's tree, index or stash list before the push lands, and after
     it only a fast-forward does. Other sessions write in that tree; an
-    autostash a failed pull left behind was their work orphaned, and an
+    # A leftover of a killed catch-up comes back on every push, not only
+    # where a catch-up follows: with HEAD as the target this only sweeps.
+    restore_aside(SR, set_aside_collisions(SR, "HEAD"))
+    for attempt in (1, 2):
     untracked file in a pull's way stopped every push."""
     for attempt in (1, 2):
         # state-push reaches here without the commit step's clearing or its
