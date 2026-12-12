@@ -24,6 +24,7 @@ class Allows(unittest.TestCase):
         self.state = self.home / "state_repo"
         self.tmp = self.home / ".local/state/claude-tmpdir"
         patches = [mock.patch.object(layer, "HOME", self.home),
+                   mock.patch.object(vs, "PLUGINS", self.home / ".config/view-server/plugins"),
                    mock.patch.object(layer.state, "state_repo", return_value=str(self.state)),
                    mock.patch.dict(os.environ, {"CLAUDE_CODE_TMPDIR": str(self.tmp)})]
         for p in patches:
