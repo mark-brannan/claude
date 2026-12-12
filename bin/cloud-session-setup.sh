@@ -129,6 +129,7 @@ lib/needs_a_hand.py
 lib/board_page.py
 lib/cards.py
 lib/view_server.py
+lib/try_it.py
 bin/view-server
 hooks/curia-roll.py
 hooks/curia_words.py
