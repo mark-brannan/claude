@@ -1607,10 +1607,10 @@ def reattach():
 
 RESCUE = "rescue/main-"
 
-
-def merge_commit(tree, parents, msg):
     """A commit of tree on parents, named and signed as the Stop's own state
-    commit is; its id, or "" when it could not be made. commit-tree reads no
+    commit is; its id, or "" when it could not be made. The key is asked for
+    by flag, so the choice is this function's and not the clone's config, and
+    a failed signature is never retried unsigned."""
     commit.gpgsign, so the key is asked for by flag, and a failed signature
     is never retried unsigned."""
     sign = ["-S"] if Stop.sign_if_key(".") == "true" else []
