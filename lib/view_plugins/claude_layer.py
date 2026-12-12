@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import state  # noqa: E402
 
-HOME = Path.home()
+HOME = Path.home().resolve()
 
 
 def roots() -> list[Path]:

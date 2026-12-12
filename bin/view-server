@@ -28,6 +28,10 @@ def main(argv):
         elif cmd == "register" and len(args) == 2:
             print(vs.register(args[0], args[1]))
         elif cmd == "url" and len(args) == 1:
+            try:  # a link is only worth handing out if something answers it
+                vs.ensure()
+            except RuntimeError as e:
+                print(f"view-server: {e}", file=sys.stderr)
             print(vs.url(args[0]))
         elif cmd == "status" and not args:
             state = vs.running()

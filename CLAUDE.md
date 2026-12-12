@@ -108,7 +108,8 @@ tracks difficulty, never effort.
   `show_widget` (load via ToolSearch; skip `read_me`), never a code block or
   a file link. Mermaid: pin the CDN script with SRI, and no `;` in message text.
 - **References click from anywhere.** PR or issue: `[repo#42](full URL)`;
-  bare `#42` only in a GitHub body of its own repo. File: `view-server url <path>`.
+  bare `#42` only in a GitHub body of its own repo. File on this box:
+  `view-server url <path>`; from a cloud session, its GitHub URL at a commit.
 - **No unprompted asides.** A keeper goes in a checkpoint file, silently.
   Output relayed from local commands (`/context` etc.) is not a prompt; say nothing.
 - No praise, no restating my question, no recap of what I watched, no pad.
