@@ -1304,3 +1304,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t123922z
 - nag lock: kept the 2000 ms bound and skip-on-timeout; fixed the slow holder instead Undo: a longer METRICS_NAG_LOCK_WAIT_MS default ([#609](https://github.com/mark-brannan/claude/pull/609))
+
+### 20261212t124544z
+- Also fixed the REST twin lib/resolve_thread_rest.py (same detached rule, same gap); branch-name path left unchanged for fork PRs ([#610](https://github.com/mark-brannan/claude/pull/610))
