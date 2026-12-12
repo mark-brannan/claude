@@ -1,7 +1,7 @@
 ---
 name: grind
-description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "/grind all" (what the whole backlog would cost, nothing filed), "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
-argument-hint: "<budget|all> [--until <time>] [--pr-cap N]"
+description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "/grind pace --unattended" (a scheduled run, no yes), "/grind all" (what the whole backlog would cost, nothing filed), "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
+argument-hint: "<budget|all> [--until <time>] [--pr-cap N] [--unattended]"
 disable-model-invocation: true
 ---
 
@@ -9,7 +9,8 @@ disable-model-invocation: true
 
 Look across every backlog, find what agents can finish with no one
 watching, and spend the budget on it. One yes comes before anything is
-filed; after it no step waits on a person until the walks. A PR that
+filed, or the order stands in for it (`--unattended`); after it no step
+waits on a person until the walks. A PR that
 needs no decision is merged by the batch, never handed over.
 
 A **grind batch** is one run of this skill: several **plans**, each a
@@ -26,7 +27,7 @@ split into plans, the batch's stops, and what a grind driver runs,
 ## 1. The order
 
 ```
-/grind <budget> [--until <time>] [--pr-cap N]
+/grind <budget> [--until <time>] [--pr-cap N] [--unattended]
 ```
 
 | budget | means |
@@ -44,6 +45,14 @@ split into plans, the batch's stops, and what a grind driver runs,
 - `--pr-cap N` ends new work once N of the batch's PRs are open and
   waiting on the user, counted across the plans. No flag, no cap:
   `limits.grind.pr_cap` is 0.
+- `--unattended` is the order for a scheduled run: the order is the yes.
+  It goes only with `pace`, the one budget that limits itself when the
+  same order runs again; with any other budget, say so in one line and
+  stop. The proposal is written and logged, never asked (§5), and takes
+  every pick as shown: AMBER questions stay unanswered, so their items
+  stay out; no criterion is opened, so no brief carries `--allow`; merges
+  stay under `unattended_merge` as read now. What the user reads is the
+  log and the end (§2), after the fact.
 
 The budget, the clock and the flags are the only stops. A stop ends new
 work: no child starts after it, a child already started runs to its end,
@@ -139,7 +148,11 @@ over 100, config's estimate, and say which. A share larger than what is
 left, 100 less `percentUsed` less `limits.grind.drain_reserve_pct`, is
 cut to that, and the proposal says so. `pace` is a percent: the share of
 the week elapsed since the last reset, at the time the batch would end
-(the clock, or the reset when that is sooner; with no clock, now), less `percentUsed`. Zero or
+(the clock, or the reset when that is sooner; with no clock, now), less `percentUsed`, less the part of any batch still running that its
+drivers have not yet spent: a grind log whose parents are not all
+`status=done`, its live stop less what its watch has measured. The meter
+does not see a running batch's spend until it is spent, and a second
+order would buy the same lag twice. Zero or
 less: print `pace: meter N%, even spend M%, on pace` and stop, before the
 survey; above zero, the proposal's budget line shows both figures. With no meter (the CLI, or a
 status other than `ok`), a percent or `drain` cannot be converted: say so
@@ -255,7 +268,10 @@ offers no yes, files nothing and writes no log: its last line is the
 order that would spend it, `/grind <GREEN total as % of week>` by §3's
 ratio, or `/grind $<GREEN total>` where §3 finds no meter.
 
-Show the §2 proposal and stop, as `/scoping` §5 stops. The yes covers the
+Show the §2 proposal and stop, as `/scoping` §5 stops. Under
+`--unattended`, do not stop: write the proposal to each plan's folder
+and the log, with `yes=unattended` and the order in place of the user's
+words, and go on to §6 in the same turn. The yes covers the
 plans, the split, the models and the merge criteria as shown; a criterion
 the user opens for the batch becomes `--allow` in each brief, and nothing
 an agent infers widens or narrows it.
