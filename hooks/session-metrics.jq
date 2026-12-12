@@ -219,19 +219,8 @@ to_entries as $E
 # same as $humans, so friction and decisions share one timeline. Full spec:
 # the state repo's state/global/log/2026-08-21-friction-metric-spec.md
 
-# A script-driven session: a grader, a camera-frame reader, a scenario run,
-# started with `claude -p` or the SDK. Every prompt it holds was written by
-# a program, so none of it is the user speaking, however loud its capitals
-# (a grading template's ANSWER, JSON and SITUATION were 138 of the 173
-# rebukes in a 400-transcript sample, 2026-12-12). The harness marks the
-# prompt record, not the enqueue: promptSource "sdk" with no `origin` object,
-# where a person at the desktop app, or typing from a phone (clientPlatform
-# android or ios), has origin.kind "human" and a hand-back or notification has
-# an origin of its own. A record whose turnOrigin says "human" is a person's
-# whatever else it carries, so a harness that types a person's words as "sdk"
-# without an origin still counts. Only a session in which every prompt record
-# reads script-driven is skipped; one human prompt in it, or a transcript old
-# enough to carry no promptSource, keeps today's reading.
+# A script-driven session (`claude -p`, the SDK) is not the user speaking: every prompt
+# record has promptSource "sdk", no `origin` object and a turnOrigin other than "human".
 | ([ $E[].value | select(.type == "user" and (.isSidechain | not)
                          and (.promptSource // "") != "") ]
    | length > 0 and all(.promptSource == "sdk" and ((.origin | type) != "object")
