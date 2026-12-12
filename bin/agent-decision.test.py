@@ -335,6 +335,13 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.assertEqual(p.returncode, 1)
         self.assertIn("is not a git checkout directory", p.stderr)
         self.assertIn(repr(self.tmp.name), p.stderr)
+        # claude#376: an owner/name slug is named back, with what --repo takes instead
+        p = subprocess.run([sys.executable, str(AD), "--repo", "mark-brannan/dotfiles", "a call"],
+                           env=self.env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("--repo 'mark-brannan/dotfiles' is not a git checkout directory", p.stderr)
+        self.assertIn("takes a checkout dir, not owner/name", p.stderr)
+        self.assertNotIn("pass --repo", p.stderr, "told to pass the flag it was given")
 
     def test_unknown_curia_writes_nothing(self):
         self.pr()
@@ -406,6 +413,35 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.assertNotIn("guards/x.py", shown)
         self.no_decisions_branch()
 
+    def test_images_under_docs_are_not_handed_to_the_judge(self):
+        # portolani#89: three images under docs/ filled the record with U+FFFD and spent
+        # the judge's budget, so every call was refused as "could not read the record".
+        (self.repo / "docs/shot.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + bytes(range(256)) * 40)
+        (self.repo / "docs/photo.jpg").write_bytes(b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"\xff\xfe" * 500)
+        (self.repo / "docs/legacy.md").write_bytes("The café rule stands.\n".encode("latin-1"))
+        (self.repo / "docs/guide.md").write_text("The guide keeps its rule.\n")
+        git("add", "docs", cwd=self.repo, env=self.env)
+        git("commit", "-q", "-m", "images", cwd=self.repo, env=self.env)
+        git("push", "-q", "origin", "main", cwd=self.repo, env=self.env)
+        self.pr(files=["docs/shot.png", "docs/photo.jpg", "docs/guide.md"])
+        self.verdict('{"verdict":"consistent","source":"","quote":""}')
+        p = self.run_ad("a call beside some screenshots")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        shown = self.seen.read_text()
+        self.assertIn("The guide keeps its rule.", shown)
+        self.assertNotIn("docs/shot.png", shown)
+        self.assertNotIn("docs/photo.jpg", shown)
+        self.assertNotIn("�", shown)
+        # a text doc in another encoding is still text: it stays, its odd byte replaced
+        self.pr(files=["docs/legacy.md"])
+        self.assertEqual(self.run_ad("a call beside an old doc").returncode, 0)
+        self.assertIn("The caf� rule stands.", self.seen.read_text())
+        # only images: nothing left to judge, so the call is logged without a judge run
+        self.seen.unlink()
+        self.pr(files=["docs/shot.png"])
+        self.assertEqual(self.run_ad("a call beside one screenshot").returncode, 0)
+        self.assertFalse(self.seen.exists(), "the judge ran on a record of images alone")
+
     def test_judge_down_refuses_and_no_record_skips_it(self):
         self.pr(issues=[3])
         self.said("repos/o/r/issues/3")
@@ -438,7 +474,21 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.stub_claude("echo '{\"subtype\": \"error_max_budget_usd\", \"is_error\": true}'\nexit 1\n")
         p = self.run_ad("a call with a record")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("error_max_budget_usd", p.stderr)
+        self.assertIn("the judge gave no verdict (error_max_budget_usd", p.stderr)
+        self.assertNotIn("could not read the record", p.stderr, "a spent budget is not an unreadable record")
+        self.no_decisions_branch()
+
+    def test_a_reply_that_is_not_a_verdict_says_so(self):
+        self.pr(issues=[3])
+        self.said("repos/o/r/issues/3")
+        self.verdict("I think it is fine.")
+        p = self.run_ad("a call with a record")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("the judge's reply was not a verdict", p.stderr)
+        self.verdict('["consistent"]')
+        p = self.run_ad("a call with a record")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("the judge's reply was not a verdict", p.stderr)
         self.no_decisions_branch()
 
     def test_every_judge_run_logs_its_cost_failed_ones_too(self):
@@ -517,7 +567,16 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.pr(issues=[526], body="Part of #3.")
         p = self.run_ad("another call")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("issue #526", p.stderr)
+        self.assertIn("cannot read issue #526 in o/r with gh (closing reference of https://github.com/o/r/pull/7)",
+                      p.stderr)
+        # claude#376: a bare #526 that gh fails on names where it came from, the repo tried and the fix
+        (self.stub / "api_repos_o_r_issues_526.json.404").unlink()
+        (self.stub / "api_repos_o_r_issues_526.json.err").write_text("gh: rate limited (HTTP 403)\n")
+        self.pr(body="Part of #3, mirrors #526.")
+        p = self.run_ad("a third call")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("cannot read issue #526 in o/r with gh (bare #n in the body of https://github.com/o/r/pull/7; "
+                      "if it names another repo, write owner/repo#526)", p.stderr)
 
     CLAIMS = ["Solace chose the scale", "the human ruled the scale", "the user ruled the scale", "scale set per the user",
               "scale kept on the user's order", "the user asked for the scale", "scale kept as ordered",
