@@ -496,7 +496,7 @@ def prev_ask($h): (last($atext[] | select(.i < $h)) // {text: null}).text | ask_
        | ([ match("^[\\s\\S]{40,}?[.!?](?=\\s|$)") ] | if length > 0 then .[0].string else $head end)) as $prior
     | {i: $h, pos: $pos, text: ($clean | redact), tags: $tags, hits: $hits, prior: $prior,
        lexicon_conduct: $lexicon_conduct, retracted: $retracted,
-       has_event: (($tags | length) > 0 or $retracted)}
+       has_event: (($headless | not) and (($tags | length) > 0 or $retracted))}
   )) as $human_tagged
 
 # Sequential pass: `repeat` and `type` both depend on the previous *event*,

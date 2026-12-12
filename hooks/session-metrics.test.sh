@@ -282,6 +282,17 @@ eq "a session with one human prompt is read as before" '2' \
 eq "an sdk prompt whose turnOrigin is human still counts" '1' \
    "$({ fq "you idiot, revert it"; pu "you idiot, revert it" | jq -c '.turnOrigin="human"'; fa; } \
       | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total')"
+# The skip covers events no text produced too: an assistant reply that opens
+# "Fair, ..." counts as a correction in a person's session, not in a
+# script-driven one.
+fa_right() { jq -nc '{type:"assistant", uuid:"a", timestamp:"2026-09-22T00:00:00.000Z",
+  message:{model:"m", role:"assistant", content:[{type:"text", text:"Fair, I missed the rollback step."}]}}'; }
+retract_total() { # retract_total <origin json or null> -> friction total
+  { fq "now do the rollback step"; pu "now do the rollback step" "$1"; fa_right; } \
+    | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total'
+}
+eq "a reply opening 'Fair' in a script-driven session is no event" '0' "$(retract_total null)"
+eq "the same reply in a person's session is an event" '1' "$(retract_total '{"kind":"human"}')"
 # A notification has an origin object, so it is not a script-driven prompt.
 eq "a notification among sdk prompts keeps the session a person's" '1' \
    "$({ fq "$grader"; pu "$grader"; fa; pu "done" '{"kind":"task-notification"}'; } \
