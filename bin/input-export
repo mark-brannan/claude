@@ -83,12 +83,13 @@ ts = when.epoch
 def iso(t):
     return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()
 
-def spread(t0, secs, add):
-    """Call add(minute, seconds) for each minute the span [t0, t0+secs) touches."""
+def spread(t0, secs, add, step=60):
+    """Call add(n, seconds) for each step-second bucket n (epoch // step) the span
+    [t0, t0+secs) touches. The default step is the minute."""
     t1 = t0 + max(secs or 0, 0)
     while t0 < t1:
-        m = int(t0 // 60)
-        edge = min(t1, (m + 1) * 60)
+        m = int(t0 // step)
+        edge = min(t1, (m + 1) * step)
         add(m, edge - t0)
         t0 = edge
 
