@@ -20,6 +20,10 @@ A session directory is removed only when all of these hold:
     Nothing is
     fetched. Loose files outside a checkout are scratch and hold nothing.
 
+A directory holding a subdirectory another user owns and this user cannot
+write (an apt download run under sudo) is held the same way, its reason naming
+the owner; it is never chowned, forced or removed as root, and the run exits 0.
+
 A directory whose checkout holds work and is older than --flag-days (default
 3) is held: never removed, printed, and written to
 ~/.local/state/prune-scratch/held.json as [{path, age_days, reason}],
@@ -27,7 +31,7 @@ rewritten every run (an empty list when none). Project directories left
 empty are removed after. Each removal prints what it removed and its size.
 
 Refuses to run when the root resolves outside $HOME or to $HOME itself.
-Exit 1 if a removal failed, 2 on a refused root.
+Exit 1 if a removal failed for any other reason, 2 on a refused root.
 """
 import argparse
 import json
@@ -132,10 +136,41 @@ def is_checkout(entry):
     return os.path.isdir(os.path.join(os.path.dirname(entry.path), gitdir))
 
 
+def my_uid():
+    return os.getuid()
+
+
+def foreign_dir(path, st):
+    """(path, uid) when path is a directory another user owns and this one
+    cannot write: its contents cannot be unlinked, so a removal would fail."""
+    if (os.path.islink(path) or not os.path.isdir(path) or st.st_uid == my_uid()
+            or os.access(path, os.W_OK | os.X_OK)):
+        return None
+    return path, st.st_uid
+
+
+def owner_name(uid):
+    try:
+        import pwd
+        return pwd.getpwuid(uid).pw_name
+    except (ImportError, KeyError):
+        return f"uid {uid}"
+
+
+def foreign_reason(top, found):
+    path, uid = found
+    who = owner_name(uid)
+    return (f"{os.path.relpath(path, top)}: owned by {who}, not this user; "
+            f"only {who if uid == 0 else who + ' or root'} can remove it")
+
+
 def survey(top):
-    """(newest mtime, git checkouts) of a session dir, walking without
-    following links. Newest is None past WALK_CAP entries."""
-    newest = os.lstat(top).st_mtime
+    """(newest mtime, git checkouts, first foreign-owned dir) of a session
+    dir, walking without following links. Newest is None past WALK_CAP
+    entries."""
+    st0 = os.lstat(top)
+    newest = st0.st_mtime
+    foreign = foreign_dir(top, st0)
     checkouts, seen = [], 0
     stack = [(top, 0)]
     while stack:
@@ -149,17 +184,19 @@ def survey(top):
         for e in it:
             seen += 1
             if seen > WALK_CAP:
-                return None, checkouts
-            if e.name in SKIP or e.name == ".git":
-                continue
+                return None, checkouts, foreign
             try:
                 st = e.stat(follow_symlinks=False)
             except OSError:
                 continue
+            if foreign is None and e.is_dir(follow_symlinks=False):
+                foreign = foreign_dir(e.path, st)
+            if e.name in SKIP or e.name == ".git":
+                continue
             newest = max(newest, st.st_mtime)
             if e.is_dir(follow_symlinks=False):
                 stack.append((e.path, depth + 1))
-    return newest, checkouts
+    return newest, checkouts, foreign
 
 
 def holds_work(co, top):
@@ -275,7 +312,7 @@ def main(argv=None, cwds_provider=proccwd.live_cwds, sessions_provider=registere
             path = os.path.join(sd, sess)
             if os.path.islink(path) or not os.path.isdir(path):
                 continue
-            newest, checkouts = survey(path)
+            newest, checkouts, foreign = survey(path)
             if newest is None:  # never removed; listed, so it is not kept unseen
                 age = (now - os.lstat(path).st_mtime) / 86400
                 if age >= args.flag_days:
@@ -291,6 +328,8 @@ def main(argv=None, cwds_provider=proccwd.live_cwds, sessions_provider=registere
                 if reason:
                     reason = f"{os.path.relpath(co, path)}: {reason}"
                     break
+            if not reason and foreign:
+                reason = foreign_reason(path, foreign)
             if reason:
                 if age >= args.flag_days:
                     held.append({"path": path, "age_days": round(age, 1), "reason": reason})
@@ -313,6 +352,17 @@ def main(argv=None, cwds_provider=proccwd.live_cwds, sessions_provider=registere
             if args.delete:
                 failed = remove(path)
                 if failed:
+                    # Whatever is left is held, not an error, when another
+                    # user owns what blocked it (it was racing in after the survey).
+                    try:
+                        st = os.lstat(os.path.dirname(failed[0]))
+                        other = foreign_dir(os.path.dirname(failed[0]), st)
+                    except OSError:
+                        other = None
+                    if other:
+                        held.append({"path": path, "age_days": round(age, 1),
+                                     "reason": foreign_reason(path, other)})
+                        continue
                     errors += 1
                     print(f"prune-scratch: {path}: {len(failed)} path(s) not removed, first {failed[0]}",
                           file=sys.stderr)
