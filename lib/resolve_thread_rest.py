@@ -66,13 +66,18 @@ def local_checkout(repo, pr):
     if branch:
         return branch == (pr.get("head") or {}).get("ref", ""), ""
     # Detached (a prt fixer's worktree, or one a finished session released): the
-    # PR is open, HEAD is at or past its head commit, and that commit is not on
-    # the base yet (else any checkout of the base passes).
-    sha = (pr.get("head") or {}).get("sha") or ""
+    # PR is open, its head is in this repo (a fork's commit can be an ancestor
+    # of any checkout that merged or rebased past it, so containing it says
+    # nothing about which PR this is), HEAD is at or past its head commit, and
+    # that commit is not on the base yet (else any checkout of the base passes).
+    head = pr.get("head") or {}
+    sha = head.get("sha") or ""
     base = (pr.get("base") or {}).get("ref") or ""
     base_ref = f"refs/remotes/origin/{base}"
     if pr.get("state") != "open" or not base:
         return False, f"the PR is {pr.get('state') or 'of unknown state'}"
+    if ((head.get("repo") or {}).get("full_name") or "").lower() != repo.lower():
+        return False, f"the PR's head is in a fork, not {repo}"
     if not re.fullmatch(r"[0-9a-f]{40,64}", sha):
         return False, "GitHub gave no head commit"
     if rc("git", "rev-parse", "-q", "--verify", base_ref) != 0:
