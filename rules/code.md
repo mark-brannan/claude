@@ -134,6 +134,13 @@ criteria in `config.json`.
   `--onto`, after its parent merges.
 - **The body carries a `Head: <sha>` line** naming the last push, so a head
   that moves after hand-over shows on the PR page (dotfiles#286).
+- **The PR title is `area: summary`** ("skills: pickup reads the card
+  first"), because a squash merge makes it the commit subject. A repo that
+  releases with release-please (it has a `release-please-config.json`)
+  keeps `type(area): summary` ("fix(doctor): the version row sits under
+  Claude Code"). The `pr-title` check in mark-brannan/.github
+  ([pr-title.yml](https://github.com/mark-brannan/.github/blob/main/.github/workflows/pr-title.yml))
+  holds the shape; a repo's caller picks it with the `conventional:` input.
 - **Every pencil call is logged,** in the body's `## Pencil:` list and with
   `~/.claude/bin/agent-decision`; none taken says `## Pencil: none`. A
   default that contradicts the linked issue, a design doc, a decisions line
