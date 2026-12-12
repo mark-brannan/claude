@@ -1313,3 +1313,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t131241z
 - Kept the judge's 0.25 USD budget and 120k-char record cap: every measured failure was an image, and the largest successful run cost 0.24 USD. Undo: raise the budget in JUDGE ([#611](https://github.com/mark-brannan/claude/pull/611))
+
+### 20261212t131251z
+- A binary path in the judge's record is one with a NUL byte in its first 8000 bytes, not one that fails UTF-8, so a Latin-1 doc stays in the record. Undo: make as_text return None when the bytes do not decode as UTF-8 ([#611](https://github.com/mark-brannan/claude/pull/611))
