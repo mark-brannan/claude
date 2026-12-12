@@ -225,12 +225,13 @@ No brief → [state repo not found](#session-state-went-to-claudestateglobal).
 Every agent on this machine frozen and every cord linked here pulled, from any terminal:
 
 ```bash
-~/.claude/bin/andon pull     # exit 0: every cord confirmed its stop; 1: stop the named ones by hand
-~/.claude/bin/andon          # pulled or not, and what each cord sees
-~/.claude/bin/andon reset    # yours alone: agents and machines may start again
+~/.claude/bin/andon pull           # freeze: pause, snapshot, name what runs on, offer the cancel; exit 1: a cord runs on
+~/.claude/bin/andon pull --cancel  # the same, then every cord stopped for real; exit 1: stop those by hand
+~/.claude/bin/andon                # pulled or not, and what each cord sees
+~/.claude/bin/andon reset          # yours alone: agents and machines may start again
 ```
 
-Cords are the executables in `~/.config/andon/cords/`, one per machine, each linked from the repo that owns it.
+Cords are the executables in `~/.config/andon/cords/`, one per machine, each linked from the repo that owns it. Each answers `pause`, `status` and `stop`; a cord with no `pause` exits 64 on it and runs on until the cancel.
 
 **When an agent pulls it.** A stop the user asks for, in any words, never waits. An agent may also pull the cord unasked, against a bar weighted by cost. A pull is always a high-cost event: every one brings a review of the pulling agent's full session transcript, at least once, and a post-mortem with root-cause analysis of the whole event, paid for in the user's time, toil and attention. So an agent pulls unasked only when the harm it sees under way is serious enough to be worth that cost, and when it is prepared to answer for the call, wrong pulls included. That something might be risky is not that bar: the cord is for harm under way, not a reflex to halt when unsure. Before it pulls unasked, the agent writes the harm it sees and why that harm is worth the pull's cost in its message text immediately before the pull call, so the post-mortem checks a claim the agent committed to beforehand, not one reconstructed afterwards.
 
