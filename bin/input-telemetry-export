@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+# input-telemetry-export -- desk input from this machine's ActivityWatch, sent
+# to the telemetry collector at ActivityWatch's own 5 s grain. Counts and
+# categories only: no key content and no window titles leave the box.
+#
+# Reads the same three buckets input-export reads (AW_URL, default
+# http://localhost:5600; from WSL2 that is the Windows host) and sends OTLP/HTTP
+# JSON to the collector (--otlp, OTLP_URL, default http://127.0.0.1:4318). One
+# gauge point per 5 s bucket that holds data, stamped at the bucket's start:
+#   desk.input.keys, .clicks, .scroll, .move   counts in that 5 s
+#   desk.input.afk                             seconds away, 0 to 5
+#   desk.input.window{category}                seconds in that category, 0 to 5
+# Every point carries the resource attribute host.name. VictoriaMetrics stores
+# the dots (desk.input.keys). A bucket with no point is no data, never zero
+# input: the counts go only for buckets the input watcher reported in, afk only
+# for buckets the afk watcher covers. The bucket still in progress is never sent.
+#
+# input-export's per-minute files are untouched: this tool shares its category
+# table, span spreading and fetch helpers, and writes nothing to the state repo.
+#
+# Incremental: a cursor file holds the end of the last bucket sent; each run
+# resends the five minutes before it (a late heartbeat can still grow a bucket,
+# and aw-watcher-afk writes an away span up to its 180 s timeout late, stamped
+# at the last input; the store keeps one value per series and timestamp) and
+# everything after.
+# The first run reaches --days back.
+#
+# Usage: input-telemetry-export [--days N] [--url AW] [--otlp URL] [--cursor FILE] [--quiet]
+# Exit 0 on success and when no ActivityWatch answers (a host without one has
+# nothing to export), 1 when the collector refuses or cannot be reached (the
+# cursor stays, so the next run resends). Python 3 stdlib only.
+import argparse, importlib.machinery, importlib.util, json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+
+def _load(name, path):
+    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+ie = _load("input_export", os.path.join(HERE, "input-export"))  # category(), get(), host_of(), ts
+
+STEP = 5          # seconds per bucket: the input watcher's heartbeat
+OVERLAP = 300     # seconds resent before the cursor: past aw-watcher-afk's 180 s backdate
+BATCH = 5000      # data points per request
+
+def bucket(t):
+    return int(t // STEP) * STEP
+
+def aggregate(inputs, afks, windows, before, since=0):
+    """{bucket_start: record} for buckets in [since, before). Record keys: keys, clicks,
+    scroll, move (only when the input watcher reported in the bucket), afk (seconds
+    away, only when the afk watcher covers it) and win ({category: seconds})."""
+    rows = {}
+    def row(b):
+        return rows.setdefault(b, {"win": {}})
+    for e in inputs:
+        d = e.get("data") or {}
+        r = row(bucket(ie.ts(e["timestamp"])))
+        for k, v in (("keys", d.get("presses") or 0), ("clicks", d.get("clicks") or 0),
+                     ("scroll", abs(int(d.get("scrollX") or 0)) + abs(int(d.get("scrollY") or 0))),
+                     ("move", abs(int(d.get("deltaX") or 0)) + abs(int(d.get("deltaY") or 0)))):
+            r[k] = r.get(k, 0) + int(v)
+    for e in afks:
+        away = (e.get("data") or {}).get("status") == "afk"
+        def add(n, s, away=away):
+            r = row(n * STEP)
+            r["afk"] = r.get("afk", 0.0) + (s if away else 0)
+        ie.spread(ie.ts(e["timestamp"]), e.get("duration"), add, step=STEP)
+    for e in windows:
+        d = e.get("data") or {}
+        c = ie.category(d.get("app"), d.get("title"))
+        def add(n, s, c=c):
+            w = row(n * STEP)["win"]
+            w[c] = w.get(c, 0) + s
+        ie.spread(ie.ts(e["timestamp"]), e.get("duration"), add, step=STEP)
+    out = {}
+    for b in sorted(rows):
+        if b < since or b >= before:
+            continue
+        r = rows[b]
+        if "afk" in r:
+            r["afk"] = min(round(r["afk"]), STEP)
+        r["win"] = {k: min(round(v), STEP) for k, v in sorted(r["win"].items()) if round(v) > 0}
+        out[b] = r
+    return out
+
+def _point(b, value, **attrs):
+    p = {"timeUnixNano": str(b * 10**9), "asInt": str(int(value))}
+    if attrs:
+        p["attributes"] = [{"key": k, "value": {"stringValue": v}} for k, v in attrs.items()]
+    return p
+
+def payloads(rows, host, batch=BATCH):
+    """OTLP/HTTP JSON bodies for the rows, at most `batch` data points each."""
+    metrics = {}
+    def add(name, unit, p):
+        metrics.setdefault(name, (unit, []))[1].append(p)
+    for b, r in rows.items():
+        for k in ("keys", "clicks", "scroll", "move"):
+            if k in r:
+                add(f"desk.input.{k}", "{count}", _point(b, r[k]))
+        if "afk" in r:
+            add("desk.input.afk", "s", _point(b, r["afk"]))
+        for c, s in r["win"].items():
+            add("desk.input.window", "s", _point(b, s, category=c))
+    flat = [(n, u, p) for n, (u, ps) in metrics.items() for p in ps]
+    res = {"attributes": [{"key": "service.name", "value": {"stringValue": "desk-input"}},
+                          {"key": "host.name", "value": {"stringValue": host}}]}
+    out = []
+    for i in range(0, len(flat), batch):
+        by = {}
+        for n, u, p in flat[i:i + batch]:
+            by.setdefault((n, u), []).append(p)
+        ms = [{"name": n, "unit": u, "gauge": {"dataPoints": ps}} for (n, u), ps in by.items()]
+        out.append({"resourceMetrics": [{"resource": res,
+                                         "scopeMetrics": [{"scope": {"name": "input-telemetry-export"}, "metrics": ms}]}]})
+    return out
+
+def send(otlp, body):
+    req = urllib.request.Request(otlp.rstrip("/") + "/v1/metrics", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        r.read()
+
+def read_cursor(path):
+    try:
+        return int(open(path).read().strip())
+    except (OSError, ValueError):
+        return None
+
+def write_cursor(path, b):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    ie.atomic.write(path, f"{b}\n")
+
+def main():
+    state_home = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--days", type=float, default=1, help="how far back the first run reaches")
+    ap.add_argument("--url", default=os.environ.get("AW_URL", "http://localhost:5600"))
+    ap.add_argument("--otlp", default=os.environ.get("OTLP_URL", "http://127.0.0.1:4318"))
+    ap.add_argument("--cursor", default=os.path.join(state_home, "input-telemetry-export.cursor"))
+    ap.add_argument("--quiet", action="store_true")
+    a = ap.parse_args()
+    try:
+        buckets = ie.get(a.url, "/api/0/buckets/")
+    except (urllib.error.URLError, socket.timeout, OSError, ValueError):
+        if not a.quiet:
+            print(f"input-telemetry-export: no ActivityWatch at {a.url}; nothing to export")
+        return 0
+    hostname = ie.host_of(buckets)
+    if not hostname:
+        if not a.quiet:
+            print("input-telemetry-export: ActivityWatch has no afk or input bucket; nothing to export")
+        return 0
+    host = re.sub(r"[^a-z0-9_.-]", "-", hostname.lower())
+    now = time.time()
+    before = bucket(now)
+    cur = read_cursor(a.cursor)
+    since = bucket(max(cur - OVERLAP, now - a.days * 86400)) if cur else bucket(now - a.days * 86400)
+    q = {"start": ie.iso(since), "end": ie.iso(now), "limit": -1}
+    ev = {}
+    for kind in ("input", "afk", "window"):
+        b = f"aw-watcher-{kind}_{hostname}"
+        ev[kind] = ie.get(a.url, f"/api/0/buckets/{urllib.parse.quote(b)}/events", **q) if b in buckets else []
+    rows = aggregate(ev["input"], ev["afk"], ev["window"], before=before, since=since)
+    try:
+        for body in payloads(rows, host):
+            send(a.otlp, body)
+    except (urllib.error.URLError, socket.timeout, OSError) as e:
+        print(f"input-telemetry-export: collector at {a.otlp} did not take the points: {e}", file=sys.stderr)
+        return 1
+    write_cursor(a.cursor, before)
+    if not a.quiet:
+        print(f"input-telemetry-export: {host}: {len(rows)} five-second buckets sent")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
