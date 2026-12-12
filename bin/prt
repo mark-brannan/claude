@@ -23,9 +23,10 @@
 #         wait   nothing to do this round: checks pending, the CI review's
 #                fixer running, the merge label on, auto-merge armed, a live
 #                claim, over the cap, past the budget, or a head the CI
-#                review skipped at its per-PR cap or whose review cannot
-#                be trusted (a fork, no base, a workflow edit): `own_review`,
-#                the run's own review of that head is due
+#                review never covered (its cap, a follow-up skip, no
+#                verdict) or whose review cannot be trusted (a fork, no
+#                base, a workflow edit): `own_review`, the run's own
+#                review of that head is due
 #         you    needs the user: a human thread, changes requested, a Decide
 #                thread, a release, a red check only the user's label clears,
 #                a draft, a fork, or a path the criteria leave to the user.
@@ -1198,6 +1199,10 @@ def work_step(f, um, allow=()):
         return "wait", "merge label on: the queue has it"
     if f.get("rendered") and f.get("marks", {}).get("visual") == "concern":
         return "you", f"visual concern: {f.get('visual_note') or '?'}"
+    if f["ci"] == "no checks":
+        # Nothing has run on this head yet, so CI's review has missed nothing:
+        # the gate's refusal, with no own review spent on it.
+        return "you", "; ".join(unattended(f, um, allow=allow))
     # Clean: what follows hands the PR off, to the queue or to the user.
     f["gated"] = True
     if f["review_missed"] is None:

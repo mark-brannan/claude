@@ -1407,16 +1407,29 @@ class PrtTest(unittest.TestCase):
         runs = self.T / "stub" / f"runs-{head}.json"
         followup = ("skip (follow-up: no risky path or governing document changed since the last "
                     "reviewed head (78e000e))")
+        # green, with the review workflow absent from the head: only another workflow's run
         no_triage = json.loads(ci_runs("unused"))
-        no_triage["data"]["repository"]["object"]["checkSuites"]["nodes"] = []
+        suite = no_triage["data"]["repository"]["object"]["checkSuites"]["nodes"][0]
+        suite["workflowRun"]["file"]["path"] = ".github/workflows/ci.yml"
+        suite["checkRuns"]["nodes"] = [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS",
+                                        "startedAt": "2026-01-01T00:00:00Z", "annotations": {"nodes": []}}]
+        unreviewed = ci_runs("default (reviewed; the tier is substantive-check's)", reviewed=False)
         for reply, why in ((ci_runs(followup), "follow-up: no risky path"),
                            (json.dumps(no_triage), "no triage notice found"),
-                           (ci_runs("default (reviewed; the tier is substantive-check's)", reviewed=False), "no review run found")):
+                           (unreviewed, "no review run found")):
             runs.write_text(reply)
             f = self.plan("o/w#43", "--dry-run")[43]
             self.assertEqual((f["next"], f["own_review"]), ("wait", True), why)
             self.assertIn(why, f["why"])
             self.assertIn("own review is due", f["why"])
+        # a head nothing has run on yet is the user's as before, no own review spent on it
+        (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w", ci=None)]))
+        suite["checkRuns"]["nodes"] = []
+        runs.write_text(json.dumps(no_triage))
+        f = self.plan("o/w#43", "--dry-run")[43]
+        self.assertEqual((f["next"], f["own_review"]), ("you", False))
+        self.assertIn("not green", f["why"])
+        (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w")]))
         # the run's own review of the head hands it off
         items = self.T / "followup-items"
         items.mkdir(exist_ok=True)
