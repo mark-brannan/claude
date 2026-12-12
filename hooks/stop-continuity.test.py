@@ -998,6 +998,49 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual(w.git(SORIGIN, "show", f"{WIP}:new-file.txt"), "brand-new", "the new file is on the wip ref")
         (SWORK / "new-file.txt").unlink()
 
+        # --- secret-shaped new files: held back and named, the rest salvaged
+        # The wip ref is pushed, and `.gitignore` was the only filter on `add
+        # -A`. A credential stays on disk and the note names it; the salvage
+        # itself is never refused for it. The public half of a key pair is
+        # ordinary work.
+        secrets = [".env", ".env.local", "id_ed25519", "x.pem", "x.key", "ID_RSA", "sub/secrets/token"]
+        for p in secrets:
+            (SWORK / p).parent.mkdir(parents=True, exist_ok=True)
+            (SWORK / p).write_text("hunter2\n")
+        (SWORK / "id_ed25519.pub").write_text("ssh-ed25519 AAAA t\n")
+        (SWORK / "new-work.txt").write_text("ordinary\n")
+        snapshot()
+        CKPT = stop_salvage()
+        self.has("secret-shaped files: the rest salvaged", rf"salvaged to .{WIP}. and pushed it", CKPT)
+        for p in secrets:
+            self.has(f"secret-shaped files: {p} named as held back", rf"held back as secret-shaped.*`{re.escape(p)}`",
+                     CKPT)
+        salvaged("secret-shaped files", "?? .env\n?? .env.local\n?? ID_RSA\n?? id_ed25519\n?? id_ed25519.pub\n"
+                                        "?? new-work.txt\n?? sub/\n?? x.key\n?? x.pem")
+        on_wip = w.git(SORIGIN, "ls-tree", "-r", "--name-only", WIP).split("\n")
+        self.assertIn("new-work.txt", on_wip, "the ordinary new file is on the wip ref")
+        self.assertIn("id_ed25519.pub", on_wip, "the public key is on the wip ref")
+        for p in secrets:
+            self.assertNotIn(p, on_wip, f"{p} is not on the wip ref")
+            self.assertTrue((SWORK / p).exists(), f"{p} is still on disk")
+        (SWORK / "new-work.txt").unlink()
+        (SWORK / "id_ed25519.pub").unlink()
+
+        # ... and when the secrets are all that is dirty: nothing committed,
+        # nothing pushed, the paths still named.
+        snapshot()
+        CKPT = stop_salvage()
+        self.has("only secret-shaped files: nothing salvaged", r"nothing salvaged: every uncommitted file is secret-shaped",
+                 CKPT)
+        self.has("only secret-shaped files: named", r"held back as secret-shaped.*`x\.pem`", CKPT)
+        untouched("only secret-shaped files", "?? .env\n?? .env.local\n?? ID_RSA\n?? id_ed25519\n?? sub/\n?? x.key\n"
+                                              "?? x.pem")
+        self.assertEqual(w.git(SWORK, "diff", "--cached", "--name-only"), "", "nothing is left staged")
+        for p in secrets:
+            (SWORK / p).unlink()
+        (SWORK / "sub" / "secrets").rmdir()
+        (SWORK / "sub").rmdir()
+
         # ... the branch's own add-delete-recreate of the same path: path
         # history looks identical to the stale-leftover case above, but the
         # bytes are new -- this is the session's own work, not dotfiles#280's

@@ -36,6 +36,7 @@ archivable, the locks, where state lives -- are lib/state.py's.
 Always exits 0. A metrics hook that can fail a session is worse than no
 metrics hook. Stdlib only.
 """
+import fnmatch
 import glob
 import json
 import os
@@ -61,6 +62,18 @@ WS_ASCII = " \t\n\v\f\r"
 # section that names what it held back; session-start-continuity.py reads it.
 HELD_BACK_BYTES = 5 * 1024 * 1024
 HELD_HEADING = "## Held back from the state commit"
+# The work-repo salvage pushes to a remote, so a new file shaped like a
+# secret stays on disk instead and the note names it. Basename globs, any
+# case, then directories whose whole content is secret by convention. The
+# shapes are grind's held-back set (agent_decisions.md, #51 and #55).
+SECRET_NAMES = (
+    ".env", ".env.*", ".envrc", "*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.jks",
+    "*.keystore", "*.ppk", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc",
+    ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".htpasswd", "credentials",
+    "credentials.json", "kubeconfig", "*secret*.json", "service-account*.json", "*.tfvars",
+    "terraform.tfstate*",
+)
+SECRET_DIRS = ("secrets", ".aws")
 
 
 # ------------------------------------------------------------ jq, by hand
@@ -368,6 +381,17 @@ REPLY_TAIL_BYTES = 2 * 1024 * 1024
 def inside(path, root):
     p, r = os.path.realpath(path), os.path.realpath(root)
     return p == r or p.startswith(r.rstrip("/") + "/")
+
+
+def secret_shaped(path):
+    """Whether a repo-relative path looks like a credential (SECRET_NAMES)."""
+    parts = path.lower().split("/")
+    name = parts[-1]
+    if name.startswith("id_") and name.endswith(".pub"):
+        return False  # the public half of an ssh key pair
+    if any(fnmatch.fnmatchcase(name, pat) for pat in SECRET_NAMES):
+        return True
+    return any(d in SECRET_DIRS for d in parts[:-1]) or parts[-2:] == [".docker", "config.json"]
 
 
 def _loads(ln):
@@ -1021,15 +1045,36 @@ class Stop:
         # way the repo's own hooks and signing config run over it -- and it is
         # moved straight off again, below, before anything is pushed. The
         # branch never keeps it.
+        #
+        # A new file shaped like a credential (secret_shaped) is unstaged
+        # again before the commit: the wip ref is pushed, and `.gitignore` is
+        # the only other filter on `add -A`. It stays on disk, and every note
+        # from here on names it; the rest of the salvage goes ahead.
+        held = [f for f in gitrun.exact("-C", work_root, "ls-files", "-z", "--others",
+                                        "--exclude-standard").stdout.split("\0")
+                if f and secret_shaped(f)]
+        held_tail = ("; held back as secret-shaped, on disk only and never committed: "
+                     + ", ".join(f"`{f}`" for f in held)) if held else ""
+
+        def note(msg):
+            return self.sc_note(msg + held_tail)
+
         wip_ref = f"wip/{sid}"
         head_before = git("-C", work_root, "rev-parse", "HEAD")[1]
-        if (not head_before
-                or not git_ok("-C", work_root, "add", "-A")
-                or git_bounded(30, "-C", work_root, "-c", "commit.gpgsign=true", "commit", "-q",
-                               "-m", f"wip: session {sid[:8]} at Stop ({self.today})",
-                               "-m", "Co-Authored-By: Claude <noreply@anthropic.com>") != 0):
+        if not head_before or not git_ok("-C", work_root, "add", "-A"):
             git_ok("-C", work_root, "reset", "-q")
-            return self.sc_note("refused: commit failed (hook or signing) — files left as they were")
+            return note("refused: could not stage the files — files left as they were")
+        if held and not git_ok("--literal-pathspecs", "-C", work_root, "reset", "-q", "--", *held):
+            git_ok("-C", work_root, "reset", "-q")
+            return note("refused: could not unstage the secret-shaped files — nothing committed, "
+                        "files left as they were")
+        if git_ok("-C", work_root, "diff", "--cached", "--quiet"):
+            return note("nothing salvaged: every uncommitted file is secret-shaped")
+        if git_bounded(30, "-C", work_root, "-c", "commit.gpgsign=true", "commit", "-q",
+                       "-m", f"wip: session {sid[:8]} at Stop ({self.today})",
+                       "-m", "Co-Authored-By: Claude <noreply@anthropic.com>") != 0:
+            git_ok("-C", work_root, "reset", "-q")
+            return note("refused: commit failed (hook or signing) — files left as they were")
 
         # --- and off the branch again: the destination is this session's wip ref
         # dotfiles#285, and the #61 ruling behind it. The session's branch is
@@ -1046,12 +1091,12 @@ class Stop:
         # Unconditional, and before the ref write is judged: whatever else
         # happened, the work branch must not be left carrying the commit.
         if not git_ok("-C", work_root, "reset", "-q", head_before):
-            return self.sc_note(f"committed `{salvaged or '?'}` but could not put `{work_branch}` back at "
-                                f"`{head_before}` — that commit is sitting on the branch; move or drop it "
-                                "before pushing")
+            return note(f"committed `{salvaged or '?'}` but could not put `{work_branch}` back at "
+                        f"`{head_before}` — that commit is sitting on the branch; move or drop it "
+                        "before pushing")
         if not wrote_ref:
-            return self.sc_note(f"refused: could not write `refs/heads/{wip_ref}` — nothing committed, "
-                                "files left as they were")
+            return note(f"refused: could not write `refs/heads/{wip_ref}` — nothing committed, "
+                        "files left as they were")
 
         # --force, and only ever this ref: `wip/<session-id>` has exactly one
         # writer, and each Stop's snapshot is a sibling of the last (same
@@ -1059,11 +1104,11 @@ class Stop:
         # from the second Stop of every session onwards.
         if git_bounded(120, "-C", work_root, "push", "-q", "--force", "origin", "--",
                        f"refs/heads/{wip_ref}:refs/heads/{wip_ref}") == 0:
-            self.sc_note(f"salvaged to `{wip_ref}` and pushed it (`{salvaged}`); `{work_branch}` is "
-                         "untouched and the files are still in the working tree")
+            note(f"salvaged to `{wip_ref}` and pushed it (`{salvaged}`); `{work_branch}` is "
+                 "untouched and the files are still in the working tree")
         else:
-            self.sc_note(f"salvaged to `{wip_ref}` (`{salvaged}`) but the push failed — the commit is "
-                         f"local only; `{work_branch}` is untouched")
+            note(f"salvaged to `{wip_ref}` (`{salvaged}`) but the push failed — the commit is "
+                 f"local only; `{work_branch}` is untouched")
 
     # ------------------------------------------------------- the work's home
     # The repo the pickup item and the session's item name: a session that
