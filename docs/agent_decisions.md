@@ -1316,3 +1316,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t131251z
 - A binary path in the judge's record is one with a NUL byte in its first 8000 bytes, not one that fails UTF-8, so a Latin-1 doc stays in the record. Undo: make as_text return None when the bytes do not decode as UTF-8 ([#611](https://github.com/mark-brannan/claude/pull/611))
+
+### 20261212t131808z
+- the Stop salvage salvages .env.example, .env.sample and .env.template as committed placeholders, an exception to the .env.* shape Undo: drop the placeholder exemption in secret_shaped ([#608](https://github.com/mark-brannan/claude/pull/608))
