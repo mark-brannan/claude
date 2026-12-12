@@ -159,8 +159,9 @@ def owner_name(uid):
 
 def foreign_reason(top, found):
     path, uid = found
-    return (f"{os.path.relpath(path, top)}: owned by {owner_name(uid)}, not this user; "
-            f"only {owner_name(uid)} or root can remove it")
+    who = owner_name(uid)
+    return (f"{os.path.relpath(path, top)}: owned by {who}, not this user; "
+            f"only {who if uid == 0 else who + ' or root'} can remove it")
 
 
 def survey(top):
