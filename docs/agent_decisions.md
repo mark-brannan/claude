@@ -1286,3 +1286,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261211t223646z
 - demo-line-gate refuses a bare try-it N handed over as a demo line, like npm run try-it Undo: drop the try-it shape from SHAPES in hooks/demo-line-gate.py ([#602](https://github.com/mark-brannan/claude/pull/602))
+
+### 20261212t050535z
+- prt: review_capped renamed review_missed, since it now covers more than the cap Undo: rename back ([#605](https://github.com/mark-brannan/claude/pull/605))
