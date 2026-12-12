@@ -114,6 +114,21 @@ class Aggregate(unittest.TestCase):
         r = ite.aggregate(EVENTS["aw-watcher-input_FixtureBox"], [], [], before=T + 100, since=T + 5)
         self.assertEqual(list(r), [T + 5])
 
+    def test_no_input_event_means_no_count_points(self):
+        r = self.rows()
+        self.assertNotIn("keys", r[T + 10])
+        p = points(ite.payloads(self.rows(), "h"))
+        self.assertNotIn(("desk.input.keys", T + 10, None), p)
+        self.assertIn(("desk.input.window", T + 10, "claude"), p)
+
+    def test_no_afk_coverage_means_no_afk_point(self):
+        r = ite.aggregate(EVENTS["aw-watcher-input_FixtureBox"], [], EVENTS["aw-watcher-window_FixtureBox"], before=T + 100)
+        self.assertTrue(all("afk" not in x for x in r.values()))
+        self.assertFalse([k for k in points(ite.payloads(r, "h")) if k[0] == "desk.input.afk"])
+
+    def test_overlap_reaches_past_the_afk_watchers_backdate(self):
+        self.assertGreater(ite.OVERLAP, 180)
+
     def test_payload_has_only_counts_and_categories(self):
         bodies = ite.payloads(self.rows(), "fixturebox")
         p = points(bodies)

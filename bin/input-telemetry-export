@@ -10,16 +10,19 @@
 #   desk.input.keys, .clicks, .scroll, .move   counts in that 5 s
 #   desk.input.afk                             seconds away, 0 to 5
 #   desk.input.window{category}                seconds in that category, 0 to 5
-# Every point carries the resource attribute host.name. VictoriaMetrics keeps
-# the dots (desk.input.keys). A bucket with no point is no data,
-# never zero input. The bucket still in progress is never sent.
+# Every point carries the resource attribute host.name. VictoriaMetrics stores
+# the dots (desk.input.keys). A bucket with no point is no data, never zero
+# input: the counts go only for buckets the input watcher reported in, afk only
+# for buckets the afk watcher covers. The bucket still in progress is never sent.
 #
 # input-export's per-minute files are untouched: this tool shares its category
-# table and nothing else, and writes nothing to the state repo.
+# table, span spreading and fetch helpers, and writes nothing to the state repo.
 #
 # Incremental: a cursor file holds the end of the last bucket sent; each run
-# resends the two minutes before it (a late heartbeat can still grow a bucket;
-# the store keeps one value per series and timestamp) and everything after.
+# resends the five minutes before it (a late heartbeat can still grow a bucket,
+# and aw-watcher-afk writes an away span up to its 180 s timeout late, stamped
+# at the last input; the store keeps one value per series and timestamp) and
+# everything after.
 # The first run reaches --days back.
 #
 # Usage: input-telemetry-export [--days N] [--url AW] [--otlp URL] [--cursor FILE] [--quiet]
@@ -40,53 +43,46 @@ def _load(name, path):
 ie = _load("input_export", os.path.join(HERE, "input-export"))  # category(), get(), host_of(), ts
 
 STEP = 5          # seconds per bucket: the input watcher's heartbeat
-OVERLAP = 120     # seconds resent before the cursor
+OVERLAP = 300     # seconds resent before the cursor: past aw-watcher-afk's 180 s backdate
 BATCH = 5000      # data points per request
 
 def bucket(t):
     return int(t // STEP) * STEP
 
-def spread(t0, secs, add):
-    """Call add(bucket_start, seconds) for each 5 s bucket the span [t0, t0+secs) touches."""
-    t1 = t0 + max(secs or 0, 0)
-    while t0 < t1:
-        b = bucket(t0)
-        edge = min(t1, b + STEP)
-        add(b, edge - t0)
-        t0 = edge
-
 def aggregate(inputs, afks, windows, before, since=0):
     """{bucket_start: record} for buckets in [since, before). Record keys: keys, clicks,
-    scroll, move, afk (seconds), win ({category: seconds})."""
+    scroll, move (only when the input watcher reported in the bucket), afk (seconds
+    away, only when the afk watcher covers it) and win ({category: seconds})."""
     rows = {}
     def row(b):
-        return rows.setdefault(b, {"keys": 0, "clicks": 0, "scroll": 0, "move": 0, "afk": 0.0, "win": {}})
+        return rows.setdefault(b, {"win": {}})
     for e in inputs:
         d = e.get("data") or {}
         r = row(bucket(ie.ts(e["timestamp"])))
-        r["keys"] += int(d.get("presses") or 0)
-        r["clicks"] += int(d.get("clicks") or 0)
-        r["scroll"] += abs(int(d.get("scrollX") or 0)) + abs(int(d.get("scrollY") or 0))
-        r["move"] += abs(int(d.get("deltaX") or 0)) + abs(int(d.get("deltaY") or 0))
+        for k, v in (("keys", d.get("presses") or 0), ("clicks", d.get("clicks") or 0),
+                     ("scroll", abs(int(d.get("scrollX") or 0)) + abs(int(d.get("scrollY") or 0))),
+                     ("move", abs(int(d.get("deltaX") or 0)) + abs(int(d.get("deltaY") or 0)))):
+            r[k] = r.get(k, 0) + int(v)
     for e in afks:
-        if (e.get("data") or {}).get("status") != "afk":
-            continue
-        def add(b, s):
-            row(b)["afk"] += s
-        spread(ie.ts(e["timestamp"]), e.get("duration"), add)
+        away = (e.get("data") or {}).get("status") == "afk"
+        def add(n, s, away=away):
+            r = row(n * STEP)
+            r["afk"] = r.get("afk", 0.0) + (s if away else 0)
+        ie.spread(ie.ts(e["timestamp"]), e.get("duration"), add, step=STEP)
     for e in windows:
         d = e.get("data") or {}
         c = ie.category(d.get("app"), d.get("title"))
-        def add(b, s, c=c):
-            w = row(b)["win"]
+        def add(n, s, c=c):
+            w = row(n * STEP)["win"]
             w[c] = w.get(c, 0) + s
-        spread(ie.ts(e["timestamp"]), e.get("duration"), add)
+        ie.spread(ie.ts(e["timestamp"]), e.get("duration"), add, step=STEP)
     out = {}
     for b in sorted(rows):
         if b < since or b >= before:
             continue
         r = rows[b]
-        r["afk"] = min(round(r["afk"]), STEP)
+        if "afk" in r:
+            r["afk"] = min(round(r["afk"]), STEP)
         r["win"] = {k: min(round(v), STEP) for k, v in sorted(r["win"].items()) if round(v) > 0}
         out[b] = r
     return out
@@ -104,8 +100,10 @@ def payloads(rows, host, batch=BATCH):
         metrics.setdefault(name, (unit, []))[1].append(p)
     for b, r in rows.items():
         for k in ("keys", "clicks", "scroll", "move"):
-            add(f"desk.input.{k}", "{count}", _point(b, r[k]))
-        add("desk.input.afk", "s", _point(b, r["afk"]))
+            if k in r:
+                add(f"desk.input.{k}", "{count}", _point(b, r[k]))
+        if "afk" in r:
+            add("desk.input.afk", "s", _point(b, r["afk"]))
         for c, s in r["win"].items():
             add("desk.input.window", "s", _point(b, s, category=c))
     flat = [(n, u, p) for n, (u, ps) in metrics.items() for p in ps]
@@ -135,10 +133,7 @@ def read_cursor(path):
 
 def write_cursor(path, b):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.{os.getpid()}"
-    with open(tmp, "w") as f:
-        f.write(f"{b}\n")
-    os.replace(tmp, path)
+    ie.atomic.write(path, f"{b}\n")
 
 def main():
     state_home = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
