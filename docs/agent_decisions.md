@@ -1310,3 +1310,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t125019z
 - the Stop salvage's secret screen covers every file new since HEAD, staged by the session or untracked, and a rename into a secret shape counts as new Undo: read held from ls-files --others again ([#608](https://github.com/mark-brannan/claude/pull/608))
+
+### 20261212t131241z
+- Kept the judge's 0.25 USD budget and 120k-char record cap: every measured failure was an image, and the largest successful run cost 0.24 USD. Undo: raise the budget in JUDGE ([#611](https://github.com/mark-brannan/claude/pull/611))
