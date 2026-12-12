@@ -865,7 +865,7 @@ def read_twins(f):
 # cap, or a follow-up push that left the last review on an older head), or no
 # verdict on the head at all. A skip the triage judged the diff not to need
 # (small, docs only, the review:skip label) is not one of them.
-MISSED = re.compile(r"CI review (?:skipped head [0-9a-f]+: (?:cap|follow-up): |: no review run found on head "
+MISSED = re.compile(r"CI review(?: skipped head [0-9a-f]+: (?:cap|follow-up): |: no review run found on head "
                     r"|: no verdict on head [0-9a-f]+, (?!no workflow on the base branch calls the review))")
 
 

@@ -212,17 +212,21 @@ FORM = "## Substantive:\n- skills/x/decided.md: form\n- skills/x/decided.md: for
 CALLER = ".github/workflows/review.yml"
 
 
-def ci_runs(verdict, workflow=CALLER, app="github-actions"):
-    """head_runs' GraphQL reply: a base-branch caller of the shared review, and a triage notice."""
+def ci_runs(verdict, workflow=CALLER, app="github-actions", reviewed=True):
+    """head_runs' GraphQL reply: a base-branch caller of the shared review, a triage
+    notice, and, where triage did not skip and reviewed holds, the review job's run."""
     uses = "jobs:\n  review:\n    uses: mark-brannan/.github/.github/workflows/claude-review.yml@main\n"
+    runs = [{"name": "review / triage", "status": "COMPLETED", "conclusion": "SUCCESS",
+             "startedAt": "2026-01-01T00:00:00Z",
+             "annotations": {"nodes": [{"message": f"review triage: {verdict}"}]}}]
+    if reviewed and not verdict.startswith("skip"):
+        runs.append({"name": "review / review", "status": "COMPLETED", "conclusion": "SUCCESS",
+                     "startedAt": "2026-01-01T00:01:00Z", "annotations": {"nodes": []}})
     return json.dumps({"data": {"repository": {
         "callers": {"entries": [{"path": CALLER, "object": {"text": uses}}]},
         "object": {"checkSuites": {"pageInfo": {"hasNextPage": False}, "nodes": [{
             "app": {"slug": app}, "workflowRun": {"file": {"path": workflow}},
-            "checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": [{
-                "name": "review / triage", "status": "COMPLETED", "conclusion": "SUCCESS",
-                "startedAt": "2026-01-01T00:00:00Z",
-                "annotations": {"nodes": [{"message": f"review triage: {verdict}"}]}}]}}]}}}}})
+            "checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": runs}}]}}}}})
 PRS = [
     node(1, lines=5),
     node(2, paths=("hooks/a.sh",), lines=20),
@@ -1407,7 +1411,7 @@ class PrtTest(unittest.TestCase):
         no_triage["data"]["repository"]["object"]["checkSuites"]["nodes"] = []
         for reply, why in ((ci_runs(followup), "follow-up: no risky path"),
                            (json.dumps(no_triage), "no triage notice found"),
-                           (ci_runs("default (reviewed; the tier is substantive-check's)"), "no review run found")):
+                           (ci_runs("default (reviewed; the tier is substantive-check's)", reviewed=False), "no review run found")):
             runs.write_text(reply)
             f = self.plan("o/w#43", "--dry-run")[43]
             self.assertEqual((f["next"], f["own_review"]), ("wait", True), why)
