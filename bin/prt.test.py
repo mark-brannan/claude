@@ -900,6 +900,7 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(of("o/languette", paths=guards)["score"], 2)
         self.assertEqual(of("o/r", paths=guards)["score"], 0)
         self.assertEqual(of("o/languette", paths=("languette/scan.py",))["score"], 2)
+        self.assertEqual(of("o/languette", paths=("languette/rules/ask_first.py",))["score"], 2)
         self.assertEqual(of("o/languette", paths=("tools/scan.py", "run.py"))["score"], 0)
         self.assertEqual(of("o/r", paths=("hooks/a.sh",))["score"], 2)
         self.assertEqual(of("o/r", paths=("docs/adr.md",))["score"], 3)
@@ -1357,7 +1358,7 @@ class PrtTest(unittest.TestCase):
                   "docs/sub/c.rst", "CLAUDE.md", "curia/q/question.md"):
             self.assertTrue(governing(p), p)
 
-    def test_20_a_head_the_ci_review_capped_gets_the_run_s_own_review(self):
+    def test_20_a_head_the_ci_review_missed_gets_the_run_s_own_review(self):
         head = f"{41:040d}"
         (self.T / "stub" / "graphql-c.json").write_text(page([node(41, repo="o/c")]))
         runs = self.T / "stub" / f"runs-{head}.json"
@@ -1390,9 +1391,44 @@ class PrtTest(unittest.TestCase):
         pr = node(1)
         pr["baseRefOid"] = None
         f = mod.read_review(mod.facts("o/r", pr))
-        self.assertEqual((f["review_capped"], mod.next_step(f, CONFIG["unattended_merge"])[0]), ("unknown", "wait"))
+        self.assertEqual((f["review_missed"], mod.next_step(f, CONFIG["unattended_merge"])[0]), ("unknown", "wait"))
         pb.touches_workflows = lambda *a: 1 / 0
-        self.assertIsNone(mod.read_review(mod.facts("o/r", node(1)))["review_capped"])
+        self.assertIsNone(mod.read_review(mod.facts("o/r", node(1)))["review_missed"])
+
+    def test_20b_a_head_whose_last_ci_review_ran_on_an_older_head_does_not_merge(self):
+        """wire-wright#35, head b35599d9: triage skipped it as a follow-up of 78e000e,
+        so CI's review never saw the merged head, and prt planned merge."""
+        head = f"{43:040d}"
+        (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w")]))
+        runs = self.T / "stub" / f"runs-{head}.json"
+        followup = ("skip (follow-up: no risky path or governing document changed since the last "
+                    "reviewed head (78e000e))")
+        no_triage = json.loads(ci_runs("unused"))
+        no_triage["data"]["repository"]["object"]["checkSuites"]["nodes"] = []
+        for reply, why in ((ci_runs(followup), "follow-up: no risky path"),
+                           (json.dumps(no_triage), "no triage notice found"),
+                           (ci_runs("default (reviewed; the tier is substantive-check's)"), "no review run found")):
+            runs.write_text(reply)
+            f = self.plan("o/w#43", "--dry-run")[43]
+            self.assertEqual((f["next"], f["own_review"]), ("wait", True), why)
+            self.assertIn(why, f["why"])
+            self.assertIn("own review is due", f["why"])
+        # the run's own review of the head hands it off
+        items = self.T / "followup-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        runs.write_text(ci_runs(followup))
+        self.prt("verdict", "o/w#43", head, "reviewed", "--by", "agent-r", env=env)
+        self.assertEqual(self.plan("o/w#43", "--dry-run", env=env)[43]["next"], "merge")
+
+    def test_20c_a_languette_rules_only_diff_waits_for_the_owner_s_yes(self):
+        """Every module in the languette package runs in every session's hook path."""
+        (self.T / "stub" / "graphql-languette.json").write_text(page([
+            node(44, repo="o/languette", paths=("languette/rules/ask_first.py",))]))
+        f = self.plan("o/languette#44", "--dry-run")[44]
+        self.assertEqual(f["next"], "you")
+        self.assertIn("safety path: languette/rules/ask_first.py", f["why"])
+        self.assertIn("no yes from the owner", f["why"])
 
     def test_21_a_push_event_twin_s_red_beside_a_green_pr_event_run_reads_green(self):
         """searoom#295, head b059838: CI's push run 48529758532 failed goldens on the

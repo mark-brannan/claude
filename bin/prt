@@ -66,7 +66,7 @@
 #       visual-clear opens a rendered PR where the visual gate is
 #       agent-check, and visual-concern makes it the user's, with its line;
 #       reviewed is the run's own critical review of a head CI's review
-#       skipped at its cap.
+#       never covered (its cap, a follow-up skip, no verdict).
 #   --allow <criterion> (repeatable; safety_paths, governing_substantive,
 #       releases), on the plan and on queue: that criterion is true for this
 #       run, only when the user's order for the run says so.
@@ -244,7 +244,7 @@ NOT_DESK = r"(^|/)agent_decisions\.md$"
 SAFETY = r"(^|/)hooks/|(^|/)settings(\.local)?\.json$|permission"
 # Safety paths a repo adds, keyed by its name: the code whose slip lets a
 # dangerous thing through.
-SAFETY_BY_REPO = {"languette": r"^languette/(guards/|(scan|run)\.py$)"}
+SAFETY_BY_REPO = {"languette": r"^languette/"}
 # Repos whose user has opted out of looking at goldens, keyed by name, with the
 # golden paths. In one, a PR labelled goldens-large, or touching only golden
 # paths (the label counts only when every path read is one), is not rendered:
@@ -656,9 +656,9 @@ def safety_rx(repo):
 
 # What the store and the plan add to a PR's facts: its spend over all runs
 # and the per-PR budget, whether its last push is made, how this round may
-# push, a Decide PR's other fix work, and the CI review's cap.
+# push, a Decide PR's other fix work, and whether CI's review missed the head.
 ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False, "push": "",
-                  "fix_also": [], "gated": False, "review_capped": False, "review_why": "", "own_review": False}
+                  "fix_also": [], "gated": False, "review_missed": False, "review_why": "", "own_review": False}
 
 
 def facts(repo, pr):
@@ -860,44 +860,51 @@ def read_twins(f):
     return f
 
 
-# pr-blockers --ci-review's line for a head the review skipped at its per-PR cap.
-CAPPED = re.compile(r"CI review skipped head [0-9a-f]+: cap: ")
+# pr-blockers --ci-review's lines for a head CI's review never covered, in a
+# repo whose base branch calls the review: a skip to save spend (the per-PR
+# cap, or a follow-up push that left the last review on an older head), or no
+# verdict on the head at all. A skip the triage judged the diff not to need
+# (small, docs only, the review:skip label) is not one of them.
+MISSED = re.compile(r"CI review (?:skipped head [0-9a-f]+: (?:cap|follow-up): |: no review run found on head "
+                    r"|: no verdict on head [0-9a-f]+, (?!no workflow on the base branch calls the review))")
 
 
 def read_review(f):
-    """Whether CI's review skipped this head at its per-PR review cap, read
-    the way pr-blockers --ci-review reads it; None when it could not be read.
-    A fork's PR, one with no base commit, or one that edits a workflow has
-    no CI review to trust: "unknown", and the head counts as not reviewed,
-    as a capped one does. Other skips and verdicts are not read here."""
-    f["review_capped"], f["review_why"] = False, ""
+    """Whether CI's review never covered this head, read the way
+    pr-blockers --ci-review reads it: True with its line as the why, or None
+    when it could not be read. A fork's PR, one with no base commit, or one
+    that edits a workflow has no CI review to trust: "unknown", and the head
+    counts as not reviewed, as a missed one does."""
+    f["review_missed"], f["review_why"] = False, ""
     if f["fork"] or not f["base_oid"]:
-        f["review_capped"] = "unknown"
+        f["review_missed"] = "unknown"
         f["review_why"] = "a fork's PR is never reviewed by CI" if f["fork"] else "no base commit was read"
         return f
     pb = pr_blockers()
     owner, name, n = parse_ref(f["ref"])
     try:
         if pb.touches_workflows(owner, name, str(n), f["head_oid"]):
-            f["review_capped"] = "unknown"
+            f["review_missed"] = "unknown"
             f["review_why"] = "the PR edits a workflow file, so CI's review may be its own copy"
         else:
             callers, runs = pb.head_runs(owner, name, f["head_oid"], f["base_oid"])
-            f["review_capped"] = any(CAPPED.match(l) for l in pb.ci_review(callers, runs, f["head_oid"]))
+            missed = [l for l in pb.ci_review(callers, runs, f["head_oid"]) if MISSED.match(l)]
+            f["review_missed"] = bool(missed)
+            f["review_why"] = missed[0].split("; fix: ")[0] if missed else ""
     except (Exception, SystemExit):
-        f["review_capped"] = None
+        f["review_missed"] = None
     return f
 
 
 def unreviewed(f):
     """Why this head has no review a hand-off may rest on, or '': CI's review
-    skipped it at its cap, or cannot be trusted, and the run's own review
-    has not been recorded for it."""
-    if f["review_capped"] is None:
+    never covered it, or cannot be trusted, and the run's own review has not
+    been recorded for it."""
+    if f["review_missed"] is None:
         return "CI review of this head unread"
-    if not f["review_capped"] or f.get("marks", {}).get("review") == "done":
+    if not f["review_missed"] or f.get("marks", {}).get("review") == "done":
         return ""
-    return ("CI review skipped this head at its cap" if f["review_capped"] is True
+    return ((f.get("review_why") or "CI review never covered this head") if f["review_missed"] is True
             else f"CI review of this head cannot be trusted: {f.get('review_why') or '?'}")
 
 
@@ -1062,7 +1069,7 @@ def unattended(f, um, said_yes=False, allow=()):
     if said_yes:
         return no
     if unreviewed(f):
-        no.append(unreviewed(f) + ("" if f["review_capped"] is None else
+        no.append(unreviewed(f) + ("" if f["review_missed"] is None else
                                    " and the run's own review has not run"))
     um = criteria(um, f["repo"], allow)
     if f["safety"]:
@@ -1193,7 +1200,7 @@ def work_step(f, um, allow=()):
         return "you", f"visual concern: {f.get('visual_note') or '?'}"
     # Clean: what follows hands the PR off, to the queue or to the user.
     f["gated"] = True
-    if f["review_capped"] is None:
+    if f["review_missed"] is None:
         return "wait", "pr-blockers could not read the CI review of this head"
     if unreviewed(f):
         f["own_review"] = True
@@ -1437,7 +1444,7 @@ def plan(args):
         f["next"], f["why"] = next_step(f, um, o["allow"])
         f["est_usd"] = None
     # A PR about to be handed off, to the queue or to the user, has its CI
-    # review read: a head the review skipped at its cap waits for the run's own.
+    # review read: a head the review never covered waits for the run's own.
     gated = [f for f in prs if f["gated"]]
     list(pool.map(read_review, gated))
     for f in gated:
