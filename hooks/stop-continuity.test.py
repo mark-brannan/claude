@@ -1678,6 +1678,19 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(subprocess.run(["git", "-C", str(ORIGIN), "cat-file", "-e", "main:state/global/c1.txt"],
                                         env=w.base).returncode, 0, "single-branch cloud: the commit landed on main")
 
+        # --- a killed run's leftover comes back though no catch-up follows -----
+        # Origin has not moved, so the push is HEAD as it stands and nothing
+        # is fast-forwarded; the file set aside is put back all the same.
+        D = w.S / "two-d"
+        sh("git", "clone", "-q", "-b", "main", str(ORIGIN), str(D), env=w.base)
+        left = D / ".git" / "claude-pull-aside" / "99999" / "drafts" / "left.md"
+        left.parent.mkdir(parents=True)
+        left.write_text("left\n")
+        (D / "state" / "global" / "d1.txt").write_text("d1\n")
+        stop(D, "dddd4444-0000-1111-2222").communicate(w.payload("dddd4444-0000-1111-2222", WORK).encode(), timeout=120)
+        self.assertEqual(read(D / "drafts" / "left.md"), "left\n", "leftover, no catch-up: put back")
+        self.assertFalse((D / ".git" / "claude-pull-aside").exists(), "leftover, no catch-up: nothing left aside")
+
     def state_signing(self):
         # --- the state-repo commit is signed iff this machine has a signing key
         # Same test as no-unsigned-push.py (`git config user.signingkey`): a
