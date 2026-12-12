@@ -1357,6 +1357,31 @@ class Stop:
         self.reasons = re.sub(r"(^|, )state repo dirty(?=, |$)", "", self.reasons).lstrip(", ") or None
         self.set_verdict()
 
+    def note_behind(self):
+        """Say so when the push landed but the clone could not catch up to it:
+        a local change in a file origin also changed blocks the fast-forward,
+        and every later push merges from behind while the tree never gets
+        other machines' state. The checkpoint and the verdict are what a
+        person reads; stderr goes nowhere under stop-sequence."""
+        p = gitrun.exact("rev-list", "--count", "HEAD..refs/remotes/origin/main")
+        if p.returncode or not p.stdout.strip().isdigit() or int(p.stdout) == 0:
+            return
+        incoming = set(gitrun.exact("diff", "--name-only", "-z", "HEAD", "refs/remotes/origin/main").stdout.split("\0"))
+        dirty = set(gitrun.exact("diff", "--name-only", "-z", "HEAD").stdout.split("\0"))
+        blocking = sorted((incoming & dirty) - {""})
+        try:
+            noted = "**BEHIND ORIGIN**" in read(self.ckpt)
+        except OSError:
+            noted = False
+        if not noted:
+            append(self.ckpt,
+                   "\n**BEHIND ORIGIN** — the push landed, but this clone could not fast-forward to it:\n"
+                   f"origin also changed {', '.join(f'`{x}`' for x in blocking) or 'a file changed here'},"
+                   " which this clone holds uncommitted.\nCommit or drop that change in the state clone;"
+                   " the next Stop catches up.\n")
+        self.set_verdict(f"state repo: clone behind origin, a local change in the way"
+                         f"{' (' + ', '.join(blocking[:3]) + ')' if blocking else ''}")
+
     def state_repo_commit(self):
         SR = state.state_repo()
         if SR is None:
@@ -1508,6 +1533,8 @@ class Stop:
         except ValueError:
             backoff = 3
         if push_state(SR, cloud, backoff):
+            if not cloud:
+                self.note_behind()
             return
         # In the cloud the optimistic verdict is now known to be wrong.
         # Correcting it leaves the checkpoint one commit behind the state repo

@@ -1624,6 +1624,11 @@ exec {shutil.which("git")} "$@"
                                         env=w.base).returncode, 0, "uncommitted file: B's commit still landed")
         self.assertEqual(w.git(ORIGIN, "show", "main:notes.txt"), "origin's", "uncommitted file: origin's edit stands")
         self.assertFalse(w.git(B, "ls-files", "-u"), "uncommitted file: no conflict left in the clone")
+        ckb = sorted(glob.glob(f"{B}/state/global/log/auto/*/*{SB[:8]}.md"))[0]
+        self.has("uncommitted file: the checkpoint says the clone is behind, and why",
+                 r"^\*\*BEHIND ORIGIN\*\*.*\n.*`notes\.txt`", ckb)
+        self.assertIn("clone behind origin, a local change in the way (notes.txt)", verdict(ckb),
+                      "uncommitted file: the verdict names it")
 
         # --- an untracked file in the catch-up's way, on a local clone -----------
         # Origin adds a path A holds untracked (outside state/, with no
@@ -1649,6 +1654,7 @@ exec {shutil.which("git")} "$@"
         # --- a log conflict that is not two appends is not unioned ---------------
         # One side deletes the log, the other appends: no line-wise answer, so
         # nothing is pushed and the clone is left as it was.
+        w.gitq(B, "commit", "-q", "-am", "b-state")  # the checkpoint's note, uncommitted, would stop the pull
         w.gitq(B, "pull", "-q", "--rebase")
         w.gitq(B, "rm", "-q", log)
         w.gitq(B, "commit", "-q", "-m", "other-deletes-log")
