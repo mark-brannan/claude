@@ -272,6 +272,7 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
     """One pass over the parents: {parent id: (item path, its Seen)}."""
     waits, sessions = set(), set()
     now = time.time() if now is None else now
+    sidlive.reread()  # sidlive caches the registry per process; each pass reads it fresh
     for parent, (path, seen) in parents.items():
         done, sid, newest = False, "-", None
         for line, facts in log_lines(path):
