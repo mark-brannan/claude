@@ -76,6 +76,17 @@ A finding tells the reader something the PR page does not already show:
 a failing check, a label awaiting the user, or an ask the body already
 makes is never a thread.
 
+**No prose-accept ask yet.** Never ask for a `bin/prose-accept` run, or
+for a scenario to be run against base and head, in any tag or wording.
+The user's words (claude#526, 2026-12-04): prose accept "should not block
+PRs right now"; such a comment is "deferred to an issue or a card", and the
+form is not to be made on future PRs "until AFTER we build such a
+mechanism and have solidly adopted the practice. This is still new as a
+practice." A trivial regression scenario as a feature file, its wording
+and expectation shaped like the scenario that triggered the PR through
+its root-cause analysis, may be offered as a plain `[nit]` on the changed
+governing line, tagged `@draft`; never as a `[should]` or `[blocker]`.
+
 **Easy.** A finding you judge easy and unambiguous carries a second tag,
 `[easy]`, right after the first: `🤖 [nit] [easy] <what is wrong>`. Easy is a
 nit, typo, name, a missing "try it", or any fix the finding states in

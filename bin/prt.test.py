@@ -212,17 +212,21 @@ FORM = "## Substantive:\n- skills/x/decided.md: form\n- skills/x/decided.md: for
 CALLER = ".github/workflows/review.yml"
 
 
-def ci_runs(verdict, workflow=CALLER, app="github-actions"):
-    """head_runs' GraphQL reply: a base-branch caller of the shared review, and a triage notice."""
+def ci_runs(verdict, workflow=CALLER, app="github-actions", reviewed=True):
+    """head_runs' GraphQL reply: a base-branch caller of the shared review, a triage
+    notice, and, where triage did not skip and reviewed holds, the review job's run."""
     uses = "jobs:\n  review:\n    uses: mark-brannan/.github/.github/workflows/claude-review.yml@main\n"
+    runs = [{"name": "review / triage", "status": "COMPLETED", "conclusion": "SUCCESS",
+             "startedAt": "2026-01-01T00:00:00Z",
+             "annotations": {"nodes": [{"message": f"review triage: {verdict}"}]}}]
+    if reviewed and not verdict.startswith("skip"):
+        runs.append({"name": "review / review", "status": "COMPLETED", "conclusion": "SUCCESS",
+                     "startedAt": "2026-01-01T00:01:00Z", "annotations": {"nodes": []}})
     return json.dumps({"data": {"repository": {
         "callers": {"entries": [{"path": CALLER, "object": {"text": uses}}]},
         "object": {"checkSuites": {"pageInfo": {"hasNextPage": False}, "nodes": [{
             "app": {"slug": app}, "workflowRun": {"file": {"path": workflow}},
-            "checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": [{
-                "name": "review / triage", "status": "COMPLETED", "conclusion": "SUCCESS",
-                "startedAt": "2026-01-01T00:00:00Z",
-                "annotations": {"nodes": [{"message": f"review triage: {verdict}"}]}}]}}]}}}}})
+            "checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": runs}}]}}}}})
 PRS = [
     node(1, lines=5),
     node(2, paths=("hooks/a.sh",), lines=20),
@@ -900,6 +904,7 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(of("o/languette", paths=guards)["score"], 2)
         self.assertEqual(of("o/r", paths=guards)["score"], 0)
         self.assertEqual(of("o/languette", paths=("languette/scan.py",))["score"], 2)
+        self.assertEqual(of("o/languette", paths=("languette/rules/ask_first.py",))["score"], 2)
         self.assertEqual(of("o/languette", paths=("tools/scan.py", "run.py"))["score"], 0)
         self.assertEqual(of("o/r", paths=("hooks/a.sh",))["score"], 2)
         self.assertEqual(of("o/r", paths=("docs/adr.md",))["score"], 3)
@@ -1357,7 +1362,7 @@ class PrtTest(unittest.TestCase):
                   "docs/sub/c.rst", "CLAUDE.md", "curia/q/question.md"):
             self.assertTrue(governing(p), p)
 
-    def test_20_a_head_the_ci_review_capped_gets_the_run_s_own_review(self):
+    def test_20_a_head_the_ci_review_missed_gets_the_run_s_own_review(self):
         head = f"{41:040d}"
         (self.T / "stub" / "graphql-c.json").write_text(page([node(41, repo="o/c")]))
         runs = self.T / "stub" / f"runs-{head}.json"
@@ -1390,9 +1395,115 @@ class PrtTest(unittest.TestCase):
         pr = node(1)
         pr["baseRefOid"] = None
         f = mod.read_review(mod.facts("o/r", pr))
-        self.assertEqual((f["review_capped"], mod.next_step(f, CONFIG["unattended_merge"])[0]), ("unknown", "wait"))
+        self.assertEqual((f["review_missed"], mod.next_step(f, CONFIG["unattended_merge"])[0]), ("unknown", "wait"))
         pb.touches_workflows = lambda *a: 1 / 0
-        self.assertIsNone(mod.read_review(mod.facts("o/r", node(1)))["review_capped"])
+        self.assertIsNone(mod.read_review(mod.facts("o/r", node(1)))["review_missed"])
+
+    def test_20b_a_head_whose_last_ci_review_ran_on_an_older_head_does_not_merge(self):
+        """wire-wright#35, head b35599d9: triage skipped it as a follow-up of 78e000e,
+        so CI's review never saw the merged head, and prt planned merge."""
+        head = f"{43:040d}"
+        (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w")]))
+        runs = self.T / "stub" / f"runs-{head}.json"
+        followup = ("skip (follow-up: no risky path or governing document changed since the last "
+                    "reviewed head (78e000e))")
+        # green, with the review workflow absent from the head: only another workflow's run
+        no_triage = json.loads(ci_runs("unused"))
+        suite = no_triage["data"]["repository"]["object"]["checkSuites"]["nodes"][0]
+        suite["workflowRun"]["file"]["path"] = ".github/workflows/ci.yml"
+        suite["checkRuns"]["nodes"] = [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS",
+                                        "startedAt": "2026-01-01T00:00:00Z", "annotations": {"nodes": []}}]
+        unreviewed = ci_runs("default (reviewed; the tier is substantive-check's)", reviewed=False)
+        for reply, why in ((ci_runs(followup), "follow-up: no risky path"),
+                           (json.dumps(no_triage), "no triage notice found"),
+                           (unreviewed, "no review run found")):
+            runs.write_text(reply)
+            f = self.plan("o/w#43", "--dry-run")[43]
+            self.assertEqual((f["next"], f["own_review"]), ("wait", True), why)
+            self.assertIn(why, f["why"])
+            self.assertIn("own review is due", f["why"])
+        # a head nothing has run on yet is the user's as before, no own review spent on it
+        (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w", ci=None)]))
+        suite["checkRuns"]["nodes"] = []
+        runs.write_text(json.dumps(no_triage))
+        f = self.plan("o/w#43", "--dry-run")[43]
+        self.assertEqual((f["next"], f["own_review"]), ("you", False))
+        self.assertIn("not green", f["why"])
+        (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w")]))
+        # the run's own review of the head hands it off
+        items = self.T / "followup-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        runs.write_text(ci_runs(followup))
+        self.prt("verdict", "o/w#43", head, "reviewed", "--by", "agent-r", env=env)
+        self.assertEqual(self.plan("o/w#43", "--dry-run", env=env)[43]["next"], "merge")
+
+    def test_20c_a_languette_rules_only_diff_waits_for_the_owner_s_yes(self):
+        """Every module in the languette package runs in every session's hook path."""
+        (self.T / "stub" / "graphql-languette.json").write_text(page([
+            node(44, repo="o/languette", paths=("languette/rules/ask_first.py",))]))
+        f = self.plan("o/languette#44", "--dry-run")[44]
+        self.assertEqual(f["next"], "you")
+        self.assertIn("safety path: languette/rules/ask_first.py", f["why"])
+        self.assertIn("no yes from the owner", f["why"])
+
+    def test_21_a_push_event_twin_s_red_beside_a_green_pr_event_run_reads_green(self):
+        """searoom#295, head b059838: CI's push run 48529758532 failed goldens on the
+        branch's stale images; its pull_request run 48529769732 passed it; 8 behind main."""
+        import types
+        mod = load_prt()
+        sha = "b059838f407899fe9df762934b33052c0d2a175b"
+        push, pr_ev, sweep = 131188705252, 131188734246, 131189841656
+        runs = [{"id": 48529758532, "check_suite_id": push, "event": "push", "path": ".github/workflows/ci.yml"},
+                {"id": 48529769732, "check_suite_id": pr_ev, "event": "pull_request", "path": ".github/workflows/ci.yml"},
+                {"id": 48530179840, "check_suite_id": sweep, "event": "pull_request", "path": ".github/workflows/sweep.yml"}]
+
+        def cr(name, suite, conclusion, at):
+            return {"name": name, "status": "completed", "conclusion": conclusion,
+                    "started_at": f"2026-12-10T10:{at}Z", "check_suite": {"id": suite}}
+        checks = [cr("goldens", push, "failure", "53:46"), cr("goldens", pr_ev, "success", "53:50"),
+                  cr("check", push, "success", "53:46"), cr("check", pr_ev, "success", "53:57"),
+                  cr("golden-diff", push, "skipped", "53:44"), cr("sweep", sweep, "skipped", "56:13")]
+        self.assertEqual(mod.twin_excused(checks, runs, []), ["goldens"])
+        # A red the pull_request run shares, a push-only job, a failing status, a rerun: not excused.
+        self.assertIsNone(mod.twin_excused(checks[:1] + [cr("goldens", pr_ev, "failure", "53:50")], runs, []))
+        self.assertIsNone(mod.twin_excused([cr("deploy", push, "failure", "53:46")], runs, []))
+        self.assertIsNone(mod.twin_excused([cr("deploy", push, "failure", "53:46"),
+                                            cr("deploy", pr_ev, "skipped", "53:50")], runs, []))
+        self.assertIsNone(mod.twin_excused(checks, runs, [{"state": "failure"}]))
+        self.assertIsNone(mod.twin_excused(checks + [cr("goldens", pr_ev, "failure", "59:00")], runs, []))
+
+        statuses = []
+
+        def answer(behind, fail=()):
+            def sh(args, stdin=None, check=True):
+                path = args[2]
+                out = ("" if any(x in path for x in fail) else
+                       json.dumps({"check_runs": checks}) if "/check-runs" in path else
+                       json.dumps({"workflow_runs": runs}) if "/actions/runs" in path else
+                       json.dumps({"state": "pending", "statuses": statuses}) if "/status" in path else
+                       str(behind) if "/compare/" in path else "")
+                return types.SimpleNamespace(returncode=0 if out else 1, stdout=out, stderr="")
+            return sh
+
+        def read(behind, fail=()):
+            mod.sh = answer(behind, fail)
+            f = mod.facts("mark-brannan/searoom", node(295, ci="FAILURE") | {"headRefOid": sha})
+            f["blockers"] = ["check failing: goldens (failure); fix: read its log and repair the cause"]
+            mod.read_twins(f)
+            return f
+
+        f = read(8)
+        self.assertEqual((f["ci"], f["fix_first"], f["behind"], f["blockers"]), ("green", False, 8, []))
+        self.assertEqual(mod.fix_work(f), [])
+        self.assertIn("push-event red only: goldens", mod.state_of(f))
+        statuses.append({"context": "codecov", "state": "pending"})
+        self.assertEqual(read(8)["ci"], "pending")
+        statuses.clear()
+        # Current with main, or any read that fails: the red stands.
+        self.assertEqual(read(0)["ci"], "red")
+        for what in ("/check-runs", "/actions/runs", "/status", "/compare/"):
+            self.assertEqual(read(8, (what,))["ci"], "red", what)
 
     def test_11_fixer_prompt_turns_a_bot_finding_on_a_governing_doc_into_a_decide(self):
         root = Path(__file__).resolve().parent.parent / "skills"

@@ -546,6 +546,26 @@ class WindowsAndBucketsTest(unittest.TestCase):
         self.assertIn('id="lr3"', page)
         self.assertIn("Keystrokes per minute", page)
 
+    def test_radar_presence_is_its_own_series_and_tiles_and_leaves_present_alone(self):
+        def setup(cx):
+            m = int((dt.datetime.combine(TODAY - dt.timedelta(days=1), dt.time(12), dt.timezone.utc)).timestamp() // 60)
+            cx.executemany("insert into presence values ('desk', ?, ?, 60)", [(m + i, 30) for i in range(120)])
+            cx.executemany("insert into input(host, minute, keys, clicks, scroll, move, afk, seen) values ('h', ?, 0, 0, 0, 0, 0, 60)",
+                           [(m + i,) for i in range(60)])
+        page = self.render("radar", setup)
+        tile = lambda label: re.search(r'<b>([^<]*)</b><span>' + re.escape(label) + "</span>", page).group(1)
+        self.assertEqual(tile("hours at desk (radar), 7d"), "1")
+        self.assertEqual(tile("days with radar data, 7d"), "1")
+        yday = (TODAY - dt.timedelta(days=1)).isoformat()
+        self.assertRegex(page, rf"<title>{yday}\nkeyboard: [^\n]*\nactive input: [^\n]*\npresent: 1h\nat desk \(radar\): 1h")
+        # a day the radar has no rows for is a gap, not a zero
+        self.assertRegex(page, rf"<title>{(TODAY - dt.timedelta(days=2)).isoformat()}\n[^<]*at desk \(radar\): –")
+
+    def test_no_presence_rows_leave_the_radar_tiles_empty(self):
+        page = self.render("noradar", lambda cx: None)
+        self.assertIn("<span>hours at desk (radar), 7d</span>", page)
+        self.assertNotRegex(page, r"<title>[^<]*at desk \(radar\): 0h")
+
     def test_usage_window_and_9pm_lines_render_and_cost_tab_is_13_weeks(self):
         page = self.render("window", lambda cx: None)
         self.assertIn("in this usage-limit window", page)

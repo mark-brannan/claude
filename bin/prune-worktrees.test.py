@@ -204,6 +204,21 @@ rc, out = run("-v", "--no-plugins")
 check("would remove .claude/worktrees/squashed (squash-merged into origin/main)" in out,
       "squash-merged branch is a candidate", out)
 
+# --- two repos swept side by side: each prints whole, in repo order ------
+R2 = os.path.join(HOME, "zwork")
+subprocess.run(["git", "init", "-q", "-b", "main", R2], env=ENV, check=True)
+git(R2, "remote", "add", "origin", REMOTE)
+git(R2, "fetch", "-q", "origin")
+git(R2, "worktree", "add", "-q", "-b", "z-landed", os.path.join(R2, "wt"), "origin/main")
+age(os.path.join(R2, "wt"))
+r = subprocess.run([sys.executable, PW, "--no-fetch", "--no-plugins", "-v", "--repo", R2, "--repo", R],
+                   env=ENV, capture_output=True, text=True, cwd=S)
+lines = [l.split(":", 1)[0] for l in r.stdout.splitlines() if l.startswith(("work:", "zwork:"))]
+check(lines and lines == sorted(lines, key=lambda l: l != "zwork"),
+      "repo lines grouped, in --repo order", r.stdout)
+check("zwork: would remove wt (on origin/main)" in r.stdout and "across 2 repo(s)" in r.stdout,
+      "second repo swept and counted", r.stdout)
+
 # --- lib/gitrun.py missing: exit 3 and say so, before touching anything --
 lone = os.path.join(S, "lone")
 os.makedirs(os.path.join(lone, "bin"))

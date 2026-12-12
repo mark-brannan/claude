@@ -1,0 +1,91 @@
+{
+  "uid": "desk-typing",
+  "title": "Desk typing rate",
+  "description": "Key presses per minute across a day, from ActivityWatch at its 5 s grain (bin/input-telemetry-export). Counts only: no key content.",
+  "tags": [
+    "claude"
+  ],
+  "timezone": "utc",
+  "editable": false,
+  "graphTooltip": 1,
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "refresh": "",
+  "schemaVersion": 39,
+  "panels": [
+    {
+      "type": "timeseries",
+      "title": "Typing rate",
+      "description": "desk.input.keys. Fastest 5 s in each minute, scaled to keys per minute, over the minute's average: the bursts the per-minute files flatten.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 12
+      },
+      "interval": "1m",
+      "datasource": {
+        "type": "victoriametrics-metrics-datasource",
+        "uid": "victoriametrics"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "victoriametrics"
+          },
+          "expr": "max(max_over_time({__name__=\"desk.input.keys\"}[1m])) * 12",
+          "legendFormat": "fastest 5 s",
+          "interval": "1m",
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "victoriametrics-metrics-datasource",
+            "uid": "victoriametrics"
+          },
+          "expr": "sum(sum_over_time({__name__=\"desk.input.keys\"}[1m]))",
+          "legendFormat": "minute average",
+          "interval": "1m",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 1,
+            "fillOpacity": 15,
+            "spanNulls": false,
+            "axisLabel": "keys per minute"
+          },
+          "color": {
+            "mode": "palette-classic-by-name"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "max",
+            "mean"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    }
+  ]
+}

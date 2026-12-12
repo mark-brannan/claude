@@ -15,6 +15,9 @@ Load the `workflow-authoring` skill, then write one script for the plan.
 First make the driver's own worktree of the state repo,
 `~/.claude/bin/worker-start -C <state repo checkout> --new grind-<parent-id>`:
 the walk, the arete brief and a report plan's reports are written there.
+The driver reaches it with `git -C` and absolute paths and never calls
+EnterWorktree: calling it strands every sub-agent already running, whose Bash
+the harness then refuses from the shared checkout, `cd` or not.
 
 - **Children come from the cards,** read before the script is written:
   number, repo, model, effort, the `After:` line and its kind,
@@ -225,9 +228,15 @@ when the script returns; it prints no line twice:
   branch as its prompt says.
 
 A Workflow lives in the session that launched it, so the relay of
-`/pickup` §1 happens only between runs. A notice that is not the
+`/pickup` §1 happens only between runs. A driver that says it is winding
+down or wants a hand-off starts no new child and resumes none: a running
+child finishes, its own fix rounds included, and returns its outcome
+(`queued` and `left` count), then the hand-off is written. It never stops
+one partway (`/pickup` §1); a hung one (`STALL`) is the exception, ended
+`left: hung`, not resumed, named in the hand-off. A notice that is not the
 Workflow's, the watch's or the user's goes to a fresh sub-agent as its
-task; the driver reads the one line it returns.
+task; the driver reads the one line it returns. A winding-down driver
+starts none for it: the notice goes into the hand-off.
 
 ## The walk and the close
 

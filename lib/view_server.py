@@ -48,6 +48,7 @@ LABEL = "com.claude.view-server"   # launchd
 HOME = Path.home()
 STATE = Path(os.environ.get("VIEW_SERVER_STATE") or HOME / ".local/state/view-server")
 PLUGINS = Path(os.environ.get("VIEW_SERVER_PLUGINS") or HOME / ".config/view-server/plugins")
+BUILTIN = Path(__file__).resolve().parent / "view_plugins"
 UNIT = HOME / ".config/systemd/user" / f"{NAME}.service"
 AGENT = HOME / "Library/LaunchAgents" / f"{LABEL}.plist"
 CLI = Path(__file__).resolve().parent.parent / "bin" / NAME
@@ -91,7 +92,10 @@ def plugins(folder: Path | None = None) -> list[object]:
     One that will not load, or lacks ``allows``, is left out; the log says why.
     """
     found = []
-    for link in sorted(Path(folder or PLUGINS).glob("*.py")):
+    links = sorted(Path(folder or PLUGINS).glob("*.py"))
+    if folder is None:  # the layer's own plugins ship beside the server, so no box has to register them
+        links += sorted(BUILTIN.glob("*.py"))
+    for link in links:
         real = link.resolve()
         try:
             mtime = real.stat().st_mtime
