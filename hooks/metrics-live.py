@@ -1267,9 +1267,9 @@ class Hook:
         items. Run before the nag lock, never inside it: on a loaded machine
         git status over the state repo takes seconds, and every run of this
         session waiting on the lock gave up and skipped its save behind it.
-        Answers the items as (path, written, line), line None for a written
-        one (its saved time is the nag state's, stamped under the lock), and
-        the checksum of the written bodies."""
+        Answers the items as (path, written, line): a written one's line is
+        its link, model and effort, and stop_nag prefixes the saved time under
+        the lock (that time is nag state); and the checksum of the written bodies."""
         self.archivable()
         slug = os.path.basename(self.work_root) if "/.claude/worktrees/" in self.work_root else ""
         tag = f"{self.work_branch}{'/' + slug if slug else ''} {self.sid[:8]}"
