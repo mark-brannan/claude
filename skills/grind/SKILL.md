@@ -62,7 +62,7 @@ The proposal, once, before anything is filed:
 ```
 /grind 15% --until 06:00   weekly meter 40% used, resets Tue 14:00 UTC
 ratio $20.00 per 1%, measured: $800.00 spent since the last reset / 40%
-budget 15% = $300, survey so far $8.00: $292.00 to split
+budget 15% = $300, survey so far $8.00 (0.4%): $292.00 (14.6%) to split
 clock 06:00 PST (14:00 UTC), 7h 10m · no PR cap
 CI review's part of spend 25%, measured: the batch stops when its drivers reach 75% of the budget
 room: 6.0 GB available (floor 2.0), load 0.10 per core of 16 (ceiling 0.75)
@@ -70,12 +70,11 @@ room: 6.0 GB available (floor 2.0), load 0.10 per core of 16 (ceiling 0.75)
 surveyed  1,200 cards · 150 issues · 40 PRs · 10 curia · 20 research files
 graded    GREEN 130 · AMBER 60 · RED 220 · DEAD 800
 
- #  Plan                      Children     Est.    Share  Driver     Proposal
- 1  land the open PRs               20  $100.00   $64.89  opus·high  <link>
- 2  tooling fixes                   30  $200.00  $129.78  opus·high  <link>
- 3  build: searoom, portolani       20  $150.00   $97.33  opus·high  <link>
-    Total, 3 plans                  70  $450.00  $292.00
-      % of week                          22.5%    14.6%
+ #  Plan                      Children     Est.   % wk    Share  % wk  Driver     Proposal
+ 1  land the open PRs               20  $100.00    5.0   $64.89   3.2  opus·high  <link>
+ 2  tooling fixes                   30  $200.00   10.0  $129.78   6.5  opus·high  <link>
+ 3  build: searoom, portolani       20  $150.00    7.5   $97.33   4.9  opus·high  <link>
+    Total, 3 plans                  70  $450.00   22.5  $292.00  14.6
 workers: 50 sonnet·med, 20 opus·high
 filled to 150% of the budget by estimate (limits.grind.fill_pct): estimates
   are guesses, the measured budget ends the batch, the rest stay ready
@@ -96,17 +95,20 @@ yes? One word takes all of it. Or name a plan to drop, a split, a model,
 a criterion to open for this batch, an answer above.
 ```
 
+Every money figure, here and in the end, shows dollars and its percent of
+the week by §3's ratio.
+
 The end, once, complete:
 
 ```
 grind batch 22:50 to 06:14 PST · ended: clock
-spent $262.00 of $300, measured: drivers $185.00, CI review $65.00,
-survey and filing $12.00 · meter 40% to 53%
+spent $262.00 (13.1%) of $300 (15%), measured: drivers $185.00 (9.3%),
+CI review $65.00 (3.3%), survey and filing $12.00 (0.6%) · meter 40% to 53%
 
- #  Plan                 Children  Merged  Open  No PR  Not started     Est.   Actual
- 1  land the open PRs          20      13     5      2            0  $100.00   $70.00
- 2  tooling fixes              30      14     6      4            6  $200.00  $122.00
- 3  build                      20       8     4      1            7  $150.00   $58.00
+ #  Plan                 Children  Merged  Open  No PR  Not started     Est.  % wk   Actual  % wk
+ 1  land the open PRs          20      13     5      2            0  $100.00   5.0   $70.00   3.5
+ 2  tooling fixes              30      14     6      4            6  $200.00  10.0  $122.00   6.1
+ 3  build                      20       8     4      1            7  $150.00   7.5   $58.00   2.9
 walks: <link> · <link> · <link>
 
 merged by the batch, 35 (a revert is the undo): claude#601, portolani#90, ...
