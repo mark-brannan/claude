@@ -180,13 +180,25 @@ def remote_owner(work_root, remote):
     return m.group(1).lower() if m else ""
 
 
-def holds(work_root, oid):
-    """True when oid is a commit in HEAD's history."""
+def on_default(work_root, oid, base):
+    """True when some remote's default branch (base, or any remote's HEAD,
+    main or master) holds oid."""
+    refs = [base]
+    for r in git(work_root, "remote")[1].split():
+        refs += [f"{r}/HEAD", f"{r}/main", f"{r}/master"]
+    return any(git(work_root, "rev-parse", "--verify", "-q", ref)[0]
+               and git(work_root, "merge-base", "--is-ancestor", oid, ref)[0] for ref in refs)
+
+
+def holds(work_root, oid, base):
+    """True when oid is in HEAD's history but not yet on a default branch:
+    a fork PR whose head already landed there is in every branch's history."""
     return (isinstance(oid, str) and re.fullmatch(r"[0-9a-f]{40,64}", oid) is not None
-            and git(work_root, "merge-base", "--is-ancestor", oid, "HEAD")[0])
+            and git(work_root, "merge-base", "--is-ancestor", oid, "HEAD")[0]
+            and not on_default(work_root, oid, base))
 
 
-def find_home(work_root, branch, board):
+def find_home(work_root, branch, board, base):
     """(found, card, unverified): why the branch has a home, its remote
     card as `pr <url>` / `issue <url>`, and why it could not be looked for;
     each "" when not. board: read the local item store first."""
@@ -219,7 +231,7 @@ def find_home(work_root, branch, board):
         own = [p for p in prs if isinstance(p, dict) and (
             not p.get("isCrossRepository")
             or ((p.get("headRepositoryOwner") or {}).get("login") or "").lower() in owners
-            or holds(work_root, p.get("headRefOid")))
+            or holds(work_root, p.get("headRefOid"), base))
         ] if isinstance(prs, list) else []
         url = own[0].get("url") if own else None
         if url:
@@ -250,10 +262,10 @@ def find_home(work_root, branch, board):
 def query(mode, cwd):
     """The one line --check or --card prints."""
     try:
-        work_root, branch, _, _ = where(cwd)
+        work_root, branch, base, _ = where(cwd)
     except Quiet as q:
         return "none" if mode == "--card" else f"home: {q.args[0]}"
-    found, card, unverified = find_home(work_root, branch, board=(mode == "--check"))
+    found, card, unverified = find_home(work_root, branch, board=(mode == "--check"), base=base)
     if mode == "--card":
         return card or (f"unverified: {unverified}" if unverified else "none")
     if found:
@@ -277,7 +289,7 @@ def gate(ev):
     rec = marker(sid)
     if blocked(rec):
         return None
-    found, _, unverified = find_home(work_root, branch, board=True)
+    found, _, unverified = find_home(work_root, branch, board=True, base=base)
     if found:
         return None
 
