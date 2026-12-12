@@ -219,6 +219,16 @@ to_entries as $E
 # same as $humans, so friction and decisions share one timeline. Full spec:
 # the state repo's state/global/log/2026-08-21-friction-metric-spec.md
 
+# A script-driven session (`claude -p`, the SDK) is not the user speaking: every prompt
+# record (a non-sidechain user record that is not a tool result) has promptSource
+# "sdk", no `origin` object and a turnOrigin other than "human"; a record with no
+# promptSource keeps the session a person's.
+| ([ $E[].value | select(.type == "user" and (.isSidechain | not)
+                         and (.message.content | type == "string"
+                              or any(.[]?; .type == "text"))) ]
+   | length > 0 and all(.promptSource == "sdk" and ((.origin | type) != "object")
+                        and (.turnOrigin // "") != "human")) as $headless
+
 # Text of every human enqueue, keyed by turn index -- same source as $humans.
 | ([ $E[] | select(.value.type == "queue-operation" and .value.operation == "enqueue"
                    and (.value.content // "") != ""
@@ -427,7 +437,7 @@ def prev_ask($h): (last($atext[] | select(.i < $h)) // {text: null}).text | ask_
     # Prompts the harness or a script wrote for a headless reviewer are not the
     # user speaking: in the 2026-10 sample 913 of 2,916 enqueues were the
     # security-review template, 653 of them tagged rebuke by its own capitals.
-    | (if ($raw | test(automated_re)) then "" else ($raw | clean_human($h)) end) as $clean
+    | (if $headless or ($raw | test(automated_re)) then "" else ($raw | clean_human($h)) end) as $clean
     | (prev_ask($h) != null and ($clean | length) < 40) as $is_answer
     | ($clean | s1_conduct) as $conduct_hit
     # A short reply to a question is "no" answering, not friction -- unless
@@ -478,7 +488,7 @@ def prev_ask($h): (last($atext[] | select(.i < $h)) // {text: null}).text | ask_
        | ([ match("^[\\s\\S]{40,}?[.!?](?=\\s|$)") ] | if length > 0 then .[0].string else $head end)) as $prior
     | {i: $h, pos: $pos, text: ($clean | redact), tags: $tags, hits: $hits, prior: $prior,
        lexicon_conduct: $lexicon_conduct, retracted: $retracted,
-       has_event: (($tags | length) > 0 or $retracted)}
+       has_event: (($headless | not) and (($tags | length) > 0 or $retracted))}
   )) as $human_tagged
 
 # Sequential pass: `repeat` and `type` both depend on the previous *event*,
@@ -534,7 +544,7 @@ def prev_ask($h): (last($atext[] | select(.i < $h)) // {text: null}).text | ask_
         hits: .hits,
         excerpt: (.text | .[0:300]),
         prior: .prior} ]) as $friction_human
-| ([ $atext[] | (first(.text | split("\n")[] | select(test(s9_self_re))) // empty) as $line
+| ([ $atext[] | select($headless | not) | (first(.text | split("\n")[] | select(test(s9_self_re))) // empty) as $line
      | {ts: $now, session_id: $sid, repo: $repo, branch: $branch,
         seq: 0, turn_index: .i,
         turn_ordinal: (.i as $ii | ($humans | map(select(. <= $ii)) | length)),
