@@ -1005,7 +1005,7 @@ class StopContinuityTest(unittest.TestCase):
         # itself is never refused for it. The public half of a key pair is
         # ordinary work.
         secrets = [".env", ".env.local", "id_ed25519", "x.pem", "x.key", "ID_RSA", "sub/secrets/token",
-                   "sub/secrets/id_rsa.pub"]
+                   "sub/secrets/id_rsa.pub", ".aws/credentials", ".docker/config.json"]
         for p in secrets:
             (SWORK / p).parent.mkdir(parents=True, exist_ok=True)
             (SWORK / p).write_text("hunter2\n")
@@ -1020,7 +1020,7 @@ class StopContinuityTest(unittest.TestCase):
         for p in secrets:
             self.has(f"secret-shaped files: {p} named as held back", rf"held back as secret-shaped.*`{re.escape(p)}`",
                      CKPT)
-        salvaged("secret-shaped files", "?? .env\n?? .env.local\n?? ID_RSA\n?? id_ed25519\n?? id_ed25519.pub\n"
+        salvaged("secret-shaped files", "?? .aws/\n?? .docker/\n?? .env\n?? .env.local\n?? ID_RSA\n?? id_ed25519\n?? id_ed25519.pub\n"
                                         "?? new-work.txt\n?? sub/\n?? x.key\n?? x.pem")
         on_wip = w.git(SORIGIN, "ls-tree", "-r", "--name-only", WIP).split("\n")
         self.assertIn("new-work.txt", on_wip, "the ordinary new file is on the wip ref")
@@ -1038,13 +1038,15 @@ class StopContinuityTest(unittest.TestCase):
         self.has("only secret-shaped files: nothing salvaged", r"nothing salvaged: every uncommitted file is secret-shaped",
                  CKPT)
         self.has("only secret-shaped files: named", r"held back as secret-shaped.*`x\.pem`", CKPT)
-        untouched("only secret-shaped files", "?? .env\n?? .env.local\n?? ID_RSA\n?? id_ed25519\n?? sub/\n?? x.key\n"
+        untouched("only secret-shaped files", "?? .aws/\n?? .docker/\n?? .env\n?? .env.local\n?? ID_RSA\n?? id_ed25519\n?? sub/\n?? x.key\n"
                                               "?? x.pem")
         self.assertEqual(w.git(SWORK, "diff", "--cached", "--name-only"), "", "nothing is left staged")
         for p in secrets:
             (SWORK / p).unlink()
         (SWORK / "sub" / "secrets").rmdir()
         (SWORK / "sub").rmdir()
+        (SWORK / ".aws").rmdir()
+        (SWORK / ".docker").rmdir()
 
         # ... the branch's own add-delete-recreate of the same path: path
         # history looks identical to the stale-leftover case above, but the
