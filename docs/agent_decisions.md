@@ -1295,3 +1295,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t050545z
 - prt: a repo with no review caller, and triage's own skips (small, docs only, review:skip), still hand off without an own review Undo: none needed; nothing changed ([#605](https://github.com/mark-brannan/claude/pull/605))
+
+### 20261212t123605z
+- the Stop salvage holds back new untracked files in grind's held-back secret shapes (any case; id_*.pub exempt), names each in the note, and salvages the rest rather than refusing Undo: trim SECRET_NAMES / SECRET_DIRS in hooks/stop-continuity.py ([#608](https://github.com/mark-brannan/claude/pull/608))
