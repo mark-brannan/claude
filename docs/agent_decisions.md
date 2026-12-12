@@ -1298,3 +1298,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t123605z
 - the Stop salvage holds back new untracked files in grind's held-back secret shapes (any case; id_*.pub exempt), names each in the note, and salvages the rest rather than refusing Undo: trim SECRET_NAMES / SECRET_DIRS in hooks/stop-continuity.py ([#608](https://github.com/mark-brannan/claude/pull/608))
+
+### 20261212t123628z
+- the Stop salvage screens only untracked files for secret shapes (a tracked file is already in history), and with only secrets dirty it commits and pushes nothing under a 'nothing salvaged' note Undo: screen git diff --name-only too, and let the empty-commit path fail as before ([#608](https://github.com/mark-brannan/claude/pull/608))
