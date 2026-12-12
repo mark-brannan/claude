@@ -255,8 +255,7 @@ eq "words after a paste still count" '1' "$(fric $'<pasted_content id="a">\nlog\
 # A script-driven session (`claude -p`, the SDK) holds only prompts a program
 # wrote. The prompt record says so: promptSource "sdk" and no origin object. A
 # person's prompt in the desktop app carries origin.kind "human", a
-# notification its own origin. 2026-12-12 sample: a grading template's ANSWER,
-# JSON and SITUATION were 138 of 173 rebukes.
+# notification its own origin.
 pu() { # pu <text> [origin json] -> a user prompt record the way the SDK writes it
   jq -nc --arg c "$1" --argjson o "${2:-null}" '{type:"user", uuid:"p", isSidechain:false,
     timestamp:"2026-09-22T00:00:01.000Z", promptSource:"sdk", turnOrigin:"sdk",
@@ -285,6 +284,8 @@ eq "an sdk prompt whose turnOrigin is human still counts" '1' \
 # The skip covers events no text produced too: an assistant reply that opens
 # "Fair, ..." counts as a correction in a person's session, not in a
 # script-driven one.
+fa_text() { jq -nc --arg t "$1" '{type:"assistant", uuid:"a", timestamp:"2026-09-22T00:00:00.000Z",
+  message:{model:"m", role:"assistant", content:[{type:"text", text:$t}]}}'; }
 fa_right() { jq -nc '{type:"assistant", uuid:"a", timestamp:"2026-09-22T00:00:00.000Z",
   message:{model:"m", role:"assistant", content:[{type:"text", text:"Fair, I missed the rollback step."}]}}'; }
 retract_total() { # retract_total <origin json or null> -> friction total
@@ -293,6 +294,13 @@ retract_total() { # retract_total <origin json or null> -> friction total
 }
 eq "a reply opening 'Fair' in a script-driven session is no event" '0' "$(retract_total null)"
 eq "the same reply in a person's session is an event" '1' "$(retract_total '{"kind":"human"}')"
+# The agent's own "my mistake" is no self-report in a script-driven session either.
+self_total() { # self_total <origin json or null> -> friction.self_report
+  { fq "now do the rollback step"; pu "now do the rollback step" "$1"; fa_text "My mistake, the answer is B."; } \
+    | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.self_report'
+}
+eq "a self-report in a script-driven session is not recorded" '0' "$(self_total null)"
+eq "the same self-report in a person's session is" '1' "$(self_total '{"kind":"human"}')"
 # A notification has an origin object, so it is not a script-driven prompt.
 eq "a notification among sdk prompts keeps the session a person's" '1' \
    "$({ fq "$grader"; pu "$grader"; fa; pu "done" '{"kind":"task-notification"}'; } \

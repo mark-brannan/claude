@@ -541,7 +541,7 @@ def prev_ask($h): (last($atext[] | select(.i < $h)) // {text: null}).text | ask_
         hits: .hits,
         excerpt: (.text | .[0:300]),
         prior: .prior} ]) as $friction_human
-| ([ $atext[] | (first(.text | split("\n")[] | select(test(s9_self_re))) // empty) as $line
+| ([ $atext[] | select($headless | not) | (first(.text | split("\n")[] | select(test(s9_self_re))) // empty) as $line
      | {ts: $now, session_id: $sid, repo: $repo, branch: $branch,
         seq: 0, turn_index: .i,
         turn_ordinal: (.i as $ii | ($humans | map(select(. <= $ii)) | length)),
