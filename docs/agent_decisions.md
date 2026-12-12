@@ -1289,3 +1289,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t050535z
 - prt: review_capped renamed review_missed, since it now covers more than the cap Undo: rename back ([#605](https://github.com/mark-brannan/claude/pull/605))
+
+### 20261212t050541z
+- prt: the no-verdict lines (no triage notice, no review run, more than one triage workflow) count as a missed CI review beside the follow-up skip Undo: drop that alternative from MISSED ([#605](https://github.com/mark-brannan/claude/pull/605))
