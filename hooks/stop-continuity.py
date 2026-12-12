@@ -1057,9 +1057,14 @@ class Stop:
         if not head_before or not git_ok("-C", work_root, "add", "-A"):
             git_ok("-C", work_root, "reset", "-q")
             return self.sc_note("refused: could not stage the files — files left as they were")
-        held = [f for f in gitrun.exact("-C", work_root, "diff", "--cached", "-z", "--name-only",
-                                        "--no-renames", "--diff-filter=A", "HEAD").stdout.split("\0")
-                if f and secret_shaped(f)]
+        # Fails closed like the commit: an unread list would hold nothing back.
+        staged = gitrun.exact("-C", work_root, "diff", "--cached", "-z", "--name-only",
+                              "--no-renames", "--diff-filter=A", "HEAD")
+        if staged.returncode != 0:
+            git_ok("-C", work_root, "reset", "-q")
+            return self.sc_note("refused: could not list the staged files — nothing committed, "
+                                "files left as they were")
+        held = [f for f in staged.stdout.split("\0") if f and secret_shaped(f)]
         held_tail = ("; held back as secret-shaped, on disk only and never committed: "
                      + ", ".join(f"`{f}`" for f in held)) if held else ""
 
@@ -1071,7 +1076,8 @@ class Stop:
             return note("refused: could not unstage the secret-shaped files — nothing committed, "
                         "files left as they were")
         if git_ok("-C", work_root, "diff", "--cached", "--quiet"):
-            return note("nothing salvaged: every uncommitted file is secret-shaped")
+            return note("nothing salvaged: every uncommitted file is secret-shaped" if held
+                        else "nothing salvaged: `git add -A` staged nothing")
         if git_bounded(30, "-C", work_root, "-c", "commit.gpgsign=true", "commit", "-q",
                        "-m", f"wip: session {sid[:8]} at Stop ({self.today})",
                        "-m", "Co-Authored-By: Claude <noreply@anthropic.com>") != 0:
