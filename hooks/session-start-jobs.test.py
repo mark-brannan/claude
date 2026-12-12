@@ -105,6 +105,31 @@ class Jobs(unittest.TestCase):
         self.assertIn("prune-scratch is holding", msg)
         self.assertNotIn("needs a hand", msg)
 
+    def test_a_slow_collector_falls_back_to_the_stored_count_with_no_trace(self):
+        fake = self.home / "fakebin"
+        fake.mkdir()
+        (fake / "git").write_text("#!/bin/sh\nexec sleep 10\n")
+        (fake / "git").chmod(0o755)
+        clones = {}
+        for n in range(4):  # 4 clones x 1 s git bound: past HAND_SECS
+            (self.home / f"c{n}/.git").mkdir(parents=True)
+            clones[f"~/c{n}"] = "keep"
+        (self.home / "config.json").write_text(json.dumps({"clone_sync": {"clones": clones}}))
+        store = self.home / ".local/state/needs-a-hand"
+        store.mkdir(parents=True)
+        (store / "items.json").write_text(json.dumps({"items": {
+            "aaaaaaaaaaaa": {"collector": "jobs", "scope": "jobs", "source": "job old",
+                             "text": "failed", "first_seen": "2020-01-01T00:00:00Z",
+                             "last_seen": "2020-01-02T00:00:00Z"}}}))
+        self.env["PATH"] = f"{fake}:{self.env['PATH']}"
+        t = time.monotonic()
+        msg = self.run_hook()
+        self.assertLess(time.monotonic() - t, 4.5)
+        self.assertRegex(msg, r"^needs a hand: 1 item, 1 new, oldest \d+ d \(job old: failed\)")
+        for f in self.home.rglob("*"):
+            if f.is_file() and f.name != "git":
+                self.assertNotIn("TimeoutError", f.read_text(errors="replace"), f)
+
     def test_a_broken_list_still_shows_the_held_line(self):
         self.env["NEEDS_A_HAND_CONFIG"] = str(self.home / "missing.json")
         self.held([{"path": "/s/1", "age_days": 9, "reason": "r"}])
