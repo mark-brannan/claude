@@ -1,7 +1,7 @@
 ---
 name: grind
-description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "/grind all" (what the whole backlog would cost, nothing filed), "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
-argument-hint: "<budget|all> [--until <time>] [--pr-cap N]"
+description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "/grind pace --unattended" (the order is the yes), "/grind all" (what the whole backlog would cost, nothing filed), "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
+argument-hint: "<budget|all> [--until <time>] [--pr-cap N] [--unattended]"
 disable-model-invocation: true
 ---
 
@@ -9,7 +9,8 @@ disable-model-invocation: true
 
 Look across every backlog, find what agents can finish with no one
 watching, and spend the budget on it. One yes comes before anything is
-filed; after it no step waits on a person until the walks. A PR that
+filed, or the order stands in for it (`--unattended`); after it no step
+waits on a person until the walks. A PR that
 needs no decision is merged by the batch, never handed over.
 
 A **grind batch** is one run of this skill: several **plans**, each a
@@ -26,7 +27,7 @@ split into plans, the batch's stops, and what a grind driver runs,
 ## 1. The order
 
 ```
-/grind <budget> [--until <time>] [--pr-cap N]
+/grind <budget> [--until <time>] [--pr-cap N] [--unattended]
 ```
 
 | budget | means |
@@ -44,6 +45,8 @@ split into plans, the batch's stops, and what a grind driver runs,
 - `--pr-cap N` ends new work once N of the batch's PRs are open and
   waiting on the user, counted across the plans. No flag, no cap:
   `limits.grind.pr_cap` is 0.
+- `--unattended` makes the order the yes, with any budget; §5 says what
+  that yes takes.
 
 The budget, the clock and the flags are the only stops. A stop ends new
 work: no child starts after it, a child already started runs to its end,
@@ -59,7 +62,7 @@ The proposal, once, before anything is filed:
 ```
 /grind 15% --until 06:00   weekly meter 40% used, resets Tue 14:00 UTC
 ratio $20.00 per 1%, measured: $800.00 spent since the last reset / 40%
-budget 15% = $300, survey so far $8.00: $292.00 to split
+budget 15% = $300, survey so far $8.00 (0.4%): $292.00 (14.6%) to split
 clock 06:00 PST (14:00 UTC), 7h 10m · no PR cap
 CI review's part of spend 25%, measured: the batch stops when its drivers reach 75% of the budget
 room: 6.0 GB available (floor 2.0), load 0.10 per core of 16 (ceiling 0.75)
@@ -67,12 +70,11 @@ room: 6.0 GB available (floor 2.0), load 0.10 per core of 16 (ceiling 0.75)
 surveyed  1,200 cards · 150 issues · 40 PRs · 10 curia · 20 research files
 graded    GREEN 130 · AMBER 60 · RED 220 · DEAD 800
 
- #  Plan                      Children     Est.    Share  Driver     Proposal
- 1  land the open PRs               20  $100.00   $64.89  opus·high  <link>
- 2  tooling fixes                   30  $200.00  $129.78  opus·high  <link>
- 3  build: searoom, portolani       20  $150.00   $97.33  opus·high  <link>
-    Total, 3 plans                  70  $450.00  $292.00
-      % of week                          22.5%    14.6%
+ #  Plan                      Children     Est.   % wk    Share  % wk  Driver     Proposal
+ 1  land the open PRs               20  $100.00    5.0   $64.89   3.2  opus·high  <link>
+ 2  tooling fixes                   30  $200.00   10.0  $129.78   6.5  opus·high  <link>
+ 3  build: searoom, portolani       20  $150.00    7.5   $97.33   4.9  opus·high  <link>
+    Total, 3 plans                  70  $450.00   22.5  $292.00  14.6
 workers: 50 sonnet·med, 20 opus·high
 filled to 150% of the budget by estimate (limits.grind.fill_pct): estimates
   are guesses, the measured budget ends the batch, the rest stay ready
@@ -93,17 +95,20 @@ yes? One word takes all of it. Or name a plan to drop, a split, a model,
 a criterion to open for this batch, an answer above.
 ```
 
+Every money figure, here and in the end, shows dollars and its percent of
+the week by §3's ratio.
+
 The end, once, complete:
 
 ```
 grind batch 22:50 to 06:14 PST · ended: clock
-spent $262.00 of $300, measured: drivers $185.00, CI review $65.00,
-survey and filing $12.00 · meter 40% to 53%
+spent $262.00 (13.1%) of $300 (15%), measured: drivers $185.00 (9.3%),
+CI review $65.00 (3.3%), survey and filing $12.00 (0.6%) · meter 40% to 53%
 
- #  Plan                 Children  Merged  Open  No PR  Not started     Est.   Actual
- 1  land the open PRs          20      13     5      2            0  $100.00   $70.00
- 2  tooling fixes              30      14     6      4            6  $200.00  $122.00
- 3  build                      20       8     4      1            7  $150.00   $58.00
+ #  Plan                 Children  Merged  Open  No PR  Not started     Est.  % wk   Actual  % wk
+ 1  land the open PRs          20      13     5      2            0  $100.00   5.0   $70.00   3.5
+ 2  tooling fixes              30      14     6      4            6  $200.00  10.0  $122.00   6.1
+ 3  build                      20       8     4      1            7  $150.00   7.5   $58.00   2.9
 walks: <link> · <link> · <link>
 
 merged by the batch, 35 (a revert is the undo): claude#601, portolani#90, ...
@@ -139,11 +144,21 @@ over 100, config's estimate, and say which. A share larger than what is
 left, 100 less `percentUsed` less `limits.grind.drain_reserve_pct`, is
 cut to that, and the proposal says so. `pace` is a percent: the share of
 the week elapsed since the last reset, at the time the batch would end
-(the clock, or the reset when that is sooner; with no clock, now), less `percentUsed`. Zero or
+(the clock, or the reset when that is sooner; with no clock, now), less `percentUsed`, less the part of any batch still running that its
+drivers have not yet spent. A batch is running while one of its grind
+log's parents has a driver that is not dead, read as `driver-start`
+reads one, and `grind-watch stopped --clock <its logged clock> <parent>`
+says `clear`; a batch with no such parent has no unspent part. That part
+is its logged live stop less the `cost_usd` summed over its parents'
+driver sessions, as its watch sums them, turned into a percent by this
+run's ratio. The meter does not see a running batch's spend until it is
+spent, and a second order would buy the same lag twice. Zero or
 less: print `pace: meter N%, even spend M%, on pace` and stop, before the
 survey; above zero, the proposal's budget line shows both figures. With no meter (the CLI, or a
-status other than `ok`), a percent or `drain` cannot be converted: say so
-in one line and take dollars.
+status other than `ok`), a percent converts by the last ratio a grind log
+recorded, or `plan.week_usd` over 100, and the proposal says which;
+`pace` and `drain` read `percentUsed` and cannot run: say so in one line
+and stop.
 
 Those dollars count CI's review runs, and a driver's live figure does
 not. CI's part is measured from the same output,
@@ -255,8 +270,14 @@ offers no yes, files nothing and writes no log: its last line is the
 order that would spend it, `/grind <GREEN total as % of week>` by §3's
 ratio, or `/grind $<GREEN total>` where §3 finds no meter.
 
-Show the §2 proposal and stop, as `/scoping` §5 stops. The yes covers the
-plans, the split, the models and the merge criteria as shown; a criterion
+Show the §2 proposal and stop, as `/scoping` §5 stops. Under
+`--unattended`, do not stop: write the proposal to each plan's folder
+and the log, with `yes=unattended` and the order in place of the user's
+words, and go on to §6 in the same turn. The yes covers the
+plans, the split, the models and the merge criteria as shown;
+under `--unattended` every pick stands as shown: AMBER items stay out,
+no brief carries `--allow`, merges stay under `unattended_merge` as read
+now, and the user reads the log and the end (§2) after the fact; a criterion
 the user opens for the batch becomes `--allow` in each brief, and nothing
 an agent infers widens or narrows it.
 
@@ -280,8 +301,9 @@ an agent infers widens or narrows it.
      dollars, the clock in epoch seconds and UTC, any `--allow`) and a
      "Traps for every worker" passage: what the survey found in this
      plan's repos, their own instructions' rules for a worker included.
-2. **Log.** Write `log/YYYY-MM-DD-grind.md` in the state repo: the order,
-   the ratio, each parent id with its share. Every later event is
+2. **Log.** Write `log/YYYY-MM-DDTHH-MM-grind.md` in the state repo, one
+   per batch: the order, the ratio, the live stop in dollars, the clock in
+   epoch seconds, each parent id with its share. Every later event is
    appended as it happens; compaction will come.
 3. **Start.** `~/.claude/bin/driver-start --cwd <state repo checkout>
    --about "<plan>" <parent-id>`, one per plan. It refuses with the
