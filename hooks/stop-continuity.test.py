@@ -1558,11 +1558,11 @@ exec {shutil.which("git")} "$@"
         def even(c):
             return w.git(c, "rev-list", "--left-right", "--count", "HEAD...origin/main")
 
-        def stop(c, sid):
+        def stop(c, sid, **env):
             (c / ".git" / "claude-last-state-push").unlink(missing_ok=True)
             return subprocess.Popen([sys.executable, str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL,
-                                    env=w.env(GH_PRS=PR7, CLAUDE_STATE_REPO=c))
+                                    env=w.env(GH_PRS=PR7, CLAUDE_STATE_REPO=c, **env))
 
         def both(a, b):  # the two Stops, started together
             ps = [(stop(c, sid), sid) for c, sid in ((A, a), (B, b))]
@@ -1659,6 +1659,24 @@ exec {shutil.which("git")} "$@"
         stop(A, SA).communicate(w.payload(SA, WORK).encode(), timeout=120)
         self.assertEqual(w.git(ORIGIN, "rev-parse", "main"), h0, "modify/delete: nothing pushed")
         self.assertFalse(w.git(A, "ls-files", "-u"), "modify/delete: no conflict left in the clone")
+
+        # --- a cloud clone whose refspec maps only the harness's branch -------
+        # A bare `fetch origin` never brings main there; main is fetched by name.
+        C = w.S / "two-cloud"
+        sh("git", "clone", "-q", "--single-branch", "-b", "main", str(ORIGIN), str(C), env=w.base)
+        w.gitq(C, "checkout", "-q", "-b", "claude/harness-named")
+        w.git(C, "config", "remote.origin.fetch", "+refs/heads/claude/harness-named:refs/remotes/origin/claude/harness-named")
+        w.git(C, "update-ref", "-d", "refs/remotes/origin/main")
+        w.gitq(B, "pull", "-q", "--rebase")
+        (B / "state" / "global" / "b5.txt").write_text("b5\n")
+        w.gitq(B, "add", "state/global/b5.txt")
+        w.gitq(B, "commit", "-q", "-m", "other-moves-main")
+        w.gitq(B, "push", "-q", "origin", "main")
+        (C / "state" / "global" / "c1.txt").write_text("c1\n")
+        stop(C, "cccc3333-0000-1111-2222", CLAUDE_CODE_REMOTE="true").communicate(
+            w.payload("cccc3333-0000-1111-2222", WORK).encode(), timeout=120)
+        self.assertEqual(subprocess.run(["git", "-C", str(ORIGIN), "cat-file", "-e", "main:state/global/c1.txt"],
+                                        env=w.base).returncode, 0, "single-branch cloud: the commit landed on main")
 
     def state_signing(self):
         # --- the state-repo commit is signed iff this machine has a signing key

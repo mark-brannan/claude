@@ -1833,10 +1833,14 @@ def push_state(SR, cloud, backoff=3):
             for ref in merge_stranded():
                 print(f"state repo: main's commits kept on {ref}", file=sys.stderr)
         # A cloud clone is checked out on the harness's claude/* branch;
-        # ordinary state never goes by PR, so the destination is main.
-        if git_bounded(60, "fetch", "-q", "origin") == 0:
-            rc, tip = git("rev-parse", "-q", "--verify", "refs/remotes/origin/main^{commit}")
+        # ordinary state never goes by PR, so the destination is main. main
+        # is fetched by name: a single-branch clone's refspec never maps it.
+        why = "fetch of origin's main failed"
+        if git_bounded(60, "fetch", "-q", "origin", "main") == 0:
+            rc, tip = git("rev-parse", "-q", "--verify", "FETCH_HEAD^{commit}")
             new = onto(tip.strip()) if rc == 0 and tip.strip() else ""
+            why = ("push refused" if new else
+                   "no commit to push: a conflict beyond two appends to a log, a failed signature, or git before 2.38")
             # A conflict, or a push lost to a moved tip, is tried once more
             # on a fresh fetch.
             if new and (new == tip.strip() or git_bounded(120, "push", "-q", "origin", f"{new}:refs/heads/main") == 0):
@@ -1846,6 +1850,8 @@ def push_state(SR, cloud, backoff=3):
                           file=sys.stderr)
                 return True
         time.sleep(max(0, left(attempt * backoff)))
+    # bin/state-push's caller reads this; the Stop's own stderr goes nowhere.
+    print(f"state repo: not pushed ({why})", file=sys.stderr)
     return False
 
 
