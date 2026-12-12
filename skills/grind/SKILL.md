@@ -47,12 +47,8 @@ split into plans, the batch's stops, and what a grind driver runs,
   `limits.grind.pr_cap` is 0.
 - `--unattended` is the order for a scheduled run: the order is the yes.
   It goes only with `pace`, the one budget that limits itself when the
-  same order runs again; with any other budget, say so in one line and
-  stop. The proposal is written and logged, never asked (§5), and takes
-  every pick as shown: AMBER questions stay unanswered, so their items
-  stay out; no criterion is opened, so no brief carries `--allow`; merges
-  stay under `unattended_merge` as read now. What the user reads is the
-  log and the end (§2), after the fact.
+  same order runs again; any other budget, say so in one line and stop.
+  §5 says what that yes takes.
 
 The budget, the clock and the flags are the only stops. A stop ends new
 work: no child starts after it, a child already started runs to its end,
@@ -149,14 +145,19 @@ left, 100 less `percentUsed` less `limits.grind.drain_reserve_pct`, is
 cut to that, and the proposal says so. `pace` is a percent: the share of
 the week elapsed since the last reset, at the time the batch would end
 (the clock, or the reset when that is sooner; with no clock, now), less `percentUsed`, less the part of any batch still running that its
-drivers have not yet spent: a grind log whose parents are not all
-`status=done`, its live stop less what its watch has measured. The meter
-does not see a running batch's spend until it is spent, and a second
-order would buy the same lag twice. Zero or
+drivers have not yet spent. A batch is running while one of its grind
+log's parents has a driver that is not dead, read as `driver-start`
+reads one, and `grind-watch stopped --clock <its logged clock> <parent>`
+says `clear`; a batch with no such parent has no unspent part. That part
+is its logged live stop less the `cost_usd` summed over its parents'
+driver sessions, as its watch sums them, turned into a percent by this
+run's ratio. The meter does not see a running batch's spend until it is
+spent, and a second order would buy the same lag twice. Zero or
 less: print `pace: meter N%, even spend M%, on pace` and stop, before the
 survey; above zero, the proposal's budget line shows both figures. With no meter (the CLI, or a
 status other than `ok`), a percent or `drain` cannot be converted: say so
-in one line and take dollars.
+in one line and take dollars. Under `--unattended` there is no one to
+take them from: log the line and stop, no batch.
 
 Those dollars count CI's review runs, and a driver's live figure does
 not. CI's part is measured from the same output,
@@ -272,7 +273,10 @@ Show the §2 proposal and stop, as `/scoping` §5 stops. Under
 `--unattended`, do not stop: write the proposal to each plan's folder
 and the log, with `yes=unattended` and the order in place of the user's
 words, and go on to §6 in the same turn. The yes covers the
-plans, the split, the models and the merge criteria as shown; a criterion
+plans, the split, the models and the merge criteria as shown;
+under `--unattended` every pick stands as shown: AMBER items stay out,
+no brief carries `--allow`, merges stay under `unattended_merge` as read
+now, and the user reads the log and the end (§2) after the fact; a criterion
 the user opens for the batch becomes `--allow` in each brief, and nothing
 an agent infers widens or narrows it.
 
@@ -296,8 +300,9 @@ an agent infers widens or narrows it.
      dollars, the clock in epoch seconds and UTC, any `--allow`) and a
      "Traps for every worker" passage: what the survey found in this
      plan's repos, their own instructions' rules for a worker included.
-2. **Log.** Write `log/YYYY-MM-DD-grind.md` in the state repo: the order,
-   the ratio, each parent id with its share. Every later event is
+2. **Log.** Write `log/YYYY-MM-DDTHH-MM-grind.md` in the state repo, one
+   per batch: the order, the ratio, the live stop in dollars, the clock in
+   epoch seconds, each parent id with its share. Every later event is
    appended as it happens; compaction will come.
 3. **Start.** `~/.claude/bin/driver-start --cwd <state repo checkout>
    --about "<plan>" <parent-id>`, one per plan. It refuses with the
