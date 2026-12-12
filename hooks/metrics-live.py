@@ -915,13 +915,15 @@ class Hook:
         # flight together each read, change and write the whole file, and
         # without it the later write puts back a crossing the other spent.
         # The wait is bounded; past it the run goes on unlocked, as before.
+        # What reads no nag state, and may be slow, runs before the lock.
+        seen = soft("stop", self.stop_read) if self.hook_name == "Stop" else None
         self.nag_locked = bool(run_engine and soft("nag_lock", self.nag_lock, default=False))
         try:
             self.load_state()
             if run_engine:
                 self.run_engine(is_prompt, can_inject)
 
-            block_reason = soft("stop", self.stop_nag, default="") if self.hook_name == "Stop" else ""
+            block_reason = soft("stop", self.stop_nag, seen, default="") if seen is not None else ""
 
             if run_engine:
                 soft("nag", self.save_nag)
@@ -1259,9 +1261,15 @@ class Hook:
             items.append((f, bool(b.strip()) and b != p))
         return items
 
-    def stop_nag(self):
-        """The 📦 verdict, the pickup items, and the Stop block that asks for
-        a hand-off once per arming. Answers the block reason, or ""."""
+    def stop_read(self):
+        """The Stop's reads that touch no nag state: the verdict, the git
+        status behind its explanation and the buffered line, and the pickup
+        items. Run before the nag lock, never inside it: on a loaded machine
+        git status over the state repo takes seconds, and every run of this
+        session waiting on the lock gave up and skipped its save behind it.
+        Answers the items as (path, written, line): a written one's line is
+        its link, model and effort, and stop_nag prefixes the saved time under
+        the lock (that time is nag state); and the checksum of the written bodies."""
         self.archivable()
         slug = os.path.basename(self.work_root) if "/.claude/worktrees/" in self.work_root else ""
         tag = f"{self.work_branch}{'/' + slug if slug else ''} {self.sid[:8]}"
@@ -1275,27 +1283,35 @@ class Hook:
         buf = state.buffered_state(self.work_root)
         if buf:
             self.arch_lines.append(buf)
-        items = self.pickup_items()
+        items = []
+        for f, w in self.pickup_items():
+            if w:
+                link = item_field(f, "link")
+                link = link[len("https://github.com/"):] if link.startswith("https://github.com/") else link
+                items.append((f, w, f"{link} · {item_field(f, 'model')} · {item_field(f, 'effort')}"))
+            else:
+                snip = next((ln for ln in split_item(f)[1] if ln.split()), "")[:60]
+                items.append((f, w, f"📄 {os.path.basename(f)} ({snip or 'empty'})"))
+        # The saved time is when the written body last changed: a checksum
+        # of the bodies is kept, and the time restamped when it differs.
+        # The item file is rewritten every Stop, so its mtime says nothing.
+        bodies = "".join(f"{ln}\n" for f, w, _ in items if w for ln in split_item(f)[1])
+        return items, str(cksum.cksum(bodies.encode("utf-8")))
+
+    def stop_nag(self, seen):
+        """Given stop_read()'s answer: the pickup item lines, and the Stop
+        block that asks for a hand-off once per arming. Answers the block
+        reason, or ""."""
+        items, body_sum = seen
         if not items:
             self.arch_lines.append(f"📄 no pickup item for {self.sid[:8]}")
         else:
-            # The saved time is when the written body last changed: a checksum
-            # of the bodies is kept, and the time restamped when it differs.
-            # The item file is rewritten every Stop, so its mtime says nothing.
-            bodies = "".join(f"{ln}\n" for f, w in items if w for ln in split_item(f)[1])
-            body_sum = str(cksum.cksum(bodies.encode("utf-8")))
-            if any(w for _, w in items) and (self.resume_ts <= 0 or body_sum != self.handoff_sum):
+            if any(w for _, w, _ in items) and (self.resume_ts <= 0 or body_sum != self.handoff_sum):
                 self.resume_ts, self.handoff_sum = self.now_ts, body_sum
-            for f, w in items:
-                if w:
-                    link = item_field(f, "link")
-                    link = link[len("https://github.com/"):] if link.startswith("https://github.com/") else link
-                    self.arch_lines.append(
-                        f"📄 {os.path.basename(f)} (saved {at(self.resume_ts).strftime('%H:%M')}: "
-                        f"{link} · {item_field(f, 'model')} · {item_field(f, 'effort')})")
-                else:
-                    snip = next((ln for ln in split_item(f)[1] if ln.split()), "")[:60]
-                    self.arch_lines.append(f"📄 {os.path.basename(f)} ({snip or 'empty'})")
+            for f, w, line in items:
+                self.arch_lines.append(
+                    f"📄 {os.path.basename(f)} (saved {at(self.resume_ts).strftime('%H:%M')}: {line})"
+                    if w else line)
 
         if self.nag_pending:
             # The block was answered. Whether the hand-off exists is a fact on
@@ -1316,14 +1332,14 @@ class Hook:
             return ""
         if late:
             self.late_nagged = True
-        if any(w for _, w in items):
+        if any(w for _, w, _ in items):
             # The hand-off is on disk: the turn wrapped up by itself. Blocking
             # now would make the model, not the user, speak last (dotfiles#391).
             self.since_nag = False
             return ""
         self.nag_pending = True
         self.save_nag()
-        paths = ", ".join(f"`{f}`" for f, _ in items)
+        paths = ", ".join(f"`{f}`" for f, _, _ in items)
         return ("Write the hand-off: replace the body (below `---`) of this session's pickup item with "
                 f"the next step, then link:, model: and effort: lines. Item: "
                 f"{paths or f'none exists yet in {self.sdir}/pickup/'}. Then answer with the body you "
