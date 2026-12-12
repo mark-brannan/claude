@@ -1322,3 +1322,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261212t132514z
 - friction pass skips a session whose every prompt record is promptSource sdk with no origin object only the friction pass skips it; user_turns, decisions and last_prompt unchanged ([#612](https://github.com/mark-brannan/claude/pull/612))
+
+### 20261212t135720z
+- State push merges onto a moved origin tip (merge commit, tip first parent) rather than replaying local commits; union of lines for every *.jsonl, not only commits.jsonl; pull_and_push renamed push_state; merge_stranded signing fix rides along Undo: revert ([#614](https://github.com/mark-brannan/claude/pull/614))
