@@ -212,7 +212,7 @@ a PR or comments on an issue just to record a private ruling.
    writes only edit files). Never `git add state/` or `-A`, and the
    commit takes the same pathspec, or it sweeps up what other sessions
    staged. The commit under the Stop hook's push lock, then the push by
-   the Stop hook's own pull-and-push, one Bash call each:
+   the Stop hook's own push, one Bash call each:
 
    ```bash
    python3 ~/.claude/lib/state.py push_locked 'd=$(python3 ~/.claude/lib/state.py state_repo) && cd "$d" \
@@ -223,7 +223,7 @@ a PR or comments on an issue just to record a private ruling.
    ~/.claude/bin/state-push
    ```
 
-   A pull that stops on a conflict is backed out and the push says
+   A merge that conflicts pushes nothing and the push says
    `NOT pushed`; the commit stays on main. If it says the lock is held or
    `NOT pushed`, run it once more at the end of the sitting; a commit it
    leaves goes with the next Stop.

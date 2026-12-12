@@ -82,6 +82,13 @@ def run_step4(sr):
     return out
 
 
+def landed(origin):
+    """The subject of the clone's commit the last push landed on origin's main:
+    the tip, or its second parent where the push merged onto a moved tip."""
+    tip = "main^2" if git(origin, "log", "-1", "--format=%s", "main").startswith("State: merge ") else "main"
+    return git(origin, "log", "-1", "--format=%s", tip)
+
+
 def mid_rebase(sr):
     gd = git(sr, "rev-parse", "--absolute-git-dir")
     return any(os.path.exists(os.path.join(gd, d)) for d in ("rebase-merge", "rebase-apply"))
@@ -110,8 +117,7 @@ git(other, "push", "-q", "origin", "main")
 write(sr, CARD, "ruled\n")
 out = run_step4(sr)
 check(not mid_rebase(sr), "clean: no rebase left in progress", out)
-check(git(origin, "log", "-1", "--format=%s", "main").startswith("State: agora session"),
-      "clean: the ruling's commit reached origin", out)
+check(landed(origin).startswith("State: agora session"), "clean: the ruling's commit reached origin", out)
 
 print("state-push.agora: OK" if not fails else f"state-push.agora: {fails} failure(s)")
 sys.exit(1 if fails else 0)
