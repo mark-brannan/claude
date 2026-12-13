@@ -47,7 +47,7 @@
 #   - The call and its undo are read against the record by a headless model
 #     (JUDGE): the --said words first, then every issue the PR body names
 #     and the PR's touched docs/, rules/ and CLAUDE.md as they stand on the
-#     base branch. A
+#     base branch, text only (an image there is no record). A
 #     call that contradicts a sentence there is refused with the sentence
 #     quoted; the agent writes the Reversed line instead. The judge runs
 #     with no hooks, settings or tools, on the record alone (about 2k tokens,
@@ -308,10 +308,22 @@ def pr_record(root, tag):
     if paths and gitrun.run("-C", root, "fetch", "-q", "origin", base).returncode != 0:
         raise OSError(f"cannot fetch origin/{base} for the governing paths")
     for path in paths:
-        r = gitrun.run("-C", root, "show", f"FETCH_HEAD:{path}")
+        r = gitrun.run("-C", root, "show", f"FETCH_HEAD:{path}", binary=True)
         if r.returncode == 0:  # a path new in this PR has no base version to answer to
-            out.append((f"{path} on {base}", r.stdout))
+            text = as_text(r.stdout)
+            if text is not None:
+                out.append((f"{path} on {base}", text))
     return out
+
+
+def as_text(blob):
+    """The blob as text, or None for an image or other binary under docs/: decoded,
+    it is replacement characters at about one token each, which filled the record
+    and spent the judge's budget before it could answer (portolani#89's PNGs).
+    A text file in another encoding stays, its odd bytes replaced."""
+    if b"\0" in blob[:8000]:  # git's own binary test
+        return None
+    return blob.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
 def frame(label, body):
@@ -379,12 +391,18 @@ def judged(call, undo, record, tag=""):
     the refusal. The record is handed over on stdin; nothing else is."""
     text = "\n\n".join(frame(label, body) for label, body in fit(record, RECORD_CAP))
     prompt = f"Call: {call}\nUndo: {undo or '(none given)'}\n\nThe record:\n\n{text}\n"
-    why = ""
     try:
         result, why = ask_judge(prompt, tag)
+    except (OSError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+        return f"the judge failed ({e!r}); nothing logged"
+    if why:  # no room, a spent budget, a down CLI: the record was never the problem
+        return f"the judge gave no verdict ({why}); nothing logged"
+    try:
         verdict = json.loads(result.strip().strip("`").removeprefix("json").strip())
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
-        return f"the judge could not read the record ({why or e}); nothing logged"
+    except (ValueError, AttributeError) as e:
+        return f"the judge's reply was not a verdict ({e}); nothing logged"
+    if not isinstance(verdict, dict):
+        return f"the judge's reply was not a verdict ({result.strip()[:80]!r}); nothing logged"
     if str(verdict.get("verdict", "")).lower().startswith("contradict"):
         return (f"the call contradicts {verdict.get('source') or 'the record'}: \"{verdict.get('quote') or ''}\"\n"
                 "  A reversal is never a pencil call: keep the instruction, write the Reversed line, "
