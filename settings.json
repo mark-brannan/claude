@@ -73,7 +73,11 @@
       "Bash(andon)",
       "Bash(andon pull)",
       "Bash(andon status)",
-      "Bash(~/home-automation/bridge/announce *)"
+      "Bash(~/home-automation/bridge/announce *)",
+      "Bash(gh api --method POST repos/mark-brannan/*/rulesets*)",
+      "Bash(gh api --method PUT repos/mark-brannan/*/rulesets*)",
+      "Bash(gh api --method PUT repos/mark-brannan/*/code-scanning/default-setup*)",
+      "Bash(gh api --method PATCH repos/mark-brannan/*/code-scanning/default-setup*)"
     ],
     "deny": [
       "Bash(git reset --hard:*)",
