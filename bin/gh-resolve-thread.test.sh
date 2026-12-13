@@ -61,7 +61,7 @@ run 12345;              expect_rc 1 "non-PRRT id refused"; expect_out "not a rev
 
 # --- bare resolve: only after an agent's reply --------------------------------
 printf '%s\n' "$RESOLVED" > "$T/gh.out"
-thread $'🤖 Fixed.\n🤖 claude-opus-5-5 · - · a0e46df2'
+thread $'🤖 Fixed in 96d9b1c.\n🤖 claude-opus-5-5 · - · a0e46df2'
 run PRRT_kwDOabc123
 expect_rc 0 "resolved thread exits 0"; expect_out "resolved PRRT_kwDOabc123" "reports the id"
 grep -q 'resolveReviewThread(input:{threadId:$id})' "$T/gh.argv" && ok || bad "mutation is resolveReviewThread with a variable"
@@ -87,9 +87,24 @@ no_mutation "an empty thread"
 : > "$T/gh.last"
 run PRRT_kwDOabc123;    expect_rc 1 "unknown thread: refused"; expect_out "no review thread" "says it is not found"
 no_mutation "an unknown thread"
-thread $'🤖 Fixed.\n🤖 claude-opus-5-5 · - · a0e46df2' other
+thread $'🤖 Fixed in 96d9b1c.\n🤖 claude-opus-5-5 · - · a0e46df2' other
 printf '%s\n' "$RESOLVED" > "$T/gh.out"
 run PRRT_kwDOabc123;    expect_rc 0 "bare resolve is not limited to this checkout's PR"
+
+# --- a thread closes on a record (lib/thread_answer.py) -------------------------
+thread $'🤖 Fixed.\n🤖 claude-opus-5-5 · - · a0e46df2'
+run PRRT_kwDOabc123;    expect_rc 1 "bare resolve after a reply naming no record: refused"; expect_out "names no record" "says why"
+no_mutation "a reply naming no record"
+for body in $'🤖 Dropped: pedantic, no harm named.\n🤖 claude-opus-5-5 · - · a0e46df2' $'🤖 Per o/r#42.\n🤖 claude-opus-5-5 · - · a0e46df2'; do
+  thread "$body"; printf '%s\n' "$RESOLVED" > "$T/gh.out"
+  run PRRT_kwDOabc123; expect_rc 0 "bare resolve after: ${body%%$'\n'*}"
+done
+thread 'Please also handle the empty case.'
+: > "$T/gh.argv"
+run PRRT_kwDOabc123 --reply $'🤖 Fixed.\n\n🤖 claude-opus-5-5 · high · a0e46df2'; expect_rc 1 "--reply naming no record: refused"
+[ -s "$T/gh.argv" ] && bad "a reply naming no record must not call gh" || ok
+printf '%s\n' '{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://x"}}}}' > "$T/gh.out"
+run PRRT_kwDOabc123 --reply-only $'🤖 Looking into it.\n\n🤖 claude-opus-5-5 · high · a0e46df2'; expect_rc 0 "--reply-only needs no record: it leaves the thread open"
 
 # --- --reply: reply and resolve in one request ----------------------------------
 thread 'Please also handle the empty case.'
@@ -173,7 +188,7 @@ run PRRT_kwDOabc123 --reply-only "$SIGNED"; expect_rc 1 "reply not posted is a f
 # a model name with a space still signs
 thread 'Please also handle the empty case.'
 printf '{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://github.com/o/r/pull/1#r9"}},"resolveReviewThread":{"thread":{"isResolved":true}}}}\n' > "$T/gh.out"
-run PRRT_kwDOabc123 --reply $'🤖 Fixed.\n\n🤖 Opus 5.5 · medium · a0e46df2'; expect_rc 0 "a model name with a space is signed"
+run PRRT_kwDOabc123 --reply $'🤖 Fixed in 96d9b1c.\n\n🤖 Opus 5.5 · medium · a0e46df2'; expect_rc 0 "a model name with a space is signed"
 # --- unsigned replies never reach gh --------------------------------------------
 for body in "Fixed in 96d9b1c." $'🤖 Fixed.' $'🤖 Fixed.\n🤖 claude-opus-5-5 · high' $'🤖 Fixed.\n🤖 Opus 5.5 · medium' $'Fixed.\n🤖 claude-opus-5-5 · high · a0e46df2'; do
   run PRRT_kwDOabc123 --reply "$body"; expect_rc 1 "unsigned body refused: ${body//$'\n'/⏎}"
@@ -181,7 +196,7 @@ for body in "Fixed in 96d9b1c." $'🤖 Fixed.' $'🤖 Fixed.\n🤖 claude-opus-5
 done
 
 # --- failure paths ------------------------------------------------------------
-thread $'🤖 x\n🤖 m · - · a0e46df2'
+thread $'🤖 x 96d9b1c\n🤖 m · - · a0e46df2'
 printf '{"data":{"resolveReviewThread":{"thread":{"isResolved":false}}}}\n' > "$T/gh.out"
 run PRRT_kwDOabc123;    expect_rc 1 "isResolved:false is a failure"; expect_out "not resolved" "says not resolved"
 printf '{"errors":[{"message":"Could not resolve to a node"}]}\n' > "$T/gh.out"
