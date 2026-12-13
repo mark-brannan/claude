@@ -1236,6 +1236,36 @@ def _entry_liveness(e, others, grace, proc_root, now_ms):
     return "live"
 
 
+def _ppid(pid, proc_root):
+    """Field 4 of /proc/<pid>/stat; 0 when unreadable."""
+    try:
+        with open(os.path.join(proc_root, str(pid), "stat"), encoding="utf-8") as f:
+            st = f.read()
+        return int(st[st.rfind(")") + 2:].split()[1])
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _unregistered_in(t, rows, proc_root):
+    """True when a running process with its cwd in worktree t is neither a
+    registry entry's pid nor below one (its shells and tools): those are the
+    registry's to judge, so a parked session stays parked. Linux /proc only."""
+    pids = proccwd.cwd_pids(proc_root)
+    if not pids:
+        return False
+    reg = {e["pid"] for e in rows}
+    for pid, cwd in pids.items():
+        if _worktree_of(cwd, t) != t:
+            continue
+        p, seen = pid, set()
+        while p > 1 and p not in reg and p not in seen:
+            seen.add(p)
+            p = _ppid(p, proc_root)
+        if p not in reg:
+            return True
+    return False
+
+
 def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None):
     """dead | live | parked | waiting for the session holding `target`: a
     worktree path (any session whose cwd is it or below it, short of a
@@ -1246,11 +1276,12 @@ def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None)
     passed: it has no entry here and reads `dead`, which means free. Callers
     holding such an id read the claim stamp instead (item 3).
 
-    - live also: a running process (any pid, in /proc or by lsof) whose cwd
-      is in the worktree, short of a nested worktree, with or without a
-      registry entry. A sub-agent has none. Worktree targets only.
-    - dead: no registry entry (and, for a worktree, no process in it), or
-      its pid is gone from /proc, or the pid's start time is not the entry's
+    - live also: for a worktree target on Linux, a running process whose cwd
+      is in the worktree (short of a nested worktree) that is not a registry
+      entry's pid or a descendant of one: a sub-agent has no entry. A
+      registered session's own processes leave its verdict to the registry.
+    - dead: no registry entry (and, for a worktree, no such process in it),
+      or its pid is gone from /proc, or the pid's start time is not the entry's
       procStart (the pid was reused). A dead holder is free at once.
     - waiting: alive, status `waiting` (a permission prompt). Never idle and
       never parked, whatever the grace timer: the caller surfaces it to the
@@ -1282,10 +1313,9 @@ def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None)
         mine = [e for e in rows if e.get("sessionId") == target]
     best = "dead"
     if os.sep in target:
-        # A running process in the worktree holds it, registry file or not: a
-        # sub-agent has none. The registry, above, only raises this.
-        cwds = proccwd.live_cwds(proc_root)
-        if cwds and any(_worktree_of(c, t) == t for c in cwds):
+        # A running process in the worktree that the registry cannot see (a
+        # sub-agent has no file) holds it. The registry, below, only raises this.
+        if _unregistered_in(t, rows, proc_root):
             best = "live"
     for e in mine:
         others = [o for o in rows if o.get("pid") != e.get("pid") and o.get("sessionId") != e.get("sessionId")]

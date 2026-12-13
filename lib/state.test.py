@@ -1215,9 +1215,13 @@ class LivenessTest(Base):
         self.entry(11, "t", cwd=self.wt / ".claude", status="busy")
         self.assertEqual(self.v(self.wt), "live")
 
-    def proc_cwd(self, pid, cwd):
-        """A running process with no registry file (a sub-agent) sitting in cwd."""
-        self.proc_pid(pid, 1)
+    def proc_cwd(self, pid, cwd, ppid=0):
+        """A running process sitting in cwd; unregistered unless entry() wrote its file."""
+        if not (self.proc / str(pid)).exists():
+            self.proc_pid(pid, 1)
+        if ppid:
+            st = (self.proc / str(pid) / "stat").read_text().replace(" S 0 ", f" S {ppid} ", 1)
+            (self.proc / str(pid) / "stat").write_text(st)
         os.symlink(str(cwd), self.proc / str(pid) / "cwd")
         if not (self.proc / "self").exists():
             (self.proc / "self").mkdir()
@@ -1241,6 +1245,20 @@ class LivenessTest(Base):
         self.entry(10, "s", status="waiting")
         self.proc_cwd(20, self.wt)
         self.assertEqual(self.v(self.wt), "waiting")
+
+    def test_a_registered_idle_session_stays_parked_whatever_its_cwd(self):
+        self.entry(10, "s", since_s=-5)
+        self.entry(11, "other", cwd=self.T, updated_s=-1)
+        self.proc_cwd(10, self.wt)
+        self.proc_cwd(30, self.wt, ppid=10)  # its shell
+        self.assertEqual(self.v(self.wt), "parked")
+
+    def test_a_pid_below_an_unregistered_pid_in_the_worktree_holds_it(self):
+        self.entry(10, "s", since_s=-5)
+        self.entry(11, "other", cwd=self.T, updated_s=-1)
+        self.proc_cwd(40, self.wt)
+        self.proc_cwd(41, self.wt, ppid=40)
+        self.assertEqual(self.v(self.wt), "live")
 
     def test_a_session_id_is_not_read_from_cwds(self):
         self.proc_cwd(20, self.wt)

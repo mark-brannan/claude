@@ -4,9 +4,10 @@ If git refuses because the branch is checked out in another worktree, that
 worktree holds it — but a holder is not always alive. A finished sub-agent
 keeps its worktree and branch; a desktop tab left open holds its branch for
 hours doing nothing. Check without entering the worktree, from the holder's
-worktree path. The verdict counts any running process whose cwd is in it (a
-running sub-agent has no registry file), and `~/.claude/sessions/<pid>.json`
-carries a session's `name`. Read the verdict (grace 0 for an interactive
+worktree path. The verdict counts a running process in it that no session file
+owns (a sub-agent has none), as live; `~/.claude/sessions/<pid>.json` whose
+`cwd` is the worktree carries a session's `name`, and with no such file the
+holder is a sub-agent: name it so, pid none. Read the verdict (grace 0 for an interactive
 pickup; `branch_brief`'s `worktrees:` line gives the same) and the stamp, read
 off the card by its link, since `read -C .` reads your own fork's branch:
 
