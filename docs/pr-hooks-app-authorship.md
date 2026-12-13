@@ -97,7 +97,7 @@ Mostly. What still lands under the human's login when an agent acts:
 |---|---|---|---|
 | `git push` | by design | 2,921 | no: pushes are not touches |
 | `gh pr merge` | by design: merging stays the human's | 28 | yes |
-| Mergify commands from `prt`, `pr-label-audit` | `AGENT_BOT_OFF=1` | not split in the log | no: signed comments |
+| Mergify commands from `pr-label-audit` | `AGENT_BOT_OFF=1` | not split in the log | no: signed comments |
 | Any `gh` call with no bot-account secret, or `GH_TOKEN` set | silent fallback | unknown: the log records no identity | yes, any verb |
 
 Proposed:

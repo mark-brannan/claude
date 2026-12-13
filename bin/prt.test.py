@@ -387,7 +387,7 @@ class PrtTest(unittest.TestCase):
         stamp = f"<!-- claim-stamp sid=99999999 epoch={int(time.time())} machine=host-1 -->"
         (T / "stub" / "comments-5.json").write_text(json.dumps([{"id": 1, "body": stamp}]))
         env = {k: v for k, v in os.environ.items()
-               if k not in ("CI", "GITHUB_ACTIONS", "CLAUDE_CLAIM_STAMP", "XDG_CACHE_HOME")}
+               if k not in ("CI", "GITHUB_ACTIONS", "CLAUDE_CLAIM_STAMP", "XDG_CACHE_HOME", "AGENT_BOT_OFF")}
         cls.env = {**env, "PATH": f"{T / 'bin'}:{os.environ['PATH']}", "HOME": str(T / "home"),
                    "PRT_STUB": str(T / "stub"), "WORK_ITEM_DIR": str(T / "items"),
                    "CLAUDE_CODE_SESSION_ID": SID, "CLAUDE_STATE_REPO": str(T / "nostate"),
