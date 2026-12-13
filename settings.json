@@ -75,6 +75,24 @@
       "Bash(andon status)",
       "Bash(~/home-automation/bridge/announce *)"
     ],
+    "ask": [
+      "Bash(gh repo create:*)",
+      "Bash(gh repo fork:*)",
+      "Bash(gh api * -X POST * /user/repos*)",
+      "Bash(gh api * --method POST * /user/repos*)",
+      "Bash(gh api * -X POST * user/repos*)",
+      "Bash(gh api * --method POST * user/repos*)",
+      "Bash(gh api -X POST *user/repos*)",
+      "Bash(gh api --method POST *user/repos*)",
+      "Bash(gh api -X POST *orgs/*/repos*)",
+      "Bash(gh api --method POST *orgs/*/repos*)",
+      "Bash(gh api * -X POST * orgs/*/repos*)",
+      "Bash(gh api * --method POST * orgs/*/repos*)",
+      "mcp__github-pat__create_repository",
+      "mcp__github-pat__fork_repository",
+      "mcp__plugin_github_github__create_repository",
+      "mcp__plugin_github_github__fork_repository"
+    ],
     "deny": [
       "Bash(git reset --hard:*)",
       "Skill(mergify:mergify-stack)",
