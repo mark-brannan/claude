@@ -106,13 +106,17 @@ def languette_asked(ev, now, path, command=None):
 
 
 def ask_rules(ev):
-    """The merged permissions.ask lists of the user, project and local settings.
+    """The merged permissions.ask lists of the user settings and the project and local
+    settings of cwd and each directory above it.
     Raises on a settings file that exists but cannot be read; the caller fails closed."""
     home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
     paths = [os.path.join(home, "settings.json")]
-    cwd = ev.get("cwd")
-    if isinstance(cwd, str) and cwd:
-        paths += [os.path.join(cwd, ".claude", n) for n in ("settings.json", "settings.local.json")]
+    # Every ancestor of cwd, since the project root may sit above it; a file
+    # Claude Code would not load only adds asks, and the dialog is the safe side.
+    d = ev.get("cwd") if isinstance(ev.get("cwd"), str) and ev.get("cwd") else None
+    while d:
+        paths += [os.path.join(d, ".claude", n) for n in ("settings.json", "settings.local.json")]
+        d = os.path.dirname(d) if os.path.dirname(d) != d else None
     rules = []
     for p in paths:
         try:
@@ -125,20 +129,26 @@ def ask_rules(ev):
 
 
 def rule_matches(rule, ev):
-    """True when one permissions.ask rule covers this request: a bare tool name, or
-    Bash(prefix:*) / Bash(glob with *) against the command."""
+    """True when one permissions.ask rule covers this request: the tool's name, with
+    any specifier (only Bash's is read); an MCP server or server prefix with *; or
+    Bash(prefix:*) / Bash(glob with *) found at any command boundary, since Claude
+    Code checks each subcommand. Every doubt counts as a match: the dialog shows."""
     tool = ev.get("tool_name")
-    if rule == tool:
+    if not isinstance(tool, str):
+        return False
+    if rule == tool or (tool != "Bash" and rule.startswith(tool + "(")):
+        return True
+    if rule.startswith("mcp__") and tool.startswith(rule[:-1] if rule.endswith("*") else rule + "__"):
         return True
     m = re.fullmatch(r"Bash\((.*)\)", rule, re.S)
     cmd = (ev.get("tool_input") or {}).get("command")
     if not m or tool != "Bash" or not isinstance(cmd, str):
         return False
     pat = m.group(1)
+    lead = r"(?:^|[\s;&|(`$])"
     if pat.endswith(":*"):
-        pre = pat[:-2]
-        return cmd == pre or cmd.startswith(pre + " ")
-    return re.fullmatch(".*".join(re.escape(x) for x in pat.split("*")), cmd, re.S) is not None
+        return re.search(lead + re.escape(pat[:-2]) + r"(?:\s|$)", cmd) is not None
+    return re.search(lead + ".*".join(re.escape(x) for x in pat.split("*")), cmd, re.S) is not None
 
 
 def settings_asked(ev):

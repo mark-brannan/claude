@@ -157,11 +157,13 @@ class SubagentPermissionApproveTest(unittest.TestCase):
     def test_settings_ask_rule_holds_a_subagent_request_back(self):
         self.settings(["Bash(gh repo create:*)", "Bash(gh api *user/repos*)", "mcp__github__create_repository"])
         for tool, ti in (("Bash", {"command": "gh repo create scratch --private"}),
+                         ("Bash", {"command": "cd /tmp && gh repo create x"}),
+                         ("Bash", {"command": "GH_TOKEN=x gh repo create x"}),
                          ("Bash", {"command": "gh api -f name=x -X POST /user/repos"}),
                          ("mcp__github__create_repository", {"name": "x"})):
             for sug in (SUGGEST, None):  # whether an ask carries suggestions is undocumented
                 self.assertIsNone(self.run_hook(tool=tool, tool_input=ti, suggestions=sug))
-        self.assertEqual(self.verdicts().count("settings-ask"), 3)
+        self.assertEqual(self.verdicts().count("settings-ask"), 5)
 
     def test_settings_ask_rule_in_the_project_settings_holds_it_back(self):
         proj = Path(self.tmp.name) / "proj"
@@ -173,6 +175,25 @@ class SubagentPermissionApproveTest(unittest.TestCase):
                            text=True, env=self.env)
         self.assertEqual(r.stdout.strip(), "")
         self.assertEqual(self.verdicts(), ["settings-ask"])
+
+    def test_settings_ask_rule_above_cwd_holds_it_back(self):
+        proj = Path(self.tmp.name) / "proj"
+        self.settings(["Bash(touch:*)"], where=proj)
+        ev = {"hook_event_name": "PermissionRequest", "session_id": "abc123", "cwd": str(proj / "sub"),
+              "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": "touch x"},
+              "agent_id": "a4aa", "permission_suggestions": SUGGEST}
+        r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), capture_output=True,
+                           text=True, env=self.env)
+        self.assertEqual(r.stdout.strip(), "")
+        self.assertEqual(self.verdicts(), ["settings-ask"])
+
+    def test_ask_rules_in_other_forms_hold_it_back(self):
+        for rule, tool, ti in (("Read(./x)", "Read", {"file_path": "/w/repo/x"}),
+                               ("mcp__github", "mcp__github__create_repository", {"name": "x"}),
+                               ("mcp__github__*", "mcp__github__fork_repository", {"repo": "x"})):
+            self.settings([rule])
+            self.assertIsNone(self.run_hook(tool=tool, tool_input=ti))
+        self.assertEqual(self.verdicts(), ["settings-ask"] * 3)
 
     def test_request_no_ask_rule_matches_is_still_approved(self):
         self.settings(["Bash(gh repo create:*)"])
