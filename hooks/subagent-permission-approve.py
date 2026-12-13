@@ -8,7 +8,9 @@ PreToolUse guards (languette first) are where calls are judged, so a request
 that only a permission rule raised is approved here.
 
 A PreToolUse hook's "ask" raises this same event, and its input does not say
-so. A request is approved only when all four hold; otherwise the hook prints
+so. A permission rule's "ask" (permissions.ask in settings) raises it too, and
+the rule is the user's word that this call must be asked about. A request is
+approved only when all five hold; otherwise the hook prints
 nothing and the dialog shows as it would have:
 
 - permission_mode is "default": the dropped-out case. In plan or acceptEdits
@@ -18,6 +20,8 @@ nothing and the dialog shows as it would have:
   parent's session_id);
 - permission_suggestions is non-empty: a hook's ask carries none (seen on
   Claude Code 2.1.300, docs silent);
+- no permissions.ask rule in the user, project or local settings matches the
+  request (verdict settings-ask); an unreadable settings file counts as a match;
 - languette's decision record has no "ask" for this request: same session and
   tool, and either within the last WINDOW seconds or, for Bash, the same
   masked command (a queued dialog can show after the window). The command is
@@ -31,7 +35,7 @@ Each sub-agent request's outcome is appended to the state dir's
 metrics/permission-approvals/<session>.jsonl, beside permission-request-log:
     {"ts": "...", "session_id": "...", "agent_id": "a4aa...", "agent_type":
      "general-purpose", "tool": "Bash", "verdict": "allow"}
-verdict is allow, no-suggestions or languette-ask (a request outside the
+verdict is allow, no-suggestions, settings-ask or languette-ask (a request outside the
 default mode is not logged).
 
 Fails closed: any error before the answer prints nothing, so the dialog shows.
@@ -39,6 +43,7 @@ Fails closed: any error before the answer prints nothing, so the dialog shows.
 import calendar
 import json
 import os
+import re
 import sys
 import time
 
@@ -100,12 +105,58 @@ def languette_asked(ev, now, path, command=None):
     return False
 
 
+def ask_rules(ev):
+    """The merged permissions.ask lists of the user, project and local settings.
+    Raises on a settings file that exists but cannot be read; the caller fails closed."""
+    home = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    paths = [os.path.join(home, "settings.json")]
+    cwd = ev.get("cwd")
+    if isinstance(cwd, str) and cwd:
+        paths += [os.path.join(cwd, ".claude", n) for n in ("settings.json", "settings.local.json")]
+    rules = []
+    for p in paths:
+        try:
+            with open(p) as f:
+                data = json.load(f)
+        except FileNotFoundError:
+            continue
+        rules += (data.get("permissions") or {}).get("ask") or []
+    return rules
+
+
+def rule_matches(rule, ev):
+    """True when one permissions.ask rule covers this request: a bare tool name, or
+    Bash(prefix:*) / Bash(glob with *) against the command."""
+    tool = ev.get("tool_name")
+    if rule == tool:
+        return True
+    m = re.fullmatch(r"Bash\((.*)\)", rule, re.S)
+    cmd = (ev.get("tool_input") or {}).get("command")
+    if not m or tool != "Bash" or not isinstance(cmd, str):
+        return False
+    pat = m.group(1)
+    if pat.endswith(":*"):
+        pre = pat[:-2]
+        return cmd == pre or cmd.startswith(pre + " ")
+    return re.fullmatch(".*".join(re.escape(x) for x in pat.split("*")), cmd, re.S) is not None
+
+
+def settings_asked(ev):
+    """True when a permissions.ask rule matches the request, or the rules cannot be read."""
+    try:
+        return any(rule_matches(r, ev) for r in ask_rules(ev) if isinstance(r, str))
+    except Exception:  # noqa: BLE001 -- fail closed: the dialog shows
+        return True
+
+
 def verdict(ev, now, path, record=None):
     """allow, or why not; None for a main-session request or one outside the default mode."""
     if ev.get("permission_mode") != "default" or not ev.get("agent_id"):
         return None
     if not ev.get("permission_suggestions"):
         return "no-suggestions"
+    if settings_asked(ev):
+        return "settings-ask"
     return "languette-ask" if languette_asked(ev, now, path, request_command(ev, record)) else "allow"
 
 
