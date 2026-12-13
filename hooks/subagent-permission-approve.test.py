@@ -172,6 +172,7 @@ class SubagentPermissionApproveTest(unittest.TestCase):
         r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), capture_output=True,
                            text=True, env=self.env)
         self.assertEqual(r.stdout.strip(), "")
+        self.assertEqual(self.verdicts(), ["settings-ask"])
 
     def test_request_no_ask_rule_matches_is_still_approved(self):
         self.settings(["Bash(gh repo create:*)"])
