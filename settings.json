@@ -563,6 +563,7 @@
         "guard_worktrees_foreign": false,
         "guard_review_threads": true,
         "review_thread_logins": "mark-brannan-agent[bot]",
+        "signed_comments_signature": "🤖 .+ · [^ ]+ · {session}",
         "record_decisions": true
       }
     }
