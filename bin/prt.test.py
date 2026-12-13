@@ -13,8 +13,8 @@
 # a Decide line becomes one Needs-ruling card, and pull/1 is not pull/12;
 # spend is priced from the agent's transcript and recorded as one
 # critical-review row; the queue line is only printed unless --merge, and
-# --merge enforces the criteria; clean removes only the prt-* worktrees
-# nothing claims.
+# --merge enforces the criteria and puts the merge label on as the agent
+# App; clean removes only the prt-* worktrees nothing claims.
 # `gh` is a stub serving fixtures; every call it gets is logged.
 #
 # A run of prt is the whole program, executed in this process (run_prt), and
@@ -79,8 +79,8 @@ def answer(a, S, print, leave, err):
         with open(os.path.join(S, name), "a") as f:
             f.write(line + "\n")
     note("calls", " ".join(a))
-    if a[:2] == ["pr", "comment"]:
-        note("comment-env", os.environ.get("AGENT_BOT_OFF", ""))
+    if a[:2] == ["pr", "comment"] or (a[:1] == ["api"] and "-X" in a):
+        note("write-env", os.environ.get("AGENT_BOT_OFF", ""))
     def arg(flag):
         return a[a.index(flag) + 1] if flag in a else None
     def fixture(name, default):
@@ -722,7 +722,7 @@ class PrtTest(unittest.TestCase):
     def test_08_queue_prints_unless_merge_and_enforces_the_criteria(self):
         before = len(self.writes())
         out = self.prt("queue", f"{REPO}#9")
-        self.assertIn("@mergifyio queue", out)
+        self.assertIn("label merge", out)
         self.assertNotIn("refused", out)
         self.assertIn("unresolved thread", self.prt("queue", f"{REPO}#6"))
         self.assertNotIn("Pencil", self.prt("queue", f"{REPO}#6"), "pencils_block false: pencils do not block")
@@ -736,11 +736,12 @@ class PrtTest(unittest.TestCase):
         self.prt("queue", f"{REPO}#9", "--merge")
         self.prt("queue", f"https://github.com/{REPO}/pull/10", "--merge", "--said-yes")
         self.prt("queue", f"https://github.com/{REPO}/pull/2", "--merge", "--said-yes")
-        self.assertEqual(self.writes()[before:], [f"pr comment 9 --repo {REPO} --body @mergifyio queue",
-                                                  f"pr comment 10 --repo {REPO} --body @mergifyio queue",
-                                                  f"pr comment 2 --repo {REPO} --body @mergifyio queue"])
-        self.assertEqual((self.T / "stub" / "comment-env").read_text().splitlines()[-1], "1",
-                         "the queue post goes as the user (AGENT_BOT_OFF=1): Mergify refuses the App")
+        # The merge label, as the agent App: no comment, and no AGENT_BOT_OFF, so
+        # the labeled event names the agent and touch-count never counts it the user's.
+        self.assertEqual(self.writes()[before:], [f"api -X POST repos/{REPO}/issues/{n}/labels -f labels[]=merge --silent"
+                                                  for n in (9, 10, 2)])
+        self.assertEqual((self.T / "stub" / "write-env").read_text().splitlines()[-3:], ["", "", ""],
+                         "the queue's label goes as the agent App, never AGENT_BOT_OFF=1")
         # pencils_block true makes a Pencil line a reason again.
         env = self.config("pencils.json", dict(CONFIG, unattended_merge=dict(CONFIG["unattended_merge"],
                                                                              pencils_block=True)))

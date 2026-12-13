@@ -72,8 +72,9 @@
 #       releases), on the plan and on queue: that criterion is true for this
 #       run, only when the user's order for the run says so.
 #   prt queue <o/r#n> [--merge] [--said-yes] [--allow <criterion>]...
-#       print the `@mergifyio queue` line with what unattended() finds
-#       against it; post it only with --merge, and only when it finds
+#       print the PR's `label merge` line with what unattended() finds
+#       against it; put the merge label on, as the agent App, only with
+#       --merge, and only when it finds
 #       nothing. --said-yes is the user's yes to this PR in the current turn:
 #       it waives the configurable criteria and nothing else.
 #
@@ -1804,15 +1805,18 @@ def queue(args):
     f = read_review(read_all(facts_or_unread(repo, pr), carded_urls()))
     f["marks"] = head_marks(f, ledger("")[3])
     no = unattended(f, um, said_yes, allow)
-    line = f"{pr['url']}  @mergifyio queue"
+    line = f"{pr['url']}  label merge"
     if not merge:
         print(line + ("  (would be refused: " + "; ".join(no) + ")" if no else ""))
         return 0
     if no:
         refuse("not queued: " + "; ".join(no))
-    # As the user, not the agent App: Mergify refuses a command from a sender
-    # without write access, and arming a merge stays the user's.
-    sh(["env", "AGENT_BOT_OFF=1", "gh", "pr", "comment", str(n), "--repo", repo, "--body", "@mergifyio queue"])
+    # The merge label, put on as the agent App: Mergify's auto-merge conditions
+    # take the label from whoever puts it on, so the event names the agent and
+    # never reads as the user's touch. An `@mergifyio queue` comment would have
+    # to go as the user, since Mergify refuses a command from the App. REST,
+    # not `gh pr edit`: that one spends the App's GraphQL quota.
+    sh(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{n}/labels", "-f", "labels[]=merge", "--silent"])
     print(f"queued {repo}#{n}")
     return 0
 
