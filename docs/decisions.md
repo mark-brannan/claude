@@ -26,3 +26,5 @@ maintainer's words.
   ([the maintainer's words](https://github.com/mark-brannan/claude_prompts_scratch/blob/e5d0b87f97c9811cb856127b143beceb7c0cd943/state/global/log/2026-11-17-review-depth-decision.md#L6),
   [#482](https://github.com/mark-brannan/claude/pull/482),
   [#343](https://github.com/mark-brannan/claude/issues/343)).
+
+- 2026-12-12 — review-thread resolves: languette's guard_review_threads on, MCP and curl left to the classifier, because one setting covers the route agents use most ([claude#339](https://github.com/mark-brannan/claude/issues/339#issuecomment-6667253925)).
