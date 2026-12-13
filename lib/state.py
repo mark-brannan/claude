@@ -1249,9 +1249,9 @@ def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None)
     - live also: a running process (any pid, in /proc or by lsof) whose cwd
       is in the worktree, short of a nested worktree, with or without a
       registry entry. A sub-agent has none. Worktree targets only.
-    - dead: no registry entry, or its pid is gone from /proc, or the pid's
-      start time is not the entry's procStart (the pid was reused). A dead
-      holder is free at once.
+    - dead: no registry entry (and, for a worktree, no process in it), or
+      its pid is gone from /proc, or the pid's start time is not the entry's
+      procStart (the pid was reused). A dead holder is free at once.
     - waiting: alive, status `waiting` (a permission prompt). Never idle and
       never parked, whatever the grace timer: the caller surfaces it to the
       user.
