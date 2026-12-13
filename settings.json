@@ -73,6 +73,9 @@
       "Bash(andon)",
       "Bash(andon pull)",
       "Bash(andon status)",
+      "Bash(~/.claude/bin/board-page stop)",
+      "Bash(board-page stop)",
+      "Bash(gh run cancel *)",
       "Bash(~/home-automation/bridge/announce *)"
     ],
     "deny": [
