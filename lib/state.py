@@ -28,6 +28,7 @@ import atomic
 import gitrun
 import jsonl
 import config
+import proccwd
 
 HOOK_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks")
 
@@ -1245,6 +1246,9 @@ def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None)
     passed: it has no entry here and reads `dead`, which means free. Callers
     holding such an id read the claim stamp instead (item 3).
 
+    - live also: a running process (any pid, in /proc or by lsof) whose cwd
+      is in the worktree, short of a nested worktree, with or without a
+      registry entry. A sub-agent has none. Worktree targets only.
     - dead: no registry entry, or its pid is gone from /proc, or the pid's
       start time is not the entry's procStart (the pid was reused). A dead
       holder is free at once.
@@ -1277,6 +1281,12 @@ def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None)
     else:
         mine = [e for e in rows if e.get("sessionId") == target]
     best = "dead"
+    if os.sep in target:
+        # A running process in the worktree holds it, registry file or not: a
+        # sub-agent has none. The registry, above, only raises this.
+        cwds = proccwd.live_cwds(proc_root)
+        if cwds and any(_worktree_of(c, t) == t for c in cwds):
+            best = "live"
     for e in mine:
         others = [o for o in rows if o.get("pid") != e.get("pid") and o.get("sessionId") != e.get("sessionId")]
         v = _entry_liveness(e, others, grace, proc_root, now_ms)
