@@ -1816,7 +1816,24 @@ def queue(args):
     # never reads as the user's touch. An `@mergifyio queue` comment would have
     # to go as the user, since Mergify refuses a command from the App. REST,
     # not `gh pr edit`: that one spends the App's GraphQL quota.
-    sh(["gh", "api", "-X", "POST", f"repos/{repo}/issues/{n}/labels", "-f", "labels[]=merge", "--silent"])
+    ref = {"repo": repo, "number": n}
+    label = f"repos/{repo}/issues/{n}/labels"
+    if "merge" in f["labels"]:
+        # A label already on makes no new `labeled` event, so Mergify would get no
+        # trigger: take it off and put it back, unless it is the owner's yes.
+        login, kind = merge_labeller(ref)
+        if kind != "Bot":
+            print(f"merge label already on {repo}#{n}, put on by {login or 'an unread actor'}; not re-queued")
+            return 0
+        sh(["gh", "api", "-X", "DELETE", f"{label}/merge", "--silent"])
+    sh(["gh", "api", "-X", "POST", label, "-f", "labels[]=merge", "--silent"])
+    # bin/gh falls back to the human's login (AGENT_BOT_OFF, a user GH_TOKEN, no App
+    # secret) with only a stderr line: read who the label's event names, and undo it
+    # when it is not an App, or the agent has supplied the owner's yes to itself.
+    login, kind = merge_labeller(ref)
+    if kind != "Bot":
+        sh(["gh", "api", "-X", "DELETE", f"{label}/merge", "--silent"], check=False)
+        refuse(f"not queued: the merge label went on as {login or 'an unread actor'}, not the agent App")
     print(f"queued {repo}#{n}")
     return 0
 

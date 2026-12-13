@@ -733,6 +733,9 @@ class PrtTest(unittest.TestCase):
         self.prt("queue", f"{REPO}#3", "--merge", "--said-yes", code=1)
         self.prt("queue", f"{REPO}#1", "--merge", "--said-yes", code=1)
         self.assertEqual(self.writes()[before:], [])
+        bot = json.dumps([{"event": "labeled", "label": {"name": "merge"}, "actor": {"login": "agent[bot]", "type": "Bot"}}])
+        for n in (9, 10, 2):
+            (self.T / "stub" / f"events-{n}.json").write_text(bot)
         self.prt("queue", f"{REPO}#9", "--merge")
         self.prt("queue", f"https://github.com/{REPO}/pull/10", "--merge", "--said-yes")
         self.prt("queue", f"https://github.com/{REPO}/pull/2", "--merge", "--said-yes")
@@ -742,6 +745,14 @@ class PrtTest(unittest.TestCase):
                                                   for n in (9, 10, 2)])
         self.assertEqual((self.T / "stub" / "write-env").read_text().splitlines()[-3:], ["", "", ""],
                          "the queue's label goes as the agent App, never AGENT_BOT_OFF=1")
+        # The shim fell back to the human: the label's event names a User, so it comes off and nothing is queued.
+        user = json.dumps([{"event": "labeled", "label": {"name": "merge"}, "actor": {"login": "o", "type": "User"}}])
+        (self.T / "stub" / "events-9.json").write_text(user)
+        before = len(self.writes())
+        self.prt("queue", f"{REPO}#9", "--merge", code=1)
+        self.assertEqual(self.writes()[before:], [f"api -X POST repos/{REPO}/issues/9/labels -f labels[]=merge --silent",
+                                                  f"api -X DELETE repos/{REPO}/issues/9/labels/merge --silent"])
+        (self.T / "stub" / "events-9.json").unlink()
         # pencils_block true makes a Pencil line a reason again.
         env = self.config("pencils.json", dict(CONFIG, unattended_merge=dict(CONFIG["unattended_merge"],
                                                                              pencils_block=True)))
