@@ -2,6 +2,7 @@
 # gh-resolve-thread <threadId> [--reply BODY | --reply-only BODY]
 #   one PR review thread, by node id:
 #   (bare)              resolve it, only if its last comment is a signed agent reply
+#                       that names a record (lib/thread_answer.py)
 #   --reply BODY        post BODY on it and resolve it, in one GraphQL request
 #   --reply-only BODY   post BODY on it and leave it open
 #
@@ -20,9 +21,10 @@
 # a PR it is working. So the reply modes post only when this checkout is that
 # PR: its origin is the PR's repo and its branch the PR's head, or its HEAD is
 # detached at or past the head commit of an open PR whose head is not yet on
-# its base: a prt fixer's worktree, and also a worktree a finished session or
-# sub-agent released by detaching, or a stacked branch's checkout for its
-# parent PR. Anywhere else they refuse and name the raw reply call, which auto
+# its base and lives in the PR's own repo, not a fork: a prt fixer's
+# worktree, and also a worktree a finished session or sub-agent released by
+# detaching, or a stacked branch's checkout for its parent PR. Anywhere else
+# they refuse and name the raw reply call, which auto
 # mode then judges.
 #
 # A cloud session answers GraphQL with HTTP 403. There the thread is named by
@@ -52,6 +54,12 @@ signed() {  # $1 body, $2 what it is, for the message
     echo "gh-resolve-thread: $2 must end with '🤖 <model> · <effort> · <8 hex>'" >&2; return 1; }
 }
 
+# A thread closes on a record: lib/thread_answer.py says what counts.
+answered() {  # $1 body, $2 what it is, for the message
+  why=$(python3 -I "$(cd "$(dirname "$0")" && pwd)/../lib/thread_answer.py" "$1" 2>&1) && return 0
+  echo "gh-resolve-thread: $2 does not answer the thread: $why" >&2; return 1
+}
+
 [ $# -eq 1 ] || [ $# -eq 3 ] || usage
 id=$1
 rest=no
@@ -69,6 +77,7 @@ if [ $# -eq 3 ]; then
   esac
   body=$3
   signed "$body" "the reply" || exit 1
+  [ "$mode" = reply-only ] || answered "$body" "the reply" || exit 1
 fi
 
 if [ "$rest" = yes ]; then
@@ -81,14 +90,14 @@ fi
 # thread's first comment id (for the REST reply call), the caller, the last
 # comment's author, each as type:login (a bot's login drops [bot] in
 # GraphQL, and a user may hold that bare name), the PR's head commit, state
-# and base branch, then the last comment's body.
+# and base branch, whether its head is in a fork, then the last comment's body.
 err=$(mktemp) || exit 1
 trap 'rm -f "$err"' EXIT
 # shellcheck disable=SC2016  # $id and $body are GraphQL variables, resolved by GitHub
 info=$(gh api graphql \
-  -f query='query($id:ID!){viewer{login} node(id:$id){... on PullRequestReviewThread{pullRequest{number headRefName headRefOid state baseRefName repository{nameWithOwner}} first:comments(first:1){nodes{databaseId}} last:comments(last:1){nodes{body author{login __typename}}}}}}' \
+  -f query='query($id:ID!){viewer{login} node(id:$id){... on PullRequestReviewThread{pullRequest{number headRefName headRefOid state baseRefName isCrossRepository repository{nameWithOwner}} first:comments(first:1){nodes{databaseId}} last:comments(last:1){nodes{body author{login __typename}}}}}}' \
   -f id="$id" \
-  --jq '.data as $d | $d.node | (.pullRequest.repository.nameWithOwner // ""), (.pullRequest.headRefName // ""), (.pullRequest.number // ""), (.first.nodes[0].databaseId // ""), ($d.viewer.login // "" | if endswith("[bot]") then "Bot:" + .[:-5] else "User:" + . end), ((.last.nodes[0].author // {}) | if .login then .__typename + ":" + .login else "" end), (.pullRequest.headRefOid // ""), (.pullRequest.state // ""), (.pullRequest.baseRefName // ""), (.last.nodes[0].body // "")' \
+  --jq '.data as $d | $d.node | (.pullRequest.repository.nameWithOwner // ""), (.pullRequest.headRefName // ""), (.pullRequest.number // ""), (.first.nodes[0].databaseId // ""), ($d.viewer.login // "" | if endswith("[bot]") then "Bot:" + .[:-5] else "User:" + . end), ((.last.nodes[0].author // {}) | if .login then .__typename + ":" + .login else "" end), (.pullRequest.headRefOid // ""), (.pullRequest.state // ""), (.pullRequest.baseRefName // ""), (.pullRequest.isCrossRepository | tostring), (.last.nodes[0].body // "")' \
   2>"$err")
 rc=$?
 if [ $rc -ne 0 ]; then
@@ -107,14 +116,18 @@ lastauthor=$(printf '%s\n' "$info" | sed -n 6p)
 headoid=$(printf '%s\n' "$info" | sed -n 7p)
 state=$(printf '%s\n' "$info" | sed -n 8p)
 baseref=$(printf '%s\n' "$info" | sed -n 9p)
-lastbody=$(printf '%s\n' "$info" | sed '1,9d')
+cross=$(printf '%s\n' "$info" | sed -n 10p)
+lastbody=$(printf '%s\n' "$info" | sed '1,10d')
 
-# Detached on this PR: it is open, HEAD is at or past its head commit, and
-# that commit is not on the base yet (else any checkout of the base passes).
-# On failure, $why says which condition refused.
+# Detached on this PR: it is open, its head is in this repo (a fork's commit
+# can be an ancestor of any checkout that merged or rebased past it, so
+# containing it says nothing about which PR this is), HEAD is at or past its
+# head commit, and that commit is not on the base yet (else any checkout of
+# the base passes). On failure, $why says which condition refused.
 detached_on_pr() {
   short=$(printf '%.7s' "$headoid")
   [ "$state" = OPEN ] && [ -n "$baseref" ] || { why="the PR is ${state:-of unknown state}"; return 1; }
+  [ "$cross" = false ] || { why="the PR's head is in a fork, not $repo"; return 1; }
   printf '%s\n' "$headoid" | grep -Eqx '[0-9a-f]{40,64}' || { why="GitHub gave no head commit"; return 1; }
   git rev-parse -q --verify "refs/remotes/origin/$baseref" >/dev/null || { why="origin/$baseref is missing; fetch it"; return 1; }
   git merge-base --is-ancestor "$headoid" HEAD 2>/dev/null
@@ -157,6 +170,7 @@ case $mode in
   resolve)
     { [ -n "$me" ] && [ "$lastauthor" = "$me" ] && signed "$lastbody" "the thread's last comment"; } || {
       echo "gh-resolve-thread: $id has no signed reply of yours ($me) as its last comment; answer it with --reply BODY" >&2; exit 1; }
+    answered "$lastbody" "the thread's last comment" || exit 1
     out=$(gh api graphql \
       -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' \
       -f id="$id") || exit $? ;;
