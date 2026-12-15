@@ -34,6 +34,21 @@ def live_cwds(proc="/proc"):
     return None
 
 
+def cwd_pids(proc="/proc"):
+    """{pid: cwd} for every running process under a Linux /proc, cwd resolved
+    as in live_cwds; None where there is no /proc (macOS lsof gives no ppids)."""
+    if not os.path.islink(os.path.join(proc, "self", "cwd")):
+        return None
+    out = {}
+    for pid in os.listdir(proc):
+        if pid.isdigit():
+            try:
+                out[int(pid)] = os.readlink(os.path.join(proc, pid, "cwd")).removesuffix(" (deleted)")
+            except OSError:
+                pass
+    return out
+
+
 def in_use(path, cwds):
     """True when some cwd is path or below it. Pass a resolved path: the
     cwds are resolved, so a path through a symlink never matches."""
