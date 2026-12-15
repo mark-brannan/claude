@@ -54,13 +54,15 @@ def read(path):
         return None
 
 
-def hand_line(now=None):
+def hand_line(now=None, live=True):
     """The needs-a-hand line, or None when the list is empty or was shown
-    within QUIET_SECS with nothing new on it since."""
+    within QUIET_SECS with nothing new on it since. live=False reads the
+    stored list instead of running the collectors."""
     import atomic  # lib/, on sys.path above
     import needs_a_hand  # lib/
     now = time.time() if now is None else now
-    items = needs_a_hand.gather(now=now, github=False, wait=1, gt=GIT_SECS)
+    items = (needs_a_hand.gather(now=now, github=False, wait=1, gt=GIT_SECS) if live
+             else needs_a_hand.cached(now=now))
     if not items:
         return None
     ids = {i["id"] for i in items}
@@ -79,9 +81,10 @@ def hand_line(now=None):
 
 
 def bounded_hand_line():
-    """hand_line, given HAND_SECS: past that, or on an error, None and a
-    trace, so the held line still shows. The thread is a daemon, left behind
-    when the hook exits."""
+    """hand_line, given HAND_SECS. Past that (a box under load: git calls
+    across the clones stall) the stored list is read instead, with no trace:
+    a slow box is no fault. On an error, None and a trace, so the held line
+    still shows. The thread is a daemon, left behind when the hook exits."""
     import threading
     out = {}
 
@@ -93,7 +96,12 @@ def bounded_hand_line():
     t = threading.Thread(target=work, daemon=True)
     t.start()
     t.join(HAND_SECS)
-    err = out.get("error") or (TimeoutError(f"needs-a-hand ran past {HAND_SECS}s") if t.is_alive() else None)
+    err = out.get("error")
+    if t.is_alive() and not err:
+        try:
+            return hand_line(live=False)
+        except Exception as e:  # noqa: BLE001 -- traced below
+            err = e
     if err:
         import lib_state  # beside this file
         lib_state.trace_failure("session-start-jobs", "SessionStart", err, stage="needs-a-hand")
