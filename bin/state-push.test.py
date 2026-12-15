@@ -52,6 +52,13 @@ def run(repo):
     return r.returncode, r.stdout + r.stderr
 
 
+def landed():
+    """The subject of the clone's commit the last push landed on origin's main:
+    the tip, or its second parent where the push merged onto a moved tip."""
+    tip = "main^2" if git(ORIGIN, "log", "-1", "--format=%s", "main").startswith("State: merge ") else "main"
+    return git(ORIGIN, "log", "-1", "--format=%s", tip)
+
+
 ORIGIN = os.path.join(S, "origin.git")
 subprocess.run(["git", "init", "-q", "--bare", "-b", "main", ORIGIN], env=ENV, check=True)
 SR = os.path.join(S, "state")
@@ -76,7 +83,7 @@ rc, out = run(SR)
 check(rc == 0 and "pushed" in out, "ahead: exit 0, says pushed", out)
 check(git(SR, "rev-list", "--left-right", "--count", "HEAD...origin/main") == "0\t0",
       "ahead: level with origin afterwards")
-check(git(ORIGIN, "log", "-1", "--format=%s", "main") == "local-ahead", "ahead: the local commit landed")
+check(landed() == "local-ahead", "ahead: the local commit landed")
 with open(os.path.join(SR, "state/global/live.json")) as f:
     check(f.read() == "ours\n", "collision: the local bytes are back")
 
@@ -108,7 +115,7 @@ rc, out = run(SR)
 check(rc == 0 and "pushed" in out, "the hook's own rebase: aborted, then pushed", out)
 check(not os.path.exists(os.path.join(gd, "rebase-merge")), "the hook's own rebase: cleared")
 check(not os.path.exists(os.path.join(gd, "claude-pull-running")), "the hook's own rebase: the mark is off")
-check(git(ORIGIN, "log", "-1", "--format=%s", "main") == "local-edits-a", "the hook's own rebase: the local commit landed")
+check(landed() == "local-edits-a", "the hook's own rebase: the local commit landed")
 
 # The job finds a detached clone before any Stop does: main's own commit is
 # merged back and pushed with the detached line, no rescue branch left.
