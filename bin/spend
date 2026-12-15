@@ -121,7 +121,7 @@ def load_headless(sd):
                 continue
             run = d.get("run")
             if isinstance(run, int) and not isinstance(run, bool):
-                key = (d.get("repo"), run, d.get("what"))
+                key = (d.get("repo") if isinstance(d.get("repo"), str) else None, run, str(d.get("what") or ""))
                 if key in seen:
                     continue
                 seen.add(key)

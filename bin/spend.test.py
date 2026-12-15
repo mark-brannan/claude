@@ -185,6 +185,8 @@ class SpendTest(unittest.TestCase):
         # same run id, another repo or another bot: a different run
         (d / "ci-other.jsonl").write_text(
             json.dumps(dict(rec, repo="acme/gadgets")) + "\n" + json.dumps(dict(rec, what="agent-decision judge")) + "\n")
+        # untrusted shapes in the key fields must not crash the report
+        (d / "ci-odd.jsonl").write_text(json.dumps({"ts": "2026-10-15T01:40:00Z", "run": 1, "repo": ["x"], "what": {"a": 1}}) + "\n")
         out = self.run_json()
         self.assertEqual(out["bot"]["claude-review"]["runs"], 2)
         self.assertAlmostEqual(out["bot"]["claude-review"]["cost"], 1.0)
