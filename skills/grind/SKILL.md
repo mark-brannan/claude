@@ -52,7 +52,8 @@ The budget is a target, never only a ceiling: the batch works to end on
 it, within a margin over or under, and slows as it nears it (§3, "The
 bands"). The clock and the flags are stops. A stop ends new work: no
 child starts after it, a child already started runs to its end, and each
-driver walks; the hard stop alone ends a child partway. No limit here is
+driver walks; the wrap-up cuts a child's fix rounds short and the hard
+stop ends it partway. No limit here is
 a number: each is a key in
 config.json (`limits.grind`, `limits.dispatch`, `unattended_merge`), and
 how many agents run at once is this machine's answer each time one would
@@ -190,8 +191,10 @@ target is the meter's reading at the order plus the budget in points, a
 dollar budget turned into points by the ratio. The margin is
 `limits.grind.margin_share` of the budget, rounded to whole points, at
 least 1 and at most `limits.grind.margin_max_pct`. The hard stop is never
-past 100 less `limits.grind.drain_reserve_pct`; a `drain` puts it there,
-with its target that line less the margin. The meter counts every session
+past 100 less `limits.grind.drain_reserve_pct`; where the target plus the
+margin would pass that line, as a `drain`'s always does, the hard stop is
+that line and the target is that line less the margin, and the proposal
+says the target was lowered. The meter counts every session
 on the account, this batch's or not, and so do the bands; the proposal
 says so.
 
