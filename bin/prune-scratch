@@ -352,16 +352,19 @@ def main(argv=None, cwds_provider=proccwd.live_cwds, sessions_provider=registere
             if args.delete:
                 failed = remove(path)
                 if failed:
-                    # Whatever is left is held, not an error, when another
-                    # user owns what blocked it (it was racing in after the survey).
-                    try:
-                        st = os.lstat(os.path.dirname(failed[0]))
-                        other = foreign_dir(os.path.dirname(failed[0]), st)
-                    except OSError:
-                        other = None
-                    if other:
+                    # Whatever is left is held, not an error, only when another
+                    # user owns the dir blocking every path left (it was racing
+                    # in after the survey); any other failure is an error.
+                    others = []
+                    for f in failed:
+                        try:
+                            fd = os.path.dirname(f)
+                            others.append(foreign_dir(fd, os.lstat(fd)))
+                        except OSError:
+                            others.append(None)
+                    if all(others):
                         held.append({"path": path, "age_days": round(age, 1),
-                                     "reason": foreign_reason(path, other)})
+                                     "reason": foreign_reason(path, others[0])})
                         continue
                     errors += 1
                     print(f"prune-scratch: {path}: {len(failed)} path(s) not removed, first {failed[0]}",
