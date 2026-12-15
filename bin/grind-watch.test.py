@@ -13,6 +13,11 @@
 # the clock and the live cost each stop once. stopped: a stop= log line or a
 # passed clock, never a word in the brief. pr: waits out OPEN, gives up at
 # the timeout (4) and on a second failed read (2).
+# The pacing bands: batch's METER line comes back every
+# limits.grind.meter_minutes and only under --meter, a watch armed again
+# inside the window stays quiet; a driver given its parent prints WRAP and
+# STOP hard once each; wrapping is a wrap= or stop=hard line and no other
+# stop, so a tapered plan's running children still get their fix rounds.
 # What a watch has printed lives in the tool's own cache folder, a file per
 # parent and per driver session; an id that is no file name is refused.
 # Temporary directories, a stub `gh` and a made-up registry: no network, no session.
@@ -83,7 +88,8 @@ class Base(unittest.TestCase):
             fn()
         return out.getvalue().splitlines()
 
-    def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None, jobs=None, at=None, idle=30):
+    def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None, jobs=None, at=None, idle=30,
+              meter=None):
         """One pass by a watch armed afresh: each parent's seen file is read anew."""
         self.reads = []
 
@@ -94,7 +100,8 @@ class Base(unittest.TestCase):
         return self.said(lambda: gw.batch_pass(parents, cap, liveness=lambda sid: (live or {}).get(sid, "live"),
                                                read_state=read_state, stop_usd=stop_usd,
                                                cost=lambda sid: (costs or {}).get(sid),
-                                               job=lambda sid: (jobs or {}).get(sid), now=at or self.now, idle=idle))
+                                               job=lambda sid: (jobs or {}).get(sid), now=at or self.now, idle=idle,
+                                               meter_minutes=meter))
 
     def agent(self, name, records, age_minutes, raw=""):
         path = self.agents / "workflows" / "wf_1" / f"agent-{name}.jsonl"
@@ -102,9 +109,9 @@ class Base(unittest.TestCase):
         at = self.now - age_minutes * 60
         os.utime(path, (at, at))
 
-    def driver(self, minutes=5, clock=None, stop_usd=None, cost=None, seen=None):
+    def driver(self, minutes=5, clock=None, stop_usd=None, cost=None, seen=None, parent=None):
         return self.said(lambda: gw.driver_pass(seen or gw.Seen(self.seen_file), [str(self.agents)], minutes,
-                                                clock, stop_usd, cost, self.now))
+                                                clock, stop_usd, cost, self.now, parent=parent))
 
 
 class BatchTest(Base):
@@ -269,6 +276,23 @@ class BatchTest(Base):
         self.assertEqual(self.batch(paths, stop_usd=100, costs=costs), [])
         self.assertEqual(self.batch(paths, costs=costs), [], "no --stop-usd, no budget line")
 
+    def test_the_meter_line_comes_back_each_window_and_never_inside_one(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1"),
+                 P2: self.item(P2, "2026-12-04T10:00:01Z a driver_session=s2")}
+        t = 1796378400  # 2026-12-04T10:00:00Z
+        self.assertEqual(self.batch(paths, at=t), [], "no --meter, no line")
+        costs = {"s1": 40.0, "s2": 2.5}
+        self.assertEqual(self.batch(paths, at=t, meter=10, costs=costs), ["METER 10:00Z 42.50"])
+        self.assertEqual(self.batch(paths, at=t + 599, meter=10), [], "armed again inside the window")
+        self.assertEqual(self.batch({P2: paths[P2]}, at=t + 599, meter=10), [], "and over fewer parents")
+        self.assertEqual(self.batch(paths, at=t + 600, meter=10), ["METER 10:10Z 0.00"], "no cost read is none")
+        self.assertEqual(self.batch(paths, at=t + 660, meter=10), [])
+
+    def test_a_wrap_line_is_an_event(self):
+        wrap = "2026-12-04T10:30:00Z cccccccc wrap=meter 92"
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1", wrap)}
+        self.assertEqual(self.batch(paths), [f"{P1} {wrap}"])
+
 
 class DriverTest(Base):
     def test_a_call_with_no_result_past_the_window_is_a_stall(self):
@@ -307,6 +331,18 @@ class DriverTest(Base):
         self.assertEqual(self.driver(stop_usd=40.0, cost=None), [])
         self.assertEqual(self.driver(stop_usd=40.0, cost=40.0), ["STOP budget"])
 
+    def test_the_parents_wrap_and_hard_stop_each_print_once(self):
+        taper = "2026-12-04T10:20:00Z cccccccc stop=taper meter 85"
+        path = self.item(P1, taper)
+        self.assertEqual(self.driver(parent=path), [], "a taper or a target ends new children only")
+        path = self.item(P1, taper, "2026-12-04T10:30:00Z cccccccc wrap=meter 92")
+        self.assertEqual(self.driver(parent=path), ["WRAP"])
+        path = self.item(P1, taper, "2026-12-04T10:30:00Z cccccccc wrap=meter 92",
+                         "2026-12-04T10:40:00Z cccccccc stop=hard meter 94")
+        self.assertEqual(self.driver(parent=path), ["STOP hard"])
+        self.assertEqual(self.driver(parent=path), [])
+        self.assertEqual(self.driver(seen=gw.Seen(str(self.tmp / "other"))), [], "no --parent, no line")
+
     def test_the_live_cost_is_read_from_the_sessions_live_metrics_file(self):
         repo = self.tmp / "state-repo"
         live = repo / "state" / "global" / "metrics" / "live" / "ab"
@@ -335,6 +371,18 @@ class StoppedTest(Base):
         stop = "2026-12-04T10:30:00Z cccccccc stop=budget"
         path = self.item(P1, stop, "2026-12-04T10:31:00Z cccccccc stop=clock")
         self.assertEqual(gw.stopped(path, None, self.now), (1, "stopped: " + stop))
+
+
+class WrappingTest(Base):
+    def test_a_wrap_or_a_hard_stop_wraps_and_no_other_stop_does(self):
+        path = self.item(P1, "2026-12-04T10:20:00Z cccccccc stop=taper meter 85",
+                         "2026-12-04T10:25:00Z cccccccc stop=target meter 89")
+        self.assertEqual(gw.wrapping(path), (0, "clear"))
+        wrap = "2026-12-04T10:30:00Z cccccccc wrap=meter 92"
+        path = self.item(P1, wrap, "2026-12-04T10:40:00Z cccccccc stop=hard meter 94")
+        self.assertEqual(gw.wrapping(path), (1, "wrapping: " + wrap))
+        hard = "2026-12-04T10:40:00Z cccccccc stop=hard meter 94"
+        self.assertEqual(gw.wrapping(self.item(P1, hard)), (1, "wrapping: " + hard))
 
 
 class WaitTest(Base):
@@ -435,6 +483,22 @@ class ToolTest(Base):
         self.assertEqual((r.returncode, r.stdout), (0, "clear\n"))
         r = self.run_tool("stopped", "--clock", "1", P1)
         self.assertEqual((r.returncode, r.stdout), (1, "stopped: clock\n"))
+
+    def test_the_bands_as_a_session_runs_them(self):
+        self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-live")
+        r = self.run_tool("batch", "--meter", "--once", P1)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout.splitlines()[0], r"^METER \d\d:\d\dZ 0\.00$")
+        self.assertNotIn("METER", self.run_tool("batch", "--meter", "--once", P1).stdout)
+        r = self.run_tool("wrapping", P1)
+        self.assertEqual((r.returncode, r.stdout), (0, "clear\n"))
+        hard = "2026-12-04T10:40:00Z c stop=hard meter 94"
+        self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-live", hard)
+        r = self.run_tool("wrapping", P1)
+        self.assertEqual((r.returncode, r.stdout), (1, f"wrapping: {hard}\n"))
+        r = self.run_tool("driver", "--session", "sid", "--agents", str(self.agents), "--parent", P1, "--once")
+        self.assertEqual((r.returncode, r.stdout), (0, "STOP hard\n"), r.stderr)
+        self.assertEqual(self.run_tool("driver", "--session", "sid", "--parent", P3, "--once").returncode, 2)
 
     def test_pr_prints_the_state_the_pr_left_open_for(self):
         r = self.run_tool("pr", "o/r#12")

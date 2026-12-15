@@ -175,6 +175,23 @@ class SpendTest(unittest.TestCase):
             self.assertAlmostEqual(sum(v["cost"] for v in out[k].values()), 15.25, msg=k)
         self.assertIn("4 headless runs, $2.25", out["summary"])
 
+    def test_a_run_and_its_sharded_twin_count_once(self):
+        d = Path(self.sd, "metrics", "headless-runs", "39")
+        d.mkdir(parents=True)
+        rec = {"ts": "2026-10-15T01:40:00Z", "what": "claude-review", "repo": "acme/widgets", "pr": 7,
+               "total_cost_usd": 0.5, "run": 4242}
+        (Path(self.sd, "metrics", "headless-runs") / "ci-review-4242.jsonl").write_text(json.dumps(rec) + "\n")
+        (d / "ci-4242.jsonl").write_text(json.dumps(dict(rec, artifact=1)) + "\n")
+        # same run id, another repo or another bot: a different run
+        (d / "ci-other.jsonl").write_text(
+            json.dumps(dict(rec, repo="acme/gadgets")) + "\n" + json.dumps(dict(rec, what="agent-decision judge")) + "\n")
+        # untrusted shapes in the key fields must not crash the report
+        (d / "ci-odd.jsonl").write_text(json.dumps({"ts": "2026-10-15T01:40:00Z", "run": 1, "repo": ["x"], "what": {"a": 1}}) + "\n")
+        out = self.run_json()
+        self.assertEqual(out["bot"]["claude-review"]["runs"], 2)
+        self.assertAlmostEqual(out["bot"]["claude-review"]["cost"], 1.0)
+        self.assertEqual(out["bot"]["agent-decision judge"]["runs"], 1)
+
     def test_refresh_fetches_ci_reviews_so_a_new_artifact_lands_on_its_pr(self):
         sd = self.sd
 
