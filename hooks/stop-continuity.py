@@ -1302,10 +1302,10 @@ class Stop:
             if mine and (link == f"{mine.group(1)}#{mine.group(2)}"
                          or (pr and (pr.group(1).lower(), pr.group(2)) == (mine.group(1).lower(), mine.group(2)))):
                 return ""
+        if link == branch:
+            return ""
         # A path, absolute or relative to the checkout's top: anything that is not a URL or an owner/repo#n.
         if link.startswith("/") or not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|[^/#]+/[^/#]+#[0-9]+$", link):
-        # A path, absolute or relative to the checkout's top (when it is there).
-        if link.startswith("/") or os.path.lexists(os.path.join(root, link)):
             p, r = os.path.realpath(os.path.join(root, link)), os.path.realpath(root)
             return "" if p == r else (p[len(r) + 1:] if p.startswith(r + "/") else None)
         m = re.match(r"https://github\.com/([^/]+/[^/]+)/(?:tree|blob)/([^?#]+)", link)

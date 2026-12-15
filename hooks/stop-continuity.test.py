@@ -594,6 +594,14 @@ class StopContinuityTest(unittest.TestCase):
         ITEM = stop()
         self.assertEqual(field(ITEM, "status"), "taken", "a commit under the link's path takes it")
 
+        # The branch's name is the whole branch, not a path that happens to share its slashes.
+        hand_off("Finish it.\nlink: claude/work")
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "open", "a new hand-off reopens the item")
+        commit("branchwork")
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "taken", "a commit on the branch named by the link takes it")
+
         # A take by anyone else (handoff-start, pickup-list take) bumps the
         # header: that taken is theirs, and a body change does not reopen it.
         H3 = "Ship it.\nlink: https://github.com/o/r/pull/7"
