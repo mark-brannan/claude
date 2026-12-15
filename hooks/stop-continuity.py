@@ -48,6 +48,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import urllib.parse
 
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -1109,7 +1110,7 @@ class Stop:
         f = f"{d}/{sub(stamp)}-{sid[:8]}.md"
         prompt = self.s("last_prompt")
 
-        old_prompt = old_body = old_status = old_pr = old_until = ""
+        old_prompt = old_body = old_status = old_pr = old_until = old_updated = ""
         if os.path.isfile(f):
             try:
                 lines = records(read(f))
@@ -1119,6 +1120,7 @@ class Stop:
             def first(key):
                 return next((ln[len(key):] for ln in lines if ln.startswith(key)), "")
             old_prompt, old_status, old_pr = first("prompt: "), first("status: "), first("pr: ")
+            old_updated = first("updated: ")
             # Header only: a hand-off body may well hold a line starting "until: ".
             for ln in lines:
                 if ln == "---":
@@ -1129,17 +1131,31 @@ class Stop:
             if "---" in lines:
                 old_body = sub("".join(ln + "\n" for ln in lines[lines.index("---") + 1:]))
 
+        # What the last Stop wrote, kept beside the item: whether the item is
+        # still as the hook left it, and whether its taken status is the
+        # hook's own mark (below) rather than a session's take.
+        last = f"{tmpdir()}/claude-pickup-last.{tr_name(sid)}"
+        try:
+            was = json.loads(read(last))
+            was = was if isinstance(was, dict) else {}
+        except (OSError, ValueError):
+            was = {}
+        untouched = bool(old_updated) and was.get("updated") == old_updated
+        stood = untouched and str(was.get("body", "")).strip() == old_body.strip()
+        worked = old_status == "taken" and untouched and was.get("worked") is True
+
         # A hand-off the last reply gave as a fence is the body while the body
         # is still the hook's own write: the prompt, or the fence it last took.
         took = f"{tmpdir()}/claude-pickup-fence.{tr_name(sid)}"
+        live = old_status != "taken" or worked
         try:
-            mine = old_status != "taken" and old_body.strip() and read(took).strip() == old_body.strip()
+            mine = live and old_body.strip() and read(took).strip() == old_body.strip()
         except OSError:
             mine = False
         body = old_body
         if not body.translate({ord(c): None for c in WS_ASCII}) or body == old_prompt or mine:
             body = prompt
-        fence = handoff_fence(last_reply(self.tp)) if old_status != "taken" and body == prompt else ""
+        fence = handoff_fence(last_reply(self.tp)) if live and body == prompt else ""
         if fence:
             body = fence
             try:
@@ -1154,6 +1170,10 @@ class Stop:
         handed_off = old_status == "taken" and old_body.strip() != old_prompt.strip()
         if not status or (prompt != old_prompt and not handed_off):
             status = "open"
+        # A hand-off written over one the hook marked taken (below) is a new
+        # one, and opens the item again.
+        if worked and body.strip() != str(was.get("body", "")).strip():
+            status, worked = "open", False
         # A session states that work continues by writing a hand-off over the
         # hook's default body (the handoff skill); the session's item reads it
         # (requirements section 14).
@@ -1194,6 +1214,16 @@ class Stop:
                         pass
                 self.pi_pr = self.pi_pr or "none"
 
+        # A session that does its own hand-off's work takes the item, or a
+        # second session picks the same work up (card 179093046079e60170):
+        # the hand-off stood unchanged since the last Stop, and since then
+        # this checkout committed under its link. After the PR lookup, so a
+        # link to the branch's PR is known as this branch's.
+        if status == "open" and stood and body == old_body and body.strip() != prompt.strip() \
+                and self.committed_under(body, old_updated):
+            status, worked = "taken", True
+            append(self.ckpt, "\n## Pickup item\n\ntaken: this session committed under its own hand-off's link\n")
+
         # From the state repo's root, so the path resolves in it as written.
         base = (SR or self.SD).rstrip("/") + "/"
         where = self.ckpt[len(base):] if self.ckpt.startswith(base) else self.ckpt
@@ -1212,6 +1242,79 @@ class Stop:
             os.replace(tmp, f)
         except OSError:
             rm_f(tmp)
+            return
+        try:
+            write(last, json.dumps({"updated": self.now, "body": body, "worked": worked and status == "taken"}))
+        except OSError:
+            pass
+
+    # The hand-off's link names work in this checkout -- its PR, its branch,
+    # or a path in it -- and since `since` (the last Stop's stamp) this
+    # checkout made a commit under it, still on the branch. Commits are read
+    # from HEAD's reflog, so a pull, a fetch or a fast-forward brings in
+    # nobody's commits as this session's. A link that names nothing here, or anything this hook
+    # cannot read, is no commit: the item stays open.
+    def committed_under(self, body, since):
+        root, branch = self.pick_root, self.pick_branch
+        SR = state.state_repo()
+        if not root or not branch or branch == "HEAD" or (SR and inside(root, SR)):
+            return False
+        try:
+            t0 = when.unstamp(since)
+        except ValueError:
+            return False
+        link = next((m.group(1) for m in (re.match(r"link:[ \t]*(\S+)", ln) for ln in body.split("\n")) if m), "")
+        scope = self.link_scope(link.strip("<>"), root, branch)
+        if scope is None:
+            return False
+        rc, out = git("-C", root, "reflog", "show", "-n", "200", "--date=unix", "--format=%H%x09%gd%x09%gs", "HEAD")
+        if rc != 0:
+            return False
+        for ln in out.split("\n"):
+            sha, _, rest = ln.partition("\t")
+            stamp, _, subject = rest.partition("\t")
+            m = re.search(r"@\{([0-9]+)\}$", stamp)
+            if not m or int(m.group(1)) <= t0:
+                break
+            # A commit on another branch, or one amended away, is not this branch's work.
+            if not subject.startswith("commit") or not git_ok("-C", root, "merge-base", "--is-ancestor", sha, "HEAD"):
+                continue
+            if not scope:
+                return True
+            rc, files = git("-C", root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha,
+                            "--", scope)
+            if rc == 0 and files.strip():
+                return True
+        return False
+
+    def link_scope(self, link, root, branch):
+        """The path in root a hand-off's link names ('' for the whole branch),
+        or None when it names no work in this checkout."""
+        if not link:
+            return None
+        pr = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)", link)
+        for u in self.pi_pr.split("\n"):
+            mine = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$", u.strip())
+            if mine and (link == f"{mine.group(1)}#{mine.group(2)}"
+                         or (pr and (pr.group(1).lower(), pr.group(2)) == (mine.group(1).lower(), mine.group(2)))):
+                return ""
+        if link == branch:
+            return ""
+        if link.startswith("/"):
+            p, r = os.path.realpath(link), os.path.realpath(root)
+            return "" if p == r else (p[len(r) + 1:] if p.startswith(r + "/") else None)
+        m = re.match(r"https://github\.com/([^/]+/[^/]+)/(?:tree|blob)/([^?#]+)", link)
+        url = git("-C", root, "config", "--get", "remote.origin.url")[1]
+        slug = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url)
+        if not m or not slug or m.group(1).lower() != slug.group(1).lower():
+            return None
+        rest = urllib.parse.unquote(m.group(2)).rstrip("/")
+        if rest == branch:
+            return ""
+        if rest.startswith(branch + "/"):
+            return rest[len(branch) + 1:]
+        # Another ref: only a path in it names work this branch can do.
+        return rest.partition("/")[2] or None
 
     # ------------------------------------------------------- the session's item
     # The session's record as one work item in items/ (requirements section

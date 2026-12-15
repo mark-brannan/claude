@@ -508,6 +508,93 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual(field(ITEM, "status"), "taken", "a new prompt does not reopen a taken hand-off")
         self.assertEqual(body(ITEM), "finish it\nlink: b", "the hand-off body is kept")
 
+    # ------------------------------------- a session that works its own hand-off
+    # Card 179093046079e60170: a session wrote a hand-off, then did the work
+    # itself, and a second session picked the open item up. A hand-off that
+    # stood since the last Stop, with a commit under its link since, is taken.
+    def own_handoff(self):
+        w = self.world("ownhandoff")
+        _, WORK = w.make_work()
+        sid8 = "e1e2e3e4"
+        sid = f"{sid8}-0000-1111-2222"
+        n = [0]
+
+        def stop(prompt=None):
+            if prompt is None:
+                w.run_hook(sid, WORK, GH_PRS=PR7)
+            else:
+                n[0] += 1
+                tp = w.transcript(f"own-{n[0]}.jsonl",
+                                  '{"type":"queue-operation","operation":"enqueue","content":"%s",'
+                                  '"timestamp":"2026-09-26T12:00:00.000Z"}' % prompt)
+                w.run_hook(sid, WORK, tp=tp, GH_PRS=PR7)
+            return sorted(glob.glob(f"{w.PICKD}/*-{sid8}.md"))[0]
+
+        def hand_off(text):  # what `pickup-list handoff` writes: the header byte for byte
+            f = sorted(glob.glob(f"{w.PICKD}/*-{sid8}.md"))[0]
+            Path(f).write_text(read(f).split("\n---\n", 1)[0] + f"\n---\n{text}\n")
+
+        def commit(name):
+            time.sleep(1.1)  # the reflog is read to the second, after the last Stop's stamp
+            (WORK / name).write_text(f"{name} {time.time()}\n")
+            w.gitq(WORK, "add", name)
+            w.gitq(WORK, "commit", "-m", name)
+
+        ITEM = stop()
+        H1 = "Finish the parser.\nlink: https://github.com/o/r/pull/7\nmodel: sonnet"
+        commit("before")
+        hand_off(H1)
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "open",
+                         "a commit made before the hand-off was written is the work it hands off, not a take")
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "open", "no commit since the hand-off: open")
+
+        commit("parser")
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "taken", "a commit on the hand-off's PR branch takes the item")
+        self.assertEqual(body(ITEM), H1, "the hand-off body is kept")
+        self.has("the checkpoint says why", r"^taken: this session committed under its own hand-off's link$",
+                 w.ckpt(sid))
+        ITEM = stop("and now the lexer")
+        self.assertEqual(field(ITEM, "status"), "taken", "a new prompt does not reopen it")
+
+        # A new hand-off over the marked one is a new hand-off: open again.
+        H2 = f"Write the lexer.\nlink: {WORK}/lexer\nmodel: sonnet"
+        hand_off(H2)
+        ITEM = stop()
+        self.assertEqual((field(ITEM, "status"), body(ITEM)), ("open", H2), "a new hand-off reopens the item")
+
+        # A path link: only a commit touching that path takes it.
+        commit("unrelated")
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "open", "a commit outside the link's path leaves it open")
+        (WORK / "lexer").mkdir()
+        commit("lexer/a")
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "taken", "a commit under the link's path takes it")
+
+        # A take by anyone else (handoff-start, pickup-list take) bumps the
+        # header: that taken is theirs, and a body change does not reopen it.
+        H3 = "Ship it.\nlink: https://github.com/o/r/pull/7"
+        hand_off(H3)
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "open", "a new hand-off reopens the item")
+        Path(ITEM).write_text(re.sub(r"^updated: .*$", "updated: 2026-12-01T00:00:00Z",
+                                     re.sub(r"^status: open$", "status: taken", read(ITEM), flags=re.M),
+                                     flags=re.M))
+        hand_off("Ship it, then tag.\nlink: https://github.com/o/r/pull/7")
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "taken", "another's take stands through a body change")
+
+        # A link that names no work in this checkout never takes it.
+        Path(ITEM).write_text(re.sub(r"^status: taken$", "status: open", read(ITEM), flags=re.M))
+        hand_off("Triage it.\nlink: https://github.com/o/r/issues/9")
+        stop()
+        commit("triage")
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "open", "an issue link is no work in this checkout")
+
     # ------------------------------------------------- the session's item
     def session_item(self):
         # Requirements section 14, cases 14.1 to 14.6 and 14.10 to 14.13. stop-item.py decides;
@@ -1977,7 +2064,8 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(box(out), f"📦 archivable. (claude/work {SID3[:8]})", "incident, pushed: and the 📦 line agrees")
         self.assertNotIn("state repo", box(out), "incident, pushed: the 📦 line never names the state repo")
 
-    SECTIONS = ("verdict_basics", "verdict_branches", "resume_and_pickup", "session_item", "curia_digests",
+    SECTIONS = ("verdict_basics", "verdict_branches", "resume_and_pickup", "own_handoff", "session_item",
+                "curia_digests",
                 "salvage", "state_push", "state_merge", "state_deadline", "state_signing", "state_items",
                 "pickup_sources", "state_paths", "state_debounce",
                 "live_lock", "incident", "critical_review")
