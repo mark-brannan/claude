@@ -2,6 +2,7 @@
 # gh-resolve-thread <threadId> [--reply BODY | --reply-only BODY]
 #   one PR review thread, by node id:
 #   (bare)              resolve it, only if its last comment is a signed agent reply
+#                       that names a record (lib/thread_answer.py)
 #   --reply BODY        post BODY on it and resolve it, in one GraphQL request
 #   --reply-only BODY   post BODY on it and leave it open
 #
@@ -53,6 +54,12 @@ signed() {  # $1 body, $2 what it is, for the message
     echo "gh-resolve-thread: $2 must end with '🤖 <model> · <effort> · <8 hex>'" >&2; return 1; }
 }
 
+# A thread closes on a record: lib/thread_answer.py says what counts.
+answered() {  # $1 body, $2 what it is, for the message
+  why=$(python3 -I "$(cd "$(dirname "$0")" && pwd)/../lib/thread_answer.py" "$1" 2>&1) && return 0
+  echo "gh-resolve-thread: $2 does not answer the thread: $why" >&2; return 1
+}
+
 [ $# -eq 1 ] || [ $# -eq 3 ] || usage
 id=$1
 rest=no
@@ -70,6 +77,7 @@ if [ $# -eq 3 ]; then
   esac
   body=$3
   signed "$body" "the reply" || exit 1
+  [ "$mode" = reply-only ] || answered "$body" "the reply" || exit 1
 fi
 
 if [ "$rest" = yes ]; then
@@ -162,6 +170,7 @@ case $mode in
   resolve)
     { [ -n "$me" ] && [ "$lastauthor" = "$me" ] && signed "$lastbody" "the thread's last comment"; } || {
       echo "gh-resolve-thread: $id has no signed reply of yours ($me) as its last comment; answer it with --reply BODY" >&2; exit 1; }
+    answered "$lastbody" "the thread's last comment" || exit 1
     out=$(gh api graphql \
       -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' \
       -f id="$id") || exit $? ;;

@@ -230,6 +230,15 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/gh-api-ruleset-allow.py\"; [ -f \"$h\" ] && python3 \"$h\"; true"
+          }
+        ]
+      },
+      {
         "matcher": "mcp__claude-code-remote__add_repo",
         "hooks": [
           {
@@ -577,6 +586,9 @@
         "private_repos": "mark-brannan/claude_prompts_scratch",
         "guard_worktrees": true,
         "guard_worktrees_foreign": false,
+        "guard_review_threads": true,
+        "review_thread_logins": "mark-brannan-agent[bot]",
+        "signed_comments_signature": "🤖 .+ · [^ ]+ · {session}",
         "record_decisions": true
       }
     }
