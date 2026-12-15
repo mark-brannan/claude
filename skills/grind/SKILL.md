@@ -32,7 +32,7 @@ split into plans, the batch's stops, and what a grind driver runs,
 
 | budget | means |
 |---|---|
-| `15%` | that share of the weekly meter, in dollars at this week's measured ratio |
+| `15%` | that many points of the weekly meter, and in dollars at this week's measured ratio |
 | `$300` | dollars, as given |
 | `drain` | everything left before the reset, less `limits.grind.drain_reserve_pct` |
 | `pace` | the meter's lag behind an even spend to the reset; on pace, one line and no batch |
@@ -48,9 +48,12 @@ split into plans, the batch's stops, and what a grind driver runs,
 - `--unattended` makes the order the yes, with any budget; §5 says what
   that yes takes.
 
-The budget, the clock and the flags are the only stops. A stop ends new
-work: no child starts after it, a child already started runs to its end,
-and each driver walks. No limit here is a number: each is a key in
+The budget is a target, never only a ceiling: the batch works to end on
+it, within a margin over or under, and slows as it nears it (§3, "The
+bands"). The clock and the flags are stops. A stop ends new work: no
+child starts after it, a child already started runs to its end, and each
+driver walks; the hard stop alone ends a child partway. No limit here is
+a number: each is a key in
 config.json (`limits.grind`, `limits.dispatch`, `unattended_merge`), and
 how many agents run at once is this machine's answer each time one would
 start, `~/.claude/bin/dispatch-room`.
@@ -63,8 +66,9 @@ The proposal, once, before anything is filed:
 /grind 15% --until 06:00   weekly meter 40% used, resets Tue 14:00 UTC
 ratio $20.00 per 1%, measured: $800.00 spent since the last reset / 40%
 budget 15% = $300, survey so far $8.00 (0.4%): $292.00 (14.6%) to split
+target: meter 55% · taper from 51% · wrap up at 57% · hard stop at 59%
+  margin 4 points, a quarter of the budget; the meter counts every session on the account
 clock 06:00 PST (14:00 UTC), 7h 10m · no PR cap
-CI review's part of spend 25%, measured: the batch stops when its drivers reach 75% of the budget
 room: 6.0 GB available (floor 2.0), load 0.10 per core of 16 (ceiling 0.75)
 
 surveyed  1,200 cards · 150 issues · 40 PRs · 10 curia · 20 research files
@@ -74,12 +78,16 @@ graded    GREEN 130 · AMBER 60 · RED 220 · DEAD 800
  1  land the open PRs               20  $100.00    5.0   $64.89   3.2  opus·high  <link>
  2  tooling fixes                   30  $200.00   10.0  $129.78   6.5  opus·high  <link>
  3  build: searoom, portolani       20  $150.00    7.5   $97.33   4.9  opus·high  <link>
-    Total, 3 plans                  70  $450.00   22.5  $292.00  14.6
-workers: 50 sonnet·med, 20 opus·high
-filled to 150% of the budget by estimate (limits.grind.fill_pct): estimates
-  are guesses, the measured budget ends the batch, the rest stay ready
+    Started, 3 plans                70  $450.00   22.5  $292.00  14.6
+ 4  build: colregs                  25  $180.00    9.0    bench        opus·high  <link>
+ 5  backlog close-outs              15  $120.00    6.0    bench        opus·high  <link>
+    Filed, 5 plans                 110  $750.00   37.5
+workers: 80 sonnet·med, 30 opus·high
+filed to 250% of the budget by estimate (limits.grind.bench_pct), started to
+  150% (limits.grind.fill_pct): estimates are guesses and past batches spent
+  well under them; a bench plan starts when a started one ends or parks
 left out: 25 GREEN children past that, by value; all AMBER, RED, DEAD
-of the 70: 6 PRs will wait for your yes (safety paths), 3 are gated
+of the 110: 9 PRs will wait for your yes (safety paths), 4 are gated
 
 merge: a PR is queued when `prt queue --merge` finds nothing against it
   (config.json unattended_merge, read now)
@@ -101,9 +109,10 @@ the week by §3's ratio.
 The end, once, complete:
 
 ```
-grind batch 22:50 to 06:14 PST · ended: clock
+grind batch 22:50 to 06:14 PST · ended: target
+meter 40% to 56%: 1 over the target of 55%, inside the margin of 4
 spent $262.00 (13.1%) of $300 (15%), measured: drivers $185.00 (9.3%),
-CI review $65.00 (3.3%), survey and filing $12.00 (0.6%) · meter 40% to 53%
+CI review $65.00 (3.3%), survey and filing $12.00 (0.6%)
 
  #  Plan                 Children  Merged  Open  No PR  Not started     Est.  % wk   Actual  % wk
  1  land the open PRs          20      13     5      2            0  $100.00   5.0   $70.00   3.5
@@ -122,8 +131,13 @@ yours, 15 open: 4 merge unread, 7 glance, 4 agent review
 | agent review | symphony#212  | DC overview: split the house bank | +240 -96 | round cap spent, [should] open  |
 say yes to a row and it is queued; ask for a digest of any agent-review row
 
-not started, 13, each ready again: tooling 25 to 30 · build 14 to 20 (clock)
+not started, 13, each ready again: tooling 25 to 30 · build 14 to 20 (target)
+bench never started, 1 plan, ready again: backlog close-outs
 ```
+
+An end outside the margin puts that first, in place of the meter line,
+with its cause: `meter 40% to 46%: 9 under the target of 55%, outside the
+margin of 4: out of work, bench empty at 03:10`.
 
 ## 3. The budget in dollars
 
@@ -149,9 +163,11 @@ drivers have not yet spent. A batch is running while one of its grind
 log's parents has a driver that is not dead, read as `driver-start`
 reads one, and `grind-watch stopped --clock <its logged clock> <parent>`
 says `clear`; a batch with no such parent has no unspent part. That part
-is its logged live stop less the `cost_usd` summed over its parents'
-driver sessions, as its watch sums them, turned into a percent by this
-run's ratio. The meter does not see a running batch's spend until it is
+is its logged target less `percentUsed`, where that is above zero; for a
+batch logged with no meter, its logged live stop less the `cost_usd`
+summed over its parents' driver sessions, as its watch sums them, turned
+into a percent by this run's ratio. The meter does not see a running
+batch's spend until it is
 spent, and a second order would buy the same lag twice. Zero or
 less: print `pace: meter N%, even spend M%, on pace` and stop, before the
 survey; above zero, the proposal's budget line shows both figures. With no meter (the CLI, or a
@@ -163,7 +179,40 @@ and stop.
 Those dollars count CI's review runs, and a driver's live figure does
 not. CI's part is measured from the same output,
 `jq '([.bot[].cost] | add) / ([.day[].cost] | add)'`, and the batch's live
-stop is the budget less that part.
+stop is the budget less that part. It is the stop only where there is no
+meter to read.
+
+### The bands
+
+The budget is a target, and the meter says where the batch stands
+against it: the dollars a driver reports miss part of the spend. The
+target is the meter's reading at the order plus the budget in points, a
+dollar budget turned into points by the ratio. The margin is
+`limits.grind.margin_share` of the budget, rounded to whole points, at
+least 1 and at most `limits.grind.margin_max_pct`. The hard stop is never
+past 100 less `limits.grind.drain_reserve_pct`; a `drain` puts it there,
+with its target that line less the margin. The meter counts every session
+on the account, this batch's or not, and so do the bands; the proposal
+says so.
+
+| the meter reads | band | the batch |
+|---|---|---|
+| under the target less the margin | run | every started plan admits work; one that ends or parks is replaced from the bench |
+| from there up to the target | taper | no bench plan starts; plans stop admitting one by one, lowest-ranked first, spread evenly across the band, the top plan last |
+| the target | target | no child starts anywhere; a running child finishes, its fix rounds included |
+| the target plus half the margin | wrap up | a running child starts no new fix round or review and ends `left`, its PR open; the drivers walk |
+| the target plus the margin | hard stop | every driver stops its Workflow; a child still running ends `left`, its branch and PR kept |
+
+§7 has what this session writes at each band, and driver.md what a
+driver does with it. An end outside the margin, over or under, has
+missed, and the end's first line says by how much and why. The floor
+cannot be forced: a batch that runs out of work an agent can finish ends
+short and says so. The widths are pencil until a batch's log has measured
+what they guard against, from its `meter=` lines: how far the meter runs
+behind the spend, and how far it climbs after the target.
+
+With no meter there are no bands: the batch has one stop, the live stop
+in dollars, and the proposal shows that in place of the target line.
 
 ## 4. Survey every backlog
 
@@ -242,12 +291,21 @@ this session as §2 there says, its record the survey's time.
 - **Estimates are guesses and say so,** anchored on `spend`'s measured
   dollars per merged PR.
 
+Plans are filed, most valuable first, to `limits.grind.bench_pct` of the
+budget by estimate. That is far past the budget on purpose: measured
+spend has run well under estimate, work found nearly done costs little,
+and a batch that runs out of work ends short of its target. The most
+valuable plans, to `limits.grind.fill_pct`, start on the yes. The rest
+are the bench: filed whole on the same yes, in the proposal's order, and
+started one at a time as §7 says. Where the survey holds less than the
+bench line, all of it is filed and the proposal says the batch may end
+short. The children past the bench are left out and listed.
+
 The budget, less this session's `cost_usd` so far, is split across the
-plans in proportion to their estimates; a plan's share is a target, and
-the budget is one stop for the whole batch: a plan that finishes under its
-share leaves the rest to the others.
-Plans are filled, most valuable first, to `limits.grind.fill_pct` of the
-budget by estimate; the children past that are left out and listed. The
+started plans in proportion to their estimates; a plan's share is a
+target, and the budget is one target for the whole batch: a plan that
+finishes under its share leaves the rest to the others, and a bench plan
+takes what the plan it replaces left. The
 account is `/scoping` §4's "Plans shown together" with the share, the
 driver and the proposal's link beside each plan. The merge lines are
 config.json's `unattended_merge` as read now, its per-repo entries
@@ -302,11 +360,14 @@ an agent infers widens or narrows it.
      "Traps for every worker" passage: what the survey found in this
      plan's repos, their own instructions' rules for a worker included.
 2. **Log.** Write `log/YYYY-MM-DDTHH-MM-grind.md` in the state repo, one
-   per batch: the order, the ratio, the live stop in dollars, the clock in
-   epoch seconds, each parent id with its share. Every later event is
-   appended as it happens; compaction will come.
+   per batch: the order, the ratio, the meter at the order, the target
+   and each band's line in meter points (with no meter, the live stop in
+   dollars), the clock in epoch seconds, each parent id with its share,
+   or `bench` and its place in the order. Every later event is appended
+   as it happens, each meter reading among them; compaction will come.
 3. **Start.** `~/.claude/bin/driver-start --cwd <state repo checkout>
-   --about "<plan>" <parent-id>`, one per plan. It refuses with the
+   --about "<plan>" <parent-id>`, one per started plan; a bench plan
+   gets no driver until §7 starts it. It refuses with the
    numbers when the machine has no room: wait for room with
    `~/.claude/bin/dispatch-room --wait` and run it again.
    Report one row per driver: plan, children, model, share, link.
@@ -319,21 +380,47 @@ report says so and names the title bar's "Keep computer awake". Then one
 `Monitor` at the longest timeout it takes, and end the turn:
 
 ```sh
-~/.claude/bin/grind-watch batch --pr-cap <the PR cap, or 0> --stop-usd <the batch's live stop> <parent ids>
+~/.claude/bin/grind-watch batch --meter --pr-cap <the PR cap, or 0> <the started parents' ids>
 ```
+
+With no meter, `--stop-usd <the batch's live stop>` takes the place of
+`--meter`.
 
 Each line is one event, printed once however often the watch passes or
 is armed: a parent's new `stall=`, `stop=`, `walk=`, `status=done` and
 `outcome=denied` log lines, each after its parent's id, and the tool's
-own `WAITING`, `DEAD`, `GONE`, `CAP` and `STOP budget` (its header
-has what each reads).
+own `METER`, `WAITING`, `DEAD`, `GONE`, `CAP` and `STOP budget` (its
+header has what each reads).
 
-- `STOP budget`: `~/.claude/bin/work-item log <parent-id> stop=budget`
-  on each parent; each driver's stop check does the rest.
+- `METER <time> <dollars>`: read the meter as §3 has it, append
+  `meter=<percent> usd=<the line's dollars>` to the grind log, and do
+  what the reading's band says (§3, "The bands"). Each line below is
+  written with `~/.claude/bin/work-item log <parent-id>`, once per
+  parent; a reading that has passed more than one band does each in
+  order. A read that fails is logged and made again at the next line.
+  - **Run.** A started plan that has ended (`walk=`, `status=done`) or
+    parked (`WAITING`, `GONE`, a `DEAD` past its restarts) is replaced:
+    the next bench plan gets §6.3's line, and the Monitor is stopped and
+    armed again with its parent added. With a clock, the next bench plan
+    also starts when the meter's rise since the yes, kept up to the
+    clock, would end under the taper line. One bench plan a reading.
+  - **Taper.** No bench plan starts. `stop=taper meter <percent>` on
+    each plan whose step the reading has reached, lowest-ranked first.
+  - **Target.** `stop=target meter <percent>` on every parent with no
+    stop yet.
+  - **Wrap up.** `wrap=meter <percent>` on every parent.
+  - **Hard stop.** `stop=hard meter <percent>` on every parent. A driver
+    that has logged no `walk=` `limits.grind.hard_grace_minutes` later
+    is stopped from here, `mcp__ccd_session_mgmt__stop_session`, and its
+    plan's row comes from the parent's `child=` lines (§8).
+- **Out of work.** The bench empty and every started plan ended or
+  parked, under the taper line: the batch ends short, and §8's first
+  line says so. Nothing is surveyed again and no AMBER item is taken to
+  fill it; more work is a new order.
+- `STOP budget` (no meter): `~/.claude/bin/work-item log <parent-id>
+  stop=budget` on each parent; each driver's stop check does the rest.
 
-- **The Monitor expiring:** arm it again and ask for the hold again. On
-  a `drain`, read the meter then too: at 100 less the reserve,
-  `~/.claude/bin/work-item log <parent-id> stop=meter` on each parent.
+- **The Monitor expiring:** arm it again and ask for the hold again.
 - `DEAD` (dead on two readings): run §6.3's line for that parent again;
   it gives a dead driver a successor. Past
   `limits.grind.driver_restarts` of them for one parent, start no more:
@@ -352,7 +439,7 @@ has what each reads).
   parent.
 - To stop a plan early, or all of them:
   `~/.claude/bin/work-item log <parent-id> stop=<why>`. A stop is final
-  for the batch; more work is a new order.
+  for its plan; more work than the bench holds is a new order.
 
 ## 8. Hand over
 
@@ -360,6 +447,9 @@ When every parent is done, or has no driver left and none to come, read
 each walk and print the §2 end, complete. A plan with no walk gets its
 row from the parent's `child=` lines, and says so.
 
+- **Against the target, first:** the meter at the order and now, how far
+  that is over or under the target, and whether it is inside the margin;
+  outside it, the cause.
 - **Spent,** measured, never left out: each parent's `actual=`, plus this
   session's own `cost_usd` for the survey and filing (`/orchestrate` §5
   has the read), against the budget, and the meter read again.
@@ -370,7 +460,8 @@ row from the parent's `child=` lines, and says so.
   has `safety`, `governing` or `rendered` set is never merge unread, and
   one with an open thread, a red check or a spent round cap is agent
   review. Each row carries `prt`'s `why`, or the child's own.
-- **Children not started,** by plan, with the stop that left them.
+- **Children not started,** by plan, with the stop that left them, and
+  the bench plans never started.
 
 A yes to a row is `/prt` §6's "When the user answers"; a digest of an
 agent-review row is `/prt` §4. End with what remains, in one line.
