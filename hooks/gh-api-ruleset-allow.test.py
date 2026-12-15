@@ -31,8 +31,7 @@ class GhApiRulesetAllowTest(unittest.TestCase):
     def test_ruleset_and_default_setup_calls_are_allowed(self):
         for cmd in [
             "gh api --method POST repos/mark-brannan/claude/rulesets --input body.json",
-            "gh api --method PUT repos/mark-brannan/claude/rulesets/42 --input body.json",
-            "gh api -X PUT repos/mark-brannan/claude/rulesets/42 --input=body.json --silent",
+            "gh api -X PUT repos/mark-brannan/claude/code-scanning/default-setup --input=body.json --silent",
             "gh api --method=PATCH repos/mark-brannan/x.y/code-scanning/default-setup -f state=configured",
             "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup -f state=configured",
             "gh api repos/mark-brannan/claude/rulesets --method POST --input body.json",
@@ -48,32 +47,35 @@ class GhApiRulesetAllowTest(unittest.TestCase):
             "gh api --method PATCH repos/mark-brannan/x -f visibility=public -f n=/code-scanning/default-setup",
             "gh api --method POST repos/mark-brannan/x/hooks -F url=y -f n=/rulesets",
             # a second method flag, however spelled
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 -X DELETE",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 -iX DELETE",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 -iXDELETE",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 \"-X\" DELETE",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 --method=DELETE",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup -X DELETE",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup -iX DELETE",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup -iXDELETE",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup \"-X\" DELETE",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup --method=DELETE",
         ]:
             with self.subTest(cmd=cmd):
                 self.assertFalse(allowed(cmd))
 
     def test_other_shapes_fall_through(self):
         for cmd in [
+            # updating a ruleset can disable main's protection: the classifier's call
+            "gh api --method PUT repos/mark-brannan/claude/rulesets/42 --input body.json",
+            "gh api -X PUT repos/mark-brannan/claude/rulesets/42 --input=body.json --silent",
             "gh api --method DELETE repos/mark-brannan/x/rulesets/42",
             "gh api --method PUT repos/mark-brannan/x/rulesets",
             "gh api --method POST repos/mark-brannan/x/rulesets/42",
-            "gh api --method PUT repos/someone-else/x/rulesets/42",
-            "gh api --method PUT repos/mark-brannan/x/y/rulesets/42",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 --hostname evil.example",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 -H X-HTTP-Method-Override:DELETE",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 repos/mark-brannan/x",
+            "gh api --method PUT repos/someone-else/x/code-scanning/default-setup",
+            "gh api --method PUT repos/mark-brannan/x/y/code-scanning/default-setup",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup --hostname evil.example",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup -H X-HTTP-Method-Override:DELETE",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup repos/mark-brannan/x",
             "gh api repos/mark-brannan/x/rulesets --input body.json",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42; gh pr merge 1",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 && rm -rf x",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 --input $(mktemp)",
-            "gh api --method PUT repos/mark-brannan/x/rulesets/42 --input",
-            "gh api --method PUT 'repos/mark-brannan/x/rulesets/42",
-            "echo gh api --method PUT repos/mark-brannan/x/rulesets/42",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup; gh pr merge 1",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup && rm -rf x",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup --input $(mktemp)",
+            "gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup --input",
+            "gh api --method PUT 'repos/mark-brannan/x/code-scanning/default-setup",
+            "echo gh api --method PUT repos/mark-brannan/x/code-scanning/default-setup",
         ]:
             with self.subTest(cmd=cmd):
                 self.assertFalse(allowed(cmd))

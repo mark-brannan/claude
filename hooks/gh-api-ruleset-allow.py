@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""PreToolUse standing allow for creating and updating rulesets and code-scanning
-default setup on mark-brannan repos, without a prompt.
+"""PreToolUse standing allow for creating a ruleset and setting code-scanning
+default setup on mark-brannan repos, without a prompt. Updating a ruleset is
+left out: it can disable main's protection, whose bypass is the owner's.
 
 A permission rule cannot carry this: its `*` matches any text, slashes and
 spaces included, so `Bash(gh api --method PUT repos/mark-brannan/*/rulesets*)`
@@ -26,7 +27,6 @@ REPO = r"repos/mark-brannan/[A-Za-z0-9._-]+"
 # (method, endpoint) pairs allowed without a prompt.
 ALLOWED = [
     ("POST", re.compile(REPO + r"/rulesets")),
-    ("PUT", re.compile(REPO + r"/rulesets/[0-9]+")),
     ("PUT", re.compile(REPO + r"/code-scanning/default-setup")),
     ("PATCH", re.compile(REPO + r"/code-scanning/default-setup")),
 ]
