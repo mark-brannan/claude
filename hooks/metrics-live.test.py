@@ -1615,6 +1615,50 @@ class MetricsLiveTest(unittest.TestCase):
             "yes" if (w.state / "metrics" / "day-decisions.json").exists() else "no")
         return self.done(w)
 
+    # Under load the nag lock must hold (claude batch 2026-12-12 item 4): a Stop
+    # in the state repo runs git status there, seconds on a loaded machine, and
+    # with that inside the lock every run of the session queued behind it gave
+    # up and skipped its save. git is made slow here, and the runs behind the
+    # Stop wait a shorter bound than it takes: none may give way.
+    def section_nag_lock_load(self):
+        w = self.world()
+        S = w.scratch
+        repo = S / "staterepo"
+        (repo / "state" / "global").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(repo)], check=True,
+                       env=dict(w.env, PATH=os.environ.get("PATH", "")))
+        mark = S / "git-status-started"
+        real_git = shutil.which("git")
+        slow = w.bin / "git"
+        slow.write_text("#!/bin/sh\n"
+                        'case " $* " in *" status "*) : > "$SLOW_GIT_MARK"; sleep 3;; esac\n'
+                        f'exec "{real_git}" "$@"\n')
+        slow.chmod(0o755)
+        env = {"CLAUDE_STATE_REPO": str(repo), "SLOW_GIT_MARK": str(mark),
+               "METRICS_NAG_LOCK_WAIT_MS": "1000"}
+        sid = "load1"
+        tp = w.turn(S / "load.jsonl", 1000)
+        stop = w.start(w.payload(tp, sid, repo, "Stop"), "stop", env=env)
+        deadline = time.monotonic() + 60
+        while not mark.exists() and stop.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        w.t("the Stop reached its git status", "yes", "yes" if mark.exists() else "no")
+        runs = [w.start(w.payload(tp, sid, repo, hook), ev, env=env)
+                for ev, hook in [("subagentstop", "SubagentStop"), ("posttooluse", "PostToolUse")] * 3]
+        for p in [stop] + runs:
+            _, err = p.communicate(timeout=120)
+            w.t("each run wrote nothing to stderr", "", err)
+            w.t("and exited clean", 0, p.returncode)
+        traced = [ln for f in glob.glob(f"{repo}/state/global/metrics/hook-errors/*/*.jsonl")
+                  for ln in Path(f).read_text().splitlines()]
+        w.t("no run behind the Stop gave up the lock and skipped its save", 0,
+            sum(1 for ln in traced if '"stage":"nag_lock"' in ln))
+        w.t("nor traced any other error", "[]", str(traced))
+        w.t("the session's nag file is saved", "yes",
+            "yes" if (repo / "state" / "global" / "metrics" / "live" / sid[:2] / f"{sid}.nag.json").is_file()
+            else "no")
+        return self.done(w)
+
     # Finding 3: the transcript is appended while hooks run; a last line caught
     # mid-write must not drop the event.
     def section_torn_transcript(self):

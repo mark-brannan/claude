@@ -264,10 +264,13 @@ A 300 s window per clone, stamped at the literal
 `$SR/.git/claude-last-state-push` in the state repo, never the tracked
 tree. The stamp records the attempt, not the success. A cloud session
 (`CLAUDE_CODE_REMOTE=true`) whose verdict is archivable skips the window.
-Two attempts, each a `pull --rebase --autostash` (a conflict is aborted,
-never left) then a push, each step 120 s or what is left of the
-deadline, whichever is less. In the cloud a failed push becomes a
-verdict reason; locally the commit is the promise.
+Two attempts, each a fetch of origin's `main` (60 s) then a push (120 s)
+of a commit built on that tip off the tree (`merge-tree --write-tree`;
+both sides' appends to one `*.jsonl` log merge as a union of lines, any
+other conflict pushes nothing), then a fast-forward of the clone to what
+landed; each step gets its bound or what is left of the deadline,
+whichever is less. No pull, rebase or stash. In the cloud a failed push
+becomes a verdict reason; locally the commit is the promise.
 
 ## 14. The session's item
 

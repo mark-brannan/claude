@@ -53,7 +53,7 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
 ```
 
 - **merge**: `~/.claude/bin/prt queue <ref> --merge`. It re-checks the
-  criteria and posts `@mergifyio queue` as the user. Never `gh pr merge`.
+  criteria and puts the `merge` label on as the agent App. Never `gh pr merge`.
 - **fix**, and a `you` PR with `fix_also` (a Decide PR's other threads):
   one fixer (§3) per PR, in the background, as many at once as
   `~/.claude/bin/dispatch-room` allows; ask it before each start, and on
@@ -70,9 +70,9 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
 
 One fresh agent per case, never the PR's author or its fixer, recorded
 with `~/.claude/bin/prt verdict <ref> <head sha> <verdict> --by <agent id>`:
-- **`own_review`** (CI's review skipped the head at its cap): it runs the
-  critical-review skill on that head, whose threads are the round's
-  review; verdict `reviewed`.
+- **`own_review`** (CI's review never covered the head: its cap, a
+  follow-up skip, no verdict): it runs the critical-review skill on that
+  head, whose threads are the round's review; verdict `reviewed`.
 - **A governing path with no yes and no verdict for its head:** read-only
   (Haiku is enough), it runs the substantive-check skill on that head:
   `form` or `substantive`. The PR body's own lines never count.
