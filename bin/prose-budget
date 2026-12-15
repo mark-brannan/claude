@@ -11,12 +11,13 @@
 # any other, so an agent that trips a limit can simply raise it in the same
 # commit. A change that weakens the guard -- a cap that rises, an exemption
 # that appears, a coverage list that shrinks, a rule turned off -- is a finding
-# unless it lands on its own, where it can be reviewed and rejected on its own.
-# Tightening is always free.
+# unless it lands on its own, where it can be reviewed and rejected on its own,
+# or a human waives that with --allow-relax (the shared CI workflow passes it
+# when the PR carries the mixed-loops-ok label). Tightening is always free.
 #
 # Usage: prose-budget [--config PATH] [--tree | --staged | --base REF]
 #                     [--file PATH ...] [--warn-only] [--json]
-#                     [--require-config]
+#                     [--require-config] [--allow-relax]
 #
 # Exit 1 on any finding, 2 on a bad config or usage, 0 otherwise. A missing
 # config is a no-op (exit 0) unless --require-config. Findings go to stdout,
@@ -623,9 +624,9 @@ class Repo:
 # --- checking ------------------------------------------------------------------
 
 class Checker:
-    def __init__(self, rules, repo, config_rel, mode, base=None, only=None):
+    def __init__(self, rules, repo, config_rel, mode, base=None, only=None, allow_relax=False):
         self.rules, self.repo, self.config_rel, self.mode, self.base = rules, repo, config_rel, mode, base
-        self.only = only
+        self.only, self.allow_relax = only, allow_relax
         self.findings = []
         self.info = []
         self._bad_json = set()
@@ -948,6 +949,9 @@ class Checker:
         if not strays:
             self.info.append(f"config: weakened, landing alone -- {detail}")
             return
+        if self.allow_relax:
+            self.info.append(f"config: weakened alongside content, waived by --allow-relax -- {detail}")
+            return
         self.add("config", self.config_rel, f"this change weakens the guard ({detail}); a weakening lands "
                  "in its own change with the reason in the body, so it can be reviewed and rejected on its "
                  "own -- tightening needs no ceremony. Also changed: "
@@ -993,6 +997,8 @@ def main(argv=None):
     ap.add_argument("--warn-only", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require-config", action="store_true")
+    ap.add_argument("--allow-relax", action="store_true",
+                    help="a weakened config may land beside other edits (a human's waiver, not an agent's)")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:
@@ -1025,7 +1031,7 @@ def main(argv=None):
         if args.file:
             only = [os.path.relpath(os.path.abspath(p), root).replace(os.sep, "/") for p in args.file]
             only = [p for p in only if not p.startswith("..")]
-        checker = Checker(rules, repo, config_rel, which, args.base, only)
+        checker = Checker(rules, repo, config_rel, which, args.base, only, args.allow_relax)
         findings = checker.run()
     except ConfigError as e:
         print(f"prose-budget: bad config {config}: {e}", file=sys.stderr)
