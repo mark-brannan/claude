@@ -53,7 +53,7 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
 ```
 
 - **merge**: `~/.claude/bin/prt queue <ref> --merge`. It re-checks the
-  criteria and posts `@mergifyio queue` as the user. Never `gh pr merge`.
+  criteria and puts the `merge` label on as the agent App. Never `gh pr merge`.
 - **fix**, and a `you` PR with `fix_also` (a Decide PR's other threads):
   one fixer (§3) per PR, in the background, as many at once as
   `~/.claude/bin/dispatch-room` allows; ask it before each start, and on
