@@ -89,7 +89,7 @@ class LookupTest(Base):
 
     def test_a_lib_dir_on_its_own_answers(self):
         (self.T / "lib").mkdir()
-        for f in ("state.py", "gitrun.py", "atomic.py", "jsonl.py", "config.py"):
+        for f in ("state.py", "gitrun.py", "atomic.py", "jsonl.py", "config.py", "proccwd.py"):
             shutil.copy(LIB.parent / f, self.T / "lib" / f)
         repo = self.T / "repo"
         (repo / ".git").mkdir(parents=True)
@@ -810,7 +810,7 @@ class StoreTest(Base):
     def test_a_missing_work_item_is_a_broken_store(self):
         lib = self.T / "lib"
         lib.mkdir()
-        for f in ("state.py", "gitrun.py", "atomic.py", "jsonl.py", "config.py"):
+        for f in ("state.py", "gitrun.py", "atomic.py", "jsonl.py", "config.py", "proccwd.py"):
             shutil.copy(LIB.parent / f, lib / f)
         rc, _, err = cli("item_rows", lib=lib / "state.py",
                          env={"WORK_ITEM_DIR": str(self.items), "WORK_ITEM_BIN": "", "HOOK_DIR": "", "HOME": "/nonexistent"})
@@ -1214,6 +1214,55 @@ class LivenessTest(Base):
         self.assertEqual(self.v(nested), "live")
         self.entry(11, "t", cwd=self.wt / ".claude", status="busy")
         self.assertEqual(self.v(self.wt), "live")
+
+    def proc_cwd(self, pid, cwd, ppid=0):
+        """A running process sitting in cwd; unregistered unless entry() wrote its file."""
+        if not (self.proc / str(pid)).exists():
+            self.proc_pid(pid, 1)
+        if ppid:
+            st = (self.proc / str(pid) / "stat").read_text().replace(" S 0 ", f" S {ppid} ", 1)
+            (self.proc / str(pid) / "stat").write_text(st)
+        os.symlink(str(cwd), self.proc / str(pid) / "cwd")
+        if not (self.proc / "self").exists():
+            (self.proc / "self").mkdir()
+            os.symlink(str(self.T), self.proc / "self" / "cwd")
+
+    def test_a_live_pid_in_the_worktree_with_no_registry_file_is_live(self):
+        self.proc_cwd(20, self.wt / "sub")
+        self.assertEqual(self.v(self.wt), "live")
+
+    def test_a_pid_in_a_nested_worktree_does_not_hold_the_outer_one(self):
+        nested = self.wt / ".claude" / "worktrees" / "nested"
+        self.proc_cwd(20, nested / "sub")
+        self.assertEqual(self.v(self.wt), "dead")
+        self.assertEqual(self.v(nested), "live")
+
+    def test_a_pid_elsewhere_holds_nothing(self):
+        self.proc_cwd(20, self.T)
+        self.assertEqual(self.v(self.wt), "dead")
+
+    def test_the_process_scan_never_lowers_a_registry_verdict(self):
+        self.entry(10, "s", status="waiting")
+        self.proc_cwd(20, self.wt)
+        self.assertEqual(self.v(self.wt), "waiting")
+
+    def test_a_registered_idle_session_stays_parked_whatever_its_cwd(self):
+        self.entry(10, "s", since_s=-5)
+        self.entry(11, "other", cwd=self.T, updated_s=-1)
+        self.proc_cwd(10, self.wt)
+        self.proc_cwd(30, self.wt, ppid=10)  # its shell
+        self.assertEqual(self.v(self.wt), "parked")
+
+    def test_a_pid_below_an_unregistered_pid_in_the_worktree_holds_it(self):
+        self.entry(10, "s", since_s=-5)
+        self.entry(11, "other", cwd=self.T, updated_s=-1)
+        self.proc_cwd(40, self.wt)
+        self.proc_cwd(41, self.wt, ppid=40)
+        self.assertEqual(self.v(self.wt), "live")
+
+    def test_a_session_id_is_not_read_from_cwds(self):
+        self.proc_cwd(20, self.wt)
+        self.assertEqual(self.v("s"), "dead")
 
     def test_the_most_held_entry_wins(self):
         self.entry(10, "s", alive=False)

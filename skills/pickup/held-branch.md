@@ -3,18 +3,13 @@
 If git refuses because the branch is checked out in another worktree, that
 worktree holds it — but a holder is not always alive. A finished sub-agent
 keeps its worktree and branch; a desktop tab left open holds its branch for
-hours doing nothing. Check without entering the worktree (`<name>` is the last
-part of the path named). A running sub-agent has no registry file, so scan
-for a process first: any pid found means **live**, whatever the verdict says,
-and `~/.claude/sessions/<pid>.json` carries the session `name`:
-
-```
-for p in /proc/[0-9]*; do case $(readlink "$p/cwd" 2>/dev/null) in */<name> | */<name>/*) echo "live: pid ${p#/proc/}" ;; esac; done
-```
-
-Only when the scan finds nothing, read the verdict (grace 0 for an
-interactive pickup; `branch_brief`'s `worktrees:` line gives the same) and the
-stamp, read off the card by its link, since `read -C .` reads your own fork's branch:
+hours doing nothing. Check without entering the worktree, from the holder's
+worktree path. The verdict counts a running process in it that no session file
+owns (a sub-agent has none), as live; `~/.claude/sessions/<pid>.json` whose
+`cwd` is the worktree carries a session's `name`, and with no such file the
+holder is a sub-agent: name it so, pid none. Read the verdict (grace 0 for an interactive
+pickup; `branch_brief`'s `worktrees:` line gives the same) and the stamp, read
+off the card by its link, since `read -C .` reads your own fork's branch:
 
 ```
 python3 ~/.claude/lib/state.py liveness <holder worktree path>   # dead | live | parked | waiting
