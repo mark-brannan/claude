@@ -21,6 +21,7 @@ import sys
 # -I drops the script directory from sys.path; ghrest sits beside this file.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ghrest  # noqa: E402
+from thread_answer import answered  # noqa: E402
 
 HANDLE = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+):(\d+)$")
 SIG_FIRST = "\U0001f916 "
@@ -112,6 +113,9 @@ def run(handle, mode, body, say):
         author = (last.get("user") or {}).get("login") or ""
         if not me or author != me or not signed(last.get("body")):
             raise Refused(f"{handle} has no signed reply of yours ({me}) as its last comment; answer it with --reply BODY")
+        why = answered(last.get("body"))
+        if why:
+            raise Refused(f"the thread's last comment does not answer the thread: {why}")
     else:
         pr = get_json(base) or {}
         head = (pr.get("head") or {}).get("ref", "")
