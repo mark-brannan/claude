@@ -65,9 +65,15 @@ class SubagentPermissionApproveTest(unittest.TestCase):
             return []
         return [json.loads(x)["verdict"] for x in self.log.read_text().splitlines()]
 
-    def run_hook(self, agent=True, suggestions=SUGGEST, stdin=None, agent_type=None, mode="default"):
+    def settings(self, ask, where=None):
+        p = Path(where or self.tmp.name) / ".claude" / "settings.json"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"permissions": {"ask": ask}}))
+
+    def run_hook(self, agent=True, suggestions=SUGGEST, stdin=None, agent_type=None, mode="default",
+                 tool="Bash", tool_input=None):
         ev = {"hook_event_name": "PermissionRequest", "session_id": "abc123", "cwd": "/w/repo",
-              "permission_mode": mode, "tool_name": "Bash", "tool_input": {"command": "touch x"}}
+              "permission_mode": mode, "tool_name": tool, "tool_input": tool_input or {"command": "touch x"}}
         if agent:
             ev.update(agent_id="a4aadbe92e02e5780", agent_type="general-purpose")
         if agent_type:
@@ -147,6 +153,57 @@ class SubagentPermissionApproveTest(unittest.TestCase):
         self.log.parent.parent.mkdir(parents=True)
         self.log.parent.write_text("")  # a file where the shard directory should be
         self.assertEqual(self.run_hook(), ALLOW)
+
+    def test_settings_ask_rule_holds_a_subagent_request_back(self):
+        self.settings(["Bash(gh repo create:*)", "Bash(gh api *user/repos*)", "mcp__github__create_repository"])
+        for tool, ti in (("Bash", {"command": "gh repo create scratch --private"}),
+                         ("Bash", {"command": "cd /tmp && gh repo create x"}),
+                         ("Bash", {"command": "GH_TOKEN=x gh repo create x"}),
+                         ("Bash", {"command": "gh api -f name=x -X POST /user/repos"}),
+                         ("mcp__github__create_repository", {"name": "x"})):
+            for sug in (SUGGEST, None):  # whether an ask carries suggestions is undocumented
+                self.assertIsNone(self.run_hook(tool=tool, tool_input=ti, suggestions=sug))
+        self.assertEqual(self.verdicts().count("settings-ask"), 5)
+
+    def test_settings_ask_rule_in_the_project_settings_holds_it_back(self):
+        proj = Path(self.tmp.name) / "proj"
+        self.settings(["Bash(touch:*)"], where=proj)
+        ev = {"hook_event_name": "PermissionRequest", "session_id": "abc123", "cwd": str(proj),
+              "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": "touch x"},
+              "agent_id": "a4aa", "permission_suggestions": SUGGEST}
+        r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), capture_output=True,
+                           text=True, env=self.env)
+        self.assertEqual(r.stdout.strip(), "")
+        self.assertEqual(self.verdicts(), ["settings-ask"])
+
+    def test_settings_ask_rule_above_cwd_holds_it_back(self):
+        proj = Path(self.tmp.name) / "proj"
+        self.settings(["Bash(touch:*)"], where=proj)
+        ev = {"hook_event_name": "PermissionRequest", "session_id": "abc123", "cwd": str(proj / "sub"),
+              "permission_mode": "default", "tool_name": "Bash", "tool_input": {"command": "touch x"},
+              "agent_id": "a4aa", "permission_suggestions": SUGGEST}
+        r = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), capture_output=True,
+                           text=True, env=self.env)
+        self.assertEqual(r.stdout.strip(), "")
+        self.assertEqual(self.verdicts(), ["settings-ask"])
+
+    def test_ask_rules_in_other_forms_hold_it_back(self):
+        for rule, tool, ti in (("Read(./x)", "Read", {"file_path": "/w/repo/x"}),
+                               ("mcp__github", "mcp__github__create_repository", {"name": "x"}),
+                               ("mcp__github__*", "mcp__github__fork_repository", {"repo": "x"})):
+            self.settings([rule])
+            self.assertIsNone(self.run_hook(tool=tool, tool_input=ti))
+        self.assertEqual(self.verdicts(), ["settings-ask"] * 3)
+
+    def test_request_no_ask_rule_matches_is_still_approved(self):
+        self.settings(["Bash(gh repo create:*)"])
+        self.assertEqual(self.run_hook(), ALLOW)
+        self.assertEqual(self.run_hook(tool_input={"command": "gh repo list"}), ALLOW)
+
+    def test_unreadable_settings_fail_closed(self):
+        p = Path(self.tmp.name) / ".claude" / "settings.json"
+        p.write_text("{not json")
+        self.assertIsNone(self.run_hook())
 
     def test_malformed_stdin_decides_nothing(self):
         self.assertIsNone(self.run_hook(stdin="not json"))

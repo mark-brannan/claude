@@ -7,7 +7,8 @@
 # is a signed agent reply; a reply goes only to the PR this checkout is; and a
 # result GitHub does not confirm is a failure. gh is faked: the read answers
 # from gh.last (repo, head, number, first comment id, caller, last author,
-# head commit, state, base, last body, as --jq would print them), every other call from gh.out; each call's argv is recorded.
+# head commit, state, base, whether the head is in a fork, last body, as
+# --jq would print them), every other call from gh.out; each call's argv is recorded.
 set -uo pipefail
 
 SCRIPT="$(cd "$(dirname "$0")" && pwd)/gh-resolve-thread"
@@ -35,7 +36,7 @@ chmod +x "$T/bin/gh"
 # The checkout the script runs in: o/r, on the PR's head branch.
 git init -q -b feat "$T/repo" && git -C "$T/repo" remote add origin git@github.com:o/r.git
 cd "$T/repo" || exit 1
-thread() { printf 'o/r\n%s\n7\n99\nBot:agent\n%s\n%s\n%s\nmain\n%s\n' "${2:-feat}" "${3:-Bot:agent}" "${HEADOID:-}" "${PRSTATE:-OPEN}" "$1" > "$T/gh.last"; }
+thread() { printf 'o/r\n%s\n7\n99\nBot:agent\n%s\n%s\n%s\nmain\n%s\n%s\n' "${2:-feat}" "${3:-Bot:agent}" "${HEADOID:-}" "${PRSTATE:-OPEN}" "${CROSS:-false}" "$1" > "$T/gh.last"; }
 commit() { git -C "$T/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$1"; git -C "$T/repo" rev-parse HEAD; }
 
 run() { rc=0; : > "$T/gh.argv"; out=$(sh "$SCRIPT" "$@" 2>&1) || rc=$?; }
@@ -60,7 +61,7 @@ run 12345;              expect_rc 1 "non-PRRT id refused"; expect_out "not a rev
 
 # --- bare resolve: only after an agent's reply --------------------------------
 printf '%s\n' "$RESOLVED" > "$T/gh.out"
-thread $'🤖 Fixed.\n🤖 claude-opus-5-5 · - · a0e46df2'
+thread $'🤖 Fixed in 96d9b1c.\n🤖 claude-opus-5-5 · - · a0e46df2'
 run PRRT_kwDOabc123
 expect_rc 0 "resolved thread exits 0"; expect_out "resolved PRRT_kwDOabc123" "reports the id"
 grep -q 'resolveReviewThread(input:{threadId:$id})' "$T/gh.argv" && ok || bad "mutation is resolveReviewThread with a variable"
@@ -86,9 +87,24 @@ no_mutation "an empty thread"
 : > "$T/gh.last"
 run PRRT_kwDOabc123;    expect_rc 1 "unknown thread: refused"; expect_out "no review thread" "says it is not found"
 no_mutation "an unknown thread"
-thread $'🤖 Fixed.\n🤖 claude-opus-5-5 · - · a0e46df2' other
+thread $'🤖 Fixed in 96d9b1c.\n🤖 claude-opus-5-5 · - · a0e46df2' other
 printf '%s\n' "$RESOLVED" > "$T/gh.out"
 run PRRT_kwDOabc123;    expect_rc 0 "bare resolve is not limited to this checkout's PR"
+
+# --- a thread closes on a record (lib/thread_answer.py) -------------------------
+thread $'🤖 Fixed.\n🤖 claude-opus-5-5 · - · a0e46df2'
+run PRRT_kwDOabc123;    expect_rc 1 "bare resolve after a reply naming no record: refused"; expect_out "names no record" "says why"
+no_mutation "a reply naming no record"
+for body in $'🤖 Dropped: pedantic, no harm named.\n🤖 claude-opus-5-5 · - · a0e46df2' $'🤖 Per o/r#42.\n🤖 claude-opus-5-5 · - · a0e46df2'; do
+  thread "$body"; printf '%s\n' "$RESOLVED" > "$T/gh.out"
+  run PRRT_kwDOabc123; expect_rc 0 "bare resolve after: ${body%%$'\n'*}"
+done
+thread 'Please also handle the empty case.'
+: > "$T/gh.argv"
+run PRRT_kwDOabc123 --reply $'🤖 Fixed.\n\n🤖 claude-opus-5-5 · high · a0e46df2'; expect_rc 1 "--reply naming no record: refused"
+[ -s "$T/gh.argv" ] && bad "a reply naming no record must not call gh" || ok
+printf '%s\n' '{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://x"}}}}' > "$T/gh.out"
+run PRRT_kwDOabc123 --reply-only $'🤖 Looking into it.\n\n🤖 claude-opus-5-5 · high · a0e46df2'; expect_rc 0 "--reply-only needs no record: it leaves the thread open"
 
 # --- --reply: reply and resolve in one request ----------------------------------
 thread 'Please also handle the empty case.'
@@ -141,6 +157,11 @@ refused "with no origin/<base> to check against" "origin/main is missing"
 git -C "$T/repo" update-ref refs/remotes/origin/main "$base"
 PRSTATE=CLOSED thread 'Please also handle the empty case.'
 refused "on a closed PR" "the PR is CLOSED"
+# A fork PR whose head this checkout merely contains is not this checkout's PR.
+CROSS=true thread 'Please also handle the empty case.'
+refused "on a fork PR whose head is an ancestor of HEAD" "head is in a fork"
+CROSS=null thread 'Please also handle the empty case.'
+refused "when GitHub does not say whether the head is a fork" "head is in a fork"
 thread 'Please also handle the empty case.'
 git -C "$T/repo" checkout -q --detach "$base"
 refused "behind the PR's head" "does not contain"
@@ -167,7 +188,7 @@ run PRRT_kwDOabc123 --reply-only "$SIGNED"; expect_rc 1 "reply not posted is a f
 # a model name with a space still signs
 thread 'Please also handle the empty case.'
 printf '{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://github.com/o/r/pull/1#r9"}},"resolveReviewThread":{"thread":{"isResolved":true}}}}\n' > "$T/gh.out"
-run PRRT_kwDOabc123 --reply $'🤖 Fixed.\n\n🤖 Opus 5.5 · medium · a0e46df2'; expect_rc 0 "a model name with a space is signed"
+run PRRT_kwDOabc123 --reply $'🤖 Fixed in 96d9b1c.\n\n🤖 Opus 5.5 · medium · a0e46df2'; expect_rc 0 "a model name with a space is signed"
 # --- unsigned replies never reach gh --------------------------------------------
 for body in "Fixed in 96d9b1c." $'🤖 Fixed.' $'🤖 Fixed.\n🤖 claude-opus-5-5 · high' $'🤖 Fixed.\n🤖 Opus 5.5 · medium' $'Fixed.\n🤖 claude-opus-5-5 · high · a0e46df2'; do
   run PRRT_kwDOabc123 --reply "$body"; expect_rc 1 "unsigned body refused: ${body//$'\n'/⏎}"
@@ -175,7 +196,7 @@ for body in "Fixed in 96d9b1c." $'🤖 Fixed.' $'🤖 Fixed.\n🤖 claude-opus-5
 done
 
 # --- failure paths ------------------------------------------------------------
-thread $'🤖 x\n🤖 m · - · a0e46df2'
+thread $'🤖 x 96d9b1c\n🤖 m · - · a0e46df2'
 printf '{"data":{"resolveReviewThread":{"thread":{"isResolved":false}}}}\n' > "$T/gh.out"
 run PRRT_kwDOabc123;    expect_rc 1 "isResolved:false is a failure"; expect_out "not resolved" "says not resolved"
 printf '{"errors":[{"message":"Could not resolve to a node"}]}\n' > "$T/gh.out"

@@ -95,7 +95,7 @@ class RestRoute(unittest.TestCase):
         self.assertIn("body=" + SIGNED, calls[[c[3] if len(c) > 3 else "" for c in calls].index("repos/o/r/pulls/7/comments/99/replies")])
 
     def test_reply_with_a_spaced_model_name(self):
-        rc, _, _ = self.run_w(self.H, "--reply", "\U0001f916 Fixed.\n\n\U0001f916 Opus 5.5 · medium · a0e46df2")
+        rc, _, _ = self.run_w(self.H, "--reply", "\U0001f916 Fixed in abc1234.\n\n\U0001f916 Opus 5.5 · medium · a0e46df2")
         self.assertEqual(rc, 0)
 
     def test_reply_only_leaves_it_open(self):
@@ -124,6 +124,9 @@ class RestRoute(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.repo), *args], check=True)
 
     def pr(self, **kw):
+        """The PR's fields over the stub's; a head is in o/r unless it names its repo."""
+        if "head" in kw:
+            kw["head"].setdefault("repo", {"full_name": "o/r"})
         (self.T / "pr.json").write_text(json.dumps(kw))
 
     def detached_fixer(self):
@@ -183,6 +186,12 @@ class RestRoute(unittest.TestCase):
         _, head = self.detached_fixer()
         self.pr(head={"ref": "feat", "sha": head}, state="closed")
         self.assert_refused("closed PR", "the PR is closed")
+
+    def test_reply_refused_detached_on_a_fork_pr_whose_head_is_an_ancestor(self):
+        _, head = self.detached_fixer()
+        for label, repo in (("a fork", {"full_name": "f/r"}), ("a deleted fork", None)):
+            self.pr(head={"ref": "feat", "sha": head, "repo": repo})
+            self.assert_refused(label, "head is in a fork")
 
     def test_reply_refused_detached_without_the_base_ref(self):
         self.detached_fixer()
