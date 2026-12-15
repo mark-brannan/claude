@@ -230,6 +230,15 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/gh-api-ruleset-allow.py\"; [ -f \"$h\" ] && python3 \"$h\"; true"
+          }
+        ]
+      },
+      {
         "matcher": "mcp__claude-code-remote__add_repo",
         "hooks": [
           {
