@@ -10,6 +10,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -167,6 +168,52 @@ class PruneScratch(unittest.TestCase):
         rc, out = self.run_tool("--delete")
         self.assertEqual(rc, 0, out)
         self.assertFalse(os.path.exists(p), out)
+
+    def test_dir_owned_by_another_user_is_held_not_a_failure(self):
+        p = self.session("sudo")
+        debs = os.path.join(p, "cachehome", "debs")
+        os.makedirs(debs)
+        open(os.path.join(debs, "a.deb"), "w").close()
+        os.chmod(debs, 0o555)  # stands in for a root-owned dir: we cannot unlink in it
+        self.addCleanup(os.chmod, debs, 0o755)
+        backdate(p, 30)
+        real = ps.my_uid
+        ps.my_uid = lambda: real() + 1  # every dir now reads as another user's
+        self.addCleanup(setattr, ps, "my_uid", real)
+        rc, out = self.run_tool("--delete")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.exists(p), out)
+        h = self.held()
+        self.assertEqual([x["path"] for x in h], [p])
+        self.assertIn("cachehome/debs: owned by", h[0]["reason"])
+        self.assertIn("or root can remove it", h[0]["reason"])
+
+    def test_a_foreign_dir_does_not_hide_another_failure(self):
+        # remove() leaves one path in a foreign dir and one in a dir that is
+        # ours; whichever it lists first, the second must still fail the run.
+        for order in (("debs", "cache"), ("cache", "debs")):
+            with self.subTest(order=order):
+                p = self.session("mixed-" + order[0])
+                for n in order:
+                    os.makedirs(os.path.join(p, n))
+                    open(os.path.join(p, n, "f"), "w").close()
+                backdate(p, 30)
+                real_fd, real_rm = ps.foreign_dir, ps.remove
+                # The survey must not hold it: the dir reads as foreign only
+                # once removal has run, as when it races in after the survey.
+                ran = []
+                ps.remove = lambda path, o=order: (
+                    ran.append(path), [os.path.join(path, n, "f") for n in o])[1]
+                ps.foreign_dir = lambda path, st: (
+                    (path, st.st_uid + 1)
+                    if ran and os.path.basename(path) == "debs" else None)
+                try:
+                    rc, out = self.run_tool("--delete")
+                finally:
+                    ps.foreign_dir, ps.remove = real_fd, real_rm
+                self.assertEqual(rc, 1, out)
+                self.assertNotIn(p, [x["path"] for x in self.held()])
+                shutil.rmtree(p)
 
     def test_unreadable_cwds_removes_nothing(self):
         s = self.tree()
