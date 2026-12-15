@@ -118,6 +118,7 @@ lib/critical_review.py
 lib/ghrest.py
 lib/sigfix.py
 lib/resolve_thread_rest.py
+lib/thread_answer.py
 lib/when.py
 lib/jsonl.py
 lib/hookio.py
@@ -160,6 +161,7 @@ hooks/spend-gate.py
 hooks/dispatch-room-gate.py
 hooks/session-start-seed-refresh.py
 hooks/guard-add-repo.py
+hooks/gh-api-ruleset-allow.py
 hooks/metrics_format.py
 hooks/metrics-live.py
 hooks/metrics-rollup.py

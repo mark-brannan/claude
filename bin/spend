@@ -108,6 +108,7 @@ def load_headless(sd):
         """Untrusted text is printed to a terminal: drop control and escape characters."""
         return "".join(c for c in s if c.isprintable())[:80]
     out = []
+    seen = set()    # a CI run is recorded in a root file and again in its shard: count it once
     root = os.path.join(sd, "metrics", "headless-runs")
     for p in glob.glob(os.path.join(root, "*.jsonl")) + glob.glob(os.path.join(root, "*", "*.jsonl")):
         try:
@@ -118,6 +119,12 @@ def load_headless(sd):
             t = parse_ts(d.get("ts")) if isinstance(d, dict) and isinstance(d.get("ts"), str) else None
             if not t:
                 continue
+            run = d.get("run")
+            if isinstance(run, int) and not isinstance(run, bool):
+                key = (d.get("repo") if isinstance(d.get("repo"), str) else None, run, str(d.get("what") or ""))
+                if key in seen:
+                    continue
+                seen.add(key)
             u = d.get("usage") if isinstance(d.get("usage"), dict) else {}
             pr = d.get("pr")
             repo = clean(d["repo"]) if isinstance(d.get("repo"), str) else None

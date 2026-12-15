@@ -501,6 +501,21 @@ class ConfigRelaxTest(RepoCase):
         self.assertEqual(len(f), 1)
         self.assertIn("voice.allow: +1 (robust policy)", f[0]["message"])
 
+    def test_allow_relax_lets_a_raise_ride_beside_other_edits(self):
+        self.start({"lines": {"README.md": 10}})
+        self.stage_config({"lines": {"README.md": 40}}, "docs/x.md")
+        self.assertEqual(self.config_findings("--staged", "--allow-relax"), [])
+        code, _, err = self.cli("--staged", "--allow-relax")
+        self.assertIn("waived by --allow-relax -- lines.README.md: 10 -> 40", err)
+
+    def test_allow_relax_keeps_the_headroom_rule(self):
+        self.start({"lines": {"README.md": 10}})
+        self.write("README.md", "a\n" * 30)
+        self.stage_config({"lines": {"README.md": 31}})
+        self.git("add", "README.md")
+        f = self.config_findings("--staged", "--allow-relax")
+        self.assertEqual(len(f), 1, f)
+
     def test_tightening_beside_other_edits_passes(self):
         self.start({"lines": {"README.md": 40}, "voice": {"allow": ["a", "b"]}})
         self.stage_config({"lines": {"README.md": 10}, "voice": {"allow": ["a"]}}, "docs/x.md")

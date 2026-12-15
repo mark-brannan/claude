@@ -1041,7 +1041,10 @@ class StopContinuityTest(unittest.TestCase):
             return Path(clone) / ".git" / "claude-last-state-push"
 
         def subject(origin):
-            return re.sub(r" \(.*", "", w.git(origin, "log", "-1", "--format=%s", "main"))
+            """The subject of the clone's commit the last push landed: origin's
+            tip, or its second parent where the push merged onto a moved tip."""
+            tip = "main^2" if w.git(origin, "log", "-1", "--format=%s", "main").startswith("State: merge ") else "main"
+            return re.sub(r" \(.*", "", w.git(origin, "log", "-1", "--format=%s", tip))
 
         # --- no flock: a Stop still commits and pushes the state repo ----------
         # macOS ships no flock, and a bare `flock -w 90 9 || exit 0` silently
@@ -1120,14 +1123,14 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual(jfield(rec, "verdict"), "archivable", "conflicting pull, local: and so does the metrics record")
 
         # A failed push stamps the window too: the push above failed a moment
-        # ago, so this Stop commits and makes no second pull-and-push attempt.
-        def pulls():
-            return sum(1 for ln in w.git(SREPO, "reflog", "--format=%gs").split("\n")
-                       if ln.startswith("pull --rebase"))
-        p0 = pulls()
+        # ago, so this Stop commits and makes no second push attempt (each
+        # one fetches first, and a fetch rewrites FETCH_HEAD).
+        def fetched():
+            return (SREPO / ".git" / "FETCH_HEAD").stat().st_mtime_ns
+        f0 = fetched()
         (SREPO / "state" / "global" / "more.txt").write_text("more\n")
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SREPO)
-        self.assertEqual(pulls(), p0, "failed push: the next Stop in the window does not try again")
+        self.assertEqual(fetched(), f0, "failed push: the next Stop in the window does not try again")
 
         # --- a stale rebase-merge dir holding only an autostash is cleared ----
         # A rebase killed before it began leaves just `autostash` behind:
@@ -1520,6 +1523,179 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(read(gd / "MERGE_HEAD").strip(), w.git(c, "rev-parse", RESCUE), "beside: the person's merge is still in progress")
         self.assertTrue(w.git(c, "ls-files", "-u"), "beside: with its conflicts")
         self.assertIn(CLEAN, kept(c), "beside: the clean branch is kept")
+
+    def state_two_machines(self):
+        # --- two clones push at once: no pull, no stash, every appended line kept
+        # The push builds its commit on origin's tip off the tree (claude#594's
+        # way), so a moved tip is merged, never rebased into: nothing stashes
+        # a session's uncommitted file, and two machines' appends to one
+        # append-only log both survive.
+        w = self.world("two")
+        _, WORK = w.make_work()
+        ORIGIN, A = w.make_state("two-a")
+        log = "state/global/commits.jsonl"
+        (A / log).write_text('{"n":"seed"}\n')
+        (A / "notes.txt").write_text("base\n")
+        # As the real state repo has it: the rollup every Stop rewrites is derived, never a record.
+        (A / ".gitignore").write_text("state/global/metrics/metrics.json\n")
+        w.gitq(A, "add", log, "notes.txt", ".gitignore")
+        w.gitq(A, "commit", "-m", "base")
+        w.gitq(A, "push", "-q", "origin", "main")
+        B = w.S / "two-b"
+        sh("git", "clone", "-q", "-b", "main", str(ORIGIN), str(B), env=w.base)
+        for c in (A, B):
+            w.git(c, "config", "user.name", "t")
+            w.git(c, "config", "user.email", "t@example.invalid")
+        # B signs: its merge commit is signed as its state commit is.
+        pub = w.signing_key()
+        w.git(B, "config", "gpg.format", "ssh")
+        w.git(B, "config", "user.signingkey", pub)
+        SA, SB = "aaaa1111-0000-1111-2222", "bbbb2222-0000-1111-2222"
+
+        def stashes(c):
+            return w.git(c, "stash", "list", "--format=%H")
+
+        def even(c):
+            return w.git(c, "rev-list", "--left-right", "--count", "HEAD...origin/main")
+
+        def stop(c, sid, **env):
+            (c / ".git" / "claude-last-state-push").unlink(missing_ok=True)
+            return subprocess.Popen([sys.executable, str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    env=w.env(GH_PRS=PR7, CLAUDE_STATE_REPO=c, **env))
+
+        def both(a, b):  # the two Stops, started together
+            ps = [(stop(c, sid), sid) for c, sid in ((A, a), (B, b))]
+            for p, sid in ps:
+                p.communicate(w.payload(sid, WORK).encode(), timeout=120)
+
+        # Each appends a line, then both Stop at once.
+        with open(A / log, "a") as fh:
+            fh.write('{"n":"a"}\n')
+        with open(B / log, "a") as fh:
+            fh.write('{"n":"b"}\n')
+        before = (stashes(A), stashes(B))
+        both(SA, SB)
+        lines = w.git(ORIGIN, "show", f"main:{log}").split("\n")
+        self.assertEqual(sorted(lines), ['{"n":"a"}', '{"n":"b"}', '{"n":"seed"}'],
+                         "two at once: origin's log has each machine's line, once")
+        merge = w.git(ORIGIN, "log", "-1", "--format=%s", "main")
+        self.assertTrue(merge.startswith("State: merge "), f"two at once: the second push merged, got [{merge}]")
+        self.assertEqual(len(w.git(ORIGIN, "rev-list", "--parents", "-n1", "main").split()), 3,
+                         "two at once: as a merge of origin's tip and the clone")
+        self.assertEqual((stashes(A), stashes(B)), before, "two at once: neither stash list moved")
+        mover = B if w.git(B, "rev-parse", "HEAD") == w.git(ORIGIN, "rev-parse", "main") else A
+        self.assertEqual(even(mover), "0\t0", "two at once: the clone that merged is even with origin")
+        self.assertEqual(sorted(read(mover / log).split("\n")[:-1]), sorted(lines),
+                         "two at once: and its tree has both lines")
+        if mover == B:
+            self.assertRegex(w.git(ORIGIN, "cat-file", "-p", "main"), re.compile(r"^gpgsig", re.M),
+                             "two at once: B's merge commit is signed, as B has a key")
+
+        # The same, one after the other: the second clone is behind and merges.
+        for c, sid, n in ((A, SA, "a2"), (B, SB, "b2")):
+            with open(c / log, "a") as fh:
+                fh.write('{"n":"%s"}\n' % n)
+        for c, sid in ((A, SA), (B, SB)):
+            stop(c, sid).communicate(w.payload(sid, WORK).encode(), timeout=120)
+        lines = w.git(ORIGIN, "show", f"main:{log}").split("\n")
+        self.assertEqual(sorted(lines), sorted(['{"n":"seed"}', '{"n":"a"}', '{"n":"b"}', '{"n":"a2"}', '{"n":"b2"}']),
+                         "one after the other: every line once, none twice")
+        self.assertEqual(even(B), "0\t0", "one after the other: the second clone is even with origin")
+        self.assertRegex(w.git(ORIGIN, "cat-file", "-p", "main"), re.compile(r"^gpgsig", re.M),
+                         "one after the other: B's merge commit is signed")
+
+        # --- a session's uncommitted file is never stashed ----------------------
+        # Origin changes notes.txt while B holds an uncommitted edit of it: an
+        # autostash pull would stash the edit and, its pop conflicting, leave
+        # the stash and conflict markers behind. Now B's commit is pushed, the
+        # edit stays in its tree untouched, and the clone waits behind origin.
+        w.gitq(A, "pull", "-q", "--rebase")
+        (A / "notes.txt").write_text("origin's\n")
+        w.gitq(A, "commit", "-q", "-a", "-m", "origin-edits-notes")
+        w.gitq(A, "push", "-q", "origin", "main")
+        (B / "notes.txt").write_text("a session's, uncommitted\n")
+        (B / "state" / "global" / "b3.txt").write_text("b3\n")
+        before = stashes(B)
+        stop(B, SB).communicate(w.payload(SB, WORK).encode(), timeout=120)
+        self.assertEqual(stashes(B), before, "uncommitted file: the stash list did not move")
+        self.assertEqual(read(B / "notes.txt"), "a session's, uncommitted\n", "uncommitted file: it keeps its bytes")
+        self.assertEqual(subprocess.run(["git", "-C", str(ORIGIN), "cat-file", "-e", "main:state/global/b3.txt"],
+                                        env=w.base).returncode, 0, "uncommitted file: B's commit still landed")
+        self.assertEqual(w.git(ORIGIN, "show", "main:notes.txt"), "origin's", "uncommitted file: origin's edit stands")
+        self.assertFalse(w.git(B, "ls-files", "-u"), "uncommitted file: no conflict left in the clone")
+        ckb = sorted(glob.glob(f"{B}/state/global/log/auto/*/*{SB[:8]}.md"))[0]
+        self.has("uncommitted file: the checkpoint says the clone is behind, and why",
+                 r"^\*\*BEHIND ORIGIN\*\*.*\n.*`notes\.txt`", ckb)
+        self.assertIn("clone behind origin, a local change in the way (notes.txt)", verdict(ckb),
+                      "uncommitted file: the verdict names it")
+
+        # --- an untracked file in the catch-up's way, on a local clone -----------
+        # Origin adds a path A holds untracked (outside state/, with no
+        # pre-commit gate, so the Stop never commits it). The push lands and
+        # the clone catches up past it; the local bytes stay, as a change.
+        w.gitq(B, "checkout", "-q", "--", "notes.txt")  # B's edit settled, so B catches up
+        w.gitq(B, "merge", "-q", "--ff-only", "origin/main")
+        (B / "drafts").mkdir()
+        (B / "drafts" / "live.json").write_text("theirs\n")
+        w.gitq(B, "add", "drafts/live.json")
+        w.gitq(B, "commit", "-q", "-m", "other-adds-live")
+        w.gitq(B, "push", "-q", "origin", "main")
+        (A / "drafts").mkdir(exist_ok=True)
+        (A / "drafts" / "live.json").write_text("ours\n")
+        (A / "state" / "global" / "a3.txt").write_text("a3\n")
+        stop(A, SA).communicate(w.payload(SA, WORK).encode(), timeout=120)
+        self.assertEqual(subprocess.run(["git", "-C", str(ORIGIN), "cat-file", "-e", "main:state/global/a3.txt"],
+                                        env=w.base).returncode, 0, "untracked, local: A's commit landed")
+        self.assertEqual(even(A), "0\t0", "untracked, local: the clone is even with origin")
+        self.assertEqual(read(A / "drafts" / "live.json"), "ours\n", "untracked, local: the local bytes are back")
+        self.assertFalse((A / ".git" / "claude-pull-aside").exists(), "untracked, local: nothing left aside")
+
+        # --- a log conflict that is not two appends is not unioned ---------------
+        # One side deletes the log, the other appends: no line-wise answer, so
+        # nothing is pushed and the clone is left as it was.
+        w.gitq(B, "commit", "-q", "-am", "b-state")  # the checkpoint's note, uncommitted, would stop the pull
+        w.gitq(B, "pull", "-q", "--rebase")
+        w.gitq(B, "rm", "-q", log)
+        w.gitq(B, "commit", "-q", "-m", "other-deletes-log")
+        w.gitq(B, "push", "-q", "origin", "main")
+        with open(A / log, "a") as fh:
+            fh.write('{"n":"a4"}\n')
+        h0 = w.git(ORIGIN, "rev-parse", "main")
+        stop(A, SA).communicate(w.payload(SA, WORK).encode(), timeout=120)
+        self.assertEqual(w.git(ORIGIN, "rev-parse", "main"), h0, "modify/delete: nothing pushed")
+        self.assertFalse(w.git(A, "ls-files", "-u"), "modify/delete: no conflict left in the clone")
+
+        # --- a cloud clone whose refspec maps only the harness's branch -------
+        # A bare `fetch origin` never brings main there; main is fetched by name.
+        C = w.S / "two-cloud"
+        sh("git", "clone", "-q", "--single-branch", "-b", "main", str(ORIGIN), str(C), env=w.base)
+        w.gitq(C, "checkout", "-q", "-b", "claude/harness-named")
+        w.git(C, "config", "remote.origin.fetch", "+refs/heads/claude/harness-named:refs/remotes/origin/claude/harness-named")
+        w.git(C, "update-ref", "-d", "refs/remotes/origin/main")
+        w.gitq(B, "pull", "-q", "--rebase")
+        (B / "state" / "global" / "b5.txt").write_text("b5\n")
+        w.gitq(B, "add", "state/global/b5.txt")
+        w.gitq(B, "commit", "-q", "-m", "other-moves-main")
+        w.gitq(B, "push", "-q", "origin", "main")
+        (C / "state" / "global" / "c1.txt").write_text("c1\n")
+        stop(C, "cccc3333-0000-1111-2222", CLAUDE_CODE_REMOTE="true").communicate(
+            w.payload("cccc3333-0000-1111-2222", WORK).encode(), timeout=120)
+        self.assertEqual(subprocess.run(["git", "-C", str(ORIGIN), "cat-file", "-e", "main:state/global/c1.txt"],
+                                        env=w.base).returncode, 0, "single-branch cloud: the commit landed on main")
+
+        # --- a killed run's leftover comes back though no catch-up follows -----
+        # Origin has not moved, so the push is HEAD as it stands and nothing
+        # is fast-forwarded; the file set aside is put back all the same.
+        D = w.S / "two-d"
+        sh("git", "clone", "-q", "-b", "main", str(ORIGIN), str(D), env=w.base)
+        left = D / ".git" / "claude-pull-aside" / "99999" / "drafts" / "left.md"
+        left.parent.mkdir(parents=True)
+        left.write_text("left\n")
+        (D / "state" / "global" / "d1.txt").write_text("d1\n")
+        stop(D, "dddd4444-0000-1111-2222").communicate(w.payload("dddd4444-0000-1111-2222", WORK).encode(), timeout=120)
+        self.assertEqual(read(D / "drafts" / "left.md"), "left\n", "leftover, no catch-up: put back")
+        self.assertFalse((D / ".git" / "claude-pull-aside").exists(), "leftover, no catch-up: nothing left aside")
 
     def state_signing(self):
         # --- the state-repo commit is signed iff this machine has a signing key
@@ -1978,7 +2154,7 @@ exec {shutil.which("git")} "$@"
         self.assertNotIn("state repo", box(out), "incident, pushed: the 📦 line never names the state repo")
 
     SECTIONS = ("verdict_basics", "verdict_branches", "resume_and_pickup", "session_item", "curia_digests",
-                "salvage", "state_push", "state_merge", "state_deadline", "state_signing", "state_items",
+                "salvage", "state_push", "state_two_machines", "state_merge", "state_deadline", "state_signing", "state_items",
                 "pickup_sources", "state_paths", "state_debounce",
                 "live_lock", "incident", "critical_review")
 
