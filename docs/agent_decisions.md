@@ -1328,3 +1328,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261215t023900z
 - grind margin: a quarter of the budget in whole points, at most 5 (margin_share, margin_max_pct) grind target counts every session on the account: it is a meter reading, not the batch's own spend grind wrap-up starts at the target plus half the margin grind bench line 250% of the budget by estimate (bench_pct): 1 over the measured 0.41 is 2.4 grind meter reading every 10 minutes (meter_minutes); cost per reading not measured grind hard stop: a driver with no walk after 10 minutes has its session stopped (hard_grace_minutes) grind drain: hard stop at the reserve line, target one margin under it grind bench plans are whole plans, never part of one Undo: edit config.json limits.grind or the skill text on the PR before merge ([#624](https://github.com/mark-brannan/claude/pull/624))
+
+### 20261215t030525z
+- An order whose target plus margin passes 100 less the reserve has its target lowered to that line less the margin, as a drain's is, and the proposal says so Undo: revert 688e7fcd's SKILL.md band paragraph to clamp only a drain ([#624](https://github.com/mark-brannan/claude/pull/624#discussion_r4923478245)) ([#624](https://github.com/mark-brannan/claude/pull/624))
