@@ -32,9 +32,8 @@ ALLOWED = [
 ]
 METHOD_FLAGS = {"-X", "--method"}
 VALUE_FLAGS = {"--input", "-f", "--raw-field", "-F", "--field", "-q", "--jq"}
-# -F/--field key=@path puts a local file's text into a field (a ruleset's
-# name, say), where it is stored and readable; that falls through to the
-# prompt. --input stays: GitHub refuses a body that is not a ruleset.
+# -F/--field key=@path stores a local file's text where anyone reading the
+# ruleset sees it. --input stays: GitHub refuses a body that is not a ruleset.
 FILE_READING_FIELDS = {"-F", "--field"}
 BOOL_FLAGS = {"--silent"}
 # Anything that could chain, substitute, redirect or glob ends the allow.

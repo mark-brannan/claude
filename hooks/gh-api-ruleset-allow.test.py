@@ -62,7 +62,8 @@ class GhApiRulesetAllowTest(unittest.TestCase):
             "gh api -X POST repos/mark-brannan/x/rulesets --field name=@/etc/passwd",
             "gh api -X POST repos/mark-brannan/x/rulesets --field=name=@-",
         ):
-            self.assertFalse(allowed(cmd), cmd)
+            with self.subTest(cmd=cmd):
+                self.assertFalse(allowed(cmd))
         self.assertTrue(allowed("gh api -X POST repos/mark-brannan/x/rulesets -F enforcement=active"))
 
     def test_other_shapes_fall_through(self):
