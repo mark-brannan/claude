@@ -168,6 +168,25 @@ class PruneScratch(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertFalse(os.path.exists(p), out)
 
+    def test_dir_owned_by_another_user_is_held_not_a_failure(self):
+        p = self.session("sudo")
+        debs = os.path.join(p, "cachehome", "debs")
+        os.makedirs(debs)
+        open(os.path.join(debs, "a.deb"), "w").close()
+        os.chmod(debs, 0o555)  # stands in for a root-owned dir: we cannot unlink in it
+        self.addCleanup(os.chmod, debs, 0o755)
+        backdate(p, 30)
+        real = ps.my_uid
+        ps.my_uid = lambda: real() + 1  # every dir now reads as another user's
+        self.addCleanup(setattr, ps, "my_uid", real)
+        rc, out = self.run_tool("--delete")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(os.path.exists(p), out)
+        h = self.held()
+        self.assertEqual([x["path"] for x in h], [p])
+        self.assertIn("cachehome/debs: owned by", h[0]["reason"])
+        self.assertIn("or root can remove it", h[0]["reason"])
+
     def test_unreadable_cwds_removes_nothing(self):
         s = self.tree()
         rc, out = self.run_tool("--delete", cwds=None)
