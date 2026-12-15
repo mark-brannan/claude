@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -166,6 +167,17 @@ class Store(Base):
         self.assertEqual(list(store), [c["id"]])
         [d] = run(7, "claude: 70 behind")
         self.assertEqual(d["age_days"], 0)  # cleared, then back: new again
+
+    def test_cached_is_the_stored_list_with_no_collector_run(self):
+        self.assertEqual(nah.cached(now=NOW), [])  # no store yet
+        self.job("clone-ff", exit=10)
+        self.log("clone-ff", [(NOW - 60, 10, ["claude: 61 behind"])])
+        [a] = self.gather(now=NOW)
+        with mock.patch.object(nah, "collect", side_effect=AssertionError("a collector ran")):
+            [b] = nah.cached(now=NOW + 3 * DAY)
+        self.assertEqual((b["id"], b["source"], b["text"], b["age_days"]),
+                         (a["id"], a["source"], a["text"], 3))
+        self.assertEqual(nah.headline([b]), "needs a hand: 1 item, oldest 3 d")
 
     def test_a_collector_that_did_not_run_or_broke_keeps_its_old_entries(self):
         self.job("j", exit=1)
