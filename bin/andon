@@ -99,9 +99,9 @@ def each(verb, fn=run):
             yield f.result()
 
 
-def pause_then_status(cord, _verb):
-    """The freeze and the snapshot for one cord: its pause, then the state it is left in."""
-    name, rc, line = run(cord, "pause")
+def then_status(cord, verb):
+    """One cord's verb, then the state it left the thing in: the freeze and its snapshot line."""
+    name, rc, line = run(cord, verb)
     return name, rc, line, run(cord, "status")[2]
 
 
@@ -154,7 +154,7 @@ def pull(cancel=False):
     print("Freeze: pausing what pauses for free; what can't runs on.", flush=True)
     shot = [f"mark: {mark_line() if marked else 'not written'}"]
     running = []
-    for name, rc, line, state in each("pause", pause_then_status):
+    for name, rc, line, state in each("pause", then_status):
         if rc != 0:
             running.append(name)
         print(f"  {name:12} {'PAUSED ' if rc == 0 else 'RUNS ON'}  {line}", flush=True)
