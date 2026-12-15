@@ -1301,11 +1301,12 @@ class Stop:
             mine = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$", u.strip())
             if mine and (link == f"{mine.group(1)}#{mine.group(2)}"
                          or (pr and (pr.group(1).lower(), pr.group(2)) == (mine.group(1).lower(), mine.group(2)))):
+                return ""
+        if link == branch:
+            return ""
+        # A path, absolute or relative to the checkout's top (when it is there).
         if link.startswith("/") or os.path.lexists(os.path.join(root, link)):
             p, r = os.path.realpath(os.path.join(root, link)), os.path.realpath(root)
-            return ""
-        if link.startswith("/"):
-            p, r = os.path.realpath(link), os.path.realpath(root)
             return "" if p == r else (p[len(r) + 1:] if p.startswith(r + "/") else None)
         m = re.match(r"https://github\.com/([^/]+/[^/]+)/(?:tree|blob)/([^?#]+)", link)
         url = git("-C", root, "config", "--get", "remote.origin.url")[1]

@@ -545,6 +545,11 @@ class StopContinuityTest(unittest.TestCase):
         (WORK / "f").write_text("base side\n")
         w.gitq(WORK, "commit", "-qam", "base side")
         w.gitq(WORK, "checkout", "-q", "claude/work")
+        (WORK / "lexer").mkdir()
+        (WORK / "lexer" / ".keep").write_text("")
+        w.gitq(WORK, "add", "lexer/.keep")
+        w.gitq(WORK, "commit", "-qm", "lexer dir")
+        w.gitq(WORK, "push", "-q", "origin", "claude/work")
 
         ITEM = stop()
         H1 = "Finish the parser.\nlink: https://github.com/o/r/pull/7\nmodel: sonnet"
@@ -576,7 +581,7 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual(field(ITEM, "status"), "taken", "a new prompt does not reopen it")
 
         # A new hand-off over the marked one is a new hand-off: open again.
-        H2 = f"Write the lexer.\nlink: {WORK}/lexer\nmodel: sonnet"
+        H2 = "Write the lexer.\nlink: lexer\nmodel: sonnet"  # a path relative to the checkout's top
         hand_off(H2)
         ITEM = stop()
         self.assertEqual((field(ITEM, "status"), body(ITEM)), ("open", H2), "a new hand-off reopens the item")
@@ -585,7 +590,6 @@ class StopContinuityTest(unittest.TestCase):
         commit("unrelated")
         ITEM = stop()
         self.assertEqual(field(ITEM, "status"), "open", "a commit outside the link's path leaves it open")
-        (WORK / "lexer").mkdir()
         commit("lexer/a")
         ITEM = stop()
         self.assertEqual(field(ITEM, "status"), "taken", "a commit under the link's path takes it")
