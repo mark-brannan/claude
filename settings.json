@@ -73,18 +73,10 @@
       "Bash(andon)",
       "Bash(andon pull)",
       "Bash(andon status)",
-      "Bash(~/home-automation/bridge/announce *)",
-      "Bash(gh api --method POST repos/mark-brannan/*/rulesets*)",
-      "Bash(gh api --method PUT repos/mark-brannan/*/rulesets*)",
-      "Bash(gh api --method PUT repos/mark-brannan/*/code-scanning/default-setup*)",
-      "Bash(gh api --method PATCH repos/mark-brannan/*/code-scanning/default-setup*)"
+      "Bash(~/home-automation/bridge/announce *)"
     ],
     "deny": [
       "Bash(git reset --hard:*)",
-      "Bash(gh api --method * repos/mark-brannan/*/rulesets* -X*)",
-      "Bash(gh api --method * repos/mark-brannan/*/rulesets* --method*)",
-      "Bash(gh api --method * repos/mark-brannan/*/code-scanning/default-setup* -X*)",
-      "Bash(gh api --method * repos/mark-brannan/*/code-scanning/default-setup* --method*)",
       "Skill(mergify:mergify-stack)",
       "Artifact",
       "SearchPlugins",
@@ -218,6 +210,15 @@
             "type": "command",
             "command": "h=\"$HOME/.claude/hooks/no-unsigned-push.py\"; { [ -f \"$h\" ] && python3 \"$h\"; } || printf '%s\\n' '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"no-unsigned-push.py is missing from $HOME/.claude/hooks or crashed, so unsigned commits could not be checked. This is a gate and fails closed: run dotsync (or cloud-session-setup.sh) and retry.\"}}'",
             "statusMessage": "Checking for unsigned commits"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/gh-api-ruleset-allow.py\"; [ -f \"$h\" ] && python3 \"$h\"; true"
           }
         ]
       },

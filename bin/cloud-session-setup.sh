@@ -160,6 +160,7 @@ hooks/spend-gate.py
 hooks/dispatch-room-gate.py
 hooks/session-start-seed-refresh.py
 hooks/guard-add-repo.py
+hooks/gh-api-ruleset-allow.py
 hooks/metrics_format.py
 hooks/metrics-live.py
 hooks/metrics-rollup.py
