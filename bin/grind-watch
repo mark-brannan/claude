@@ -3,10 +3,11 @@
 # (skills/grind), as one tested tool: the same thing written as a shell loop
 # in a prompt is a permission dialog, and a program nobody ran.
 #
-#   grind-watch batch [--pr-cap N] [--stop-usd <dollars>] [--idle-minutes N] [--once] <parent-id>...
+#   grind-watch batch [--pr-cap N] [--stop-usd <dollars>] [--meter] [--idle-minutes N] [--once] <parent-id>...
 #   grind-watch driver --session <id> [--agents <dir>] [--clock <epoch seconds>]
-#                      [--stop-usd <dollars>] [--once]
+#                      [--stop-usd <dollars>] [--parent <parent-id>] [--once]
 #   grind-watch stopped [--clock <epoch seconds>] <parent-id>
+#   grind-watch wrapping <parent-id>
 #   grind-watch pr <owner/repo#n> [--timeout SECONDS]
 #
 # batch and driver run under the Monitor tool: one pass a minute
@@ -19,7 +20,7 @@
 # batch is the batch session's watch over its plans' parent cards, read where
 # `work-item dir` says:
 #   <parent> <log line>          a log line of the parent whose first fact is
-#                                stall=, stop=, walk=, status=done, or
+#                                stall=, stop=, wrap=, walk=, status=done, or
 #                                child=<n> outcome=denied
 #   WAITING <parent> <session>   the parent's newest driver_session= reads
 #                                `waiting`, as driver-start reads a logged
@@ -56,6 +57,14 @@
 #                                driver session the parents log, predecessors
 #                                included, is at or over it. One budget for the
 #                                whole batch; a plan's share is a target only.
+#   METER <HH:MM>Z <total>       with --meter: limits.grind.meter_minutes
+#                                (config.json) have passed since the last such
+#                                line, or none has printed. The tool cannot
+#                                read the plan's meter; the line tells the
+#                                batch session it is time to, and <total> is
+#                                STOP budget's sum as it stands, to log beside
+#                                the reading. The one line a watch prints more
+#                                than once, each with its own time.
 #
 # driver is a driver's watch over its own Workflow:
 #   STALL <agent> <tool> <call>  a transcript under --agents (default: the
@@ -71,10 +80,17 @@
 #   STOP budget                  cost_usd in the session's live metrics file
 #                                (hooks/metrics-live.py) is at or over
 #                                --stop-usd
+#   WRAP                         with --parent: the parent's log has a wrap=
+#                                line
+#   STOP hard                    with --parent: it has a stop=hard line
 #
 # stopped is the stop check an admission agent and a worker make before they
 # start: `stopped: clock` at or past --clock, `stopped: <log line>` for the
 # parent's first stop= line (exit 1 either way), else `clear` (exit 0).
+#
+# wrapping is the check made before a child's next fix round or review:
+# `wrapping: <log line>` for the parent's first wrap= or stop=hard line (exit
+# 1), else `clear` (exit 0). A stop= of any other kind ends new children only.
 #
 # pr waits for a pull request to leave the open state: it reads the state
 # every 30 s and prints MERGED or CLOSED (exit 0), or OPEN once --timeout
@@ -108,12 +124,13 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 WORK_ITEM = os.path.join(HERE, "work-item")
 KEY = re.compile(r"[A-Za-z0-9][\w.-]*")  # a parent id or a session id, as a file name
 LOG = re.compile(r"[0-9T:Z-]+ [^ ]+ (.*)")
-EVENT = re.compile(r"(?:stall|stop|walk)=|status=done|child=[^ ]+ outcome=denied")
+EVENT = re.compile(r"(?:stall|stop|wrap|walk)=|status=done|child=[^ ]+ outcome=denied")
 DRIVER = re.compile(r"(?:^| )driver_session=([^ ]+)")
 WAITS = re.compile(r"outcome=(?:left|waiting|denied) pr=([^ ]+)")
 REF = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
 TAIL = 40  # transcript records read for the last tool call
+METER = re.compile(r"METER at (\d+)")  # the seen files' note of a METER line, by its epoch second
 
 
 def die(msg):
@@ -268,7 +285,7 @@ def silent_driver(job, newest, now, idle):
 
 
 def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop_usd=None, cost=None,
-               job=driver_job, now=None, idle=30):
+               job=driver_job, now=None, idle=30, meter_minutes=None):
     """One pass over the parents: {parent id: (item path, its Seen)}."""
     waits, sessions = set(), set()
     now = time.time() if now is None else now
@@ -311,6 +328,13 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
             print(line, flush=True)
             for seen in seens:  # on every parent, so a watch over fewer of them stays quiet
                 seen.note(line)
+    if meter_minutes is not None:
+        last = max((int(m.group(1)) for seen in seens for m in map(METER.fullmatch, seen.lines) if m), default=None)
+        if last is None or now - last >= meter_minutes * 60:
+            total = sum(c for c in map(cost or live_cost, sorted(sessions)) if c is not None)
+            print(time.strftime("METER %H:%MZ", time.gmtime(now)) + f" {total:.2f}", flush=True)
+            for seen in seens:
+                seen.note(f"METER at {int(now)}")
 
 
 def last_open_call(path):
@@ -366,7 +390,7 @@ def live_cost(session):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
-def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now):
+def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None):
     for d in dirs:
         for path in sorted(glob.glob(os.path.join(glob.escape(d), "**", "agent-*.jsonl"), recursive=True)):
             try:
@@ -386,16 +410,25 @@ def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now):
         seen.say("STOP clock")
     if stop_usd is not None and cost is not None and cost >= stop_usd:
         seen.say("STOP budget")
+    for _, facts in log_lines(parent) if parent else []:
+        if facts.startswith("wrap="):
+            seen.say("WRAP")
+        elif facts.startswith("stop=hard"):
+            seen.say("STOP hard")
 
 
-def stall_minutes():
+def minutes_of(name):
     try:
-        v = config.get("limits.grind.stall_minutes")
+        v = config.get("limits.grind." + name)
     except config.ConfigError as e:
         die(str(e))
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
-        die(f"limits.grind.stall_minutes {json.dumps(v)} is not a number of minutes: fix config.json")
+        die(f"limits.grind.{name} {json.dumps(v)} is not a number of minutes: fix config.json")
     return v
+
+
+def stall_minutes():
+    return minutes_of("stall_minutes")
 
 
 def loop(once, one_pass):
@@ -415,6 +448,14 @@ def stopped(path, clock, now):
     for line, facts in log_lines(path):
         if facts.startswith("stop="):
             return 1, f"stopped: {line}"
+    return 0, "clear"
+
+
+def wrapping(path):
+    """(exit code, line) for the wrap-up check."""
+    for line, facts in log_lines(path):
+        if facts.startswith(("wrap=", "stop=hard")):
+            return 1, f"wrapping: {line}"
     return 0, "clear"
 
 
@@ -439,6 +480,7 @@ def main(argv):
     b = sub.add_parser("batch")
     b.add_argument("--pr-cap", type=int, default=0)
     b.add_argument("--stop-usd", type=float)
+    b.add_argument("--meter", action="store_true")
     b.add_argument("--idle-minutes", type=float, default=30.0)
     b.add_argument("--once", action="store_true")
     b.add_argument("parents", nargs="+")
@@ -447,10 +489,13 @@ def main(argv):
     d.add_argument("--agents", default="")
     d.add_argument("--clock", type=float)
     d.add_argument("--stop-usd", type=float)
+    d.add_argument("--parent")
     d.add_argument("--once", action="store_true")
     s = sub.add_parser("stopped")
     s.add_argument("--clock", type=float)
     s.add_argument("parent")
+    w = sub.add_parser("wrapping")
+    w.add_argument("parent")
     p = sub.add_parser("pr")
     p.add_argument("--timeout", type=float, default=540.0)
     p.add_argument("ref")
@@ -466,14 +511,21 @@ def main(argv):
         code, line = stopped(item_path(items_dir(), a.parent), a.clock, time.time())
         print(line)
         return code
+    if a.cmd == "wrapping":
+        code, line = wrapping(item_path(items_dir(), a.parent))
+        print(line)
+        return code
     if a.cmd == "batch":
         items = items_dir()
         parents = {parent: (item_path(items, parent), Seen.of(parent)) for parent in a.parents}
-        return loop(a.once, lambda: batch_pass(parents, a.pr_cap, stop_usd=a.stop_usd, idle=a.idle_minutes))
+        every = minutes_of("meter_minutes") if a.meter else None
+        return loop(a.once, lambda: batch_pass(parents, a.pr_cap, stop_usd=a.stop_usd, idle=a.idle_minutes,
+                                               meter_minutes=every))
     minutes, seen = stall_minutes(), Seen.of(key(a.session, "session id"))
+    parent = item_path(items_dir(), a.parent) if a.parent else None
     return loop(a.once, lambda: driver_pass(seen, agents_dirs(a.agents, a.session), minutes, a.clock,
                                             a.stop_usd, live_cost(a.session) if a.stop_usd is not None else None,
-                                            time.time()))
+                                            time.time(), parent=parent))
 
 
 if __name__ == "__main__":
