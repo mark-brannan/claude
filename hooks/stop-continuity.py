@@ -1276,8 +1276,12 @@ class Stop:
             m = re.search(r"@\{([0-9]+)\}$", stamp)
             if not m or int(m.group(1)) <= t0:
                 break
-            # A commit on another branch, or one amended away, is not this branch's work.
-            if not subject.startswith("commit") or not git_ok("-C", root, "merge-base", "--is-ancestor", sha, "HEAD"):
+            # A merge, even one resolved by hand and committed (`commit
+            # (merge)`), brings the base in rather than doing the hand-off; a
+            # commit on another branch, or one amended away, is not this
+            # branch's work.
+            if not subject.startswith("commit") or subject.startswith("commit (merge)") \
+                    or not git_ok("-C", root, "merge-base", "--is-ancestor", sha, "HEAD"):
                 continue
             if not scope:
                 return True

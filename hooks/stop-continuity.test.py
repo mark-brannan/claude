@@ -540,6 +540,12 @@ class StopContinuityTest(unittest.TestCase):
             w.gitq(WORK, "add", name)
             w.gitq(WORK, "commit", "-m", name)
 
+        # A base that conflicts with the branch, made before any Stop.
+        w.gitq(WORK, "checkout", "-q", "-b", "base", "main")
+        (WORK / "f").write_text("base side\n")
+        w.gitq(WORK, "commit", "-qam", "base side")
+        w.gitq(WORK, "checkout", "-q", "claude/work")
+
         ITEM = stop()
         H1 = "Finish the parser.\nlink: https://github.com/o/r/pull/7\nmodel: sonnet"
         commit("before")
@@ -549,6 +555,16 @@ class StopContinuityTest(unittest.TestCase):
                          "a commit made before the hand-off was written is the work it hands off, not a take")
         ITEM = stop()
         self.assertEqual(field(ITEM, "status"), "open", "no commit since the hand-off: open")
+
+        # Clearing a conflict with the base is a merge committed by hand: not the hand-off's work.
+        time.sleep(1.1)
+        w.gitq(WORK, "merge", "-q", "base")
+        (WORK / "f").write_text("resolved\n")
+        w.gitq(WORK, "add", "f")
+        w.gitq(WORK, "commit", "-q", "--no-edit")
+        self.assertIn("commit (merge)", w.git(WORK, "reflog", "show", "-n", "1", "--format=%gs", "HEAD"))
+        ITEM = stop()
+        self.assertEqual(field(ITEM, "status"), "open", "a conflicted merge committed by hand leaves it open")
 
         commit("parser")
         ITEM = stop()
