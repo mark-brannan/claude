@@ -1297,8 +1297,8 @@ class Stop:
             mine = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$", u.strip())
             if mine and (link == f"{mine.group(1)}#{mine.group(2)}"
                          or (pr and (pr.group(1).lower(), pr.group(2)) == (mine.group(1).lower(), mine.group(2)))):
-                return ""
-        if link == branch:
+        if link.startswith("/") or os.path.lexists(os.path.join(root, link)):
+            p, r = os.path.realpath(os.path.join(root, link)), os.path.realpath(root)
             return ""
         if link.startswith("/"):
             p, r = os.path.realpath(link), os.path.realpath(root)
