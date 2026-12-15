@@ -5,10 +5,11 @@
 #        view-server ensure               answering on the port, or started: through the supervisor, else detached
 #        view-server install              a systemd user unit (Linux, WSL) or launchd agent (Mac), Restart/KeepAlive
 #        view-server register NAME FILE   plug a repo's pages in: FILE defines allows(path), page(path), home()
-#        view-server url PATH             the http://localhost address of PATH
+#        view-server url PATH             the http://localhost address of PATH; starts the server if it is down
 #        view-server status               up/down/held, and which supervisor keeps it
 # Exit 0, 1 on failure, 2 on usage.
 import os, subprocess, sys
+from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -28,7 +29,15 @@ def main(argv):
         elif cmd == "register" and len(args) == 2:
             print(vs.register(args[0], args[1]))
         elif cmd == "url" and len(args) == 1:
-            print(vs.url(args[0]))
+            try:  # a link is only worth handing out if something answers it
+                vs.ensure()
+            except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                print(f"view-server: {e}", file=sys.stderr)
+            target = Path(args[0]).resolve()
+            print(vs.url(target))
+            if not any(vs._ask(m, "allows", target) for m in vs.plugins()):
+                print(f"view-server: nothing serves {target}; link its GitHub URL at a commit instead", file=sys.stderr)
+                return 1
         elif cmd == "status" and not args:
             state = vs.running()
             word = {True: "up", False: "down", None: "held by something else"}[state]

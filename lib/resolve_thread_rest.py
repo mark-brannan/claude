@@ -21,6 +21,7 @@ import sys
 # -I drops the script directory from sys.path; ghrest sits beside this file.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ghrest  # noqa: E402
+from thread_answer import answered  # noqa: E402
 
 HANDLE = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+):(\d+)$")
 SIG_FIRST = "\U0001f916 "
@@ -66,13 +67,18 @@ def local_checkout(repo, pr):
     if branch:
         return branch == (pr.get("head") or {}).get("ref", ""), ""
     # Detached (a prt fixer's worktree, or one a finished session released): the
-    # PR is open, HEAD is at or past its head commit, and that commit is not on
-    # the base yet (else any checkout of the base passes).
-    sha = (pr.get("head") or {}).get("sha") or ""
+    # PR is open, its head is in this repo (a fork's commit can be an ancestor
+    # of any checkout that merged or rebased past it, so containing it says
+    # nothing about which PR this is), HEAD is at or past its head commit, and
+    # that commit is not on the base yet (else any checkout of the base passes).
+    head = pr.get("head") or {}
+    sha = head.get("sha") or ""
     base = (pr.get("base") or {}).get("ref") or ""
     base_ref = f"refs/remotes/origin/{base}"
     if pr.get("state") != "open" or not base:
         return False, f"the PR is {pr.get('state') or 'of unknown state'}"
+    if ((head.get("repo") or {}).get("full_name") or "").lower() != repo.lower():
+        return False, f"the PR's head is in a fork, not {repo}"
     if not re.fullmatch(r"[0-9a-f]{40,64}", sha):
         return False, "GitHub gave no head commit"
     if rc("git", "rev-parse", "-q", "--verify", base_ref) != 0:
@@ -107,6 +113,9 @@ def run(handle, mode, body, say):
         author = (last.get("user") or {}).get("login") or ""
         if not me or author != me or not signed(last.get("body")):
             raise Refused(f"{handle} has no signed reply of yours ({me}) as its last comment; answer it with --reply BODY")
+        why = answered(last.get("body"))
+        if why:
+            raise Refused(f"the thread's last comment does not answer the thread: {why}")
     else:
         pr = get_json(base) or {}
         head = (pr.get("head") or {}).get("ref", "")
