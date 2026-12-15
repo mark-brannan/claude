@@ -56,6 +56,16 @@ class GhApiRulesetAllowTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(allowed(cmd))
 
+    def test_fields_that_read_a_local_file_fall_through(self):
+        for cmd in (
+            "gh api -X POST repos/mark-brannan/x/rulesets -F name=@secret",
+            "gh api -X POST repos/mark-brannan/x/rulesets --field name=@/etc/passwd",
+            "gh api -X POST repos/mark-brannan/x/rulesets --field=name=@-",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(allowed(cmd))
+        self.assertTrue(allowed("gh api -X POST repos/mark-brannan/x/rulesets -F enforcement=active"))
+
     def test_other_shapes_fall_through(self):
         for cmd in [
             # updating a ruleset can disable main's protection: the classifier's call

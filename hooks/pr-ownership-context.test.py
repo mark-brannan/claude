@@ -326,6 +326,13 @@ class OncePerSession(Base):
         self.silent(bash("s8", "gh pr checks"))
         self.inject(bash("s9", "gh pr view"))
 
+    def test_sub_agent_gets_the_text_once_after_its_parent_did(self):
+        self.inject(bash("s20", "gh pr view"))
+        self.inject(bash("s20", "gh pr view", agent_id="a1", agent_type="Explore"))
+        self.silent(bash("s20", "gh pr checks", agent_id="a1", agent_type="Explore"))
+        self.inject(bash("s20", "gh pr view", agent_id="a2", agent_type="Explore"))
+        self.silent(bash("s20", "gh pr checks"))
+
     def test_the_record_keeps_growing_after_the_text_stops(self):
         self.inject(bash("s12", "gh pr view 1 -R o/r", cwd="/a"))
         self.silent(bash("s12", "git push", cwd="/b"))

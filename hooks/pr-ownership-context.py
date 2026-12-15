@@ -14,7 +14,7 @@ call happened, not because anyone remembered.
 Also, on every matching Bash call, records the checkout the agent works in
 (see below) so pr-threads-gate.py can check that agent's PR at its finish.
 
-Fires once per session, on the first matching call:
+Fires once per agent (the session's own, and each sub-agent's), on its first matching call:
   - Bash: `gh pr ...`, or `gh api ...` naming pulls / graphql / reviewThreads
   - Bash: `mergify stack push/checkout/sync`, `mergify queue ...`, or
     `mergify merge ...` -- the mergify CLI plugin creates and merges PRs
@@ -238,7 +238,9 @@ def main():
             append(record, f"cwd\t{path}")
         # The marker lives in tmp on purpose: it dies with the machine (cloud
         # VM) or the reboot, and must never land in a state repo.
-        marker = os.path.join(tmp, f"claude-pr-ownership-context.{tag}")
+        # Keyed on the agent too: a sub-agent's context starts empty, so the
+        # parent's text does not reach it.
+        marker = os.path.join(tmp, f"claude-pr-ownership-context.{tag}" + (f".{pr_record.safe(agent)}" if agent else ""))
         if os.path.exists(marker):
             return
         try:

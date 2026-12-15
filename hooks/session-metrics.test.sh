@@ -252,6 +252,65 @@ done
 eq "a pasted block is not a rebuke" '0' "$(fric $'<pasted_content id="a">\nNEVER, you idiot\n</pasted_content>')"
 eq "words after a paste still count" '1' "$(fric $'<pasted_content id="a">\nlog\n</pasted_content>\nyou idiot, I said revert it')"
 
+# A script-driven session (`claude -p`, the SDK) holds only prompts a program
+# wrote. The prompt record says so: promptSource "sdk" and no origin object. A
+# person's prompt in the desktop app carries origin.kind "human", a
+# notification its own origin.
+pu() { # pu <text> [origin json] -> a user prompt record the way the SDK writes it
+  jq -nc --arg c "$1" --argjson o "${2:-null}" '{type:"user", uuid:"p", isSidechain:false,
+    timestamp:"2026-09-22T00:00:01.000Z", promptSource:"sdk", turnOrigin:"sdk",
+    message:{role:"user", content:$c}} | if $o != null then . + {origin:$o} else . end'
+}
+sdk_fric() { # sdk_fric <prompt> [origin json] -> friction total, the prompt record written after its enqueue
+  { fq "$1"; pu "$1" "${2:-null}"; fa; } \
+    | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n \
+        -f "$JQF" | jq -c '.session.friction.total'
+}
+grader=$'You grade one answer. Read the situation and the agent\'s answer, then reply with JSON.\nANSWER, SITUATION, JSON'
+eq "a script-driven prompt is not a rebuke" '0' "$(sdk_fric "$grader")"
+eq "the same text from a person at the desktop is" '1' "$(sdk_fric "$grader" '{"kind":"human"}')"
+eq "a script-driven prompt that is plainly angry is still not the user" '0' "$(sdk_fric "you idiot, no, that is not what I asked for")"
+eq "a person's rebuke in a desktop session counts" '1' "$(sdk_fric "you idiot, no, that is not what I asked for" '{"kind":"human"}')"
+# One human prompt among the sdk ones, and the session is a person's: both
+# prompts are read as before (the grader's capitals and the rebuke).
+eq "a session with one human prompt is read as before" '2' \
+   "$({ fq "$grader"; pu "$grader"; fa; fq "you idiot"; pu "you idiot" '{"kind":"human"}'; fa; } \
+      | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total')"
+# A prompt record with no promptSource (an older or resumed transcript) among
+# sdk ones keeps the session a person's: both prompts are read as before.
+eq "a prompt record without promptSource among sdk ones keeps the session a person's" '2' \
+   "$({ fq "$grader"; pu "$grader"; fa; fq "you idiot"; pu "you idiot" | jq -c 'del(.promptSource, .turnOrigin)'; fa; } \
+      | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total')"
+# A harness that types a person's words as "sdk" with no origin, but marks the
+# turn human, is still the user speaking.
+eq "an sdk prompt whose turnOrigin is human still counts" '1' \
+   "$({ fq "you idiot, revert it"; pu "you idiot, revert it" | jq -c '.turnOrigin="human"'; fa; } \
+      | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total')"
+# The skip covers events no text produced too: an assistant reply that opens
+# "Fair, ..." counts as a correction in a person's session, not in a
+# script-driven one.
+fa_text() { jq -nc --arg t "$1" '{type:"assistant", uuid:"a", timestamp:"2026-09-22T00:00:00.000Z",
+  message:{model:"m", role:"assistant", content:[{type:"text", text:$t}]}}'; }
+fa_right() { jq -nc '{type:"assistant", uuid:"a", timestamp:"2026-09-22T00:00:00.000Z",
+  message:{model:"m", role:"assistant", content:[{type:"text", text:"Fair, I missed the rollback step."}]}}'; }
+retract_total() { # retract_total <origin json or null> -> friction total
+  { fq "now do the rollback step"; pu "now do the rollback step" "$1"; fa_right; } \
+    | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total'
+}
+eq "a reply opening 'Fair' in a script-driven session is no event" '0' "$(retract_total null)"
+eq "the same reply in a person's session is an event" '1' "$(retract_total '{"kind":"human"}')"
+# The agent's own "my mistake" is no self-report in a script-driven session either.
+self_total() { # self_total <origin json or null> -> friction.self_report
+  { fq "now do the rollback step"; pu "now do the rollback step" "$1"; fa_text "My mistake, the answer is B."; } \
+    | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.self_report'
+}
+eq "a self-report in a script-driven session is not recorded" '0' "$(self_total null)"
+eq "the same self-report in a person's session is" '1' "$(self_total '{"kind":"human"}')"
+# A notification has an origin object, so it is not a script-driven prompt.
+eq "a notification among sdk prompts keeps the session a person's" '1' \
+   "$({ fq "$grader"; pu "$grader"; fa; pu "done" '{"kind":"task-notification"}'; } \
+      | jq -s --arg sid t --arg repo r --arg branch b --arg cwd . --arg now n -f "$JQF" | jq -c '.session.friction.total')"
+
 # A tool that prints the user's words back AFTER the turn (a hand-off note, a
 # log) must not erase the turn; a tool result printed BEFORE it still strips a
 # pasted line.
