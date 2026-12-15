@@ -1331,3 +1331,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261215t030525z
 - An order whose target plus margin passes 100 less the reserve has its target lowered to that line less the margin, as a drain's is, and the proposal says so Undo: revert 688e7fcd's SKILL.md band paragraph to clamp only a drain ([#624](https://github.com/mark-brannan/claude/pull/624#discussion_r4923478245)) ([#624](https://github.com/mark-brannan/claude/pull/624))
+
+### 20261215t035305z
+- own-hand-off take: only the branch PR, branch, a local path or an origin tree/blob URL count as the link's work; only reflog commit entries count as the session's commits; last-Stop state in a TMPDIR sidecar Undo: widen link_scope or the reflog subject test; revert ([#626](https://github.com/mark-brannan/claude/pull/626))
