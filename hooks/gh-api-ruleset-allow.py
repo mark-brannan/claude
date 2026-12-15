@@ -32,6 +32,10 @@ ALLOWED = [
 ]
 METHOD_FLAGS = {"-X", "--method"}
 VALUE_FLAGS = {"--input", "-f", "--raw-field", "-F", "--field", "-q", "--jq"}
+# -F/--field key=@path puts a local file's text into a field (a ruleset's
+# name, say), where it is stored and readable; that falls through to the
+# prompt. --input stays: GitHub refuses a body that is not a ruleset.
+FILE_READING_FIELDS = {"-F", "--field"}
 BOOL_FLAGS = {"--silent"}
 # Anything that could chain, substitute, redirect or glob ends the allow.
 SHELL_META = re.compile(r"[;&|$`<>()\\\n\r*?\[\]{}~!#]")
@@ -62,6 +66,8 @@ def decide(command):
                     val = args[i]
                 if flag in METHOD_FLAGS:
                     methods.append(val)
+                if flag in FILE_READING_FIELDS and val.partition("=")[2].startswith("@"):
+                    return None
             elif flag in BOOL_FLAGS and not eq:
                 pass
             else:
