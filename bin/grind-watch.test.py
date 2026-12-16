@@ -20,6 +20,14 @@
 # stop, so a tapered plan's running children still get their fix rounds.
 # What a watch has printed lives in the tool's own cache folder, a file per
 # parent and per driver session; an id that is no file name is refused.
+# spend: only messages stamped inside the window count, a sub-agent's and a
+# Workflow agent's as their session's, and the batch is its own sessions and
+# its drivers, so another session's spend is never the batch's (the
+# 2026-12-15 drain blamed itself for a Fable session's $44). ratio: the
+# window starts at a reset this week a log holds, in each form logs have
+# written one, and a ratio far off the recent ones is flagged. preflight:
+# each of the 2026-12-12 and 12-15 walls fails its line (quota, an unknown
+# signing key, no node where a repo needs it, a live claim).
 # Temporary directories, a stub `gh` and a made-up registry: no network, no session.
 import contextlib
 import importlib.machinery
@@ -507,6 +515,158 @@ class ToolTest(Base):
         self.assertEqual((r.returncode, r.stdout), (4, "OPEN\n"))
         self.assertEqual(self.run_tool("pr", "o/r#99").returncode, 2)
         self.assertEqual(self.run_tool("pr", "12").returncode, 2)
+
+    def test_spend_splits_the_window_by_session_from_the_transcripts(self):
+        t = 1796378400  # 2026-12-04T10:00:00Z
+        root = self.tmp / "home" / ".claude" / "projects" / "p"
+        root.mkdir(parents=True)
+        (root / "s-dead.jsonl").write_text(json.dumps(usage("2026-12-04T10:05:00Z", "m1", OPUS)) + "\n")
+        (root / "s-other.jsonl").write_text(json.dumps(usage("2026-12-04T10:06:00Z", "m2", OPUS)) + "\n")
+        self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-dead")
+        r = self.run_tool("spend", "--since", str(t), "--session", "s-grind", P1)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        usd = gw.claude_costing.rates(OPUS)["output"]
+        self.assertEqual(r.stdout.splitlines()[-1], f"batch ${usd:.2f} of ${2 * usd:.2f} (50%) others ${usd:.2f}")
+
+
+OPUS, SONNET, FABLE = "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5"
+
+
+def usage(ts, mid, model, out=1_000_000):
+    """One assistant message of a million output tokens: its price is the model's output rate."""
+    return {"type": "assistant", "timestamp": ts,
+            "message": {"id": mid, "model": model, "usage": {"input_tokens": 0, "output_tokens": out}}}
+
+
+class SpendTest(Base):
+    def transcript(self, rel, *events):
+        path = self.tmp / "projects" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(e) + "\n" for e in events))
+        return path
+
+    def test_only_the_window_counts_and_sub_and_workflow_agents_are_their_session(self):
+        t = 1796378400  # 2026-12-04T10:00:00Z
+        self.transcript("p/sess-a.jsonl", usage("2026-12-04T09:59:59Z", "m0", OPUS),
+                        usage("2026-12-04T10:00:00.5Z", "m1", OPUS))
+        self.transcript("p/sess-a/subagents/agent-1.jsonl", usage("2026-12-04T10:02:00Z", "m2", SONNET))
+        self.transcript("p/sess-a/subagents/workflows/wf_1/agent-2.jsonl", usage("2026-12-04T10:05:00Z", "m3", SONNET))
+        self.transcript("q/sess-b.jsonl", usage("2026-12-04T10:01:00Z", "m4", FABLE))
+        old = self.transcript("q/sess-c.jsonl", usage("2026-12-04T10:30:00Z", "m5", OPUS))
+        os.utime(old, (t - 60, t - 60))  # not written since the window opened: not read
+        got = gw.window_spend(t, str(self.tmp / "projects"))
+        rate = lambda m: gw.claude_costing.rates(m)["output"]  # noqa: E731
+        self.assertEqual(set(got), {"sess-a", "sess-b"})
+        self.assertAlmostEqual(got["sess-a"][0], rate(OPUS) + 2 * rate(SONNET))
+        self.assertEqual(got["sess-a"][1], 0)
+        self.assertAlmostEqual(got["sess-b"][1], got["sess-b"][0])
+        self.assertGreater(got["sess-b"][0], 0)
+
+    def test_the_2026_12_15_drain_split_puts_the_fable_sessions_outside_the_batch(self):
+        spent = {"962df3c0-grind": (21.2, 0.0), "2f2eeafd-ideas": (44.4, 44.4), "e66819b2-prt": (25.0, 12.0),
+                 "8bd5c9ea-driver": (5.8, 0.0)}
+        path = self.item(P1, "2026-12-15T12:38:38Z a driver_session=8bd5c9ea-driver")
+        rows, mine, total = gw.split_spend(spent, {"962df3c0"} | gw.driver_sessions([path]))
+        self.assertAlmostEqual(mine, 27.0)
+        self.assertAlmostEqual(total, 96.4)
+        self.assertEqual([(r[0][:8], r[3]) for r in rows], [("2f2eeafd", False), ("e66819b2", False),
+                                                          ("962df3c0", True), ("8bd5c9ea", True)])
+
+    def test_the_meter_line_carries_the_batch_split_when_asked(self):
+        path = self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1")
+        parents = {P1: (path, gw.Seen(str(self.tmp / "p1.seen")))}
+        asked = []
+
+        def attribute(drivers):
+            asked.append(set(drivers))
+            return 30.0, 100.0
+        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", cost=lambda s: 5.0,
+                                              job=lambda s: None, now=1796378400, meter_minutes=10,
+                                              attribute=attribute))
+        self.assertEqual(out, ["METER 10:00Z 5.00 batch 30.00 others 70.00"])
+        self.assertEqual(asked, [{"s1"}])
+
+
+class RatioTest(unittest.TestCase):
+    RESETS_AT = gw.when("2026-12-15T14:00Z")
+    NOW = gw.when("2026-12-15T12:00Z")
+    FREE = gw.when("2026-12-11T17:12Z")
+
+    def report(self, texts, used=91, usd=1849.0, reset=None):
+        self.asked = []
+        return gw.ratio_report(used, self.RESETS_AT, self.NOW, texts, lambda s: self.asked.append(s) or usd, 5,
+                               reset)
+
+    def test_a_reset_a_log_holds_starts_the_window_in_each_form_logs_have_written(self):
+        for text in ("- 02:00Z meter 16%, after the user's free reset 2026-12-11 ~17:12Z. Ratio $21.21 per 1%",
+                     "Ratio $20.32 per 1%, measured ($1,848.91 since the 2026-12-11 17:12Z free reset / 91%)",
+                     "- log: ratio=20.32 since=2026-12-11T17:12Z",
+                     "2026-12-11T17:20:00Z abcd1234 reset=2026-12-11T17:12:00Z"):
+            lines = self.report([text])
+            self.assertEqual(self.asked, [self.FREE], text)
+            self.assertEqual(lines[1], "log: ratio=20.32 since=2026-12-11T17:12Z", text)
+
+    def test_with_no_reset_this_week_the_window_is_resets_at_less_seven_days(self):
+        self.report(["after the user's free reset 2026-12-04 ~17:12Z", "reset=2026-12-15T13:00Z"])
+        self.assertEqual(self.asked, [self.RESETS_AT - 7 * 86400], "last week's reset and one after now are not it")
+        self.report([], reset=self.FREE)
+        self.assertEqual(self.asked, [self.FREE], "--reset names one")
+
+    def test_a_ratio_far_off_the_recent_median_is_checked(self):
+        logs = ["Ratio $21.21 per 1%", "Ratio $21.28 per 1%", "ratio=20.81 since=2026-12-08T14:00Z"]
+        self.assertFalse(self.report(logs, usd=91 * 20.32)[-1].startswith("check:"))
+        self.assertTrue(self.report(logs, usd=91 * 15.65)[-1].startswith("check:"))
+
+    def test_under_the_floor_the_last_logged_ratio_stands_and_spend_is_not_read(self):
+        lines = self.report(["Ratio $21.21 per 1%", "Ratio $20.32 per 1%"], used=3)
+        self.assertEqual((len(lines), self.asked), (1, []))
+        self.assertTrue(lines[0].startswith("noise:") and "20.32" in lines[0], lines)
+
+
+class PreflightTest(unittest.TestCase):
+    @staticmethod
+    def gh(answers):
+        """A gh runner: the first answer whose key starts the call, else a failure."""
+        return lambda args: next((a for k, a in answers.items() if " ".join(args).startswith(k)), (1, ""))
+
+    def test_quota_under_the_floor_or_unread_fails(self):
+        body = json.dumps({"resources": {"graphql": {"limit": 5000, "remaining": 12, "reset": 1797350160},
+                                         "core": {"limit": 5000, "remaining": 4000, "reset": 1797350160}}})
+        lines = gw.check_quota(1000, self.gh({"api rate_limit": (0, body)}))
+        self.assertEqual([l.split()[0] for l in lines], ["FAIL", "ok"])
+        self.assertEqual(gw.check_quota(1000, self.gh({}))[0].split()[0], "FAIL")
+
+    def test_a_signing_key_github_does_not_know_fails_as_the_2026_12_12_mac_did(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        pub = Path(tmp.name) / "id.pub"
+        pub.write_text("ssh-ed25519 AAAAwsl me@box\n")
+        gh = self.gh({"api users/someone/ssh_signing_keys": (0, json.dumps([{"key": "ssh-ed25519 AAAAwsl"}])),
+                      "api user ": (0, "someone\n")})
+
+        def cfg(key, sign="true"):
+            return {"commit.gpgsign": sign, "gpg.format": "ssh", "user.signingkey": key}.get
+        word = lambda key, sign="true": gw.check_signing(lambda n: cfg(key, sign)(n) or "", gh)[0].split()[0]  # noqa: E731
+        self.assertEqual(word("key::ssh-ed25519 AAAAmac"), "FAIL")
+        self.assertEqual(word("key::ssh-ed25519 AAAAwsl"), "ok")
+        self.assertEqual(word(str(pub)), "ok")
+        self.assertEqual(word("key::ssh-ed25519 AAAAmac", sign="false"), "ok", "unsigned commits need no key")
+        self.assertEqual(gw.check_signing(lambda n: cfg(str(pub))(n) or "", self.gh({}))[0].split()[0], "FAIL")
+
+    def test_node_missing_fails_for_the_repos_that_need_it_only(self):
+        gh = self.gh({"api repos/o/web/contents/package.json": (0, "")})
+        lines = gw.check_node(["o/web", "o/py"], gh, which=lambda t: None)
+        self.assertTrue(lines[0].startswith("FAIL") and "o/web" in lines[0] and "o/py" not in lines[0], lines)
+        self.assertEqual(gw.check_node(["o/py"], gh, which=lambda t: None)[0].split()[0], "ok")
+        self.assertEqual(gw.check_node(["o/web"], gh, which=lambda t: "/usr/bin/" + t)[0].split()[0], "ok")
+
+    def test_a_live_or_unread_claim_fails_and_a_stale_one_does_not(self):
+        reads = {"o/r#1": ["live\t75630ba6\tbox\t8m\thttps://github.com/o/r/pull/1"],
+                 "o/r#2": ["stale\tabcd1234\tbox\t90m\thttps://github.com/o/r/pull/2"],
+                 "o/r#3": ["unverified: gh failed"], "o/r#4": ["free https://github.com/o/r/pull/4"]}
+        lines = gw.check_claims(list(reads), reads.get)
+        self.assertEqual([(l.split()[0], l.split()[2]) for l in lines], [("FAIL", "o/r#1"), ("FAIL", "o/r#3")])
+        self.assertEqual(gw.check_claims(["o/r#2", "o/r#4"], reads.get)[0].split()[0], "ok")
 
 
 if __name__ == "__main__":

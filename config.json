@@ -51,7 +51,8 @@
       "questions": 3,
       "stall_minutes": 5,
       "driver_restarts": 1,
-      "survey_slice_rows": 400
+      "survey_slice_rows": 400,
+      "graphql_floor": 1000
     },
     "dispatch": {
       "mem_available_floor_gb": 2.0,
