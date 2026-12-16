@@ -426,6 +426,13 @@ class LandAloneTest(RepoCase):
         self.assertEqual(len(f), 1)
         self.assertIn("scripts/foo.py", f[0]["message"])
 
+    def test_allow_relax_waives_land_alone(self):
+        self.config({})
+        self.stage("RUNBOOK.md", "scripts/foo.py")
+        code, out, err = self.cli("--staged", "--allow-relax")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("land_alone: waived by --allow-relax -- also changed: scripts/foo.py", err)
+
     def test_allowlisted_neighbours_pass(self):
         self.config({"land_alone": {"with": ["README.md", "CLAUDE.md", "reference/**"]}})
         self.stage("RUNBOOK.md", "README.md", "CLAUDE.md", "reference/x.md", "runbooks/y.md")

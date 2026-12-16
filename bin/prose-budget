@@ -14,6 +14,7 @@
 # unless it lands on its own, where it can be reviewed and rejected on its own,
 # or a human waives that with --allow-relax (the shared CI workflow passes it
 # when the PR carries the mixed-loops-ok label). Tightening is always free.
+# The same waiver covers `land_alone`.
 #
 # Usage: prose-budget [--config PATH] [--tree | --staged | --base REF]
 #                     [--file PATH ...] [--warn-only] [--json]
@@ -916,7 +917,9 @@ class Checker:
             return
         strays = sorted(p for p in self.changed if not matches(cfg["targets"], p)
                         and not matches(cfg["with"], p) and p != self.config_rel)
-        if strays:
+        if strays and self.allow_relax:
+            self.info.append("land_alone: waived by --allow-relax -- also changed: " + ", ".join(strays))
+        elif strays:
             self.add("land_alone", "", "edits to " + ", ".join(p for p in self.changed if matches(cfg["targets"], p))
                      + " land in their own change so they can be reviewed and rejected on their own; "
                      "also changed: " + ", ".join(strays))
@@ -998,7 +1001,8 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require-config", action="store_true")
     ap.add_argument("--allow-relax", action="store_true",
-                    help="a weakened config may land beside other edits (a human's waiver, not an agent's)")
+                    help="a weakened config, or a land_alone file, may land beside other edits "
+                         "(a human's waiver, not an agent's)")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:

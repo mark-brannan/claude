@@ -922,6 +922,22 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(of("o/r", paths=("docs/adr.md",))["score"], 3)
         self.assertEqual(of("o/r", paths=("docs/agent_decisions.md",))["score"], 0)
 
+    def test_11_fixer_model_by_kind_of_fix(self):
+        """Sonnet for a mechanical fix, whatever the PR's size; Opus for threads on governing
+        text and for a [blocker] or [should] on a high-rated PR."""
+        mod = load_prt()
+
+        def model(**kw):
+            return mod.facts("o/r", node(1, **kw))["model"]
+
+        nit, should = (CLAUDE, "🤖 [nit] a word"), (CLAUDE, "🤖 [should] tighten y")
+        big = dict(lines=1000, paths=("hooks/a.sh",))  # rated high
+        self.assertEqual(model(**big, threads=(nit,), ci="FAILURE", mergeable="CONFLICTING"), "sonnet")
+        self.assertEqual(model(**big, threads=(should,)), "opus")
+        self.assertEqual(model(threads=(should,)), "sonnet", "a small code PR's should is the round-3 escalation's")
+        self.assertEqual(model(paths=("docs/adr.md",), threads=(nit,)), "opus")
+        self.assertEqual(model(paths=("docs/adr.md",), mergeable="CONFLICTING"), "sonnet")
+
     def test_11_agent_app_pr_is_worked_not_skipped(self):
         """A PR the agent App opened is an agent's, not a regenerating bot's."""
         mod = load_prt()
