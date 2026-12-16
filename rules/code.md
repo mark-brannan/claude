@@ -116,13 +116,15 @@ criteria in `config.json`.
   job is the exception below: wait it out before you push.
 - **An unreplied thread on the current head from a trusted source is the
   fixer's:** a person with write access, or a review bot the fixer trusts.
-  So is such a person's top-level comment since the last push. While a
+  So is such a person's top-level comment since the last push that is
+  not the fixer's. While a
   fixer job is queued or running, the author neither replies to such a
   thread nor pushes. Work the other threads locally, wait
   with `pr-blockers --wait --leave-easy`, pull the fixer's commit, then push
-  once. The author takes such a thread only once the fixer has replied
-  declining or leaving it, or the run ended with no fixer; one it left for
-  the owner takes the bot-thread exits below.
+  once. The author takes such a thread once the fixer has replied
+  declining or leaving it, or its job has ended, with or without a reply,
+  or the run had no fixer; one it left for the owner takes the bot-thread
+  exits below.
 - **Before the push,** the suite runs locally on the commit being pushed:
   whole when it takes about a minute; narrowed above that, with output
   showing the changed tests ran (a `-k` that selects none is green by
