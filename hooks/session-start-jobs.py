@@ -162,6 +162,7 @@ def start_decrypts(home):
 def credential_line(home, decrypts):
     """The broken credentials as one line, or None. A sops still running at
     CRED_SECS is killed and not reported: a slow box is no fault."""
+    import signal
     import subprocess
     started, runs = decrypts
     bad = {}
@@ -177,7 +178,10 @@ def credential_line(home, decrypts):
             if p.wait(max(0, started + CRED_SECS - time.monotonic())) != 0:
                 bad[name] = "fails to decrypt"
         except subprocess.TimeoutExpired:
-            p.kill()
+            try:
+                os.killpg(p.pid, signal.SIGKILL)  # sops and anything it started
+            except OSError:
+                pass  # gone in the meantime
             p.wait()
     try:
         with open(os.path.join(home, ".local", "state", "credential-health", "results"),

@@ -217,10 +217,14 @@ class Jobs(unittest.TestCase):
         self.assertNotIn("fake-value", msg)
 
     def test_a_hung_sops_is_killed_and_not_reported(self):
-        self.secrets("a", sops="#!/bin/sh\nexec sleep 10\n")
+        pid = self.home / "helper.pid"
+        self.secrets("a", sops=f"#!/bin/sh\nsleep 10 &\necho $! > {pid}\nwait\n")
         t = time.monotonic()
         self.assertIsNone(self.run_hook())
         self.assertLess(time.monotonic() - t, 4.5)
+        time.sleep(0.2)  # for the orphaned helper to be reaped
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
 
 
 if __name__ == "__main__":
