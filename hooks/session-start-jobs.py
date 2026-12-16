@@ -141,7 +141,7 @@ def held_line(state):
 
 def start_decrypts(home):
     """A `sops -d` per stored secret, all at once, their output discarded:
-    (started, [(name, process or None)])."""
+    (started, [(path, process or None)])."""
     import glob
     import subprocess
     root = os.path.join(home, "secrets")

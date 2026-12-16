@@ -223,8 +223,9 @@ class Jobs(unittest.TestCase):
         self.assertIsNone(self.run_hook())
         self.assertLess(time.monotonic() - t, 4.5)
         time.sleep(0.2)  # for the orphaned helper to be reaped
-        with self.assertRaises(ProcessLookupError):
-            os.kill(int(pid.read_text()), 0)
+        st = subprocess.run(["ps", "-o", "stat=", "-p", pid.read_text().strip()],
+                            capture_output=True, text=True).stdout.strip()
+        self.assertTrue(st == "" or st.startswith("Z"), st)  # gone, or a zombie nothing reaps
 
 
 if __name__ == "__main__":
