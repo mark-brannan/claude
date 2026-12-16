@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # andon -- the cord anyone pulls, the user or an agent, to halt everything.
 #
-#   andon pull           freeze: mark the system pulled, pause what pauses, snapshot, then offer the cancel
-#   andon pull --cancel  the same freeze and snapshot, then the cancel: every cord stopped for real
+#   andon pull           freeze: mark the system pulled, pause what pauses, snapshot, then offer the hard stop
+#   andon pull --hard    the same freeze and snapshot, then the hard stop: every cord stopped for real
 #   andon                status: pulled or not, and what each cord sees
 #   andon reset          the user's word that work may start again; clears the mark
 #
-# A pull freezes first and cancels second, the rebuke rule's order: what can
+# A pull freezes first and hard-stops second, the rebuke rule's order: what can
 # be paused and resumed for free or very little is paused at once; a stop that
 # throws work away or does harm of its own is not a pause, so it runs on and
-# is named; the state is snapshotted; then the cancel is offered, or done.
+# is named; the state is snapshotted; then the hard stop is offered, or done.
 #   1. The mark (~/.local/state/andon/pulled: time, who, cwd). While it stands,
 #      hooks/andon-halt.py refuses every agent tool call except reads, stops and
 #      `andon` itself, in every session, sub-agents and workflows included, so
@@ -23,21 +23,24 @@
 #   3. The snapshot: right after its pause, each cord's `<cord> status` line,
 #      with the mark and the pause results, goes to a file under
 #      ~/.local/state/andon/snapshots/, printed instead when it can't be written.
-#   4. The cancel: every cord run as `<cord> stop`, which stops its thing for
+#   4. The hard stop: every cord run as `<cord> stop`, which stops its thing for
 #      real (a printer's emergency stop, its watcher killed); exit 0 means it
-#      confirmed. `--cancel` does it; a pull at a terminal asks, y/N; a pull
-#      with no terminal prints the command. A kill is the user's call.
+#      confirmed. `--hard` does it; a pull at a terminal asks, y/N; a pull
+#      with no terminal prints the command and names what it would stop. A
+#      kill is the user's call: an agent pulls plain, then asks the user,
+#      naming those cords, and runs the hard stop only on their yes.
 # A repo adds a cord by linking its script there; a new machine gets a new
 # cord, never a change here.
 #
 # `andon pull` exits 0 only when the mark stands and every cord confirmed its
-# pause, or with the cancel its stop; 1 otherwise, each failure named. A cord
+# pause, or with `--hard` its stop; 1 otherwise, each failure named. A cord
 # that fails the trust check (ours, executable, writable by no one else) is
 # named and counted as not confirmed, never skipped. A cord gets CORD_TIMEOUT
 # seconds a verb. `<cord> status` prints one line; status gives each that long.
 #
 # reset is the user's: the allow rule in settings.json covers `andon`,
-# `andon pull` and `andon status`, never reset, and the halt hook refuses it.
+# `andon pull`, `andon pull --hard` and `andon status`, never reset, and the
+# halt hook refuses it.
 #
 # Env (tests only): ANDON_STATE, ANDON_CORDS directories.
 import concurrent.futures
@@ -126,18 +129,20 @@ def snapshot(lines):
             print(f"  {l}")
 
 
-def wants_cancel():
-    """At a terminal, ask; anywhere else, offer the command and leave the kill to the user."""
+def wants_stop(names):
+    """At a terminal, ask; anywhere else, name what the stop would end and leave the call to the user."""
+    what = ", ".join(names)
     if not sys.stdin.isatty():
-        print("Cancel: `andon pull --cancel` stops every cord for real, at the cost of what a stop throws away.")
+        print(f"Hard stop: `andon pull --hard` would stop for real: {what}, at the cost of what a stop throws away. "
+              "An agent asks the user first, naming these.")
         return False
     try:
-        return input("Cancel now: stop every cord for real, at the cost of what a stop throws away? [y/N] ").strip().lower() in ("y", "yes")
+        return input(f"Hard stop now: stop {what} for real, at the cost of what a stop throws away? [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
         return False
 
 
-def pull(cancel=False):
+def pull(stop=False):
     marked = True
     try:
         STATE.mkdir(parents=True, exist_ok=True)
@@ -153,19 +158,19 @@ def pull(cancel=False):
         return 0 if marked else 1
     print("Freeze: pausing what pauses for free; what can't runs on.", flush=True)
     shot = [f"mark: {mark_line() if marked else 'not written'}"]
-    running = []
+    running, frozen = [], []
     for name, rc, line, state in each("pause", then_status):
-        if rc != 0:
-            running.append(name)
+        (running if rc != 0 else frozen).append(name)
         print(f"  {name:12} {'PAUSED ' if rc == 0 else 'RUNS ON'}  {line}", flush=True)
         shot.append(f"{name}: {'paused' if rc == 0 else 'runs on'} ({line}); status: {state}")
     snapshot(shot)
     if running:
         print(f"{len(running)} cord(s) not paused, still running: {', '.join(sorted(running))}.")
     sys.stdout.flush()
-    if not (cancel or wants_cancel()):
+    names = [f"{n} (runs on)" for n in sorted(running)] + [f"{n} (paused)" for n in sorted(frozen)]
+    if not (stop or wants_stop(names)):
         return 1 if running or not marked else 0
-    print("Cancel: stopping every cord for real.", flush=True)
+    print("Hard stop: stopping every cord for real.", flush=True)
     bad = 0
     for name, rc, line in each("stop"):
         bad += rc != 0
@@ -194,11 +199,11 @@ def reset():
 
 def main(argv):
     verb = argv[0] if argv else "status"
-    if argv == ["pull", "--cancel"]:
-        return pull(cancel=True)
+    if argv == ["pull", "--hard"]:
+        return pull(stop=True)
     fn = {"pull": pull, "status": status, "reset": reset}.get(verb)
     if not fn or len(argv) > 1:
-        print("usage: andon [pull [--cancel] | status | reset]", file=sys.stderr)
+        print("usage: andon [pull [--hard] | status | reset]", file=sys.stderr)
         return 64
     return fn()
 

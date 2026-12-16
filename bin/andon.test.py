@@ -2,10 +2,10 @@
 # Tests for andon. Run: python3 bin/andon.test.py
 #
 # What matters: pull leaves the mark before any cord runs, then freezes: each
-# cord's pause, then its status into a snapshot file, and no stop without the
-# cancel; a cord that can't pause is named and runs on, and the pull exits 1;
-# the cancel comes after the freeze and snapshot, from --cancel or a y at a
-# terminal, and with no terminal it is only offered; the cancel runs every
+# cord's pause, then its status into a snapshot file, and no stop without
+# --hard or a y; a cord that can't pause is named and runs on, and the pull exits 1;
+# the stop comes after the freeze and snapshot, from --hard or a y at a
+# terminal, and with no terminal it is only offered; the stop runs every
 # cord's stop at once and exits 0 only when every cord confirmed; a cord that
 # fails or hangs is named and the pull exits 1, the others still stopped;
 # each cord's line prints as it lands, never held by a slower one; a cord
@@ -53,7 +53,9 @@ class Andon(unittest.TestCase):
         r = self.run_("pull")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("printer      PAUSED   pause done, mark seen", r.stdout)
-        self.assertIn("andon pull --cancel", r.stdout)
+        self.assertIn("andon pull --hard", r.stdout)
+        self.assertRegex(r.stdout, r"would stop for real: .*printer \(paused\)")
+        self.assertIn("asks the user first", r.stdout)
         self.assertNotIn("STOPPED", r.stdout)
         self.assertEqual(self.log("router"), ["pause", "status"])
         shot = self.snapshot()
@@ -70,15 +72,15 @@ class Andon(unittest.TestCase):
         self.assertEqual(self.log("heater"), ["pause", "status"])
         self.assertIn("heater: runs on (usage: heater stop|status); status: heater at 60C", self.snapshot())
 
-    def test_cancel_comes_after_the_freeze_and_snapshot(self):
+    def test_stop_comes_after_the_freeze_and_snapshot(self):
         self.cord("printer", f'[ "$1" = stop ] && ls {self.tmp}/state/snapshots; echo "$1 ok"')
-        r = self.run_("pull", "--cancel")
+        r = self.run_("pull", "--hard")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.log("printer"), ["pause", "status", "stop"])
         self.assertIn("printer      STOPPED  stop ok", r.stdout)
-        self.assertLess(r.stdout.index("Snapshot:"), r.stdout.index("Cancel: stopping"))
+        self.assertLess(r.stdout.index("Snapshot:"), r.stdout.index("Hard stop: stopping"))
 
-    def test_a_terminal_is_asked_and_its_y_cancels(self):
+    def test_a_terminal_is_asked_and_its_y_stops(self):
         for answer, verbs in (("y", ["pause", "status", "stop"]), ("", ["pause", "status"])):
             (self.tmp / "printer.log").unlink(missing_ok=True)
             self.cord("printer", "echo ok")
@@ -95,7 +97,7 @@ class Andon(unittest.TestCase):
     def test_one_failing_cord_fails_the_pull_but_not_the_others(self):
         self.cord("a", '[ "$1" = stop ] && { echo no route; exit 1; }; echo ok')
         self.cord("b", "echo stopped")
-        r = self.run_("pull", "--cancel")
+        r = self.run_("pull", "--hard")
         self.assertEqual(r.returncode, 1)
         self.assertIn("stop them by hand", r.stdout)
         self.assertIn("stop", self.log("b"))
@@ -104,7 +106,7 @@ class Andon(unittest.TestCase):
         # Each cord logs its start and end; parallel means each started before the other ended.
         for n in ("a", "b"):
             self.cord(n, f"python3 -c 'import time;print(time.time())' > {self.tmp}/{n}.start; sleep 1; python3 -c 'import time;print(time.time())' > {self.tmp}/{n}.end; echo ok")
-        self.assertEqual(self.run_("pull", "--cancel").returncode, 0)
+        self.assertEqual(self.run_("pull", "--hard").returncode, 0)
         t = {f"{n}.{e}": float((self.tmp / f"{n}.{e}").read_text()) for n in "ab" for e in ("start", "end")}
         self.assertLess(t["a.start"], t["b.end"])
         self.assertLess(t["b.start"], t["a.end"])
@@ -113,7 +115,7 @@ class Andon(unittest.TestCase):
         # "a" sorts first but is slow; its wait must not hold "b"'s line.
         self.cord("a", 'sleep 1; echo "slow $1"')
         self.cord("b", 'echo "fast $1"')
-        out = self.run_("pull", "--cancel").stdout
+        out = self.run_("pull", "--hard").stdout
         self.assertLess(out.index("fast pause"), out.index("slow pause"), out)
         self.assertLess(out.index("fast stop"), out.index("slow stop"), out)
 
@@ -122,7 +124,7 @@ class Andon(unittest.TestCase):
         (self.cords / "groupw").chmod(0o775)
         self.cord("noexec", "echo stopped")
         (self.cords / "noexec").chmod(0o644)
-        r = self.run_("pull", "--cancel")
+        r = self.run_("pull", "--hard")
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("groupw       RUNS ON  not run: writable by others", r.stdout)
         self.assertIn("groupw       NOT CONFIRMED  not run: writable by others", r.stdout)
@@ -171,7 +173,7 @@ class Andon(unittest.TestCase):
 
     def test_unknown_verb(self):
         self.assertEqual(self.run_("pull", "k2").returncode, 64)
-        self.assertEqual(self.run_("pull", "--cancel", "now").returncode, 64)
+        self.assertEqual(self.run_("pull", "--hard", "now").returncode, 64)
 
 
 if __name__ == "__main__":
