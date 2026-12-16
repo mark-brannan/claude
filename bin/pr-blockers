@@ -19,8 +19,10 @@
 # so CI has settled (prints the normal output, exits 0 or 1); any blocker that
 # is not a pending check, so there is no point waiting for the rest of CI
 # (prints all lines, exits 1); the PR leaving the open state (exit 3, as above).
-# Past --timeout seconds (default 540, under the Bash tool's ten-minute ceiling)
-# it prints the current blockers and one last line saying it timed out, exit 4.
+# Past --timeout seconds it prints the current blockers and one last line saying
+# it timed out, exit 4, and the caller runs it again. The default, 270, keeps one
+# call inside the prompt cache's five-minute life: a longer one makes the
+# caller's next turn write its whole context to the cache again.
 # A read that fails is retried once on the next tick, then exit 2. A pending
 # check and a mergeability GitHub has not yet computed count as still waiting.
 # One progress line per tick goes to stderr; stdout is the same contract.
@@ -521,13 +523,13 @@ def wait(ref, timeout, leave_easy=False, review=False):
             if lines is None:
                 return 2
             report(lines)
-            print(f"pr-blockers: timed out after {timeout:g}s with checks still pending")
+            print(f"pr-blockers: timed out after {timeout:g}s with checks still pending; run it again to keep waiting")
             return 4
         time.sleep(min(interval, left))
 
 
 def main(argv):
-    do_wait, leave_easy, review, timeout, refs = False, False, False, 540.0, []
+    do_wait, leave_easy, review, timeout, refs = False, False, False, 270.0, []
     it = iter(argv)
     for a in it:
         if a == "--wait":

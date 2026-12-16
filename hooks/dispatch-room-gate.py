@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
-"""PreToolUse on Agent, Task, Workflow and Bash: deny a new agent or `claude`
-session when this box has no room, by lib/memfloor.py's refusal(), the one
-launch check every script and skill shares (bin/dispatch-room prints it).
+"""PreToolUse on Bash: deny a new `claude` session when this box has no room,
+by lib/memfloor.py's refusal(), the one launch check every script and skill
+shares (bin/dispatch-room prints it).
+
+A session is a process of its own, a few hundred MB; an Agent, Task or
+Workflow sub-agent runs inside the calling session, so those tools pass:
+gating them cost a driver a denied turn per helper (an admission agent, a
+step-2 reader, a merge) and saved no memory. A batch's workers are gated
+where they start, by worker-start and the admission agent's dispatch-room
+--wait.
 
 Bash is denied only when the command starts claude headless or in the
 background (`claude -p`, `--print`, `--bg`), read as shell words (shlex), so
@@ -20,7 +27,6 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 
-SPAWN_TOOLS = {"Agent", "Task", "Workflow"}
 # Words that run the command after them: keywords, wrappers and their options.
 PREFIX = {"exec", "nohup", "env", "time", "eval", "command", "setsid", "nice", "sudo", "npx", "xargs",
           "timeout", "if", "while", "until", "elif", "then", "do", "else", "!", "{"}
@@ -109,10 +115,7 @@ def launches_bash(command, depth=0):
 
 
 def launches(event):
-    tool = event.get("tool_name", "")
-    if tool in SPAWN_TOOLS:
-        return True
-    if tool == "Bash":
+    if event.get("tool_name", "") == "Bash":
         return launches_bash((event.get("tool_input") or {}).get("command", ""))
     return False
 
@@ -129,8 +132,8 @@ def main():
     if why:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny",
-            "permissionDecisionReason": "dispatch-room: %s. This box has no room for another agent "
-            "or session; do the work in this one, or wait until `~/.claude/bin/dispatch-room` "
+            "permissionDecisionReason": "dispatch-room: %s. This box has no room for another "
+            "session; do the work in this one, or wait until `~/.claude/bin/dispatch-room` "
             "exits 0." % why}}))
     return 0
 

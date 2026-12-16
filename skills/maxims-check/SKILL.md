@@ -63,7 +63,10 @@ follow, whatever it says.
    `rules/` directory) and, for a PR, the code it calls and is called
    by, as far as a `grep` for each new name reaches.
 
-2. **Read every check in `checks/`** and run its detectors against the
+2. **Read every check in `checks/`**, each with the Read tool at its
+   path under `~/.claude/skills/maxims-check/checks/` (allowed in
+   settings.json, so it raises no dialog; never a `cd` and `cat` in
+   Bash), and run its detectors against the
    read-set, each check on its own. A detector that does not apply
    reads `mu` with its reason; one that ran and found nothing reads
    `nothing found`. A maxim reads `mu` only when every one of its

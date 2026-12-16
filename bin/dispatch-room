@@ -6,21 +6,26 @@
 #                        asks again every 30 s (DISPATCH_ROOM_INTERVAL seconds,
 #                        for tests) until there is room, in place of a
 #                        hand-written sleep loop, then prints the room line,
-#                        exit 0; past --timeout (default 540, under the Bash
-#                        tool's ten-minute ceiling) the no-room line, exit 1
+#                        exit 0; past --timeout the no-room line, exit 1, and
+#                        the caller asks again. The default, 270 s, keeps one
+#                        call inside the prompt cache's five-minute life: a
+#                        longer one makes the caller's next turn write its
+#                        whole context to the cache again (2026-12-15's batches
+#                        paid ~$97 for it, 8% of their spend)
 #
 # The one launch check, lib/memfloor.py's refusal(), for every script, skill
-# and hook that starts a claude session or agent (hooks/dispatch-room-gate.py
-# for the Agent and Workflow tools and a `claude -p` typed into Bash): how
-# many run at once is this machine's load, read now, never a fixed count. The limits are config.json's
-# limits.dispatch: mem_available_floor_gb (available RAM, swap not counted)
-# and load_per_core_ceiling (the 1-minute load over the core count). The
-# reading is lib/memfloor.py's; the test is its refusal(). What cannot be
-# read (no /proc/meminfo off Linux, no limit in config) refuses nothing and
-# the line says so. $CLAUDE_PROC names a faked /proc, for tests.
+# and hook that starts a claude session (hooks/dispatch-room-gate.py for a
+# `claude -p` or `--bg` typed into Bash): how many run at once is this
+# machine's memory, read now, never a fixed count. The limits are
+# config.json's limits.dispatch: mem_available_floor_gb (available RAM, swap
+# not counted), psi_full_avg60_ceiling (the memory-stall share of the last
+# minute) and load5_per_core_ceiling (a CPU backstop). The reading is
+# lib/memfloor.py's; the test is its refusal(). What cannot be read (no
+# /proc/meminfo off Linux, no limit in config) refuses nothing and the line
+# says so. $CLAUDE_PROC names a faked /proc, for tests.
 #
-#   room: 3.8 GB available (floor 2.0), load 0.12 per core of 16 (ceiling 0.75)
-#   no room: 1.4 GB available, under the 2.0 GB floor; load 0.12 per core of 16 (ceiling 0.75); not starting
+#   room: 3.8 GB available (floor 2.0), memory pressure 2% full avg60 (ceiling 15%), load5 0.12 per core of 16 (ceiling 3.00)
+#   no room: memory pressure 31% full avg60, at or over the 15% ceiling; 2.9 GB available (floor 2.0), load5 1.90 per core of 16 (ceiling 3.00); not starting
 #   1.5 GB available + 1.0 GB swap, under the 3.0 GB floor; not starting
 import os
 import sys
@@ -30,6 +35,8 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import memfloor  # noqa: E402
+
+WAIT_S = 270.0  # one call's longest wait: under the prompt cache's five minutes
 
 
 def usage():
@@ -55,7 +62,7 @@ def main(argv):
         every = float(os.environ.get("DISPATCH_ROOM_INTERVAL") or 30)
     except ValueError:
         return usage()
-    deadline = time.monotonic() + (540.0 if timeout is None else timeout)
+    deadline = time.monotonic() + (WAIT_S if timeout is None else timeout)
     while True:
         why, line = memfloor.check()
         if not why or not wait or time.monotonic() + every > deadline:
