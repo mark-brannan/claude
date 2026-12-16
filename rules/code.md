@@ -122,7 +122,7 @@ criteria in `config.json`.
   with `pr-blockers --wait --leave-easy`, pull the fixer's commit, then push
   once. The author takes such a thread only once the fixer has replied
   declining or leaving it, or the run ended with no fixer; one it left for
-  the owner goes under Decide.
+  the owner takes the bot-thread exits below.
 - **Before the push,** the suite runs locally on the commit being pushed:
   whole when it takes about a minute; narrowed above that, with output
   showing the changed tests ran (a `-k` that selects none is green by
