@@ -101,8 +101,8 @@
 #
 # pr waits for a pull request to leave the open state: it reads the state
 # every 30 s and prints MERGED or CLOSED (exit 0), or OPEN once --timeout
-# seconds have passed (default 540, under the Bash tool's ten-minute ceiling;
-# exit 4). A read that fails twice running is exit 2.
+# seconds have passed (default 270, inside the five-minute prompt-cache
+# lifetime; a caller that needs longer calls again; exit 4). A read that fails twice running is exit 2.
 #
 # spend says who on this host spent the meter since --since (epoch seconds or ISO UTC):
 # every assistant message stamped at or after it, priced by lib/claude_costing,
@@ -827,7 +827,7 @@ def main(argv):
     w = sub.add_parser("wrapping")
     w.add_argument("parent")
     p = sub.add_parser("pr")
-    p.add_argument("--timeout", type=float, default=540.0)
+    p.add_argument("--timeout", type=float, default=270.0)
     p.add_argument("ref")
     sp = sub.add_parser("spend")
     sp.add_argument("--since", required=True)
