@@ -1334,3 +1334,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261215t035305z
 - own-hand-off take: only the branch PR, branch, a local path or an origin tree/blob URL count as the link's work; only reflog commit entries count as the session's commits; last-Stop state in a TMPDIR sidecar Undo: widen link_scope or the reflog subject test; revert ([#626](https://github.com/mark-brannan/claude/pull/626))
+
+### 20261216t200528z
+- limits.grind.graphql_floor 1000; ratio check at 20% off the 3-log median; fixer_model: Opus for threads on governing paths and blocker/should on high-rated PRs, Sonnet otherwise; runnable = ungated and no needs on a gated child's PR ([#631](https://github.com/mark-brannan/claude/pull/631))
