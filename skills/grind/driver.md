@@ -7,7 +7,8 @@ block. The brief is `/scoping`'s [on-the-yes.md](../scoping/on-the-yes.md):
 order, rounds and their cap, arete, maxims, walk, close. This file is
 what those leave open, the Workflow's shape, and where a grind batch
 differs: `prt` is the merge gate, a head CI's review could not cover
-gets the driver's own, and the batch's budget and clock end new work.
+gets the driver's own, and the batch's target and clock end new work,
+in steps: SKILL.md §3, "The bands".
 
 ## The script
 
@@ -33,6 +34,8 @@ the harness then refuses from the shared checkout, `cd` or not.
   on `haiku` makes the stop check, then waits for room in one Bash call
   at the tool's longest timeout, `~/.claude/bin/dispatch-room --wait`,
   and again, after a stop check, when that ends with no room (exit 1).
+  One call returns within the prompt cache's five minutes, so each loop
+  turn reads its context warm.
   Admissions run in series across the whole script, so starts are
   spaced and each reads the machine after the last. No semaphore and no
   worker count.
@@ -47,7 +50,19 @@ the harness then refuses from the shared checkout, `cd` or not.
   `stop=` line; exit 1). With no clock, leave the flag out. Stopped: do
   nothing, return `not-dispatched`; the first one ends admission. A
   child past step 0 runs to its end, its fix rounds and its merge
-  included; the round cap bounds it.
+  included; the round cap bounds it, and so do the wrap check and the
+  hard stop.
+- **The wrap check** is step 2's, made before a fixer, the driver's own
+  review or a verdict agent starts:
+
+  ```sh
+  ~/.claude/bin/grind-watch wrapping <parent-id>
+  ```
+
+  It prints `clear`, or `wrapping:` and the parent's `wrap=` or
+  `stop=hard` line (exit 1): the batch is past its target. Wrapping:
+  start none of the three; the child ends `left`, its why `wrap up:`
+  and then `prt`'s line. A `merge` still runs: it is one command.
 - **One line back.** Every agent returns against a schema, and a worker's
   `note` travels whole to every later step for its child.
 - **The parent's log is the run's memory.** A worker logs
@@ -95,8 +110,10 @@ Do the work and open the PR to the PR-ownership rules in
 ~/.claude/rules/code.md, then `~/.claude/bin/work-item log <parent-id>
 child=<n> pr=<owner/repo>#<pr>`. Bring it to green with
 `~/.claude/bin/pr-blockers --wait <owner/repo>#<pr>`, the ref in that
-form, in the foreground at the Bash tool's longest timeout: never in the
-background, never a sleep loop, never the Monitor tool. Work the threads
+form, in the foreground at the Bash tool's longest timeout, and again
+while it exits 4 (timed out, checks
+still pending): never in the background, never a sleep loop, never the
+Monitor tool. Work the threads
 open then to ~/.claude/skills/pickup/SKILL.md section 6, one at a time,
 each resolved with `~/.claude/bin/gh-resolve-thread <thread id>`. Never
 merge, never add a label, file no issue. A call a guard or the
@@ -146,6 +163,10 @@ same for every plan:
 A `you` is for want of a verdict when its `why` says "no visual-clear
 verdict for this head" or "no CI verdict on this head".
 
+A GitHub rate limit, at any step, is a wait and never an outcome: the
+agent returns the reset time the error names, and the script runs the
+same step again once it has passed. No child ends `left` on a quota.
+
 A nit never holds a PR. `push` is `prt`'s rule (its header): when every
 open thread is a `[nit]` or `[easy]` it reads `last`, and the fixer ends
 each one in that push under `rules/code.md`, "A nit never reaches me":
@@ -158,7 +179,10 @@ only, so a fresh review's nits open no new round.
 sentence about the claim and step 7 go. Step 1 is
 `~/.claude/bin/worker-start -C <repo> --pr <pr> --worktree
 <repo>/.claude/worktrees/fix-<pr>-<round>`, alone in its Bash call, the
-start-sha check made with `git -C`. `<push>` is step 2's, or `none` once
+start-sha check made with `git -C`; refused for room, it runs
+`~/.claude/bin/dispatch-room --wait`, one Bash call at the tool's
+longest timeout, again until it
+exits 0, then the start line again. `<push>` is step 2's, or `none` once
 the script has seen a `last`. "Never call EnterWorktree" and `/pickup`
 §1's shell block follow it.
 
@@ -208,15 +232,23 @@ longest timeout it takes, armed again each time it expires and stopped
 when the script returns; it prints no line twice:
 
 ```sh
-~/.claude/bin/grind-watch driver --session <session id> --clock <clock, epoch seconds>
+~/.claude/bin/grind-watch driver --session <session id> --parent <parent-id> --clock <clock, epoch seconds>
 ```
 
 - `STOP clock`:
   `~/.claude/bin/work-item log <parent-id> stop=clock`. The stop check
   does the rest. With no clock, leave the flag out. The budget is the
-  batch's, one for every plan: the batch session's watch logs
-  `stop=budget` on every parent, and the stop check reads it. The plan's
+  batch's, one for every plan: the batch session reads the meter and
+  logs `stop=taper`, `stop=target`, `wrap=` and `stop=hard` on the
+  parent as each band is reached (`stop=budget` where there is no
+  meter), and the stop check and the wrap check read them. The plan's
   share is a target to pace by, never a stop.
+- `WRAP`: the batch is past its target. The wrap check does the rest;
+  the walk starts the moment the script returns.
+- `STOP hard`: stop the Workflow now and resume nothing. Every child
+  with no outcome is logged `child=<n> outcome=left pr=<its PR, if one
+  is open> hard stop`, its branch and PR left as they are for a later
+  batch, and the walk is written at once.
 - `STALL <agent> <tool> <call>` names an agent whose last tool call has
   had no answer for `limits.grind.stall_minutes` past that call's own
   timeout. A Skill or
@@ -233,7 +265,9 @@ down or wants a hand-off starts no new child and resumes none: a running
 child finishes, its own fix rounds included, and returns its outcome
 (`queued` and `left` count), then the hand-off is written. It never stops
 one partway (`/pickup` §1); a hung one (`STALL`) is the exception, ended
-`left: hung`, not resumed, named in the hand-off. A notice that is not the
+`left: hung`, not resumed, named in the hand-off; the batch's wrap-up,
+which cuts its fix rounds short, and its hard stop are the others. A
+notice that is not the
 Workflow's, the watch's or the user's goes to a fresh sub-agent as its
 task; the driver reads the one line it returns. A winding-down driver
 starts none for it: the notice goes into the hand-off.
@@ -257,8 +291,8 @@ it, and pushed `HEAD:main`, a refused push answered by merging
   cannot be read is named as missing, with why, never dropped. An actual
   nobody measured is logged `actual=unmeasured`, never a typed guess;
   `python3 ~/.claude/lib/agent_est.py actual <id>` prints the sessions' share.
-- **The stop that ended it:** all done, clock, budget, meter, PR cap or
-  `stop=`.
+- **The stop that ended it:** all done, clock, taper, target, hard stop,
+  budget, PR cap or `stop=`.
 
 The close adds the cards a child carries: for each child merged and each
 report written, every agent-owned card it carries is logged

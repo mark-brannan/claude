@@ -23,7 +23,7 @@
   },
   "limits": {
     "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
-    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "dispatch.mem_available_floor_gb", "dispatch.load_per_core_ceiling"],
+    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min"],
     "orchestrate": {
       "budget_usd": 60,
       "pr_cap": 0,
@@ -43,14 +43,23 @@
       "hours": 0,
       "pr_cap": 0,
       "fill_pct": 150,
+      "bench_pct": 250,
+      "margin_share": 0.25,
+      "margin_max_pct": 5,
+      "meter_minutes": 10,
+      "hard_grace_minutes": 10,
       "questions": 3,
       "stall_minutes": 5,
       "driver_restarts": 1,
-      "survey_slice_rows": 400
+      "survey_slice_rows": 400,
+      "graphql_floor": 1000
     },
     "dispatch": {
+      "source": "lib/memfloor.py dispatch_room() and bin/reap-idle-sessions read these. Pencil, set 2026-12-16 from ~/.local/state/mem-sample/samples.jsonl (3,531 one-minute samples, 12-14 to 12-16): 1-minute load tracked memory pressure (r 0.95 with PSI full avg60), so the gate reads the pressure itself; full avg60 at 15% would have shut 45 of 105 drain minutes on 12-15 where load1 at 0.75/core shut 74. load5 at 3.0/core is a CPU backstop only (estimated load5 over 3.0/core in 13 of those 105 minutes)",
       "mem_available_floor_gb": 2.0,
-      "load_per_core_ceiling": 0.75
+      "psi_full_avg60_ceiling": 15,
+      "load5_per_core_ceiling": 3.0,
+      "reap_idle_after_min": 30
     }
   },
   "unattended_merge": {

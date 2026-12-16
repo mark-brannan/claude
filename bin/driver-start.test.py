@@ -43,7 +43,8 @@ case "$1" in
     printf 'Starting background service\342\200\246\nbackgrounded \302\267 3aa1df25\n  claude agents             list sessions\n' ;;
   auth) [ -n "$STUB_LOGGED_OUT" ] && { echo '{"loggedIn": false, "authMethod": "none"}'; exit 1; }
     echo '{"loggedIn": true}' ;;
-  agents) echo '[{"id": "0000aaaa", "sessionId": "x"}, {"id": "3aa1df25", "sessionId": "3aa1df25-b265-443b-8cc2-40e2313ef52c"}]' ;;
+  agents) [ -n "$STUB_AGENTS" ] && { echo "$STUB_AGENTS"; exit 0; }
+    echo '[{"id": "0000aaaa", "sessionId": "x"}, {"id": "3aa1df25", "sessionId": "3aa1df25-b265-443b-8cc2-40e2313ef52c"}]' ;;
   logs) [ -z "$STUB_NO_LINK" ] && printf '\033[1m/remote-control is active \302\267 at \033[4mhttps://claude.ai/code/session_01YKXwAD8LvCtzSVyNvDgUcb\033[0m\n' ;;
 esac
 exit 0
@@ -157,7 +158,7 @@ class DriverStart(unittest.TestCase):
         r = self.run_tool(PARENT, STUB_LOGGED_OUT="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("claude auth login", r.stderr)
-        self.assertEqual(self.calls(), ["auth status"])
+        self.assertEqual(self.calls(), ["agents --json", "auth status"])
         self.assertEqual(self.logged(), [])
 
     def test_under_the_memory_floor_is_refused_with_the_numbers(self):
@@ -235,6 +236,26 @@ class DriverStart(unittest.TestCase):
         self.logged_driver(self.OLD)
         self.register(self.OLD, 4242)
         self.assert_refused(self.run_tool(PARENT), "live")
+
+    def listed(self, sid, name):
+        return json.dumps([{"id": sid[:8], "sessionId": sid, "name": name, "state": "working"}])
+
+    def test_a_named_driver_the_log_does_not_know_is_refused(self):
+        # 2026-12-12: a first start cut off before driver_session= landed; the second made two.
+        self.register(self.OLD, 4242)
+        r = self.run_tool(PARENT, STUB_AGENTS=self.listed(self.OLD, "Driver %s: batch-x 2026-11-06" % PARENT))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("already has a running driver session, %s" % self.OLD, r.stderr)
+        self.assertEqual([c for c in self.calls() if c.startswith("--bg")], [])
+        self.assertEqual(self.logged(), [])
+
+    def test_a_dead_or_other_named_session_does_not_refuse(self):
+        self.register(self.OLD, 4242, alive=False)
+        r = self.run_tool(PARENT, STUB_AGENTS=self.listed(self.OLD, "Driver %s: batch-x" % PARENT))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        other = "Driver %sff: batch-y" % PARENT
+        r = self.run_tool(PARENT, STUB_AGENTS=self.listed(self.OLD, other))
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_a_parked_driver_is_refused(self):
         # Idle while the user prompts elsewhere is how a driver waits on its workflow.
@@ -322,6 +343,18 @@ class DriverStart(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.moves(), ["release"])
         self.assertTrue(any(" relay 1 " in c for c in self.calls() if c.startswith("--bg")), self.calls())
+
+    def test_memory_pressure_refuses_a_start_but_not_a_relay(self):
+        (self.proc / "pressure").mkdir()
+        (self.proc / "pressure" / "memory").write_text(
+            "some avg10=60.00 avg60=55.00 avg300=20.00 total=1\nfull avg10=50.00 avg60=45.00 avg300=15.00 total=1\n")
+        r = self.run_tool(PARENT)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("memory pressure 45% full avg60, at or over", r.stderr)
+        self.assertEqual(self.calls(), [])
+        r = self.relay()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.moves(), ["release"])
 
     def test_relay_from_a_non_holder_is_refused(self):
         self.has_driver("old-1")

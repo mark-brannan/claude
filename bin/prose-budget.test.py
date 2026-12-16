@@ -426,6 +426,13 @@ class LandAloneTest(RepoCase):
         self.assertEqual(len(f), 1)
         self.assertIn("scripts/foo.py", f[0]["message"])
 
+    def test_allow_relax_waives_land_alone(self):
+        self.config({})
+        self.stage("RUNBOOK.md", "scripts/foo.py")
+        code, out, err = self.cli("--staged", "--allow-relax")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("land_alone: waived by --allow-relax -- also changed: scripts/foo.py", err)
+
     def test_allowlisted_neighbours_pass(self):
         self.config({"land_alone": {"with": ["README.md", "CLAUDE.md", "reference/**"]}})
         self.stage("RUNBOOK.md", "README.md", "CLAUDE.md", "reference/x.md", "runbooks/y.md")
@@ -500,6 +507,21 @@ class ConfigRelaxTest(RepoCase):
         f = self.config_findings("--staged")
         self.assertEqual(len(f), 1)
         self.assertIn("voice.allow: +1 (robust policy)", f[0]["message"])
+
+    def test_allow_relax_lets_a_raise_ride_beside_other_edits(self):
+        self.start({"lines": {"README.md": 10}})
+        self.stage_config({"lines": {"README.md": 40}}, "docs/x.md")
+        self.assertEqual(self.config_findings("--staged", "--allow-relax"), [])
+        code, _, err = self.cli("--staged", "--allow-relax")
+        self.assertIn("waived by --allow-relax -- lines.README.md: 10 -> 40", err)
+
+    def test_allow_relax_keeps_the_headroom_rule(self):
+        self.start({"lines": {"README.md": 10}})
+        self.write("README.md", "a\n" * 30)
+        self.stage_config({"lines": {"README.md": 31}})
+        self.git("add", "README.md")
+        f = self.config_findings("--staged", "--allow-relax")
+        self.assertEqual(len(f), 1, f)
 
     def test_tightening_beside_other_edits_passes(self):
         self.start({"lines": {"README.md": 40}, "voice": {"allow": ["a", "b"]}})

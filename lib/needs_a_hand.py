@@ -562,6 +562,21 @@ def gather(home=None, now=None, github=False, save=True, run=gh, cfg=None, host=
         return merge(found, ran, now, store_dir(home), save=False)
 
 
+def cached(home=None, now=None):
+    """The list as the store last held it, oldest first, with no collector run:
+    for a caller that cannot wait on git. Empty when there is no store."""
+    now = time.time() if now is None else now
+    out = []
+    for key, v in _read_store(os.path.join(store_dir(home), "items.json")).items():
+        first = _epoch(v.get("first_seen"))
+        if first is None or not v.get("text"):
+            continue
+        out.append({"id": key, "collector": v.get("collector", ""), "source": str(v.get("source") or "needs-a-hand"),
+                    "text": str(v["text"]), "first_seen": v["first_seen"],
+                    "age_days": max(0, int((now - first) // 86400))})
+    return sorted(out, key=lambda i: (i["first_seen"], i["source"], i["text"]))
+
+
 def public(it):
     """An item as the list prints it."""
     return {k: it[k] for k in ("id", "source", "text", "first_seen", "last_seen", "age_days", "url") if k in it}

@@ -13,8 +13,8 @@
 # a Decide line becomes one Needs-ruling card, and pull/1 is not pull/12;
 # spend is priced from the agent's transcript and recorded as one
 # critical-review row; the queue line is only printed unless --merge, and
-# --merge enforces the criteria; clean removes only the prt-* worktrees
-# nothing claims.
+# --merge enforces the criteria and puts the merge label on as the agent
+# App; clean removes only the prt-* worktrees nothing claims.
 # `gh` is a stub serving fixtures; every call it gets is logged.
 #
 # A run of prt is the whole program, executed in this process (run_prt), and
@@ -79,8 +79,8 @@ def answer(a, S, print, leave, err):
         with open(os.path.join(S, name), "a") as f:
             f.write(line + "\n")
     note("calls", " ".join(a))
-    if a[:2] == ["pr", "comment"]:
-        note("comment-env", os.environ.get("AGENT_BOT_OFF", ""))
+    if a[:2] == ["pr", "comment"] or (a[:1] == ["api"] and "-X" in a):
+        note("write-env", os.environ.get("AGENT_BOT_OFF", ""))
     def arg(flag):
         return a[a.index(flag) + 1] if flag in a else None
     def fixture(name, default):
@@ -212,17 +212,21 @@ FORM = "## Substantive:\n- skills/x/decided.md: form\n- skills/x/decided.md: for
 CALLER = ".github/workflows/review.yml"
 
 
-def ci_runs(verdict, workflow=CALLER, app="github-actions"):
-    """head_runs' GraphQL reply: a base-branch caller of the shared review, and a triage notice."""
+def ci_runs(verdict, workflow=CALLER, app="github-actions", reviewed=True):
+    """head_runs' GraphQL reply: a base-branch caller of the shared review, a triage
+    notice, and, where triage did not skip and reviewed holds, the review job's run."""
     uses = "jobs:\n  review:\n    uses: mark-brannan/.github/.github/workflows/claude-review.yml@main\n"
+    runs = [{"name": "review / triage", "status": "COMPLETED", "conclusion": "SUCCESS",
+             "startedAt": "2026-01-01T00:00:00Z",
+             "annotations": {"nodes": [{"message": f"review triage: {verdict}"}]}}]
+    if reviewed and not verdict.startswith("skip"):
+        runs.append({"name": "review / review", "status": "COMPLETED", "conclusion": "SUCCESS",
+                     "startedAt": "2026-01-01T00:01:00Z", "annotations": {"nodes": []}})
     return json.dumps({"data": {"repository": {
         "callers": {"entries": [{"path": CALLER, "object": {"text": uses}}]},
         "object": {"checkSuites": {"pageInfo": {"hasNextPage": False}, "nodes": [{
             "app": {"slug": app}, "workflowRun": {"file": {"path": workflow}},
-            "checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": [{
-                "name": "review / triage", "status": "COMPLETED", "conclusion": "SUCCESS",
-                "startedAt": "2026-01-01T00:00:00Z",
-                "annotations": {"nodes": [{"message": f"review triage: {verdict}"}]}}]}}]}}}}})
+            "checkRuns": {"pageInfo": {"hasNextPage": False}, "nodes": runs}}]}}}}})
 PRS = [
     node(1, lines=5),
     node(2, paths=("hooks/a.sh",), lines=20),
@@ -383,7 +387,7 @@ class PrtTest(unittest.TestCase):
         stamp = f"<!-- claim-stamp sid=99999999 epoch={int(time.time())} machine=host-1 -->"
         (T / "stub" / "comments-5.json").write_text(json.dumps([{"id": 1, "body": stamp}]))
         env = {k: v for k, v in os.environ.items()
-               if k not in ("CI", "GITHUB_ACTIONS", "CLAUDE_CLAIM_STAMP", "XDG_CACHE_HOME")}
+               if k not in ("CI", "GITHUB_ACTIONS", "CLAUDE_CLAIM_STAMP", "XDG_CACHE_HOME", "AGENT_BOT_OFF")}
         cls.env = {**env, "PATH": f"{T / 'bin'}:{os.environ['PATH']}", "HOME": str(T / "home"),
                    "PRT_STUB": str(T / "stub"), "WORK_ITEM_DIR": str(T / "items"),
                    "CLAUDE_CODE_SESSION_ID": SID, "CLAUDE_STATE_REPO": str(T / "nostate"),
@@ -718,7 +722,7 @@ class PrtTest(unittest.TestCase):
     def test_08_queue_prints_unless_merge_and_enforces_the_criteria(self):
         before = len(self.writes())
         out = self.prt("queue", f"{REPO}#9")
-        self.assertIn("@mergifyio queue", out)
+        self.assertIn("label merge", out)
         self.assertNotIn("refused", out)
         self.assertIn("unresolved thread", self.prt("queue", f"{REPO}#6"))
         self.assertNotIn("Pencil", self.prt("queue", f"{REPO}#6"), "pencils_block false: pencils do not block")
@@ -729,14 +733,26 @@ class PrtTest(unittest.TestCase):
         self.prt("queue", f"{REPO}#3", "--merge", "--said-yes", code=1)
         self.prt("queue", f"{REPO}#1", "--merge", "--said-yes", code=1)
         self.assertEqual(self.writes()[before:], [])
+        bot = json.dumps([{"event": "labeled", "label": {"name": "merge"}, "actor": {"login": "agent[bot]", "type": "Bot"}}])
+        for n in (9, 10, 2):
+            (self.T / "stub" / f"events-{n}.json").write_text(bot)
         self.prt("queue", f"{REPO}#9", "--merge")
         self.prt("queue", f"https://github.com/{REPO}/pull/10", "--merge", "--said-yes")
         self.prt("queue", f"https://github.com/{REPO}/pull/2", "--merge", "--said-yes")
-        self.assertEqual(self.writes()[before:], [f"pr comment 9 --repo {REPO} --body @mergifyio queue",
-                                                  f"pr comment 10 --repo {REPO} --body @mergifyio queue",
-                                                  f"pr comment 2 --repo {REPO} --body @mergifyio queue"])
-        self.assertEqual((self.T / "stub" / "comment-env").read_text().splitlines()[-1], "1",
-                         "the queue post goes as the user (AGENT_BOT_OFF=1): Mergify refuses the App")
+        # The merge label, as the agent App: no comment, and no AGENT_BOT_OFF, so
+        # the labeled event names the agent and touch-count never counts it the user's.
+        self.assertEqual(self.writes()[before:], [f"api -X POST repos/{REPO}/issues/{n}/labels -f labels[]=merge --silent"
+                                                  for n in (9, 10, 2)])
+        self.assertEqual((self.T / "stub" / "write-env").read_text().splitlines()[-3:], ["", "", ""],
+                         "the queue's label goes as the agent App, never AGENT_BOT_OFF=1")
+        # The shim fell back to the human: the label's event names a User, so it comes off and nothing is queued.
+        user = json.dumps([{"event": "labeled", "label": {"name": "merge"}, "actor": {"login": "o", "type": "User"}}])
+        (self.T / "stub" / "events-9.json").write_text(user)
+        before = len(self.writes())
+        self.prt("queue", f"{REPO}#9", "--merge", code=1)
+        self.assertEqual(self.writes()[before:], [f"api -X POST repos/{REPO}/issues/9/labels -f labels[]=merge --silent",
+                                                  f"api -X DELETE repos/{REPO}/issues/9/labels/merge --silent"])
+        (self.T / "stub" / "events-9.json").unlink()
         # pencils_block true makes a Pencil line a reason again.
         env = self.config("pencils.json", dict(CONFIG, unattended_merge=dict(CONFIG["unattended_merge"],
                                                                              pencils_block=True)))
@@ -900,10 +916,27 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(of("o/languette", paths=guards)["score"], 2)
         self.assertEqual(of("o/r", paths=guards)["score"], 0)
         self.assertEqual(of("o/languette", paths=("languette/scan.py",))["score"], 2)
+        self.assertEqual(of("o/languette", paths=("languette/rules/ask_first.py",))["score"], 2)
         self.assertEqual(of("o/languette", paths=("tools/scan.py", "run.py"))["score"], 0)
         self.assertEqual(of("o/r", paths=("hooks/a.sh",))["score"], 2)
         self.assertEqual(of("o/r", paths=("docs/adr.md",))["score"], 3)
         self.assertEqual(of("o/r", paths=("docs/agent_decisions.md",))["score"], 0)
+
+    def test_11_fixer_model_by_kind_of_fix(self):
+        """Sonnet for a mechanical fix, whatever the PR's size; Opus for threads on governing
+        text and for a [blocker] or [should] on a high-rated PR."""
+        mod = load_prt()
+
+        def model(**kw):
+            return mod.facts("o/r", node(1, **kw))["model"]
+
+        nit, should = (CLAUDE, "🤖 [nit] a word"), (CLAUDE, "🤖 [should] tighten y")
+        big = dict(lines=1000, paths=("hooks/a.sh",))  # rated high
+        self.assertEqual(model(**big, threads=(nit,), ci="FAILURE", mergeable="CONFLICTING"), "sonnet")
+        self.assertEqual(model(**big, threads=(should,)), "opus")
+        self.assertEqual(model(threads=(should,)), "sonnet", "a small code PR's should is the round-3 escalation's")
+        self.assertEqual(model(paths=("docs/adr.md",), threads=(nit,)), "opus")
+        self.assertEqual(model(paths=("docs/adr.md",), mergeable="CONFLICTING"), "sonnet")
 
     def test_11_agent_app_pr_is_worked_not_skipped(self):
         """A PR the agent App opened is an agent's, not a regenerating bot's."""
@@ -1357,7 +1390,7 @@ class PrtTest(unittest.TestCase):
                   "docs/sub/c.rst", "CLAUDE.md", "curia/q/question.md"):
             self.assertTrue(governing(p), p)
 
-    def test_20_a_head_the_ci_review_capped_gets_the_run_s_own_review(self):
+    def test_20_a_head_the_ci_review_missed_gets_the_run_s_own_review(self):
         head = f"{41:040d}"
         (self.T / "stub" / "graphql-c.json").write_text(page([node(41, repo="o/c")]))
         runs = self.T / "stub" / f"runs-{head}.json"
@@ -1390,9 +1423,57 @@ class PrtTest(unittest.TestCase):
         pr = node(1)
         pr["baseRefOid"] = None
         f = mod.read_review(mod.facts("o/r", pr))
-        self.assertEqual((f["review_capped"], mod.next_step(f, CONFIG["unattended_merge"])[0]), ("unknown", "wait"))
+        self.assertEqual((f["review_missed"], mod.next_step(f, CONFIG["unattended_merge"])[0]), ("unknown", "wait"))
         pb.touches_workflows = lambda *a: 1 / 0
-        self.assertIsNone(mod.read_review(mod.facts("o/r", node(1)))["review_capped"])
+        self.assertIsNone(mod.read_review(mod.facts("o/r", node(1)))["review_missed"])
+
+    def test_20b_a_head_whose_last_ci_review_ran_on_an_older_head_does_not_merge(self):
+        """wire-wright#35, head b35599d9: triage skipped it as a follow-up of 78e000e,
+        so CI's review never saw the merged head, and prt planned merge."""
+        head = f"{43:040d}"
+        (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w")]))
+        runs = self.T / "stub" / f"runs-{head}.json"
+        followup = ("skip (follow-up: no risky path or governing document changed since the last "
+                    "reviewed head (78e000e))")
+        # green, with the review workflow absent from the head: only another workflow's run
+        no_triage = json.loads(ci_runs("unused"))
+        suite = no_triage["data"]["repository"]["object"]["checkSuites"]["nodes"][0]
+        suite["workflowRun"]["file"]["path"] = ".github/workflows/ci.yml"
+        suite["checkRuns"]["nodes"] = [{"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS",
+                                        "startedAt": "2026-01-01T00:00:00Z", "annotations": {"nodes": []}}]
+        unreviewed = ci_runs("default (reviewed; the tier is substantive-check's)", reviewed=False)
+        for reply, why in ((ci_runs(followup), "follow-up: no risky path"),
+                           (json.dumps(no_triage), "no triage notice found"),
+                           (unreviewed, "no review run found")):
+            runs.write_text(reply)
+            f = self.plan("o/w#43", "--dry-run")[43]
+            self.assertEqual((f["next"], f["own_review"]), ("wait", True), why)
+            self.assertIn(why, f["why"])
+            self.assertIn("own review is due", f["why"])
+        # a head nothing has run on yet is the user's as before, no own review spent on it
+        (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w", ci=None)]))
+        suite["checkRuns"]["nodes"] = []
+        runs.write_text(json.dumps(no_triage))
+        f = self.plan("o/w#43", "--dry-run")[43]
+        self.assertEqual((f["next"], f["own_review"]), ("you", False))
+        self.assertIn("not green", f["why"])
+        (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w")]))
+        # the run's own review of the head hands it off
+        items = self.T / "followup-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        runs.write_text(ci_runs(followup))
+        self.prt("verdict", "o/w#43", head, "reviewed", "--by", "agent-r", env=env)
+        self.assertEqual(self.plan("o/w#43", "--dry-run", env=env)[43]["next"], "merge")
+
+    def test_20c_a_languette_rules_only_diff_waits_for_the_owner_s_yes(self):
+        """Every module in the languette package runs in every session's hook path."""
+        (self.T / "stub" / "graphql-languette.json").write_text(page([
+            node(44, repo="o/languette", paths=("languette/rules/ask_first.py",))]))
+        f = self.plan("o/languette#44", "--dry-run")[44]
+        self.assertEqual(f["next"], "you")
+        self.assertIn("safety path: languette/rules/ask_first.py", f["why"])
+        self.assertIn("no yes from the owner", f["why"])
 
     def test_21_a_push_event_twin_s_red_beside_a_green_pr_event_run_reads_green(self):
         """searoom#295, head b059838: CI's push run 48529758532 failed goldens on the

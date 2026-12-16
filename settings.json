@@ -49,6 +49,8 @@
       "Bash(~/.claude/bin/pr-blockers *)",
       "Bash(~/.claude/bin/grind-watch *)",
       "Bash(~/.claude/bin/dispatch-room *)",
+      "Bash(~/.claude/bin/reap-idle-sessions *)",
+      "Read(~/.claude/skills/maxims-check/checks/**)",
       "Bash(~/.claude/bin/prose-budget *)",
       "Bash(~/.claude/bin/worklist)",
       "Bash(~/.claude/bin/worklist *)",
@@ -73,7 +75,26 @@
       "Bash(andon)",
       "Bash(andon pull)",
       "Bash(andon status)",
+      "Bash(~/.claude/bin/board-page stop)",
+      "Bash(board-page stop)",
+      "Bash(gh run cancel *)",
       "Bash(~/home-automation/bridge/announce *)"
+    ],
+    "ask": [
+      "Bash(gh repo create:*)",
+      "Bash(gh repo fork:*)",
+      "Bash(gh api *user/repos*)",
+      "Bash(gh api *orgs/*/repos*)",
+      "Bash(gh api *repos/*/forks*)",
+      "Bash(gh api *repos/*/generate*)",
+      "Bash(gh api *graphql*createRepository*)",
+      "Bash(gh api *graphql*cloneTemplateRepository*)",
+      "mcp__github-pat__create_repository",
+      "mcp__github-pat__fork_repository",
+      "mcp__plugin_github_github__create_repository",
+      "mcp__plugin_github_github__fork_repository",
+      "mcp__github__create_repository",
+      "mcp__github__fork_repository"
     ],
     "deny": [
       "Bash(git reset --hard:*)",
@@ -214,6 +235,15 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/gh-api-ruleset-allow.py\"; [ -f \"$h\" ] && python3 \"$h\"; true"
+          }
+        ]
+      },
+      {
         "matcher": "mcp__claude-code-remote__add_repo",
         "hooks": [
           {
@@ -271,7 +301,7 @@
         ]
       },
       {
-        "matcher": "Agent|Task|Workflow|Bash",
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
@@ -561,6 +591,9 @@
         "private_repos": "mark-brannan/claude_prompts_scratch",
         "guard_worktrees": true,
         "guard_worktrees_foreign": false,
+        "guard_review_threads": true,
+        "review_thread_logins": "mark-brannan-agent[bot]",
+        "signed_comments_signature": "🤖 .+ · [^ ]+ · {session}",
         "record_decisions": true
       }
     }

@@ -31,6 +31,20 @@ class LiveCwds(unittest.TestCase):
                 p.kill()
                 p.wait()
 
+    def test_cwd_pids_maps_a_child_pid_to_its_dir(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = os.path.realpath(d)
+            p = subprocess.Popen(["sleep", "30"], cwd=d)
+            try:
+                self.assertEqual(proccwd.cwd_pids().get(p.pid), d)
+            finally:
+                p.kill()
+                p.wait()
+
+    def test_cwd_pids_without_proc_is_none(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(proccwd.cwd_pids(d))
+
     def test_no_proc_and_not_macos_is_none(self):
         with tempfile.TemporaryDirectory() as d:
             if sys.platform != "darwin":

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # agent-decision -- append an agent's pencil call to the decisions logs.
 #
-#   agent-decision [--repo <dir>] [--curia <id>]... [--undo <text>]
+#   agent-decision [--repo <dir | owner/name>] [--curia <id>]... [--undo <text>]
 #                  [--pr <n>] [--link <url>] [--said <url>] <the call>
 #   agent-decision [--repo <dir>] list [--all]
 #   agent-decision [--repo <dir>] read-from <stamp>
@@ -47,7 +47,7 @@
 #   - The call and its undo are read against the record by a headless model
 #     (JUDGE): the --said words first, then every issue the PR body names
 #     and the PR's touched docs/, rules/ and CLAUDE.md as they stand on the
-#     base branch. A
+#     base branch, text only (an image there is no record). A
 #     call that contradicts a sentence there is refused with the sentence
 #     quoted; the agent writes the Reversed line instead. The judge runs
 #     with no hooks, settings or tools, on the record alone (about 2k tokens,
@@ -169,7 +169,21 @@ def append(path, bullet, now, header=""):
         os.write(fd, with_entry(old, bullet, stamp, header)[len(old):])
 
 
+OWNER_NAME = re.compile(r"[\w.-]+/([\w.-]+)")
+
+
 def repo_root(given):
+    """The checkout's top directory: --repo's dir, else the cwd's. An
+    owner/name --repo that is no directory means the checkout here or at
+    ~/<name> whose origin is that repo."""
+    m = OWNER_NAME.fullmatch(given or "")
+    if m and not os.path.isdir(given):
+        for where in (".", os.path.join(os.path.expanduser("~"), m.group(1))):
+            root = repo_root(where) if os.path.isdir(where) else None
+            url = gitrun.run("-C", root, "config", "--get", "remote.origin.url").stdout.strip() if root else ""
+            if re.search(r"(github\.com[:/]|/git/)%s(\.git)?/?$" % re.escape(given), url, re.I):
+                return root
+        return None
     out = gitrun.run("-C", given or ".", "rev-parse", "--show-toplevel")
     return os.path.realpath(out.stdout.strip()) if out.returncode == 0 else None
 
@@ -308,10 +322,22 @@ def pr_record(root, tag):
     if paths and gitrun.run("-C", root, "fetch", "-q", "origin", base).returncode != 0:
         raise OSError(f"cannot fetch origin/{base} for the governing paths")
     for path in paths:
-        r = gitrun.run("-C", root, "show", f"FETCH_HEAD:{path}")
+        r = gitrun.run("-C", root, "show", f"FETCH_HEAD:{path}", binary=True)
         if r.returncode == 0:  # a path new in this PR has no base version to answer to
-            out.append((f"{path} on {base}", r.stdout))
+            text = as_text(r.stdout)
+            if text is not None:
+                out.append((f"{path} on {base}", text))
     return out
+
+
+def as_text(blob):
+    """The blob as text, or None for an image or other binary under docs/: decoded,
+    it is replacement characters at about one token each, which filled the record
+    and spent the judge's budget before it could answer (portolani#89's PNGs).
+    A text file in another encoding stays, its odd bytes replaced."""
+    if b"\0" in blob[:8000]:  # git's own binary test
+        return None
+    return blob.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
 def frame(label, body):
@@ -379,12 +405,18 @@ def judged(call, undo, record, tag=""):
     the refusal. The record is handed over on stdin; nothing else is."""
     text = "\n\n".join(frame(label, body) for label, body in fit(record, RECORD_CAP))
     prompt = f"Call: {call}\nUndo: {undo or '(none given)'}\n\nThe record:\n\n{text}\n"
-    why = ""
     try:
         result, why = ask_judge(prompt, tag)
+    except (OSError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
+        return f"the judge failed ({e!r}); nothing logged"
+    if why:  # no room, a spent budget, a down CLI: the record was never the problem
+        return f"the judge gave no verdict ({why}); nothing logged"
+    try:
         verdict = json.loads(result.strip().strip("`").removeprefix("json").strip())
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
-        return f"the judge could not read the record ({why or e}); nothing logged"
+    except (ValueError, AttributeError) as e:
+        return f"the judge's reply was not a verdict ({e}); nothing logged"
+    if not isinstance(verdict, dict):
+        return f"the judge's reply was not a verdict ({result.strip()[:80]!r}); nothing logged"
     if str(verdict.get("verdict", "")).lower().startswith("contradict"):
         return (f"the call contradicts {verdict.get('source') or 'the record'}: \"{verdict.get('quote') or ''}\"\n"
                 "  A reversal is never a pencil call: keep the instruction, write the Reversed line, "
@@ -514,7 +546,7 @@ def main(argv):
     if not root or not os.path.isdir(root):
         if a.repo:
             print(f"agent-decision: --repo {a.repo!r} is not a git checkout directory "
-                  "(--repo takes a checkout dir, not owner/name)", file=sys.stderr)
+                  "(--repo takes a checkout dir, or owner/name for a checkout of it here or at ~/<name>)", file=sys.stderr)
         else:
             print("agent-decision: not in a git checkout; pass --repo <checkout dir>", file=sys.stderr)
         return 1

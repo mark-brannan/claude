@@ -13,8 +13,21 @@
 # the clock and the live cost each stop once. stopped: a stop= log line or a
 # passed clock, never a word in the brief. pr: waits out OPEN, gives up at
 # the timeout (4) and on a second failed read (2).
+# The pacing bands: batch's METER line comes back every
+# limits.grind.meter_minutes and only under --meter, a watch armed again
+# inside the window stays quiet; a driver given its parent prints WRAP and
+# STOP hard once each; wrapping is a wrap= or stop=hard line and no other
+# stop, so a tapered plan's running children still get their fix rounds.
 # What a watch has printed lives in the tool's own cache folder, a file per
 # parent and per driver session; an id that is no file name is refused.
+# spend: only messages stamped inside the window count, a sub-agent's and a
+# Workflow agent's as their session's, and the batch is its own sessions and
+# its drivers, so another session's spend is never the batch's (the
+# 2026-12-15 drain blamed itself for a Fable session's $44). ratio: the
+# window starts at a reset this week a log holds, in each form logs have
+# written one, and a ratio far off the recent ones is flagged. preflight:
+# each of the 2026-12-12 and 12-15 walls fails its line (quota, an unknown
+# signing key, no node where a repo needs it, a live claim).
 # Temporary directories, a stub `gh` and a made-up registry: no network, no session.
 import contextlib
 import importlib.machinery
@@ -83,7 +96,8 @@ class Base(unittest.TestCase):
             fn()
         return out.getvalue().splitlines()
 
-    def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None, jobs=None, at=None, idle=30):
+    def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None, jobs=None, at=None, idle=30,
+              meter=None):
         """One pass by a watch armed afresh: each parent's seen file is read anew."""
         self.reads = []
 
@@ -94,7 +108,8 @@ class Base(unittest.TestCase):
         return self.said(lambda: gw.batch_pass(parents, cap, liveness=lambda sid: (live or {}).get(sid, "live"),
                                                read_state=read_state, stop_usd=stop_usd,
                                                cost=lambda sid: (costs or {}).get(sid),
-                                               job=lambda sid: (jobs or {}).get(sid), now=at or self.now, idle=idle))
+                                               job=lambda sid: (jobs or {}).get(sid), now=at or self.now, idle=idle,
+                                               meter_minutes=meter))
 
     def agent(self, name, records, age_minutes, raw=""):
         path = self.agents / "workflows" / "wf_1" / f"agent-{name}.jsonl"
@@ -102,9 +117,9 @@ class Base(unittest.TestCase):
         at = self.now - age_minutes * 60
         os.utime(path, (at, at))
 
-    def driver(self, minutes=5, clock=None, stop_usd=None, cost=None, seen=None):
+    def driver(self, minutes=5, clock=None, stop_usd=None, cost=None, seen=None, parent=None):
         return self.said(lambda: gw.driver_pass(seen or gw.Seen(self.seen_file), [str(self.agents)], minutes,
-                                                clock, stop_usd, cost, self.now))
+                                                clock, stop_usd, cost, self.now, parent=parent))
 
 
 class BatchTest(Base):
@@ -269,6 +284,23 @@ class BatchTest(Base):
         self.assertEqual(self.batch(paths, stop_usd=100, costs=costs), [])
         self.assertEqual(self.batch(paths, costs=costs), [], "no --stop-usd, no budget line")
 
+    def test_the_meter_line_comes_back_each_window_and_never_inside_one(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1"),
+                 P2: self.item(P2, "2026-12-04T10:00:01Z a driver_session=s2")}
+        t = 1796378400  # 2026-12-04T10:00:00Z
+        self.assertEqual(self.batch(paths, at=t), [], "no --meter, no line")
+        costs = {"s1": 40.0, "s2": 2.5}
+        self.assertEqual(self.batch(paths, at=t, meter=10, costs=costs), ["METER 10:00Z 42.50"])
+        self.assertEqual(self.batch(paths, at=t + 599, meter=10), [], "armed again inside the window")
+        self.assertEqual(self.batch({P2: paths[P2]}, at=t + 599, meter=10), [], "and over fewer parents")
+        self.assertEqual(self.batch(paths, at=t + 600, meter=10), ["METER 10:10Z 0.00"], "no cost read is none")
+        self.assertEqual(self.batch(paths, at=t + 660, meter=10), [])
+
+    def test_a_wrap_line_is_an_event(self):
+        wrap = "2026-12-04T10:30:00Z cccccccc wrap=meter 92"
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1", wrap)}
+        self.assertEqual(self.batch(paths), [f"{P1} {wrap}"])
+
 
 class DriverTest(Base):
     def test_a_call_with_no_result_past_the_window_is_a_stall(self):
@@ -307,6 +339,18 @@ class DriverTest(Base):
         self.assertEqual(self.driver(stop_usd=40.0, cost=None), [])
         self.assertEqual(self.driver(stop_usd=40.0, cost=40.0), ["STOP budget"])
 
+    def test_the_parents_wrap_and_hard_stop_each_print_once(self):
+        taper = "2026-12-04T10:20:00Z cccccccc stop=taper meter 85"
+        path = self.item(P1, taper)
+        self.assertEqual(self.driver(parent=path), [], "a taper or a target ends new children only")
+        path = self.item(P1, taper, "2026-12-04T10:30:00Z cccccccc wrap=meter 92")
+        self.assertEqual(self.driver(parent=path), ["WRAP"])
+        path = self.item(P1, taper, "2026-12-04T10:30:00Z cccccccc wrap=meter 92",
+                         "2026-12-04T10:40:00Z cccccccc stop=hard meter 94")
+        self.assertEqual(self.driver(parent=path), ["STOP hard"])
+        self.assertEqual(self.driver(parent=path), [])
+        self.assertEqual(self.driver(seen=gw.Seen(str(self.tmp / "other"))), [], "no --parent, no line")
+
     def test_the_live_cost_is_read_from_the_sessions_live_metrics_file(self):
         repo = self.tmp / "state-repo"
         live = repo / "state" / "global" / "metrics" / "live" / "ab"
@@ -335,6 +379,18 @@ class StoppedTest(Base):
         stop = "2026-12-04T10:30:00Z cccccccc stop=budget"
         path = self.item(P1, stop, "2026-12-04T10:31:00Z cccccccc stop=clock")
         self.assertEqual(gw.stopped(path, None, self.now), (1, "stopped: " + stop))
+
+
+class WrappingTest(Base):
+    def test_a_wrap_or_a_hard_stop_wraps_and_no_other_stop_does(self):
+        path = self.item(P1, "2026-12-04T10:20:00Z cccccccc stop=taper meter 85",
+                         "2026-12-04T10:25:00Z cccccccc stop=target meter 89")
+        self.assertEqual(gw.wrapping(path), (0, "clear"))
+        wrap = "2026-12-04T10:30:00Z cccccccc wrap=meter 92"
+        path = self.item(P1, wrap, "2026-12-04T10:40:00Z cccccccc stop=hard meter 94")
+        self.assertEqual(gw.wrapping(path), (1, "wrapping: " + wrap))
+        hard = "2026-12-04T10:40:00Z cccccccc stop=hard meter 94"
+        self.assertEqual(gw.wrapping(self.item(P1, hard)), (1, "wrapping: " + hard))
 
 
 class WaitTest(Base):
@@ -436,6 +492,22 @@ class ToolTest(Base):
         r = self.run_tool("stopped", "--clock", "1", P1)
         self.assertEqual((r.returncode, r.stdout), (1, "stopped: clock\n"))
 
+    def test_the_bands_as_a_session_runs_them(self):
+        self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-live")
+        r = self.run_tool("batch", "--meter", "--once", P1)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout.splitlines()[0], r"^METER \d\d:\d\dZ 0\.00$")
+        self.assertNotIn("METER", self.run_tool("batch", "--meter", "--once", P1).stdout)
+        r = self.run_tool("wrapping", P1)
+        self.assertEqual((r.returncode, r.stdout), (0, "clear\n"))
+        hard = "2026-12-04T10:40:00Z c stop=hard meter 94"
+        self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-live", hard)
+        r = self.run_tool("wrapping", P1)
+        self.assertEqual((r.returncode, r.stdout), (1, f"wrapping: {hard}\n"))
+        r = self.run_tool("driver", "--session", "sid", "--agents", str(self.agents), "--parent", P1, "--once")
+        self.assertEqual((r.returncode, r.stdout), (0, "STOP hard\n"), r.stderr)
+        self.assertEqual(self.run_tool("driver", "--session", "sid", "--parent", P3, "--once").returncode, 2)
+
     def test_pr_prints_the_state_the_pr_left_open_for(self):
         r = self.run_tool("pr", "o/r#12")
         self.assertEqual((r.returncode, r.stdout), (0, "MERGED\n"))
@@ -443,6 +515,161 @@ class ToolTest(Base):
         self.assertEqual((r.returncode, r.stdout), (4, "OPEN\n"))
         self.assertEqual(self.run_tool("pr", "o/r#99").returncode, 2)
         self.assertEqual(self.run_tool("pr", "12").returncode, 2)
+
+    def test_spend_splits_the_window_by_session_from_the_transcripts(self):
+        t = 1796378400  # 2026-12-04T10:00:00Z
+        root = self.tmp / "home" / ".claude" / "projects" / "p"
+        root.mkdir(parents=True)
+        (root / "s-dead.jsonl").write_text(json.dumps(usage("2026-12-04T10:05:00Z", "m1", OPUS)) + "\n")
+        (root / "s-other.jsonl").write_text(json.dumps(usage("2026-12-04T10:06:00Z", "m2", OPUS)) + "\n")
+        self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-dead")
+        r = self.run_tool("spend", "--since", str(t), "--session", "s-grind", P1)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        usd = gw.claude_costing.rates(OPUS)["output"]
+        self.assertEqual(r.stdout.splitlines()[-1], f"batch ${usd:.2f} of ${2 * usd:.2f} (50%) others ${usd:.2f}")
+
+
+OPUS, SONNET, FABLE = "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5"
+
+
+def usage(ts, mid, model, out=1_000_000):
+    """One assistant message of a million output tokens: its price is the model's output rate."""
+    return {"type": "assistant", "timestamp": ts,
+            "message": {"id": mid, "model": model, "usage": {"input_tokens": 0, "output_tokens": out}}}
+
+
+class SpendTest(Base):
+    def transcript(self, rel, *events):
+        path = self.tmp / "projects" / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(e) + "\n" for e in events))
+        return path
+
+    def test_only_the_window_counts_and_sub_and_workflow_agents_are_their_session(self):
+        t = 1796378400  # 2026-12-04T10:00:00Z
+        self.transcript("p/sess-a.jsonl", usage("2026-12-04T09:59:59Z", "m0", OPUS),
+                        usage("2026-12-04T10:00:00.5Z", "m1", OPUS))
+        self.transcript("p/sess-a/subagents/agent-1.jsonl", usage("2026-12-04T10:02:00Z", "m2", SONNET))
+        self.transcript("p/sess-a/subagents/workflows/wf_1/agent-2.jsonl", usage("2026-12-04T10:05:00Z", "m3", SONNET))
+        self.transcript("q/sess-b.jsonl", usage("2026-12-04T10:01:00Z", "m4", FABLE))
+        old = self.transcript("q/sess-c.jsonl", usage("2026-12-04T10:30:00Z", "m5", OPUS))
+        os.utime(old, (t - 60, t - 60))  # not written since the window opened: not read
+        got = gw.window_spend(t, str(self.tmp / "projects"))
+        rate = lambda m: gw.claude_costing.rates(m)["output"]  # noqa: E731
+        self.assertEqual(set(got), {"sess-a", "sess-b"})
+        self.assertAlmostEqual(got["sess-a"][0], rate(OPUS) + 2 * rate(SONNET))
+        self.assertEqual(got["sess-a"][1], 0)
+        self.assertAlmostEqual(got["sess-b"][1], got["sess-b"][0])
+        self.assertGreater(got["sess-b"][0], 0)
+
+    def test_the_2026_12_15_drain_split_puts_the_fable_sessions_outside_the_batch(self):
+        spent = {"962df3c0-grind": (21.2, 0.0), "2f2eeafd-ideas": (44.4, 44.4), "e66819b2-prt": (25.0, 12.0),
+                 "8bd5c9ea-driver": (5.8, 0.0)}
+        path = self.item(P1, "2026-12-15T12:38:38Z a driver_session=8bd5c9ea-driver")
+        rows, mine, total = gw.split_spend(spent, {"962df3c0"} | gw.driver_sessions([path]))
+        self.assertAlmostEqual(mine, 27.0)
+        self.assertAlmostEqual(total, 96.4)
+        self.assertEqual([(r[0][:8], r[3]) for r in rows], [("2f2eeafd", False), ("e66819b2", False),
+                                                          ("962df3c0", True), ("8bd5c9ea", True)])
+
+    def test_the_meter_line_carries_the_batch_split_when_asked(self):
+        path = self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1")
+        parents = {P1: (path, gw.Seen(str(self.tmp / "p1.seen")))}
+        asked = []
+
+        def attribute(drivers):
+            asked.append(set(drivers))
+            return 30.0, 100.0
+        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", cost=lambda s: 5.0,
+                                              job=lambda s: None, now=1796378400, meter_minutes=10,
+                                              attribute=attribute))
+        self.assertEqual(out, ["METER 10:00Z 5.00 batch 30.00 others 70.00"])
+        self.assertEqual(asked, [{"s1"}])
+
+
+class RatioTest(unittest.TestCase):
+    RESETS_AT = gw.when("2026-12-15T14:00Z")
+    NOW = gw.when("2026-12-15T12:00Z")
+    FREE = gw.when("2026-12-11T17:12Z")
+
+    def report(self, texts, used=91, usd=1849.0, reset=None):
+        self.asked = []
+        return gw.ratio_report(used, self.RESETS_AT, self.NOW, texts, lambda s: self.asked.append(s) or usd, 5,
+                               reset)
+
+    def test_a_reset_a_log_holds_starts_the_window_in_each_form_logs_have_written(self):
+        for text in ("- 02:00Z meter 16%, after the user's free reset 2026-12-11 ~17:12Z. Ratio $21.21 per 1%",
+                     "Ratio $20.32 per 1%, measured ($1,848.91 since the 2026-12-11 17:12Z free reset / 91%)",
+                     "- log: ratio=20.32 since=2026-12-11T17:12Z",
+                     "2026-12-11T17:20:00Z abcd1234 reset=2026-12-11T17:12:00Z"):
+            lines = self.report([text])
+            self.assertEqual(self.asked, [self.FREE], text)
+            self.assertEqual(lines[1], "log: ratio=20.32 since=2026-12-11T17:12Z", text)
+
+    def test_with_no_reset_this_week_the_window_is_resets_at_less_seven_days(self):
+        self.report(["after the user's free reset 2026-12-04 ~17:12Z", "reset=2026-12-15T13:00Z"])
+        self.assertEqual(self.asked, [self.RESETS_AT - 7 * 86400], "last week's reset and one after now are not it")
+        self.report([], reset=self.FREE)
+        self.assertEqual(self.asked, [self.FREE], "--reset names one")
+        self.report(["reset=2026-12-12T09:00Z"], reset=self.FREE)
+        self.assertEqual(self.asked, [gw.when("2026-12-12T09:00Z")], "an older --reset this week yields to a later logged one")
+
+    def test_a_ratio_far_off_the_recent_median_is_checked(self):
+        logs = ["Ratio $21.21 per 1%", "Ratio $21.28 per 1%", "ratio=20.81 since=2026-12-08T14:00Z"]
+        self.assertFalse(self.report(logs, usd=91 * 20.32)[-1].startswith("check:"))
+        self.assertTrue(self.report(logs, usd=91 * 15.65)[-1].startswith("check:"))
+
+    def test_under_the_floor_the_last_logged_ratio_stands_and_spend_is_not_read(self):
+        lines = self.report(["Ratio $21.21 per 1%", "Ratio $20.32 per 1%"], used=3)
+        self.assertEqual((len(lines), self.asked), (1, []))
+        self.assertTrue(lines[0].startswith("noise:") and "20.32" in lines[0], lines)
+
+
+class PreflightTest(unittest.TestCase):
+    @staticmethod
+    def gh(answers):
+        """A gh runner: the first answer whose key starts the call, else a failure."""
+        return lambda args: next((a for k, a in answers.items() if " ".join(args).startswith(k)), (1, ""))
+
+    def test_quota_under_the_floor_or_unread_fails(self):
+        body = json.dumps({"resources": {"graphql": {"limit": 5000, "remaining": 12, "reset": 1797350160},
+                                         "core": {"limit": 5000, "remaining": 4000, "reset": 1797350160}}})
+        lines = gw.check_quota(1000, self.gh({"api rate_limit": (0, body)}))
+        self.assertEqual([l.split()[0] for l in lines], ["FAIL", "ok"])
+        self.assertEqual(gw.check_quota(1000, self.gh({}))[0].split()[0], "FAIL")
+
+    def test_a_signing_key_github_does_not_know_fails_as_the_2026_12_12_mac_did(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        pub = Path(tmp.name) / "id.pub"
+        pub.write_text("ssh-ed25519 AAAAwsl me@box\n")
+        gh = self.gh({"api users/someone/ssh_signing_keys": (0, json.dumps([{"key": "ssh-ed25519 AAAAwsl"}])),
+                      "api user ": (0, "someone\n")})
+
+        def cfg(key, sign="true"):
+            return {"commit.gpgsign": sign, "gpg.format": "ssh", "user.signingkey": key}.get
+        word = lambda key, sign="true": gw.check_signing(lambda n: cfg(key, sign)(n) or "", gh)[0].split()[0]  # noqa: E731
+        self.assertEqual(word("key::ssh-ed25519 AAAAmac"), "FAIL")
+        self.assertEqual(word("key::ssh-ed25519 AAAAwsl"), "ok")
+        self.assertEqual(word(str(pub)), "ok")
+        self.assertEqual(word("key::sk-ssh-ed25519@openssh.com AAAAwsl"), "ok", "a literal FIDO key is no path")
+        self.assertEqual(word("key::ssh-ed25519 AAAAmac", sign="false"), "ok", "unsigned commits need no key")
+        self.assertEqual(gw.check_signing(lambda n: cfg(str(pub))(n) or "", self.gh({}))[0].split()[0], "FAIL")
+
+    def test_node_missing_fails_for_the_repos_that_need_it_only(self):
+        gh = self.gh({"api repos/o/web/contents/package.json": (0, "")})
+        lines = gw.check_node(["o/web", "o/py"], gh, which=lambda t: None)
+        self.assertTrue(lines[0].startswith("FAIL") and "o/web" in lines[0] and "o/py" not in lines[0], lines)
+        self.assertEqual(gw.check_node(["o/py"], gh, which=lambda t: None)[0].split()[0], "ok")
+        self.assertEqual(gw.check_node(["o/web"], gh, which=lambda t: "/usr/bin/" + t)[0].split()[0], "ok")
+
+    def test_a_live_or_unread_claim_fails_and_a_stale_one_does_not(self):
+        reads = {"o/r#1": ["live\t75630ba6\tbox\t8m\thttps://github.com/o/r/pull/1"],
+                 "o/r#2": ["stale\tabcd1234\tbox\t90m\thttps://github.com/o/r/pull/2"],
+                 "o/r#3": ["unverified: gh failed"], "o/r#4": ["free https://github.com/o/r/pull/4"]}
+        lines = gw.check_claims(list(reads), reads.get)
+        self.assertEqual([(l.split()[0], l.split()[2]) for l in lines], [("FAIL", "o/r#1"), ("FAIL", "o/r#3")])
+        self.assertEqual(gw.check_claims(["o/r#2", "o/r#4"], reads.get)[0].split()[0], "ok")
 
 
 if __name__ == "__main__":

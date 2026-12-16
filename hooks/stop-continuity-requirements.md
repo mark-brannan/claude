@@ -52,7 +52,8 @@ is under Interfaces.
   under `${TMPDIR:-/tmp}` when there is no state repo).
 - Files under `${TMPDIR:-/tmp}`: `claude-stop-home.<pid>` (the home line, job 6 to job 9),
   `claude-branch-home.*` (the gate's own), `claude-pickup-pr-miss.*`
-  (job 9's 10-minute miss).
+  (job 9's 10-minute miss), `claude-pickup-last.*` (job 9's last write and
+  its own mark).
 - Scripts called: `branch-home-gate.py --check` prints `home:<…>` or
   `unverified:<…>`, else nothing; `claim-stamp.py refresh|release`;
   `metrics-rollup.sh`. The transcript's fields are whatever
@@ -197,6 +198,10 @@ Stop. A header (`status`, `updated`, `session`, `model`, `branch`, `pr`,
   write; a body a model wrote survives every rewrite.
 - `status` is `open` on the first Stop and whenever the prompt changes,
   unless the item is `taken` with a hand-off body (9.7); otherwise carried.
+- The hook sets `taken` itself when its last write's hand-off stood and the
+  session has since committed, not a merge, under that hand-off's link: the
+  branch's PR, the branch, or a path in the checkout the commit touches.
+  A hand-off written over that mark opens the item again.
 - `until` is carried, never written.
 - `pr` is looked up only while `none` and once nothing is ahead of origin;
   it reuses the verdict's home check, and a miss is not asked again for
@@ -264,10 +269,13 @@ A 300 s window per clone, stamped at the literal
 `$SR/.git/claude-last-state-push` in the state repo, never the tracked
 tree. The stamp records the attempt, not the success. A cloud session
 (`CLAUDE_CODE_REMOTE=true`) whose verdict is archivable skips the window.
-Two attempts, each a `pull --rebase --autostash` (a conflict is aborted,
-never left) then a push, each step 120 s or what is left of the
-deadline, whichever is less. In the cloud a failed push becomes a
-verdict reason; locally the commit is the promise.
+Two attempts, each a fetch of origin's `main` (60 s) then a push (120 s)
+of a commit built on that tip off the tree (`merge-tree --write-tree`;
+both sides' appends to one `*.jsonl` log merge as a union of lines, any
+other conflict pushes nothing), then a fast-forward of the clone to what
+landed; each step gets its bound or what is left of the deadline,
+whichever is less. No pull, rebase or stash. In the cloud a failed push
+becomes a verdict reason; locally the commit is the promise.
 
 ## 14. The session's item
 
@@ -413,6 +421,9 @@ test asserts each. A Given with `or` is two fixtures sharing the Then.
 | 9.5 | the hook's own body, a new prompt | Stop again | body is the new prompt, `status: open` | test |
 | 9.6 | `pr: none`, nothing ahead, a lookup missed under 10 minutes ago | Stop | no `gh` call | code |
 | 9.7 | `status: taken`, a hand-off body, a new prompt | Stop again | still `taken`, the body kept | test |
+| 9.8 | the last Stop's hand-off stood, a commit since under its link | Stop | `status: taken`, the checkpoint says why | test |
+| 9.9 | 9.8, then a new hand-off written over it | Stop again | `status: open` | test |
+| 9.10 | taken by `pickup-list take`, the body changes | Stop again | still `taken` | test |
 | 10.1 | a prompt naming `confer <id>`, its digest exists | Stop | one floor block closing `## Where this stands`; text above unchanged | test |
 | 10.2 | 10.1 | Stop again | one block, never two | test |
 | 10.3 | 10.1 | Stop again | the digest is byte-identical to after the first Stop | card 1790975613f676e0a7 |

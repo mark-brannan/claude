@@ -114,12 +114,17 @@ criteria in `config.json`.
 - **Threads before checks.** A running check or a long local suite is
   background: start it and work the threads while it runs. A running fixer
   job is the exception below: wait it out before you push.
-- **An unreplied `[easy]` thread on the current head is the fixer's.**
-  While the review run's fixer job is queued or running, the author neither
-  replies to such a thread nor pushes. Work the other threads locally, wait
+- **An unreplied thread on the current head from a trusted source is the
+  fixer's:** a person with write access, or a review bot the fixer trusts.
+  So is such a person's top-level comment since the last push that is
+  not the fixer's. While a
+  fixer job is queued or running, the author neither replies to such a
+  thread nor pushes. Work the other threads locally, wait
   with `pr-blockers --wait --leave-easy`, pull the fixer's commit, then push
-  once. The author takes an `[easy]` thread only once the fixer has replied
-  declining it, or the run ended with no fixer.
+  once. The author takes such a thread once the fixer has replied
+  declining or leaving it, or its job has ended, with or without a reply,
+  or the run had no fixer; one it left for the owner takes the bot-thread
+  exits below.
 - **Before the push,** the suite runs locally on the commit being pushed:
   whole when it takes about a minute; narrowed above that, with output
   showing the changed tests ran (a `-k` that selects none is green by
@@ -134,6 +139,13 @@ criteria in `config.json`.
   `--onto`, after its parent merges.
 - **The body carries a `Head: <sha>` line** naming the last push, so a head
   that moves after hand-over shows on the PR page (dotfiles#286).
+- **The PR title is `area: summary`** ("skills: pickup reads the card
+  first"), because a squash merge makes it the commit subject. A repo that
+  releases with release-please (it has a `release-please-config.json`)
+  keeps `type(area): summary` ("fix(doctor): the version row sits under
+  Claude Code"). The `pr-title` check in mark-brannan/.github
+  ([pr-title.yml](https://github.com/mark-brannan/.github/blob/main/.github/workflows/pr-title.yml))
+  holds the shape; a repo's caller picks it with the `conventional:` input.
 - **Every pencil call is logged,** in the body's `## Pencil:` list and with
   `~/.claude/bin/agent-decision`; none taken says `## Pencil: none`. A
   default that contradicts the linked issue, a design doc, a decisions line
@@ -150,8 +162,8 @@ criteria in `config.json`.
 - **A nit never reaches me.** Nits are toil, and my reading one is the
   dear part. Every `[nit]` thread is ended by an agent before a PR is put
   in front of me, and whoever hands it over owns that: its author, a
-  driver, a scoping or batch agent. An `[easy]` one is the fixer's first,
-  as above. Real, with a plain fix: fixed, in the next push the author
+  driver, a scoping or batch agent. A trusted source's is the fixer's
+  first, as above. Real, with a plain fix: fixed, in the next push the author
   may make; one the fixer left is the author's then.
   Pedantic, or with no harm anyone can name: dropped, a reply opening
   `Dropped:` with the reason, resolved. Fixing it on the PR and deferring

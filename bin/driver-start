@@ -27,8 +27,17 @@
 # Refused (exit 1) too when `claude auth status` says the CLI is logged out:
 # a background session has only the CLI's own login, and would start, stop at
 # its first turn and still be reported as running.
-# Refused (exit 1), with the numbers, when lib/memfloor.py's refusal() finds
-# no room: RAM plus swap, free RAM or load per core; a relay too.
+# First it stops this box's finished background sessions
+# (bin/reap-idle-sessions), so their memory is room. Refused (exit 1), with
+# the numbers, when lib/memfloor.py's refusal() finds no room: RAM plus swap,
+# free RAM, memory pressure or the CPU backstop. A relay, or a dead driver's
+# successor, replaces a session rather than adding one, so it is refused only
+# under the RAM-plus-swap floor.
+#
+# Refused (exit 1) too when `claude agents` lists a session named "Driver
+# <parent-id>..." that is not dead, whatever the log says: a start cut off
+# before its `driver_session=` landed (2026-12-12, parent 17970781274ddd93f1)
+# left a live driver the log did not know, and a second start made two.
 #
 # --relay is the way past that refusal for a live driver: one at about 100k
 # context hands the batch to a successor. It is allowed only from the session that
@@ -177,15 +186,30 @@ def reclaim(item, relay):
                              % (os.path.basename(sys.argv[0]), item, r.stderr.strip(), item))
 
 
-def require_memory():
-    """Die when lib/memfloor.py's refusal() finds no room: refused, never queued."""
+def require_memory(room=True):
+    """Die when lib/memfloor.py's refusal() finds no room: refused, never
+    queued. A relay or a dead driver's successor replaces a session, so it
+    asks the thrash floor alone (room=False), never the admission test."""
     if memfloor is None:
         sys.stderr.write("%s: lib/memfloor.py not found; memory not checked\n"
                          % os.path.basename(sys.argv[0]))
         return
-    why = memfloor.refusal()
+    why = memfloor.refusal(room)
     if why:
         die(why)
+
+
+def reap_idle():
+    """Stop this box's finished background sessions first (bin/reap-idle-sessions),
+    so their memory counts as room; its lines pass through, and a failure
+    starts the driver anyway."""
+    tool = os.path.join(os.path.dirname(os.path.realpath(__file__)), "reap-idle-sessions")
+    if not os.path.exists(tool):
+        return
+    try:
+        subprocess.run([sys.executable, tool], timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        sys.stderr.write("%s: reap-idle-sessions: %s\n" % (os.path.basename(sys.argv[0]), e))
 
 
 def sid8(sid):
@@ -204,6 +228,27 @@ def driver_verdict(sid):
         return sidlive.verdict(sid)
     except Exception:  # an odd registry: unseen
         return None
+
+
+def named_driver(parent, held):
+    """The id of a session `claude agents --json` lists as "Driver <parent>..."
+    that is not <held> and not dead, or "". The log can miss a driver (its
+    start was cut off before `driver_session=` landed, or a hand-started
+    session never logged one); the session's name cannot."""
+    r = subprocess.run(["claude", "agents", "--json"], text=True, capture_output=True)
+    try:
+        rows = json.loads(r.stdout) if r.returncode == 0 else []
+    except ValueError:
+        rows = []
+    prefix = "Driver %s" % parent
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        name, sid = row.get("name") or "", row.get("sessionId") or row.get("id") or ""
+        if (name == prefix or name.startswith(prefix + ":") or name.startswith(prefix + " ")) \
+                and sid != held and driver_verdict(sid) != "dead":
+            return sid
+    return ""
 
 
 def holder_of(item):
@@ -299,10 +344,17 @@ def main():
     ap.add_argument("--relay", action="store_true")
     a = ap.parse_args()
     check_args(a, a.parent)
-    require_memory()
+    reap_idle()
     text, facts = parent_facts(a.parent)
     held = "" if a.relay else held_by(text, "driver_session")
     dead = check_dead(a.parent, held) if held else ""
+    require_memory(room=not (a.relay or dead))
+    if not a.relay:
+        other = named_driver(a.parent, held)
+        if other:
+            die("%s already has a running driver session, %s, though its log does not name it: "
+                "one session per yes; --relay from the session holding the parent is the way past"
+                % (a.parent, other))
     # The batch's name rides on the log, so a successor keeps it.
     kept = re.findall(r"\bdriver_about=(\S+)", text)
     about = a.about or (kept[-1] if (a.relay or dead) and kept else "")
