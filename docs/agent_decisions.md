@@ -1340,3 +1340,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261216t201105z
 - The room gate refuses at PSI full avg60 15%, load5 3.0 per core and 2.0 GB available, from the 12-14..12-16 mem-sample data; idle background sessions are reaped after 30 min, done or failed only; one blocking wait is capped at 270 s. Undo: edit config.json limits.dispatch ([#632](https://github.com/mark-brannan/claude/pull/632))
+
+### 20261216t214911z
+- fixed only work-item fold(); listed the other file-order readers (metrics-live, asks, agent_est, metrics-db card_est, grind-watch, prt) in the PR body instead of fixing them ([#636](https://github.com/mark-brannan/claude/pull/636))
