@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""SessionStart: one line counting what needs a hand on this machine, and
-the scratch directories prune-scratch will not delete (git work, or too big
-to age).
+"""SessionStart: one line counting what needs a hand on this machine, the
+scratch directories prune-scratch will not delete (git work, or too big to
+age), and the stored credentials that are broken.
 
   - the needs-a-hand list (lib/needs_a_hand.py, local collectors only, never
     --github: no network at session start): failed or stale jobs, lines a
@@ -15,8 +15,14 @@ to age).
     once a day per machine unless the count grew since it was last shown
     (stamped in ~/.local/state/prune-scratch/held-shown.json)
 
-Reads local files and a few `git for-each-ref`s; no network. Silent when
-neither has anything to say.
+  - credentials, for each ~/secrets/*.sops.env (and on-demand/): a missing
+    decrypted file (not for on-demand/), a `sops -d` that fails (output
+    discarded unread), or a `fail` in the daily probe's
+    ~/.local/state/credential-health/results. One line, every session while
+    it lasts.
+
+Reads local files, a few `git for-each-ref`s and runs `sops -d`; no network.
+Silent when none has anything to say.
 
 CONVENIENCE: never blocks a session, always exits 0; a crash is traced to
 the state repo's metrics/hook-errors/ (lib/hooktrace.py).
@@ -38,12 +44,13 @@ FIELD_CAP = 160     # chars per shown field: these land in every session's conte
 # the list gets HAND_SECS in all, each git call in it GIT_SECS.
 HAND_SECS = 2.5
 GIT_SECS = 1
+CRED_SECS = 2  # for all the sops runs together; they run beside the list
 
 
-def clean(v):
+def clean(v, cap=FIELD_CAP):
     """A field from a file as one short line: control characters become spaces."""
     text = "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in str(v))
-    return text if len(text) <= FIELD_CAP else text[:FIELD_CAP - 1] + "…"
+    return text if len(text) <= cap else text[:cap - 1] + "…"
 
 
 def read(path):
@@ -132,13 +139,72 @@ def held_line(state):
             f"(~/.local/state/prune-scratch/held.json); oldest: {shown}")
 
 
+def start_decrypts(home):
+    """A `sops -d` per stored secret, all at once, their output discarded:
+    (started, [(name, process or None)])."""
+    import glob
+    import subprocess
+    root = os.path.join(home, "secrets")
+    env = dict(os.environ)
+    env.setdefault("SOPS_AGE_KEY_FILE", os.path.join(home, ".config", "sops", "age", "keys.txt"))
+    runs = []
+    for path in sorted(glob.glob(os.path.join(glob.escape(root), "*.sops.env"))
+                       + glob.glob(os.path.join(glob.escape(root), "on-demand", "*.sops.env"))):
+        try:
+            p = subprocess.Popen(["sops", "-d", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, env=env)
+        except OSError:
+            p = None
+        runs.append((path, p))
+    return time.monotonic(), runs
+
+
+def credential_line(home, decrypts):
+    """The broken credentials as one line, or None. A sops still running at
+    CRED_SECS is killed and not reported: a slow box is no fault."""
+    import subprocess
+    started, runs = decrypts
+    bad = {}
+    for path, p in runs:
+        name = os.path.basename(path)[:-len(".sops.env")]
+        if os.path.basename(os.path.dirname(path)) != "on-demand" \
+                and not os.path.isfile(os.path.join(home, ".config", "secrets", f"{name}.env")):
+            bad[name] = "missing (run `yadm bootstrap`)"
+        if p is None:
+            bad[name] = "cannot run sops"
+            continue
+        try:
+            if p.wait(max(0, started + CRED_SECS - time.monotonic())) != 0:
+                bad[name] = "fails to decrypt"
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
+    try:
+        with open(os.path.join(home, ".local", "state", "credential-health", "results"),
+                  encoding="utf-8", errors="replace") as f:
+            rows = [ln.split("\t") for ln in f.read(MAX_BYTES).splitlines()]
+    except OSError:
+        rows = []
+    for row in rows:
+        if len(row) >= 3 and row[1] == "fail":
+            bad.setdefault(row[0], f"last probe failed ({row[2]})")
+    if not bad:
+        return None
+    return clean("credentials: " + "; ".join(f"{n} {why}" for n, why in sorted(bad.items())), FIELD_CAP * 5)
+
+
 def main():
+    home = os.path.expanduser("~")
+    decrypts = start_decrypts(home)
     state = os.path.join(os.path.expanduser("~"), ".local", "state")
     lines = []
     h = bounded_hand_line()
     if h:
         lines.append(h)
     h = held_line(state)
+    if h:
+        lines.append(h)
+    h = credential_line(home, decrypts)
     if h:
         lines.append(h)
     if not lines:

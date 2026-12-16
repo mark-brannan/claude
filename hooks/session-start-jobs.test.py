@@ -183,6 +183,45 @@ class Jobs(unittest.TestCase):
         self.held({"not": "a list"})
         self.assertIsNone(self.run_hook())
 
+    def secrets(self, *names, sops="#!/bin/sh\nexit 0\n"):
+        for n in names:
+            for path in (f"secrets/{n}.sops.env", f".config/secrets/{n}.env"):
+                (self.home / path).parent.mkdir(parents=True, exist_ok=True)
+                (self.home / path).write_text("fake\n")
+        fake = self.home / "fakebin"
+        fake.mkdir(exist_ok=True)
+        (fake / "sops").write_text(sops)
+        (fake / "sops").chmod(0o755)
+        self.env["PATH"] = f"{fake}:{os.environ['PATH']}"
+
+    def probed(self, *rows):
+        d = self.home / ".local/state/credential-health"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "results").write_text("".join("\t".join(r) + "\n" for r in rows))
+
+    def test_good_credentials_are_silent(self):
+        self.secrets("a", "b")
+        self.probed(("a", "ok", "HTTP 200"), ("b", "skip", "no safe read-only probe"))
+        self.assertIsNone(self.run_hook())
+
+    def test_missing_undecryptable_and_probe_failed_are_one_line(self):
+        self.secrets("gone", "locked", "dead", "fine",
+                     sops='#!/bin/sh\necho fake-value\ncase "$2" in */locked.sops.env) exit 1;; esac\n')
+        (self.home / ".config/secrets/gone.env").unlink()
+        self.probed(("dead", "fail", "HTTP 401"))
+        msg = self.run_hook()
+        self.assertEqual(msg.splitlines(), [msg])
+        for part in ("gone missing", "locked fails to decrypt", "dead last probe failed (HTTP 401)"):
+            self.assertIn(part, msg)
+        self.assertNotIn("fine", msg)
+        self.assertNotIn("fake-value", msg)
+
+    def test_a_hung_sops_is_killed_and_not_reported(self):
+        self.secrets("a", sops="#!/bin/sh\nexec sleep 10\n")
+        t = time.monotonic()
+        self.assertIsNone(self.run_hook())
+        self.assertLess(time.monotonic() - t, 4.5)
+
 
 if __name__ == "__main__":
     unittest.main()
