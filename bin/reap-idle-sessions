@@ -12,12 +12,19 @@
 # whole drain while workers were refused for room.
 #
 # Each row `claude agents --json` lists as a background session with a live
-# process (a pid), state `done` or `failed`, started at least MINUTES ago
-# (default config.json limits.dispatch.reap_idle_after_min, else 30), and not
-# this session, is stopped with `claude stop <id>`: the process ends, the
-# conversation is kept, and `claude attach <id>` resumes it. A session that
-# is working, or blocked on a question or a permission, is never touched,
-# only counted. The parked spare itself, the one the service keeps warm for
+# process (a pid), state `done` or `failed`, idle at least MINUTES (default
+# config.json limits.dispatch.reap_idle_after_min, else 30), not started
+# with --remote-control, and not this session, is stopped with `claude stop
+# <id>`: the process ends, the conversation is kept, and `claude attach <id>`
+# resumes it. Idle is measured from the session's transcript
+# (~/.claude/projects/*/<session id>.jsonl), written at every turn, since the
+# row carries only its start time: a session started hours ago whose turn
+# ended a minute ago is not idle. No transcript found, no stop. A
+# --remote-control session may be one the user drives from a phone or a
+# browser between replies, so it is never stopped when its command line says
+# so; one claimed from a warm spare shows only `bg-spare` there and is judged
+# by idle time alone. A session that is working, or blocked on a question
+# or a permission, is never touched, only counted. The parked spare itself, the one the service keeps warm for
 # the next start, is not listed and not touched; the service drops it on its
 # own under low memory.
 #
@@ -26,8 +33,9 @@
 #
 # Exit 0, also when there is nothing to stop or `claude` cannot be run (one
 # stderr line); 1 when a stop failed; 2 on bad arguments. $CLAUDE_PROC names
-# a faked /proc for the memory reading, for tests.
+# a faked /proc and $CLAUDE_PROJECTS_DIR the transcripts' directory, for tests.
 import argparse
+import glob
 import json
 import os
 import subprocess
@@ -64,6 +72,23 @@ def rss_mb(pid):
     return None
 
 
+def cmdline(pid):
+    """The process's arguments as one string, or "" when unreadable."""
+    proc = os.environ.get("CLAUDE_PROC") or "/proc"
+    try:
+        with open(os.path.join(proc, str(pid), "cmdline"), "rb") as f:
+            return f.read().replace(b"\0", b" ").decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def last_active(sid):
+    """When the session's transcript was last written, epoch seconds, or None."""
+    projects = os.environ.get("CLAUDE_PROJECTS_DIR") or os.path.expanduser("~/.claude/projects")
+    times = [os.path.getmtime(p) for p in glob.glob(os.path.join(projects, "*", glob.escape(sid) + ".jsonl"))]
+    return max(times) if times else None
+
+
 def sessions():
     """`claude agents --json`'s rows, or None with a stderr line when it cannot be read."""
     try:
@@ -78,9 +103,9 @@ def sessions():
     return rows
 
 
-def pick(rows, after_s, now_ms, me):
+def pick(rows, after_s, now, me):
     """(to stop, blocked count): finished background rows with a live process,
-    old enough, and not this session."""
+    idle long enough, not under Remote Control, and not this session."""
     stop, blocked = [], 0
     for row in rows:
         if row.get("kind") != "background" or not row.get("pid") or not row.get("id"):
@@ -90,7 +115,10 @@ def pick(rows, after_s, now_ms, me):
             continue
         if me and row.get("sessionId") == me:
             continue
-        if now_ms - (row.get("startedAt") or now_ms) < after_s * 1000:
+        if "--remote-control" in cmdline(row["pid"]).split():
+            continue
+        active = last_active(row.get("sessionId") or "")
+        if active is None or now - active < after_s:
             continue
         stop.append(row)
     return stop, blocked
@@ -103,13 +131,13 @@ def plural(n, word):
 def main(argv):
     ap = argparse.ArgumentParser(prog="reap-idle-sessions")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--after", type=float, help="minutes since start (default: config)")
+    ap.add_argument("--after", type=float, help="minutes idle (default: config)")
     a = ap.parse_args(argv)
     rows = sessions()
     if rows is None:
         return 0
     after = a.after if a.after is not None else after_min()
-    stop, blocked = pick(rows, after * 60, time.time() * 1000, os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    stop, blocked = pick(rows, after * 60, time.time(), os.environ.get("CLAUDE_CODE_SESSION_ID"))
     freed, failed, done = 0, 0, 0
     for row in stop:
         mb = rss_mb(row["pid"])
