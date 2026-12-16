@@ -152,7 +152,7 @@ def start_decrypts(home):
                        + glob.glob(os.path.join(glob.escape(root), "on-demand", "*.sops.env"))):
         try:
             p = subprocess.Popen(["sops", "-d", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL, env=env)
+                                 stderr=subprocess.DEVNULL, env=env, start_new_session=True)
         except OSError:
             p = None
         runs.append((path, p))
@@ -171,7 +171,7 @@ def credential_line(home, decrypts):
                 and not os.path.isfile(os.path.join(home, ".config", "secrets", f"{name}.env")):
             bad[name] = "missing (run `yadm bootstrap`)"
         if p is None:
-            bad[name] = "cannot run sops"
+            bad.setdefault(name, "cannot run sops")
             continue
         try:
             if p.wait(max(0, started + CRED_SECS - time.monotonic())) != 0:
