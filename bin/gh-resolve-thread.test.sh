@@ -189,9 +189,18 @@ run PRRT_kwDOabc123 --reply-only "$SIGNED"; expect_rc 1 "reply not posted is a f
 thread 'Please also handle the empty case.'
 printf '{"data":{"addPullRequestReviewThreadReply":{"comment":{"url":"https://github.com/o/r/pull/1#r9"}},"resolveReviewThread":{"thread":{"isResolved":true}}}}\n' > "$T/gh.out"
 run PRRT_kwDOabc123 --reply $'🤖 Fixed in 96d9b1c.\n\n🤖 Opus 5.5 · medium · a0e46df2'; expect_rc 0 "a model name with a space is signed"
-# --- unsigned replies never reach gh --------------------------------------------
-for body in "Fixed in 96d9b1c." $'🤖 Fixed.' $'🤖 Fixed.\n🤖 claude-opus-5-5 · high' $'🤖 Fixed.\n🤖 Opus 5.5 · medium' $'Fixed.\n🤖 claude-opus-5-5 · high · a0e46df2'; do
-  run PRRT_kwDOabc123 --reply "$body"; expect_rc 1 "unsigned body refused: ${body//$'\n'/⏎}"
+# --- a missing opening mark, or a missing hex beside model and effort, is filled in
+for body in $'Fixed in 96d9b1c.\n🤖 claude-opus-5-5 · high · a0e46df2' $'🤖 Fixed in 96d9b1c.\n🤖 claude-opus-5-5 · high' \
+            $'🤖 Fixed in 96d9b1c.\n🤖 Opus 5.5 · medium · $H'; do
+  CLAUDE_CODE_SESSION_ID=a0e46df2-0000-0000-0000-000000000000 run PRRT_kwDOabc123 --reply "$body"
+  expect_rc 0 "signature filled in: ${body//$'\n'/⏎}"
+  grep -q '^body=🤖 Fixed in 96d9b1c.$' "$T/gh.argv" && ok || bad "the opening mark is on the posted body"
+  grep -q ' · a0e46df2$' "$T/gh.argv" && ok || bad "the session hex is on the posted body"
+done
+# --- a reply with no signature line, or no session to take the hex from, never reaches gh
+for body in "Fixed in 96d9b1c." $'🤖 Fixed in 96d9b1c.' $'🤖 Fixed in 96d9b1c.\n🤖 claude-opus-5-5 · high'; do
+  CLAUDE_CODE_SESSION_ID='' run PRRT_kwDOabc123 --reply "$body"; expect_rc 1 "unsigned body refused: ${body//$'\n'/⏎}"
+  expect_out "🤖 <model> ·" "the refusal names the line to add"
   [ -s "$T/gh.argv" ] && bad "unsigned body must not call gh" || ok
 done
 

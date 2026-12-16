@@ -223,13 +223,15 @@ def fold(path, cutoff=""):
     the item being older than <cutoff>, ISO UTC strings sorting as times).
     `cost` lines
     sum to cost_tokens and cost_usd; `briefed` lines count. points comes from
-    the brief, not the log."""
+    the brief, not the log. Log lines fold in timestamp order, ties in file
+    order: a union merge of two machines' appends leaves file order unsorted."""
     title = status = holder = since = points = created = updated = ""
     fact = dict.fromkeys(FACTS, "")
     seen = {}
     sec = ""
     briefed = costs = 0
     ctok = cusd = 0.0
+    log = []
     for line in path.read_text().splitlines():
         if sec == "" and line.startswith("# ") and title == "":
             title = line[2:]
@@ -247,8 +249,9 @@ def fold(path, cutoff=""):
             points = line[len("points:"):].lstrip(" \t").rstrip(" \t\r")
             continue
         f = line.split()
-        if sec != "log" or len(f) < 3:
-            continue
+        if sec == "log" and len(f) >= 3:
+            log.append(f)
+    for f in sorted(log, key=lambda f: f[0]):
         t, s = f[0], f[1]
         created = created or t
         updated = seen[s] = t

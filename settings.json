@@ -49,6 +49,8 @@
       "Bash(~/.claude/bin/pr-blockers *)",
       "Bash(~/.claude/bin/grind-watch *)",
       "Bash(~/.claude/bin/dispatch-room *)",
+      "Bash(~/.claude/bin/reap-idle-sessions *)",
+      "Read(~/.claude/skills/maxims-check/checks/**)",
       "Bash(~/.claude/bin/prose-budget *)",
       "Bash(~/.claude/bin/worklist)",
       "Bash(~/.claude/bin/worklist *)",
@@ -299,7 +301,7 @@
         ]
       },
       {
-        "matcher": "Agent|Task|Workflow|Bash",
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",

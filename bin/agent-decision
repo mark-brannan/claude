@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # agent-decision -- append an agent's pencil call to the decisions logs.
 #
-#   agent-decision [--repo <dir>] [--curia <id>]... [--undo <text>]
+#   agent-decision [--repo <dir | owner/name>] [--curia <id>]... [--undo <text>]
 #                  [--pr <n>] [--link <url>] [--said <url>] <the call>
 #   agent-decision [--repo <dir>] list [--all]
 #   agent-decision [--repo <dir>] read-from <stamp>
@@ -169,7 +169,21 @@ def append(path, bullet, now, header=""):
         os.write(fd, with_entry(old, bullet, stamp, header)[len(old):])
 
 
+OWNER_NAME = re.compile(r"[\w.-]+/([\w.-]+)")
+
+
 def repo_root(given):
+    """The checkout's top directory: --repo's dir, else the cwd's. An
+    owner/name --repo that is no directory means the checkout here or at
+    ~/<name> whose origin is that repo."""
+    m = OWNER_NAME.fullmatch(given or "")
+    if m and not os.path.isdir(given):
+        for where in (".", os.path.join(os.path.expanduser("~"), m.group(1))):
+            root = repo_root(where) if os.path.isdir(where) else None
+            url = gitrun.run("-C", root, "config", "--get", "remote.origin.url").stdout.strip() if root else ""
+            if re.search(r"(github\.com[:/]|/git/)%s(\.git)?/?$" % re.escape(given), url, re.I):
+                return root
+        return None
     out = gitrun.run("-C", given or ".", "rev-parse", "--show-toplevel")
     return os.path.realpath(out.stdout.strip()) if out.returncode == 0 else None
 
@@ -532,7 +546,7 @@ def main(argv):
     if not root or not os.path.isdir(root):
         if a.repo:
             print(f"agent-decision: --repo {a.repo!r} is not a git checkout directory "
-                  "(--repo takes a checkout dir, not owner/name)", file=sys.stderr)
+                  "(--repo takes a checkout dir, or owner/name for a checkout of it here or at ~/<name>)", file=sys.stderr)
         else:
             print("agent-decision: not in a git checkout; pass --repo <checkout dir>", file=sys.stderr)
         return 1
