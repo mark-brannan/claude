@@ -119,6 +119,7 @@ lib/ghrest.py
 lib/sigfix.py
 lib/resolve_thread_rest.py
 lib/thread_answer.py
+lib/sign_reply.py
 lib/when.py
 lib/jsonl.py
 lib/hookio.py

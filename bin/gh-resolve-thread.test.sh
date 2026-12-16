@@ -199,7 +199,7 @@ for body in $'Fixed in 96d9b1c.\n🤖 claude-opus-5-5 · high · a0e46df2' $'�
 done
 # --- a reply with no signature line, or no session to take the hex from, never reaches gh
 for body in "Fixed in 96d9b1c." $'🤖 Fixed in 96d9b1c.' $'🤖 Fixed in 96d9b1c.\n🤖 claude-opus-5-5 · high'; do
-  CLAUDE_CODE_SESSION_ID= run PRRT_kwDOabc123 --reply "$body"; expect_rc 1 "unsigned body refused: ${body//$'\n'/⏎}"
+  CLAUDE_CODE_SESSION_ID='' run PRRT_kwDOabc123 --reply "$body"; expect_rc 1 "unsigned body refused: ${body//$'\n'/⏎}"
   expect_out "🤖 <model> ·" "the refusal names the line to add"
   [ -s "$T/gh.argv" ] && bad "unsigned body must not call gh" || ok
 done
