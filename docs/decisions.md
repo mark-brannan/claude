@@ -10,7 +10,8 @@ maintainer's words.
   review nit) runs on Sonnet; prose, governing documents and nuanced
   design stay on Opus or Fable, because measured Sonnet PR workers cost
   about a sixth of Opus ones with no visible rework penalty, while
-  wording and judgment are where a stronger model shows.
+  wording and judgment are where a stronger model shows
+  ([#631](https://github.com/mark-brannan/claude/pull/631)).
 
 - 2026-12-11 — private-terms lists in CI: the review workflow reads both
   lists from the state repo's main branch on every run, with the token the

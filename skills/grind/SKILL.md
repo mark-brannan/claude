@@ -220,7 +220,7 @@ from the transcripts, and the line says that split, measured.
 | the meter reads | band | the batch |
 |---|---|---|
 | under the target less the margin | run | every started plan admits work; one that ends or parks is replaced from the bench |
-| from there up to the target | taper | no bench plan starts; plans stop admitting one by one, fewest runnable children first (§5), spread evenly across the band, the most runnable last |
+| from there up to the target | taper | no bench plan starts; plans stop admitting one by one, fewest runnable first, spread evenly across the band |
 | the target | target | no child starts anywhere; a running child finishes, its fix rounds included |
 | the target plus half the margin | wrap up | a running child starts no new fix round or review and ends `left`, its PR open; the drivers walk |
 | the target plus the margin | hard stop | every driver stops its Workflow; a child still running ends `left`, its branch and PR kept |
