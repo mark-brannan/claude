@@ -163,6 +163,10 @@ same for every plan:
 A `you` is for want of a verdict when its `why` says "no visual-clear
 verdict for this head" or "no CI verdict on this head".
 
+A GitHub rate limit, at any step, is a wait and never an outcome: the
+agent returns the reset time the error names, and the script runs the
+same step again once it has passed. No child ends `left` on a quota.
+
 A nit never holds a PR. `push` is `prt`'s rule (its header): when every
 open thread is a `[nit]` or `[easy]` it reads `last`, and the fixer ends
 each one in that push under `rules/code.md`, "A nit never reaches me":

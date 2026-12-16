@@ -10,6 +10,10 @@
 #                reads config.json's unattended_merge block)
 #         fix    an agent can move it: a conflict, a red check, bot threads,
 #                unsigned commits, or a fixup-hard PR's one retry on opus.
+#                The fixer is sonnet for a mechanical fix (a conflict, a
+#                red check, signing, [nit] and [easy] threads off governing
+#                text) and opus where it answers threads on governing text,
+#                or a [blocker] or [should] on a high-rated PR.
 #                A red that only a push-event run shows, where the
 #                pull_request-event run of the same job on the head passed
 #                and the branch is behind its base, is not a red check: it
@@ -739,10 +743,20 @@ def facts(repo, pr):
                   + 2 * bool(f["safety"])
                   + (f["bot_threads"] > 0) + min(2, f["pencils"]) + bool(depends))
     f["rating"] = "low" if f["score"] <= 2 else "medium" if f["score"] <= 5 else "high"
-    f["model"] = "opus" if f["rating"] == "high" or "fixup-hard" in labels else "sonnet"
+    f["model"] = fixer_model(f)
     if not (f["draft"] or f["fork"]):
         f["claims"] = claims(pr["url"])
     return f
+
+
+def fixer_model(f):
+    """Sonnet where the fix is mechanical; Opus where it writes governing prose or
+    weighs a reviewer's design point on a large change (docs/decisions.md, fixer models)."""
+    if "fixup-hard" in f["labels"]:
+        return "opus"
+    if f["governing"] and f["bot_threads"] > f["judgment_threads"]:
+        return "opus"
+    return "opus" if f["rating"] == "high" and f["severe_threads"] else "sonnet"
 
 
 _blockers = None

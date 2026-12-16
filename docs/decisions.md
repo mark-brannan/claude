@@ -5,6 +5,14 @@ is the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-16 — worker and fixer models (current thinking): a mechanical
+  fix (a red check, lint or type errors, a conflict or rebase, a small
+  review nit) runs on Sonnet; prose, governing documents and nuanced
+  design stay on Opus or Fable, because measured Sonnet PR workers cost
+  about a sixth of Opus ones with no visible rework penalty, while
+  wording and judgment are where a stronger model shows
+  ([#631](https://github.com/mark-brannan/claude/pull/631)).
+
 - 2026-12-11 — private-terms lists in CI: the review workflow reads both
   lists from the state repo's main branch on every run, with the token the
   review already mints; no per-repo Actions secrets and no log-masking test

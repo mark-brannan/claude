@@ -3,12 +3,16 @@
 # (skills/grind), as one tested tool: the same thing written as a shell loop
 # in a prompt is a permission dialog, and a program nobody ran.
 #
-#   grind-watch batch [--pr-cap N] [--stop-usd <dollars>] [--meter] [--idle-minutes N] [--once] <parent-id>...
+#   grind-watch batch [--pr-cap N] [--stop-usd <dollars>] [--meter] [--since <time>] [--session <id>]...
+#                     [--idle-minutes N] [--once] <parent-id>...
 #   grind-watch driver --session <id> [--agents <dir>] [--clock <epoch seconds>]
 #                      [--stop-usd <dollars>] [--parent <parent-id>] [--once]
 #   grind-watch stopped [--clock <epoch seconds>] <parent-id>
 #   grind-watch wrapping <parent-id>
 #   grind-watch pr <owner/repo#n> [--timeout SECONDS]
+#   grind-watch spend --since <time> [--session <id>]... [<parent-id>...]
+#   grind-watch ratio --used <percent> --resets-at <time> [--reset <time>]
+#   grind-watch preflight [--repo <owner/repo>]... [--pr <owner/repo#n>]...
 #
 # batch and driver run under the Monitor tool: one pass a minute
 # (GRIND_WATCH_INTERVAL seconds, for tests) until the Monitor ends them, one
@@ -57,14 +61,17 @@
 #                                driver session the parents log, predecessors
 #                                included, is at or over it. One budget for the
 #                                whole batch; a plan's share is a target only.
-#   METER <HH:MM>Z <total>       with --meter: limits.grind.meter_minutes
+#   METER <HH:MM>Z <total> [batch <usd> others <usd>]
+#                                with --meter: limits.grind.meter_minutes
 #                                (config.json) have passed since the last such
 #                                line, or none has printed. The tool cannot
 #                                read the plan's meter; the line tells the
 #                                batch session it is time to, and <total> is
 #                                STOP budget's sum as it stands, to log beside
-#                                the reading. The one line a watch prints more
-#                                than once, each with its own time.
+#                                the reading. With --since, the window's spend
+#                                split as `spend` splits it follows. The one
+#                                line a watch prints more than once, each
+#                                with its own time.
 #
 # driver is a driver's watch over its own Workflow:
 #   STALL <agent> <tool> <call>  a transcript under --agents (default: the
@@ -94,8 +101,34 @@
 #
 # pr waits for a pull request to leave the open state: it reads the state
 # every 30 s and prints MERGED or CLOSED (exit 0), or OPEN once --timeout
-# seconds have passed (default 540, under the Bash tool's ten-minute ceiling;
-# exit 4). A read that fails twice running is exit 2.
+# seconds have passed (default 270, inside the five-minute prompt-cache
+# lifetime; a caller that needs longer calls again; exit 4). A read that fails twice running is exit 2.
+#
+# spend says who on this host spent the meter since --since (epoch seconds or ISO UTC):
+# every assistant message stamped at or after it, priced by lib/claude_costing,
+# from each transcript under ~/.claude/projects written since, a session's
+# sub-agents and Workflow agents counted as the session. One row a session,
+# dearest first, its Fable part beside it, `batch` on a --session (default:
+# this one, CLAUDE_CODE_SESSION_ID) or a driver_session= of a <parent-id>;
+# then `batch $X of $Y (P%) others $Z`. The meter counts every session;
+# this says which part was the batch's, so nothing else is blamed on it.
+#
+# ratio is this week's dollars per meter point: `spend --since` the later of
+# --resets-at less seven days and the newest reset this week that --reset
+# gives or a grind log holds (a `reset=<ISO>` fact, or a "free reset
+# <date> <HH:MM>Z" phrase), divided by --used. It prints the ratio and its
+# window, a `log:` line for the grind log, and the median of the last three
+# logged ratios; more than a fifth off it prints `check:`, the window may
+# cross a reset no log holds. Under limits.grind.ratio_min_pct used it prints
+# `noise:` and the last logged ratio.
+#
+# preflight checks what a batch's plans need before any is drafted, a line
+# each, `ok` or `FAIL`: GitHub's GraphQL and core quota against
+# limits.grind.graphql_floor; the commit signing key, when commits are
+# signed with ssh, among the login's signing keys on GitHub; node and npm on
+# this host for each --repo with a package.json; and no live claim from
+# another session on each --pr (hooks/claim-stamp.py read). Exit 1 on any
+# FAIL; its line names what it drops.
 #
 # Exit 2 too on usage, a parent with no item file, or a config that cannot be
 # read. Python 3 stdlib only.
@@ -106,6 +139,8 @@ import json
 import math
 import os
 import re
+import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -114,6 +149,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 try:
+    import claude_costing  # noqa: E402
     import config  # noqa: E402
     import sidlive  # noqa: E402
     import state  # noqa: E402
@@ -131,6 +167,14 @@ REF = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
 TAIL = 40  # transcript records read for the last tool call
 METER = re.compile(r"METER at (\d+)")  # the seen files' note of a METER line, by its epoch second
+WHEN = re.compile(r"(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(?::(\d\d))?")
+FABLE = re.compile(r"fable|mythos")
+# A reset a grind log holds: its own reset= or since= fact, or the phrase earlier logs wrote by hand.
+RESET = re.compile(r"(?:^|\s)(?:reset|since)=(\S+)"
+                   r"|free reset (\d{4}-\d\d-\d\d) ~?(\d\d:\d\d)Z"
+                   r"|(\d{4}-\d\d-\d\d) ~?(\d\d:\d\d)Z (?:free )?reset\b")
+RATIO = re.compile(r"(?:^|\s)ratio=([\d.]+)|[Rr]atio \$([\d.]+) per 1%")
+CHECK_OFF = 0.2  # a ratio this far off the recent median is checked, not trusted
 
 
 def die(msg):
@@ -256,6 +300,26 @@ def utc(text):
     return calendar.timegm(time.strptime(m.group(), "%Y-%m-%dT%H:%M:%S"))
 
 
+def when(text):
+    """Epoch seconds of `2026-12-11T17:12Z`, with or without seconds, read as UTC, or None."""
+    m = WHEN.match(text.strip()) if isinstance(text, str) else None
+    if not m:
+        return None
+    return calendar.timegm(time.strptime(f"{m[1]}T{m[2]}:{m[3] or '00'}", "%Y-%m-%dT%H:%M:%S"))
+
+
+def epoch_arg(text):
+    """A --since, --resets-at or --reset value: epoch seconds, or an ISO UTC time."""
+    try:
+        return float(text)
+    except ValueError:
+        pass
+    v = when(text)
+    if v is None:
+        die(f"{text!r} is neither epoch seconds nor an ISO UTC time")
+    return float(v)
+
+
 def driver_job(sid):
     """The driver session's job state.json as a dict, or None."""
     d = os.environ.get("CLAUDE_JOBS_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "jobs")
@@ -285,8 +349,9 @@ def silent_driver(job, newest, now, idle):
 
 
 def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop_usd=None, cost=None,
-               job=driver_job, now=None, idle=30, meter_minutes=None):
-    """One pass over the parents: {parent id: (item path, its Seen)}."""
+               job=driver_job, now=None, idle=30, meter_minutes=None, attribute=None):
+    """One pass over the parents: {parent id: (item path, its Seen)}. attribute, given
+    the drivers' sessions, returns (the batch's dollars, everyone's) for the METER line."""
     waits, sessions = set(), set()
     now = time.time() if now is None else now
     sidlive.reread()  # sidlive caches the registry per process; each pass reads it fresh
@@ -332,7 +397,11 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
         last = max((int(m.group(1)) for seen in seens for m in map(METER.fullmatch, seen.lines) if m), default=None)
         if last is None or now - last >= meter_minutes * 60:
             total = sum(c for c in map(cost or live_cost, sorted(sessions)) if c is not None)
-            print(time.strftime("METER %H:%MZ", time.gmtime(now)) + f" {total:.2f}", flush=True)
+            line = time.strftime("METER %H:%MZ", time.gmtime(now)) + f" {total:.2f}"
+            if attribute:
+                mine, everyone = attribute(sessions)
+                line += f" batch {mine:.2f} others {everyone - mine:.2f}"
+            print(line, flush=True)
             for seen in seens:
                 seen.note(f"METER at {int(now)}")
 
@@ -379,15 +448,275 @@ def agents_dirs(agents, session):
                                   glob.escape(session), "subagents"))
 
 
-def live_cost(session):
-    """cost_usd from the session's live metrics file, or None."""
+def live_field(session, name):
+    """One field of the session's live metrics file, or None."""
     path = state.state_shard_path(os.path.join(state.state_dir(), "metrics", "live"), session + ".json", session)
     try:
         with open(path, encoding="utf-8") as f:
-            v = json.load(f).get("cost_usd")
+            return json.load(f).get(name)
     except (OSError, ValueError, AttributeError):
         return None
+
+
+def live_cost(session):
+    """cost_usd from the session's live metrics file, or None."""
+    v = live_field(session, "cost_usd")
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def projects_root():
+    return os.path.join(os.path.expanduser("~"), ".claude", "projects")
+
+
+def session_of(root, path):
+    """The session a transcript belongs to: <project>/<session>.jsonl, or anything
+    under <project>/<session>/subagents/, Workflow agents included."""
+    parts = os.path.relpath(path, root).split(os.sep)
+    return parts[1][:-len(".jsonl")] if len(parts) == 2 else parts[1]
+
+
+def read_since(path, since, msgs):
+    """Fold the transcript's assistant usage stamped at or after since into msgs."""
+    with open(path, "rb") as f:
+        for raw in f:
+            if b'"assistant"' not in raw or b'"usage"' not in raw:
+                continue
+            try:
+                e = json.loads(raw)
+            except ValueError:
+                continue
+            t = utc(e.get("timestamp")) if isinstance(e, dict) else None
+            if t is not None and t >= since:
+                claude_costing.add_usage(e, msgs)
+
+
+def window_spend(since, root=None):
+    """{session id: (dollars, Fable's part)} spent since the epoch second, priced from
+    every transcript written since then."""
+    root = root or projects_root()
+    r = glob.escape(root)
+    paths = (glob.glob(os.path.join(r, "*", "*.jsonl"))
+             + glob.glob(os.path.join(r, "*", "*", "subagents", "**", "*.jsonl"), recursive=True))
+    by = {}
+    for path in paths:
+        try:
+            if os.stat(path).st_mtime < since:
+                continue
+            read_since(path, since, by.setdefault(session_of(root, path), {}))
+        except OSError:
+            continue
+    return {sid: (claude_costing.price(m), claude_costing.price({k: u for k, u in m.items()
+                                                                if FABLE.search(u["model"] or "")}))
+            for sid, m in by.items() if m}
+
+
+def in_batch(sid, batch):
+    """A session is the batch's when its id, or its first eight, is one of batch's."""
+    return sid in batch or sid[:8] in {b[:8] for b in batch}
+
+
+def split_spend(spent, batch):
+    """(rows, the batch's dollars, everyone's); rows are (session, dollars, Fable's, batch's?), dearest first."""
+    rows = sorted(((sid, usd, fable, in_batch(sid, batch)) for sid, (usd, fable) in spent.items()),
+                  key=lambda row: (-row[1], row[0]))
+    return rows, sum(r[1] for r in rows if r[3]), sum(r[1] for r in rows)
+
+
+def spend_report(spent, batch, since, name=lambda sid: None):
+    rows, mine, total = split_spend(spent, batch)
+    out = [time.strftime("spend since %Y-%m-%dT%H:%MZ", time.gmtime(since))
+           + f", priced from transcripts: ${total:.2f} in {len(rows)} sessions"]
+    for sid, usd, fable, me in rows:
+        out.append(f"  {sid[:8]}  ${usd:>8.2f}  fable ${fable:>7.2f}  {'batch' if me else 'other'}  {name(sid) or ''}".rstrip())
+    share = 100 * mine / total if total else 0.0
+    out.append(f"batch ${mine:.2f} of ${total:.2f} ({share:.0f}%) others ${total - mine:.2f}")
+    return out
+
+
+def driver_sessions(paths):
+    """Every driver_session= the parents log, predecessors included."""
+    return {m.group(1) for path in paths for _, facts in log_lines(path) for m in [DRIVER.search(facts)] if m}
+
+
+def grind_logs():
+    """The grind logs in the state repo, oldest first."""
+    return sorted(glob.glob(os.path.join(glob.escape(state.state_dir()), "log", "*-grind*.md")))
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def logged_resets(texts):
+    """Every reset the logs hold, as epoch seconds."""
+    out = []
+    for text in texts:
+        for m in RESET.finditer(text):
+            v = when(m[1]) if m[1] else when(f"{m[2]}T{m[3]}") if m[2] else when(f"{m[4]}T{m[5]}")
+            out += [v] if v is not None else []
+    return out
+
+
+def logged_ratios(texts):
+    """The first ratio each log records, oldest log first."""
+    out = []
+    for text in texts:
+        m = RATIO.search(text)
+        out += [float(m[1] or m[2])] if m else []
+    return out
+
+
+def window_start(resets_at, resets, now):
+    """(start, moved): the later of resets_at less seven days and the newest reset
+    inside this week and not after now; moved when a reset is the start."""
+    week = resets_at - 7 * 86400
+    later = [r for r in resets if week < r <= now]
+    return (max(later), True) if later else (week, False)
+
+
+def spend_since(since):
+    """All sessions' and CI's dollars since the epoch second, as `spend` sums them."""
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(since))
+    r = subprocess.run([os.path.join(HERE, "spend"), "--since", stamp, "--tz", "UTC", "--json"],
+                       text=True, capture_output=True)
+    try:
+        return sum(d["cost"] for d in json.loads(r.stdout)["day"].values())
+    except (ValueError, KeyError, TypeError, AttributeError):
+        die("spend gave no day table: " + (r.stderr.strip() or r.stdout.strip()[:200]))
+
+
+def ratio_report(used, resets_at, now, texts, spent, floor, reset=None):
+    """The ratio's lines: the ratio and its window, the line to log, and how it sits
+    against the last three logged; or `noise:` under floor percent used."""
+    recent = logged_ratios(texts)[-3:]
+    if used < floor:
+        last = f"the last logged ratio is {recent[-1]:.2f}" if recent else "no log holds a ratio: plan.week_usd over 100"
+        return [f"noise: {used:g}% used is under limits.grind.ratio_min_pct {floor:g}; {last}"]
+    since, moved = window_start(resets_at, logged_resets(texts) + ([reset] if reset is not None else []), now)
+    if reset is not None and not (resets_at - 7 * 86400 < reset <= now):
+        die(f"--reset {time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(reset))} is not inside this week and before now")
+    usd = spent(since)
+    ratio = usd / used
+    stamp = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(since))
+    out = [f"ratio {ratio:.2f} per 1%: ${usd:.2f} since {stamp} "
+           f"({'a reset this week' if moved else 'resetsAt less seven days'}) / {used:g}%",
+           f"log: ratio={ratio:.2f} since={stamp}"]
+    if recent:
+        med = statistics.median(recent)
+        off = abs(ratio / med - 1) if med else 0.0
+        said = f"recent {' '.join(f'{r:.2f}' for r in recent)}, median {med:.2f}: {100 * off:.0f}% off"
+        out.append(f"check: {said}; the window may cross a reset no log holds: pass --reset" if off > CHECK_OFF
+                   else said)
+    return out
+
+
+def gh_run(args, timeout=60):
+    """(exit code, stdout) of one gh call; (1, "") when it cannot run."""
+    try:
+        r = subprocess.run(["gh", *args], text=True, capture_output=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return 1, ""
+    return r.returncode, r.stdout
+
+
+def git_config(name):
+    r = subprocess.run(["git", "config", "--get", name], text=True, capture_output=True)
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+def check_quota(floor, gh=gh_run):
+    code, out = gh(["api", "rate_limit"])
+    try:
+        res = json.loads(out)["resources"] if code == 0 else None
+    except (ValueError, KeyError, TypeError):
+        res = None
+    if not isinstance(res, dict):
+        return ["FAIL quota: gh api rate_limit gave no answer; every PR step reads GitHub"]
+    lines = []
+    for name in ("graphql", "core"):
+        r = res.get(name) or {}
+        left, reset = r.get("remaining"), r.get("reset")
+        at = time.strftime("%H:%MZ", time.gmtime(reset)) if isinstance(reset, (int, float)) else "?"
+        if not isinstance(left, int) or left < floor:
+            lines.append(f"FAIL quota {name}: {left} left, under {floor} (limits.grind.graphql_floor, one floor for both quotas), resets {at}:"
+                         " plans that read PRs wait for the reset")
+        else:
+            lines.append(f"ok quota {name}: {left} of {r.get('limit')} left, resets {at}")
+    return lines
+
+
+def key_body(key):
+    """The base64 body of an ssh public key given as user.signingkey has it: a path,
+    `key::<key>`, or the key itself; "" when unreadable."""
+    literal = key.startswith(("key::", "ssh-"))  # git's two literal forms; anything else is a path
+    text = key[len("key::"):] if key.startswith("key::") else key
+    if not literal:
+        path = os.path.expanduser(text)
+        text = read_text(path if path.endswith(".pub") else path + ".pub")  # a private key path is git-valid too: read only its .pub
+    fields = text.split()
+    return fields[1] if len(fields) >= 2 else ""
+
+
+def check_signing(gitcfg=git_config, gh=gh_run):
+    if gitcfg("commit.gpgsign") != "true":
+        return ["ok signing: commits are not signed on this host"]
+    fmt = gitcfg("gpg.format") or "openpgp"
+    if fmt != "ssh":
+        return [f"ok signing: gpg.format {fmt}, not checked here"]
+    key = gitcfg("user.signingkey")
+    body = key_body(key)
+    code, login = gh(["api", "user", "-q", ".login"])
+    login = login.strip()
+    code2, out = gh(["api", f"users/{login}/ssh_signing_keys"]) if code == 0 and login else (1, "")
+    try:
+        known = {k.get("key", "").split()[1] for k in json.loads(out) if len(k.get("key", "").split()) >= 2}
+    except (ValueError, AttributeError, TypeError):
+        known = None
+    if code2 or known is None:
+        return ["FAIL signing: GitHub's signing keys for the login could not be read"]
+    if body and body in known:
+        return [f"ok signing: the key git signs with is {login}'s on GitHub"]
+    return [f"FAIL signing: the key git signs with ({key or 'none set'}) is not among {login}'s signing keys on"
+            " GitHub: every push here reads unsigned; plans that push run on a host whose key is, or wait"]
+
+
+def check_node(repos, gh=gh_run, which=shutil.which):
+    need = [r for r in repos if gh(["api", f"repos/{r}/contents/package.json", "--silent"])[0] == 0]
+    if not need:
+        return [f"ok node: none of {len(repos)} repos has a package.json"]
+    missing = [t for t in ("node", "npm") if not which(t)]
+    if missing:
+        return [f"FAIL node: {' and '.join(missing)} missing on this host, and these repos need it: "
+                + " ".join(need) + "; their plans run on a host that has it, or drop"]
+    return [f"ok node: node and npm here for {len(need)} repos"]
+
+
+def claim_lines(ref):
+    """claim-stamp.py read's lines for a PR, beside this tool or in ~/.claude."""
+    m = REF.fullmatch(ref)
+    hook = next((p for p in (os.path.join(HERE, "..", "hooks", "claim-stamp.py"),
+                             os.path.expanduser("~/.claude/hooks/claim-stamp.py")) if os.path.isfile(p)), None)
+    if not m or not hook:
+        return ["unverified: no claim-stamp.py"]
+    r = subprocess.run([sys.executable, hook, "read", f"https://github.com/{m[1]}/pull/{m[2]}"],
+                       text=True, capture_output=True)
+    return r.stdout.splitlines() if r.returncode == 0 and r.stdout.strip() else ["unverified: no answer"]
+
+
+def check_claims(prs, read=claim_lines):
+    lines = []
+    for ref in prs:
+        for line in read(ref):
+            f = line.split("\t")
+            if f[0] == "live" and len(f) >= 4:
+                lines.append(f"FAIL claim: {ref} held by {f[1]} ({f[3]} ago): leave it out; its holder works it")
+            elif line.startswith("unverified"):
+                lines.append(f"FAIL claim: {ref} {line}: leave it out until it reads")
+    return lines or [f"ok claims: no live claim on {len(prs)} PRs"]
 
 
 def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None):
@@ -417,13 +746,13 @@ def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None):
             seen.say("STOP hard")
 
 
-def minutes_of(name):
+def minutes_of(name, what="minutes"):
     try:
         v = config.get("limits.grind." + name)
     except config.ConfigError as e:
         die(str(e))
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
-        die(f"limits.grind.{name} {json.dumps(v)} is not a number of minutes: fix config.json")
+        die(f"limits.grind.{name} {json.dumps(v)} is not a number of {what}: fix config.json")
     return v
 
 
@@ -482,6 +811,8 @@ def main(argv):
     b.add_argument("--stop-usd", type=float)
     b.add_argument("--meter", action="store_true")
     b.add_argument("--idle-minutes", type=float, default=30.0)
+    b.add_argument("--since")
+    b.add_argument("--session", action="append", default=[])
     b.add_argument("--once", action="store_true")
     b.add_argument("parents", nargs="+")
     d = sub.add_parser("driver")
@@ -497,9 +828,43 @@ def main(argv):
     w = sub.add_parser("wrapping")
     w.add_argument("parent")
     p = sub.add_parser("pr")
-    p.add_argument("--timeout", type=float, default=540.0)
+    p.add_argument("--timeout", type=float, default=270.0)
     p.add_argument("ref")
+    sp = sub.add_parser("spend")
+    sp.add_argument("--since", required=True)
+    sp.add_argument("--session", action="append", default=[])
+    sp.add_argument("parents", nargs="*")
+    r = sub.add_parser("ratio")
+    r.add_argument("--used", type=float, required=True)
+    r.add_argument("--resets-at", required=True)
+    r.add_argument("--reset")
+    f = sub.add_parser("preflight")
+    f.add_argument("--repo", action="append", default=[])
+    f.add_argument("--pr", action="append", default=[])
     a = ap.parse_args(argv)
+
+    if a.cmd == "spend":
+        since = epoch_arg(a.since)
+        paths = [item_path(items_dir(), p) for p in a.parents]
+        batch = set(a.session or [os.environ.get("CLAUDE_CODE_SESSION_ID") or "-"]) | driver_sessions(paths)
+        for line in spend_report(window_spend(since), batch, since, lambda sid: live_field(sid, "repo")):
+            print(line)
+        return 0
+    if a.cmd == "ratio":
+        floor = minutes_of("ratio_min_pct", "percent")
+        texts = [read_text(p) for p in grind_logs()]
+        reset = epoch_arg(a.reset) if a.reset else None
+        for line in ratio_report(a.used, epoch_arg(a.resets_at), time.time(), texts, spend_since, floor, reset):
+            print(line)
+        return 0
+    if a.cmd == "preflight":
+        for ref in a.pr:
+            if not REF.fullmatch(ref):
+                die(f"{ref} is not owner/repo#n")
+        lines = (check_quota(int(minutes_of("graphql_floor", "requests"))) + check_signing() + check_node(a.repo)
+                 + check_claims(a.pr))
+        print("\n".join(lines))
+        return 1 if any(l.startswith("FAIL") for l in lines) else 0
 
     if a.cmd == "pr":
         if not REF.fullmatch(a.ref):
@@ -519,8 +884,13 @@ def main(argv):
         items = items_dir()
         parents = {parent: (item_path(items, parent), Seen.of(parent)) for parent in a.parents}
         every = minutes_of("meter_minutes") if a.meter else None
+        attribute = None
+        if a.since:
+            since = epoch_arg(a.since)
+            own = set(a.session or [os.environ.get("CLAUDE_CODE_SESSION_ID") or "-"])
+            attribute = lambda drivers: split_spend(window_spend(since), own | drivers)[1:]  # noqa: E731
         return loop(a.once, lambda: batch_pass(parents, a.pr_cap, stop_usd=a.stop_usd, idle=a.idle_minutes,
-                                               meter_minutes=every))
+                                               meter_minutes=every, attribute=attribute))
     minutes, seen = stall_minutes(), Seen.of(key(a.session, "session id"))
     parent = item_path(items_dir(), a.parent) if a.parent else None
     return loop(a.once, lambda: driver_pass(seen, agents_dirs(a.agents, a.session), minutes, a.clock,
