@@ -807,7 +807,8 @@ class StopContinuityTest(unittest.TestCase):
         # another machine, who sees only these lines, still reads it held.
         cardf = ITEMS / f"{CARD}.md"
         past = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - 20 * 60))
-        cardf.write_text(re.sub(r"^\S+(?= b5b6b7b8 )", past, read(cardf), flags=re.M))
+        # every line, not only the holder's: fold reads the log by timestamp
+        cardf.write_text(re.sub(r"^\d{4}-\d\d-\d\dT\S+(?= [0-9a-f]{8} )", past, read(cardf), flags=re.M))
         def remote():  # a ten-minute lapse, so the twenty-minute-old lines read lapsed
             return sh(sys.executable, str(WI), "fold", CARD,
                       env=w.env(CLAUDE_CODE_SESSION_ID="99990000-aaaa", WORK_ITEM_DIR=ITEMS,
