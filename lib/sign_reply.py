@@ -16,7 +16,7 @@ import re
 import sys
 
 SIG = re.compile(r"^🤖 .+ · [^ ]+ · [0-9a-f]{8}$")
-PARTIAL = re.compile(r"^🤖 (?P<model>[^·]+?) · (?P<effort>[^ ·]+)(?: · .*)?$")
+PARTIAL = re.compile(r"^🤖 (?P<model>[^·]*\d[^·]*?) · (?P<effort>[^ ·]+)(?: · .*)?$")  # a model name has a digit
 OPEN = "🤖 "
 
 

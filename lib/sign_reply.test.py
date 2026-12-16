@@ -44,6 +44,11 @@ class SignReplyTest(unittest.TestCase):
         self.assertIsNone(body)
         self.assertIn("🤖 <model> · medium · 43c1b58e", why)
 
+    def test_a_prose_close_is_not_read_as_a_model(self):
+        body, why = sign_reply.sign("🤖 Dropped: pedantic.\n🤖 Dropped · pedantic")
+        self.assertIsNone(body)
+        self.assertIn("🤖 <model> ·", why)
+
     def test_no_session_id_fills_nothing(self):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}):
             body, why = sign_reply.sign("🤖 Fixed.\n🤖 claude-opus-5-5 · high")
