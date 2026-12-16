@@ -11,9 +11,9 @@
 #         fix    an agent can move it: a conflict, a red check, bot threads,
 #                unsigned commits, or a fixup-hard PR's one retry on opus.
 #                The fixer is sonnet for a mechanical fix (a conflict, a
-#                red check, signing, [nit] and [easy] threads) and opus
-#                where it answers threads on governing text, or a
-#                [blocker] or [should] on a high-rated PR.
+#                red check, signing, [nit] and [easy] threads off governing
+#                text) and opus where it answers threads on governing text,
+#                or a [blocker] or [should] on a high-rated PR.
 #                A red that only a push-event run shows, where the
 #                pull_request-event run of the same job on the head passed
 #                and the branch is behind its base, is not a red check: it

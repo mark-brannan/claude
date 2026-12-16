@@ -597,7 +597,7 @@ def ratio_report(used, resets_at, now, texts, spent, floor, reset=None):
         last = f"the last logged ratio is {recent[-1]:.2f}" if recent else "no log holds a ratio: plan.week_usd over 100"
         return [f"noise: {used:g}% used is under limits.grind.ratio_min_pct {floor:g}; {last}"]
     since, moved = window_start(resets_at, logged_resets(texts) + ([reset] if reset is not None else []), now)
-    if reset is not None and since != reset:
+    if reset is not None and not (resets_at - 7 * 86400 < reset <= now):
         die(f"--reset {time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(reset))} is not inside this week and before now")
     usd = spent(since)
     ratio = usd / used
@@ -652,8 +652,9 @@ def check_quota(floor, gh=gh_run):
 def key_body(key):
     """The base64 body of an ssh public key given as user.signingkey has it: a path,
     `key::<key>`, or the key itself; "" when unreadable."""
+    literal = key.startswith(("key::", "ssh-"))  # git's two literal forms; anything else is a path
     text = key[len("key::"):] if key.startswith("key::") else key
-    if not text.startswith("ssh-"):
+    if not literal:
         path = os.path.expanduser(text)
         text = read_text(path if path.endswith(".pub") else path + ".pub")  # a private key path is git-valid too: read only its .pub
     fields = text.split()

@@ -611,6 +611,8 @@ class RatioTest(unittest.TestCase):
         self.assertEqual(self.asked, [self.RESETS_AT - 7 * 86400], "last week's reset and one after now are not it")
         self.report([], reset=self.FREE)
         self.assertEqual(self.asked, [self.FREE], "--reset names one")
+        self.report(["reset=2026-12-12T09:00Z"], reset=self.FREE)
+        self.assertEqual(self.asked, [gw.when("2026-12-12T09:00Z")], "an older --reset this week yields to a later logged one")
 
     def test_a_ratio_far_off_the_recent_median_is_checked(self):
         logs = ["Ratio $21.21 per 1%", "Ratio $21.28 per 1%", "ratio=20.81 since=2026-12-08T14:00Z"]
@@ -650,6 +652,7 @@ class PreflightTest(unittest.TestCase):
         self.assertEqual(word("key::ssh-ed25519 AAAAmac"), "FAIL")
         self.assertEqual(word("key::ssh-ed25519 AAAAwsl"), "ok")
         self.assertEqual(word(str(pub)), "ok")
+        self.assertEqual(word("key::sk-ssh-ed25519@openssh.com AAAAwsl"), "ok", "a literal FIDO key is no path")
         self.assertEqual(word("key::ssh-ed25519 AAAAmac", sign="false"), "ok", "unsigned commits need no key")
         self.assertEqual(gw.check_signing(lambda n: cfg(str(pub))(n) or "", self.gh({}))[0].split()[0], "FAIL")
 

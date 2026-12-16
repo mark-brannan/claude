@@ -206,7 +206,8 @@ is that line less the margin, and the proposal says the target was
 lowered. A `drain` has no target, taper or wrap-up band: the run band
 holds until its hard stop, 100 less the reserve, and its proposal's
 target line reads `drain: no bands · hard stop at <line>%`. Its bands
-would sit a point, about $20, apart, and brake on anyone's spend.
+would sit a point apart, a point being the week's measured ratio in
+dollars, and brake on anyone's spend.
 Percent and `pace` orders keep every band.
 
 The meter counts every session on the account, this batch's or not, and
@@ -455,7 +456,7 @@ header has what each reads).
     clock, would end under the taper line, a drain's under its hard
     stop. One bench plan a reading.
   - **Taper.** No bench plan starts. `stop=taper meter <percent>` on
-    each plan whose step the reading has reached, lowest-ranked first.
+    each plan whose step the reading has reached, fewest runnable first.
   - **Target.** `stop=target meter <percent>` on every parent with no
     stop yet.
   - **Wrap up.** `wrap=meter <percent>` on every parent.
