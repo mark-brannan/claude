@@ -36,6 +36,7 @@ archivable, the locks, where state lives -- are lib/state.py's.
 Always exits 0. A metrics hook that can fail a session is worse than no
 metrics hook. Stdlib only.
 """
+import fnmatch
 import glob
 import json
 import os
@@ -48,6 +49,7 @@ import sys
 import tempfile
 import textwrap
 import time
+import urllib.parse
 
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -61,6 +63,18 @@ WS_ASCII = " \t\n\v\f\r"
 # section that names what it held back; session-start-continuity.py reads it.
 HELD_BACK_BYTES = 5 * 1024 * 1024
 HELD_HEADING = "## Held back from the state commit"
+# The work-repo salvage pushes to a remote, so a new file shaped like a
+# secret stays on disk instead and the note names it. Basename globs, any
+# case, then directories whose whole content is secret by convention. The
+# shapes are grind's held-back set (agent_decisions.md, #51 and #55).
+SECRET_NAMES = (
+    ".env", ".env.*", ".envrc", "*.pem", "*.key", "*.p12", "*.pfx", "*.p8", "*.jks",
+    "*.keystore", "*.ppk", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", ".netrc",
+    ".npmrc", ".pypirc", ".git-credentials", ".pgpass", ".htpasswd", "credentials",
+    "credentials.json", "kubeconfig", "*secret*.json", "service-account*.json", "*.tfvars",
+    "terraform.tfstate*",
+)
+SECRET_DIRS = ("secrets", ".aws")
 
 
 # ------------------------------------------------------------ jq, by hand
@@ -274,7 +288,7 @@ def quiet(argv, **kw):
 
 # The child bounded() is waiting on, if any. It runs in a session of its
 # own, so a signal to this hook's group never reaches it: _bye must stop it
-# before the push lock comes off, or a `git push` or `pull --rebase` would
+# before the push lock comes off, or a `git push` or `git fetch` would
 # outlive the lock and race the next Stop's in the same clone.
 _child = None
 # time.monotonic() past which no bounded() step runs; None, no deadline.
@@ -368,6 +382,19 @@ REPLY_TAIL_BYTES = 2 * 1024 * 1024
 def inside(path, root):
     p, r = os.path.realpath(path), os.path.realpath(root)
     return p == r or p.startswith(r.rstrip("/") + "/")
+
+
+def secret_shaped(path):
+    """Whether a repo-relative path looks like a credential (SECRET_NAMES)."""
+    parts = path.lower().split("/")
+    name = parts[-1]
+    if any(d in SECRET_DIRS for d in parts[:-1]) or parts[-2:] == [".docker", "config.json"]:
+        return True
+    if name.startswith("id_") and name.endswith(".pub"):
+        return False  # the public half of an ssh key pair; the name globs only
+    if name in (".env.example", ".env.sample", ".env.template"):
+        return False  # a committed placeholder, not the values
+    return any(fnmatch.fnmatchcase(name, pat) for pat in SECRET_NAMES)
 
 
 def _loads(ln):
@@ -1021,15 +1048,44 @@ class Stop:
         # way the repo's own hooks and signing config run over it -- and it is
         # moved straight off again, below, before anything is pushed. The
         # branch never keeps it.
+        #
+        # A file new since HEAD and shaped like a credential (secret_shaped)
+        # is unstaged again before the commit, however it came to be staged
+        # (untracked, or a session's own `git add`): the wip ref is pushed, and
+        # `.gitignore` is the only other filter on `add -A`. It stays on disk,
+        # and every note from here on names it; the rest of the salvage goes
+        # ahead. A file HEAD already has is in history and salvages as before.
         wip_ref = f"wip/{sid}"
         head_before = git("-C", work_root, "rev-parse", "HEAD")[1]
-        if (not head_before
-                or not git_ok("-C", work_root, "add", "-A")
-                or git_bounded(30, "-C", work_root, "-c", "commit.gpgsign=true", "commit", "-q",
-                               "-m", f"wip: session {sid[:8]} at Stop ({self.today})",
-                               "-m", "Co-Authored-By: Claude <noreply@anthropic.com>") != 0):
+        if not head_before or not git_ok("-C", work_root, "add", "-A"):
             git_ok("-C", work_root, "reset", "-q")
-            return self.sc_note("refused: commit failed (hook or signing) — files left as they were")
+            return self.sc_note("refused: could not stage the files — files left as they were")
+        # Fails closed like the commit: an unread list would hold nothing back.
+        staged = gitrun.exact("-C", work_root, "diff", "--cached", "-z", "--name-only",
+                              "--no-renames", "--diff-filter=A", "HEAD")
+        if staged.returncode != 0:
+            git_ok("-C", work_root, "reset", "-q")
+            return self.sc_note("refused: could not list the staged files — nothing committed, "
+                                "files left as they were")
+        held = [f for f in staged.stdout.split("\0") if f and secret_shaped(f)]
+        held_tail = ("; held back as secret-shaped, on disk only and never committed: "
+                     + ", ".join(f"`{f}`" for f in held)) if held else ""
+
+        def note(msg):
+            return self.sc_note(msg + held_tail)
+
+        if held and not git_ok("--literal-pathspecs", "-C", work_root, "reset", "-q", "--", *held):
+            git_ok("-C", work_root, "reset", "-q")
+            return note("refused: could not unstage the secret-shaped files — nothing committed, "
+                        "files left as they were")
+        if git_ok("-C", work_root, "diff", "--cached", "--quiet"):
+            return note("nothing salvaged: every uncommitted file is secret-shaped" if held
+                        else "nothing salvaged: `git add -A` staged nothing")
+        if git_bounded(30, "-C", work_root, "-c", "commit.gpgsign=true", "commit", "-q",
+                       "-m", f"wip: session {sid[:8]} at Stop ({self.today})",
+                       "-m", "Co-Authored-By: Claude <noreply@anthropic.com>") != 0:
+            git_ok("-C", work_root, "reset", "-q")
+            return note("refused: commit failed (hook or signing) — files left as they were")
 
         # --- and off the branch again: the destination is this session's wip ref
         # dotfiles#285, and the #61 ruling behind it. The session's branch is
@@ -1046,12 +1102,12 @@ class Stop:
         # Unconditional, and before the ref write is judged: whatever else
         # happened, the work branch must not be left carrying the commit.
         if not git_ok("-C", work_root, "reset", "-q", head_before):
-            return self.sc_note(f"committed `{salvaged or '?'}` but could not put `{work_branch}` back at "
-                                f"`{head_before}` — that commit is sitting on the branch; move or drop it "
-                                "before pushing")
+            return note(f"committed `{salvaged or '?'}` but could not put `{work_branch}` back at "
+                        f"`{head_before}` — that commit is sitting on the branch; move or drop it "
+                        "before pushing")
         if not wrote_ref:
-            return self.sc_note(f"refused: could not write `refs/heads/{wip_ref}` — nothing committed, "
-                                "files left as they were")
+            return note(f"refused: could not write `refs/heads/{wip_ref}` — nothing committed, "
+                        "files left as they were")
 
         # --force, and only ever this ref: `wip/<session-id>` has exactly one
         # writer, and each Stop's snapshot is a sibling of the last (same
@@ -1059,11 +1115,11 @@ class Stop:
         # from the second Stop of every session onwards.
         if git_bounded(120, "-C", work_root, "push", "-q", "--force", "origin", "--",
                        f"refs/heads/{wip_ref}:refs/heads/{wip_ref}") == 0:
-            self.sc_note(f"salvaged to `{wip_ref}` and pushed it (`{salvaged}`); `{work_branch}` is "
-                         "untouched and the files are still in the working tree")
+            note(f"salvaged to `{wip_ref}` and pushed it (`{salvaged}`); `{work_branch}` is "
+                 "untouched and the files are still in the working tree")
         else:
-            self.sc_note(f"salvaged to `{wip_ref}` (`{salvaged}`) but the push failed — the commit is "
-                         f"local only; `{work_branch}` is untouched")
+            note(f"salvaged to `{wip_ref}` (`{salvaged}`) but the push failed — the commit is "
+                 f"local only; `{work_branch}` is untouched")
 
     # ------------------------------------------------------- the work's home
     # The repo the pickup item and the session's item name: a session that
@@ -1109,7 +1165,7 @@ class Stop:
         f = f"{d}/{sub(stamp)}-{sid[:8]}.md"
         prompt = self.s("last_prompt")
 
-        old_prompt = old_body = old_status = old_pr = old_until = ""
+        old_prompt = old_body = old_status = old_pr = old_until = old_updated = ""
         if os.path.isfile(f):
             try:
                 lines = records(read(f))
@@ -1119,6 +1175,7 @@ class Stop:
             def first(key):
                 return next((ln[len(key):] for ln in lines if ln.startswith(key)), "")
             old_prompt, old_status, old_pr = first("prompt: "), first("status: "), first("pr: ")
+            old_updated = first("updated: ")
             # Header only: a hand-off body may well hold a line starting "until: ".
             for ln in lines:
                 if ln == "---":
@@ -1129,17 +1186,31 @@ class Stop:
             if "---" in lines:
                 old_body = sub("".join(ln + "\n" for ln in lines[lines.index("---") + 1:]))
 
+        # What the last Stop wrote, kept beside the item: whether the item is
+        # still as the hook left it, and whether its taken status is the
+        # hook's own mark (below) rather than a session's take.
+        last = f"{tmpdir()}/claude-pickup-last.{tr_name(sid)}"
+        try:
+            was = json.loads(read(last))
+            was = was if isinstance(was, dict) else {}
+        except (OSError, ValueError):
+            was = {}
+        untouched = bool(old_updated) and was.get("updated") == old_updated
+        stood = untouched and str(was.get("body", "")).strip() == old_body.strip()
+        worked = old_status == "taken" and untouched and was.get("worked") is True
+
         # A hand-off the last reply gave as a fence is the body while the body
         # is still the hook's own write: the prompt, or the fence it last took.
         took = f"{tmpdir()}/claude-pickup-fence.{tr_name(sid)}"
+        live = old_status != "taken" or worked
         try:
-            mine = old_status != "taken" and old_body.strip() and read(took).strip() == old_body.strip()
+            mine = live and old_body.strip() and read(took).strip() == old_body.strip()
         except OSError:
             mine = False
         body = old_body
         if not body.translate({ord(c): None for c in WS_ASCII}) or body == old_prompt or mine:
             body = prompt
-        fence = handoff_fence(last_reply(self.tp)) if old_status != "taken" and body == prompt else ""
+        fence = handoff_fence(last_reply(self.tp)) if live and body == prompt else ""
         if fence:
             body = fence
             try:
@@ -1154,6 +1225,10 @@ class Stop:
         handed_off = old_status == "taken" and old_body.strip() != old_prompt.strip()
         if not status or (prompt != old_prompt and not handed_off):
             status = "open"
+        # A hand-off written over one the hook marked taken (below) is a new
+        # one, and opens the item again.
+        if worked and body.strip() != str(was.get("body", "")).strip():
+            status, worked = "open", False
         # A session states that work continues by writing a hand-off over the
         # hook's default body (the handoff skill); the session's item reads it
         # (requirements section 14).
@@ -1194,6 +1269,16 @@ class Stop:
                         pass
                 self.pi_pr = self.pi_pr or "none"
 
+        # A session that does its own hand-off's work takes the item, or a
+        # second session picks the same work up (card 179093046079e60170):
+        # the hand-off stood unchanged since the last Stop, and since then
+        # this checkout committed under its link. After the PR lookup, so a
+        # link to the branch's PR is known as this branch's.
+        if status == "open" and stood and body == old_body and body.strip() != prompt.strip() \
+                and self.committed_under(body, old_updated):
+            status, worked = "taken", True
+            append(self.ckpt, "\n## Pickup item\n\ntaken: this session committed under its own hand-off's link\n")
+
         # From the state repo's root, so the path resolves in it as written.
         base = (SR or self.SD).rstrip("/") + "/"
         where = self.ckpt[len(base):] if self.ckpt.startswith(base) else self.ckpt
@@ -1212,6 +1297,84 @@ class Stop:
             os.replace(tmp, f)
         except OSError:
             rm_f(tmp)
+            return
+        try:
+            write(last, json.dumps({"updated": self.now, "body": body, "worked": worked and status == "taken"}))
+        except OSError:
+            pass
+
+    # The hand-off's link names work in this checkout -- its PR, its branch,
+    # or a path in it -- and since `since` (the last Stop's stamp) this
+    # checkout made a commit under it, still on the branch. Commits are read
+    # from HEAD's reflog, so a pull, a fetch or a fast-forward brings in
+    # nobody's commits as this session's. A link that names nothing here, or anything this hook
+    # cannot read, is no commit: the item stays open.
+    def committed_under(self, body, since):
+        root, branch = self.pick_root, self.pick_branch
+        SR = state.state_repo()
+        if not root or not branch or branch == "HEAD" or (SR and inside(root, SR)):
+            return False
+        try:
+            t0 = when.unstamp(since)
+        except ValueError:
+            return False
+        link = next((m.group(1) for m in (re.match(r"link:[ \t]*(\S+)", ln) for ln in body.split("\n")) if m), "")
+        scope = self.link_scope(link.strip("<>"), root, branch)
+        if scope is None:
+            return False
+        rc, out = git("-C", root, "reflog", "show", "-n", "200", "--date=unix", "--format=%H%x09%gd%x09%gs", "HEAD")
+        if rc != 0:
+            return False
+        for ln in out.split("\n"):
+            sha, _, rest = ln.partition("\t")
+            stamp, _, subject = rest.partition("\t")
+            m = re.search(r"@\{([0-9]+)\}$", stamp)
+            if not m or int(m.group(1)) <= t0:
+                break
+            # A merge, even one resolved by hand and committed (`commit
+            # (merge)`), brings the base in rather than doing the hand-off; a
+            # commit on another branch, or one amended away, is not this
+            # branch's work.
+            if not subject.startswith("commit") or subject.startswith("commit (merge)") \
+                    or not git_ok("-C", root, "merge-base", "--is-ancestor", sha, "HEAD"):
+                continue
+            if not scope:
+                return True
+            rc, files = git("-C", root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha,
+                            "--", scope)
+            if rc == 0 and files.strip():
+                return True
+        return False
+
+    def link_scope(self, link, root, branch):
+        """The path in root a hand-off's link names ('' for the whole branch),
+        or None when it names no work in this checkout."""
+        if not link:
+            return None
+        pr = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)", link)
+        for u in self.pi_pr.split("\n"):
+            mine = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$", u.strip())
+            if mine and (link == f"{mine.group(1)}#{mine.group(2)}"
+                         or (pr and (pr.group(1).lower(), pr.group(2)) == (mine.group(1).lower(), mine.group(2)))):
+                return ""
+        if link == branch:
+            return ""
+        # A path, absolute or relative to the checkout's top: anything that is not a URL or an owner/repo#n.
+        if link.startswith("/") or not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|[^/#]+/[^/#]+#[0-9]+$", link):
+            p, r = os.path.realpath(os.path.join(root, link)), os.path.realpath(root)
+            return "" if p == r else (p[len(r) + 1:] if p.startswith(r + "/") else None)
+        m = re.match(r"https://github\.com/([^/]+/[^/]+)/(?:tree|blob)/([^?#]+)", link)
+        url = git("-C", root, "config", "--get", "remote.origin.url")[1]
+        slug = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url)
+        if not m or not slug or m.group(1).lower() != slug.group(1).lower():
+            return None
+        rest = urllib.parse.unquote(m.group(2)).rstrip("/")
+        if rest == branch:
+            return ""
+        if rest.startswith(branch + "/"):
+            return rest[len(branch) + 1:]
+        # Another ref: only a path in it names work this branch can do.
+        return rest.partition("/")[2] or None
 
     # ------------------------------------------------------- the session's item
     # The session's record as one work item in items/ (requirements section
@@ -1357,6 +1520,31 @@ class Stop:
         self.reasons = re.sub(r"(^|, )state repo dirty(?=, |$)", "", self.reasons).lstrip(", ") or None
         self.set_verdict()
 
+    def note_behind(self):
+        """Say so when the push landed but the clone could not catch up to it:
+        a local change in a file origin also changed blocks the fast-forward,
+        and every later push merges from behind while the tree never gets
+        other machines' state. The checkpoint and the verdict are what a
+        person reads; stderr goes nowhere under stop-sequence."""
+        p = gitrun.exact("rev-list", "--count", "HEAD..refs/remotes/origin/main")
+        if p.returncode or not p.stdout.strip().isdigit() or int(p.stdout) == 0:
+            return
+        incoming = set(gitrun.exact("diff", "--name-only", "-z", "HEAD", "refs/remotes/origin/main").stdout.split("\0"))
+        dirty = set(gitrun.exact("diff", "--name-only", "-z", "HEAD").stdout.split("\0"))
+        blocking = sorted((incoming & dirty) - {""})
+        try:
+            noted = "**BEHIND ORIGIN**" in read(self.ckpt)
+        except OSError:
+            noted = False
+        if not noted:
+            append(self.ckpt,
+                   "\n**BEHIND ORIGIN** — the push landed, but this clone could not fast-forward to it:\n"
+                   f"origin also changed {', '.join(f'`{x}`' for x in blocking) or 'a file changed here'},"
+                   " which this clone holds uncommitted.\nCommit or drop that change in the state clone;"
+                   " the next Stop catches up.\n")
+        self.set_verdict(f"state repo: clone behind origin, a local change in the way"
+                         f"{' (' + ', '.join(blocking[:3]) + ')' if blocking else ''}")
+
     def state_repo_commit(self):
         SR = state.state_repo()
         if SR is None:
@@ -1477,8 +1665,8 @@ class Stop:
         #
         # The stamp lives in the clone's git dir, never in the tracked tree.
         # Under state/ it was committed by the next Stop, shared with every
-        # other machine, and rewritten by any `pull --rebase --autostash` that
-        # brought in another machine's stamp -- or left as conflict markers,
+        # other machine, and rewritten by any pull that brought in another
+        # machine's stamp -- or left as conflict markers,
         # which read as "never pushed" and let the next Stop push at once. It
         # records the attempt, not the success: a push that keeps failing is
         # retried once per window, not on every Stop.
@@ -1507,7 +1695,9 @@ class Stop:
             backoff = float(os.environ.get("STOP_PUSH_BACKOFF_SECS") or 3)
         except ValueError:
             backoff = 3
-        if pull_and_push(SR, cloud, backoff):
+        if push_state(SR, cloud, backoff):
+            if not cloud:
+                self.note_behind()
             return
         # In the cloud the optimistic verdict is now known to be wrong.
         # Correcting it leaves the checkpoint one commit behind the state repo
@@ -1517,15 +1707,15 @@ class Stop:
             self.set_verdict("state-repo push failed")
 
 
-# An untracked file at a path the pull checks out makes `pull --rebase`
-# refuse ("untracked working tree files would be overwritten"), and every
-# later Stop fails the same way. A live metrics file does this routinely: a
-# Stop commits its add or its deletion, the next turn writes it again, and
-# either upstream or a replayed local commit brings that path in.
-def set_aside_collisions(SR, upstream):
+# An untracked file at a path the clone's catch-up checks out makes git
+# refuse ("untracked working tree files would be overwritten"), and the
+# clone stayed behind on every later Stop. A live metrics file does this
+# routinely: a Stop commits its add or its deletion, the next turn writes it
+# again, and another machine's commit brings that path in.
+def set_aside_collisions(SR, target):
     """Move each such file into the git dir; returns [(path, aside, only_if_absent)].
     A killed run's leftover is the oldest copy: dropped where the disk has
-    one, else put back only where the path is still absent after the pull."""
+    one, else put back only where the path is still absent after the catch-up."""
     root = f"{SR}/.git/claude-pull-aside"
     moved = []
     for d, _, names in os.walk(root):
@@ -1539,17 +1729,12 @@ def set_aside_collisions(SR, upstream):
                     pass
             else:
                 moved.append((rel, src, True))
-    if git_bounded(60, "fetch", "-q", "origin") != 0:
-        return moved
-    incoming = gitrun.exact("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", upstream)
-    replayed = gitrun.exact("log", "--format=", "--name-only", "-z", "--no-renames", "--diff-filter=A",
-                            f"{upstream}..HEAD")
+    incoming = gitrun.exact("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", target)
     others = gitrun.exact("ls-files", "-z", "--others", "--exclude-standard")
-    if incoming.returncode or replayed.returncode or others.returncode:
+    if incoming.returncode or others.returncode:
         return moved
-    paths = set(incoming.stdout.split("\0")) | set(replayed.stdout.split("\0"))
     base = f"{root}/{os.getpid()}"
-    for f in sorted(paths & set(others.stdout.split("\0")) - {""}):
+    for f in sorted(set(incoming.stdout.split("\0")) & set(others.stdout.split("\0")) - {""}):
         dst = f"{base}/{f}"
         try:
             os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -1561,7 +1746,7 @@ def set_aside_collisions(SR, upstream):
 
 
 def restore_aside(SR, moved):
-    """Put each file back: untracked again if the pull failed, or over the
+    """Put each file back: untracked again if the catch-up failed, or over the
     incoming copy as a local change the next Stop commits. The incoming
     bytes stay in history either way; a file that cannot go back stays
     aside for the next run."""
@@ -1613,6 +1798,19 @@ def reattach():
 RESCUE = "rescue/main-"
 
 
+def merge_commit(tree, parents, msg):
+    """A commit of tree on parents, named and signed as the Stop's own state
+    commit is; its id, or "" when it could not be made. commit-tree reads no
+    commit.gpgsign, so the key is asked for by flag, and a failed signature
+    is never retried unsigned."""
+    sign = ["-S"] if Stop.sign_if_key(".") == "true" else []
+    rc, out = bounded(["git", "-c", f"user.name={os.environ.get('GIT_AUTHOR_NAME') or 'Claude'}",
+                       "-c", f"user.email={os.environ.get('GIT_AUTHOR_EMAIL') or 'noreply@anthropic.com'}",
+                       "commit-tree", *sign, tree, *(x for p in parents for x in ("-p", p)), "-m", msg],
+                      30, capture=True)
+    return out.strip() if rc == 0 else ""
+
+
 def merge_stranded():
     """Merge back what reattach() parked; the rescue branches that would not
     merge, kept for a person. The merge commit is built off the tree and the
@@ -1629,11 +1827,9 @@ def merge_stranded():
         if not head or rc != 0 or not tree.split():
             kept.append(ref)
             continue
-        rc, commit = bounded(["git", "-c", f"commit.gpgsign={Stop.sign_if_key('.')}", "commit-tree",
-                              tree.split()[0], "-p", head, "-p", ref,
-                              "-m", "Merge main's commits stranded while HEAD was detached"], 30, capture=True)
+        commit = merge_commit(tree.split()[0], (head, ref), "Merge main's commits stranded while HEAD was detached")
         # --ff-only refuses before it touches a file a local change would lose.
-        if rc == 0 and commit.strip() and git_bounded(60, "merge", "-q", "--ff-only", commit.strip()) == 0:
+        if commit and git_bounded(60, "merge", "-q", "--ff-only", commit) == 0:
             git_ok("branch", "-q", "-D", ref)
         else:
             kept.append(ref)
@@ -1655,9 +1851,11 @@ def clear_killed_git(cloud):
             os.remove(lock)
     except OSError:
         pass
-    # The mark is written before this hook's pull and taken off once its
-    # failure is handled: a rebase under it is the hook's own, killed before
-    # its --abort. One a person stopped carries no mark and is never touched.
+    # The mark was written before the hook's old `pull --rebase` and taken off
+    # once its failure was handled: a rebase under it is that pull's, killed
+    # before its --abort. One a person stopped carries no mark and is never
+    # touched. The push no longer pulls, so only a clone the old hook left
+    # carries one.
     if not cloud and mark and os.path.exists(mark):
         if stopped(("rebase-merge", "rebase-apply")):
             git_ok("rebase", "--abort")
@@ -1706,58 +1904,147 @@ def staged_markers():
     return sorted(marked)
 
 
-def pull_and_push(SR, cloud, backoff=3):
-    """Rebase the state clone onto origin and push it; True once pushed.
-    Run under the push lock with cwd at SR. bin/state-push calls it too."""
+# Append-only logs: where both sides added lines at the same place (two
+# machines appending to commits.jsonl), the merge keeps every line of both,
+# as git's own union driver does.
+UNION_SUFFIXES = (".jsonl",)
+
+
+def union_tree(tree, conflicts):
+    """tree, with each conflicted path merged as a union of its lines, built
+    in a temporary index; "" when any conflict is not an append-only log both
+    sides changed as a regular file. conflicts maps a path to its stages,
+    {"1"|"2"|"3": (mode, blob)}, as `merge-tree -z` lists them."""
+    if not conflicts:
+        return ""
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
+        if gitrun.run("read-tree", tree, env=env).returncode:
+            return ""
+        for path, stages in conflicts.items():
+            if (not path.endswith(UNION_SUFFIXES) or not {"2", "3"} <= stages.keys()
+                    or any(mode != "100644" for mode, _ in stages.values())):
+                return ""
+            sides = []
+            for s in ("2", "1", "3"):  # ours, base, theirs; an add/add has no base
+                blob = gitrun.run("cat-file", "blob", stages[s][1], binary=True) if s in stages else None
+                if blob is not None and blob.returncode:
+                    return ""
+                sides.append(os.path.join(d, s))
+                with open(sides[-1], "wb") as fh:
+                    fh.write(blob.stdout if blob else b"")
+            merged = gitrun.run("merge-file", "-p", "--union", *sides, binary=True)
+            if merged.returncode:
+                return ""
+            oid = gitrun.run("hash-object", "-w", "--stdin", input=merged.stdout, binary=True)
+            if oid.returncode or gitrun.run("update-index", "--add", "--cacheinfo",
+                                            f"100644,{oid.stdout.decode().strip()},{path}",
+                                            env=env).returncode:
+                return ""
+        out = gitrun.run("write-tree", env=env)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def onto(tip):
+    """The commit to push as origin's main, given origin's tip: tip itself
+    when HEAD is already in it, HEAD when it holds tip, else a merge of the
+    two built off the tree -- `merge-tree` writes it, union_tree() settles
+    the append-only logs -- with tip as first parent, so HEAD stays an
+    ancestor and the clone fast-forwards to it. "" when they conflict."""
+    rc, head = git("rev-parse", "-q", "--verify", "HEAD^{commit}")
+    head = head.strip()
+    if rc or not head:
+        return ""
+    if git_ok("merge-base", "--is-ancestor", head, tip):
+        return tip
+    if git_ok("merge-base", "--is-ancestor", tip, head):
+        return head
+    # 1 is a conflict; a git older than 2.38 cannot write the tree at all.
+    # gitrun, not bounded(): its output keeps the NULs that `-z` separates by.
+    p = gitrun.exact("merge-tree", "--write-tree", "-z", tip, head, timeout=max(1, left(60)))
+    rc = p.returncode
+    if rc not in (0, 1):
+        return ""
+    parts = p.stdout.split("\0")
+    tree = parts[0].strip()
+    if rc == 1:
+        conflicts = {}
+        for entry in parts[1:]:
+            if not entry:
+                break  # the end of the conflicted-file list; messages follow
+            meta, _, path = entry.partition("\t")
+            mode, blob, stage = (meta.split() + ["", "", ""])[:3]
+            conflicts.setdefault(path, {})[stage] = (mode, blob)
+        tree = union_tree(tree, conflicts)
+    if not tree:
+        return ""
+    return merge_commit(tree, (tip, head), f"State: merge {socket.gethostname()} onto main")
+
+
+def catch_up(SR, new, cloud):
+    """Bring the clone to new, the commit just pushed, which holds HEAD: a
+    fast-forward that rewrites only what new changed, with an untracked file
+    in its way set aside and put back over it. True when the clone is there.
+    One a local change still blocks leaves the clone behind, its commits safe
+    on origin; the next push merges from where it stands."""
+    aside = set_aside_collisions(SR, new)
+    try:
+        if cloud:
+            # Park the clone on main so the harness's own stop check sees
+            # nothing unpushed.
+            return git_ok("checkout", "-q", "-B", "main", new)
+        return git_bounded(60, "merge", "-q", "--ff-only", new) == 0
+    finally:
+        restore_aside(SR, aside)
+
+
+def push_state(SR, cloud, backoff=3):
+    """Push the state clone's commits as origin's main, then bring the clone
+    up to what was pushed; True once pushed. Run under the push lock with cwd
+    at SR. bin/state-push calls it too.
+
+    No pull, rebase or stash: the commit pushed is built on origin's tip off
+    the tree (onto()), as bin/scoping-lock builds its own, so nothing touches
+    the clone's tree, index or stash list before the push lands, and after
+    it only a fast-forward does. Other sessions write in that tree; an
+    autostash a failed pull left behind was their work orphaned, and an
+    untracked file in a pull's way stopped every push."""
+    # A killed catch-up's leftover comes back on every push, not only where
+    # a catch-up follows: with HEAD as the target this only sweeps.
+    restore_aside(SR, set_aside_collisions(SR, "HEAD"))
     for attempt in (1, 2):
-        # A cloud clone is checked out on the harness's claude/* branch;
-        # ordinary state never goes by PR, so the destination is main.
-        pull = ("origin", "main") if cloud else ()
         # state-push reaches here without the commit step's clearing or its
-        # check: a local clone still mid-rebase or off main is never pulled
-        # into or pushed.
+        # check: a local clone still mid-rebase or off main is never pushed.
         if not cloud:
             clear_killed_git(cloud)
             why = clone_wedge(cloud)
             if why:
                 print(f"state repo: not pushed ({why})", file=sys.stderr)
                 return False
-        aside = set_aside_collisions(SR, "origin/main" if cloud else "@{u}")
-        mark = git_paths(PULL_MARK)[0]
-        try:
-            write(mark, f"{os.getpid()}\n")
-        except OSError:
-            mark = ""
-        try:
-            # A conflicted rebase is backed out at once, and the push below
-            # fails and says so. After a --quit (see clear_killed_git), pull
-            # again at once so the push lands on this attempt, not the reserve.
-            if git_bounded(120, "pull", "--rebase", "--autostash", "-q", *pull) != 0:
-                if not git_ok("rebase", "--abort") and git_ok("rebase", "--quit"):
-                    # --quit keeps HEAD where the rebase had it: detached.
-                    if not cloud:
-                        reattach()
-                    if git_bounded(120, "pull", "--rebase", "--autostash", "-q", *pull) != 0:
-                        git_ok("rebase", "--abort")
-            # Off only once the pull's failure is handled: a SIGTERM inside
-            # it (the harness's timeout; _bye leaves by SystemExit) leaves
-            # the mark for clear_killed_git on the next run.
-            if mark:
-                rm_f(mark)
-        finally:
-            restore_aside(SR, aside)
-        if not cloud:
             # The cron job finds a detached clone before any Stop does: the
             # push carries the merge, and what would not merge is said.
             for ref in merge_stranded():
                 print(f"state repo: main's commits kept on {ref}", file=sys.stderr)
-        if git_bounded(120, "push", "-q", "origin", "HEAD:main" if cloud else "HEAD") == 0:
-            if cloud:
-                # Park the clone on main so the harness's own stop check
-                # sees nothing unpushed; best effort, the push has landed.
-                git_ok("checkout", "-q", "-B", "main", "origin/main")
-            return True
+        # A cloud clone is checked out on the harness's claude/* branch;
+        # ordinary state never goes by PR, so the destination is main. main
+        # is fetched by name: a single-branch clone's refspec never maps it.
+        why = "fetch of origin's main failed"
+        if git_bounded(60, "fetch", "-q", "origin", "main") == 0:
+            rc, tip = git("rev-parse", "-q", "--verify", "FETCH_HEAD^{commit}")
+            new = onto(tip.strip()) if rc == 0 and tip.strip() else ""
+            why = ("push refused" if new else
+                   "no commit to push: a conflict beyond two appends to a log, a failed signature, or git before 2.38")
+            # A conflict, or a push lost to a moved tip, is tried once more
+            # on a fresh fetch.
+            if new and (new == tip.strip() or git_bounded(120, "push", "-q", "origin", f"{new}:refs/heads/main") == 0):
+                git_ok("update-ref", "refs/remotes/origin/main", new)
+                if (cloud or git("rev-parse", "HEAD")[1].strip() != new) and not catch_up(SR, new, cloud):
+                    print("state repo: pushed; the clone stays behind origin (a local change in the way)",
+                          file=sys.stderr)
+                return True
         time.sleep(max(0, left(attempt * backoff)))
+    # bin/state-push's caller reads this; the Stop's own stderr goes nowhere.
+    print(f"state repo: not pushed ({why})", file=sys.stderr)
     return False
 
 

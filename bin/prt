@@ -10,6 +10,10 @@
 #                reads config.json's unattended_merge block)
 #         fix    an agent can move it: a conflict, a red check, bot threads,
 #                unsigned commits, or a fixup-hard PR's one retry on opus.
+#                The fixer is sonnet for a mechanical fix (a conflict, a
+#                red check, signing, [nit] and [easy] threads off governing
+#                text) and opus where it answers threads on governing text,
+#                or a [blocker] or [should] on a high-rated PR.
 #                A red that only a push-event run shows, where the
 #                pull_request-event run of the same job on the head passed
 #                and the branch is behind its base, is not a red check: it
@@ -72,8 +76,9 @@
 #       releases), on the plan and on queue: that criterion is true for this
 #       run, only when the user's order for the run says so.
 #   prt queue <o/r#n> [--merge] [--said-yes] [--allow <criterion>]...
-#       print the `@mergifyio queue` line with what unattended() finds
-#       against it; post it only with --merge, and only when it finds
+#       print the PR's `label merge` line with what unattended() finds
+#       against it; put the merge label on, as the agent App, only with
+#       --merge, and only when it finds
 #       nothing. --said-yes is the user's yes to this PR in the current turn:
 #       it waives the configurable criteria and nothing else.
 #
@@ -738,10 +743,20 @@ def facts(repo, pr):
                   + 2 * bool(f["safety"])
                   + (f["bot_threads"] > 0) + min(2, f["pencils"]) + bool(depends))
     f["rating"] = "low" if f["score"] <= 2 else "medium" if f["score"] <= 5 else "high"
-    f["model"] = "opus" if f["rating"] == "high" or "fixup-hard" in labels else "sonnet"
+    f["model"] = fixer_model(f)
     if not (f["draft"] or f["fork"]):
         f["claims"] = claims(pr["url"])
     return f
+
+
+def fixer_model(f):
+    """Sonnet where the fix is mechanical; Opus where it writes governing prose or
+    weighs a reviewer's design point on a large change (docs/decisions.md, fixer models)."""
+    if "fixup-hard" in f["labels"]:
+        return "opus"
+    if f["governing"] and f["bot_threads"] > f["judgment_threads"]:
+        return "opus"
+    return "opus" if f["rating"] == "high" and f["severe_threads"] else "sonnet"
 
 
 _blockers = None
@@ -1804,15 +1819,35 @@ def queue(args):
     f = read_review(read_all(facts_or_unread(repo, pr), carded_urls()))
     f["marks"] = head_marks(f, ledger("")[3])
     no = unattended(f, um, said_yes, allow)
-    line = f"{pr['url']}  @mergifyio queue"
+    line = f"{pr['url']}  label merge"
     if not merge:
         print(line + ("  (would be refused: " + "; ".join(no) + ")" if no else ""))
         return 0
     if no:
         refuse("not queued: " + "; ".join(no))
-    # As the user, not the agent App: Mergify refuses a command from a sender
-    # without write access, and arming a merge stays the user's.
-    sh(["env", "AGENT_BOT_OFF=1", "gh", "pr", "comment", str(n), "--repo", repo, "--body", "@mergifyio queue"])
+    # The merge label, put on as the agent App: Mergify's auto-merge conditions
+    # take the label from whoever puts it on, so the event names the agent and
+    # never reads as the user's touch. An `@mergifyio queue` comment would have
+    # to go as the user, since Mergify refuses a command from the App. REST,
+    # not `gh pr edit`: that one spends the App's GraphQL quota.
+    ref = {"repo": repo, "number": n}
+    label = f"repos/{repo}/issues/{n}/labels"
+    if "merge" in f["labels"]:
+        # A label already on makes no new `labeled` event, so Mergify would get no
+        # trigger: take it off and put it back, unless it is the owner's yes.
+        login, kind = merge_labeller(ref)
+        if kind != "Bot":
+            print(f"merge label already on {repo}#{n}, put on by {login or 'an unread actor'}; not re-queued")
+            return 0
+        sh(["gh", "api", "-X", "DELETE", f"{label}/merge", "--silent"])
+    sh(["gh", "api", "-X", "POST", label, "-f", "labels[]=merge", "--silent"])
+    # bin/gh falls back to the human's login (AGENT_BOT_OFF, a user GH_TOKEN, no App
+    # secret) with only a stderr line: read who the label's event names, and undo it
+    # when it is not an App, or the agent has supplied the owner's yes to itself.
+    login, kind = merge_labeller(ref)
+    if kind != "Bot":
+        sh(["gh", "api", "-X", "DELETE", f"{label}/merge", "--silent"], check=False)
+        refuse(f"not queued: the merge label went on as {login or 'an unread actor'}, not the agent App")
     print(f"queued {repo}#{n}")
     return 0
 

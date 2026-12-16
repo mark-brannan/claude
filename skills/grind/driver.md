@@ -34,6 +34,8 @@ the harness then refuses from the shared checkout, `cd` or not.
   on `haiku` makes the stop check, then waits for room in one Bash call
   at the tool's longest timeout, `~/.claude/bin/dispatch-room --wait`,
   and again, after a stop check, when that ends with no room (exit 1).
+  One call returns within the prompt cache's five minutes, so each loop
+  turn reads its context warm.
   Admissions run in series across the whole script, so starts are
   spaced and each reads the machine after the last. No semaphore and no
   worker count.
@@ -108,8 +110,10 @@ Do the work and open the PR to the PR-ownership rules in
 ~/.claude/rules/code.md, then `~/.claude/bin/work-item log <parent-id>
 child=<n> pr=<owner/repo>#<pr>`. Bring it to green with
 `~/.claude/bin/pr-blockers --wait <owner/repo>#<pr>`, the ref in that
-form, in the foreground at the Bash tool's longest timeout: never in the
-background, never a sleep loop, never the Monitor tool. Work the threads
+form, in the foreground at the Bash tool's longest timeout, and again
+while it exits 4 (timed out, checks
+still pending): never in the background, never a sleep loop, never the
+Monitor tool. Work the threads
 open then to ~/.claude/skills/pickup/SKILL.md section 6, one at a time,
 each resolved with `~/.claude/bin/gh-resolve-thread <thread id>`. Never
 merge, never add a label, file no issue. A call a guard or the
@@ -159,6 +163,10 @@ same for every plan:
 A `you` is for want of a verdict when its `why` says "no visual-clear
 verdict for this head" or "no CI verdict on this head".
 
+A GitHub rate limit, at any step, is a wait and never an outcome: the
+agent returns the reset time the error names, and the script runs the
+same step again once it has passed. No child ends `left` on a quota.
+
 A nit never holds a PR. `push` is `prt`'s rule (its header): when every
 open thread is a `[nit]` or `[easy]` it reads `last`, and the fixer ends
 each one in that push under `rules/code.md`, "A nit never reaches me":
@@ -171,7 +179,10 @@ only, so a fresh review's nits open no new round.
 sentence about the claim and step 7 go. Step 1 is
 `~/.claude/bin/worker-start -C <repo> --pr <pr> --worktree
 <repo>/.claude/worktrees/fix-<pr>-<round>`, alone in its Bash call, the
-start-sha check made with `git -C`. `<push>` is step 2's, or `none` once
+start-sha check made with `git -C`; refused for room, it runs
+`~/.claude/bin/dispatch-room --wait`, one Bash call at the tool's
+longest timeout, again until it
+exits 0, then the start line again. `<push>` is step 2's, or `none` once
 the script has seen a `last`. "Never call EnterWorktree" and `/pickup`
 §1's shell block follow it.
 

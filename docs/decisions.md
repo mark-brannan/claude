@@ -5,6 +5,14 @@ is the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-16 — worker and fixer models (current thinking): a mechanical
+  fix (a red check, lint or type errors, a conflict or rebase, a small
+  review nit) runs on Sonnet; prose, governing documents and nuanced
+  design stay on Opus or Fable, because measured Sonnet PR workers cost
+  about a sixth of Opus ones with no visible rework penalty, while
+  wording and judgment are where a stronger model shows
+  ([#631](https://github.com/mark-brannan/claude/pull/631)).
+
 - 2026-12-11 — private-terms lists in CI: the review workflow reads both
   lists from the state repo's main branch on every run, with the token the
   review already mints; no per-repo Actions secrets and no log-masking test
@@ -26,3 +34,9 @@ maintainer's words.
   ([the maintainer's words](https://github.com/mark-brannan/claude_prompts_scratch/blob/e5d0b87f97c9811cb856127b143beceb7c0cd943/state/global/log/2026-11-17-review-depth-decision.md#L6),
   [#482](https://github.com/mark-brannan/claude/pull/482),
   [#343](https://github.com/mark-brannan/claude/issues/343)).
+
+- 2026-10-07 — PR titles: `area: summary` on dotfiles, claude, languette and
+  others; release-please repos keep `type(area): summary`, because the title
+  becomes the squash commit subject and only a repo that releases reads a
+  type from it
+  ([the maintainer's words](https://github.com/mark-brannan/claude_prompts_scratch/blob/675e199c766f071529bcdf9f93477c1b9be8876a/state/global/items/17913674070dd05771.md)).

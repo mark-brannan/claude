@@ -73,13 +73,23 @@ class MemFloorTest(unittest.TestCase):
         with mock.patch.object(memfloor, "_limit", return_value=None):
             self.assertIsNone(memfloor.refusal())
 
-    def test_load_over_the_ceiling_refuses_launch(self):
-        p = self.proc(8.0, 4.0)
-        Path(p, "loadavg").write_text("20.00 1.00 0.80 3/2105 2189162\n")
+    def test_memory_pressure_over_the_ceiling_refuses_launch(self):
+        self.proc(8.0, 4.0)
         self.floor(3.0)
-        with mock.patch.object(memfloor, "_limit", side_effect=lambda k: {"load_per_core_ceiling": 0.75}.get(k)), \
+        with mock.patch.object(memfloor, "_limit", side_effect=lambda k: {"psi_full_avg60_ceiling": 3.0}.get(k)):
+            self.assertIn("memory pressure 4% full avg60, at or over the 3% ceiling", memfloor.refusal())
+
+    def test_load5_over_the_ceiling_refuses_launch(self):
+        p = self.proc(8.0, 4.0)
+        Path(p, "loadavg").write_text("1.00 60.00 0.80 3/2105 2189162\n")
+        self.floor(3.0)
+        with mock.patch.object(memfloor, "_limit", side_effect=lambda k: {"load5_per_core_ceiling": 3.0}.get(k)), \
                 mock.patch.object(os, "cpu_count", return_value=16):
-            self.assertIn("ceiling", memfloor.refusal())
+            self.assertIn("load5 3.75 per core of 16, at or over", memfloor.refusal())
+
+    def test_the_dispatch_limits_are_in_config_json(self):
+        for key in ("mem_available_floor_gb", "psi_full_avg60_ceiling", "load5_per_core_ceiling"):
+            self.assertIsInstance(memfloor._limit(key), float, key)
 
     def test_unreadable_meminfo_refuses_nothing(self):
         patch = mock.patch.dict(os.environ, {"CLAUDE_PROC": os.path.join(self.tmp.name, "nowhere")})

@@ -49,6 +49,8 @@
       "Bash(~/.claude/bin/pr-blockers *)",
       "Bash(~/.claude/bin/grind-watch *)",
       "Bash(~/.claude/bin/dispatch-room *)",
+      "Bash(~/.claude/bin/reap-idle-sessions *)",
+      "Read(~/.claude/skills/maxims-check/checks/**)",
       "Bash(~/.claude/bin/prose-budget *)",
       "Bash(~/.claude/bin/worklist)",
       "Bash(~/.claude/bin/worklist *)",
@@ -76,6 +78,9 @@
       "Bash(andon pull)",
       "Bash(andon pull --hard)",
       "Bash(andon status)",
+      "Bash(~/.claude/bin/board-page stop)",
+      "Bash(board-page stop)",
+      "Bash(gh run cancel *)",
       "Bash(~/home-automation/bridge/announce *)"
     ],
     "ask": [
@@ -233,6 +238,15 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/gh-api-ruleset-allow.py\"; [ -f \"$h\" ] && python3 \"$h\"; true"
+          }
+        ]
+      },
+      {
         "matcher": "mcp__claude-code-remote__add_repo",
         "hooks": [
           {
@@ -290,7 +304,7 @@
         ]
       },
       {
-        "matcher": "Agent|Task|Workflow|Bash",
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
@@ -580,6 +594,9 @@
         "private_repos": "mark-brannan/claude_prompts_scratch",
         "guard_worktrees": true,
         "guard_worktrees_foreign": false,
+        "guard_review_threads": true,
+        "review_thread_logins": "mark-brannan-agent[bot]",
+        "signed_comments_signature": "🤖 .+ · [^ ]+ · {session}",
         "record_decisions": true
       }
     }
