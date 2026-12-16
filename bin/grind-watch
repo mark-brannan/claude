@@ -104,7 +104,7 @@
 # seconds have passed (default 540, under the Bash tool's ten-minute ceiling;
 # exit 4). A read that fails twice running is exit 2.
 #
-# spend says who spent the meter since --since (epoch seconds or ISO UTC):
+# spend says who on this host spent the meter since --since (epoch seconds or ISO UTC):
 # every assistant message stamped at or after it, priced by lib/claude_costing,
 # from each transcript under ~/.claude/projects written since, a session's
 # sub-agents and Workflow agents counted as the session. One row a session,
@@ -597,6 +597,8 @@ def ratio_report(used, resets_at, now, texts, spent, floor, reset=None):
         last = f"the last logged ratio is {recent[-1]:.2f}" if recent else "no log holds a ratio: plan.week_usd over 100"
         return [f"noise: {used:g}% used is under limits.grind.ratio_min_pct {floor:g}; {last}"]
     since, moved = window_start(resets_at, logged_resets(texts) + ([reset] if reset is not None else []), now)
+    if reset is not None and since != reset:
+        die(f"--reset {time.strftime('%Y-%m-%dT%H:%MZ', time.gmtime(reset))} is not inside this week and before now")
     usd = spent(since)
     ratio = usd / used
     stamp = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(since))
@@ -640,7 +642,7 @@ def check_quota(floor, gh=gh_run):
         left, reset = r.get("remaining"), r.get("reset")
         at = time.strftime("%H:%MZ", time.gmtime(reset)) if isinstance(reset, (int, float)) else "?"
         if not isinstance(left, int) or left < floor:
-            lines.append(f"FAIL quota {name}: {left} left, under limits.grind.graphql_floor {floor}, resets {at}:"
+            lines.append(f"FAIL quota {name}: {left} left, under {floor} (limits.grind.graphql_floor, one floor for both quotas), resets {at}:"
                          " plans that read PRs wait for the reset")
         else:
             lines.append(f"ok quota {name}: {left} of {r.get('limit')} left, resets {at}")
@@ -652,7 +654,8 @@ def key_body(key):
     `key::<key>`, or the key itself; "" when unreadable."""
     text = key[len("key::"):] if key.startswith("key::") else key
     if not text.startswith("ssh-"):
-        text = read_text(os.path.expanduser(text))
+        path = os.path.expanduser(text)
+        text = read_text(path if path.endswith(".pub") else path + ".pub")  # a private key path is git-valid too: read only its .pub
     fields = text.split()
     return fields[1] if len(fields) >= 2 else ""
 
