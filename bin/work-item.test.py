@@ -66,6 +66,13 @@ class WorkItemTest(unittest.TestCase):
     def lines(self):
         return self.f.read_text().splitlines()
 
+    def seed(self, item, line):
+        """Append a hand-written log line as the newest: the item's earlier
+        lines are backdated, since fold orders the log by timestamp."""
+        p = self.dir / f"{item}.md"
+        old = re.sub(r"(?m)^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ(?= [0-9a-f]{8} )", "2000-01-01T00:00:00Z", p.read_text())
+        p.write_text(old + line + "\n")
+
     def test_01_create(self):
         self.assertRegex(self.id, r"^[0-9]{10}077c62eb$", "the id is epoch seconds then the session hex")
         self.assertTrue(self.f.is_file(), "the file is named by the id")
@@ -162,8 +169,7 @@ class WorkItemTest(unittest.TestCase):
         ok(B, "log", self.id, "status=done", "evidence=" + LINK)
         # closed is the future sweep's; a work-item write refuses it, so the
         # state is seeded the way that sweep will leave it.
-        with open(self.f, "a") as fh:
-            fh.write("2026-10-03T00:00:00Z 9a1b2c3d status=closed\n")
+        self.seed(self.id, "2026-10-03T00:00:00Z 9a1b2c3d status=closed")
         self.assertEqual(fact(self.id, "status"), "closed", "done -> closed")
         self.assertEqual(fact(self.id, "cost_tokens"), "912340", "cost lines fold to a token total")
         self.assertEqual(fact(self.id, "cost_usd"), "2", "cost lines fold to a dollar total")
@@ -179,12 +185,31 @@ class WorkItemTest(unittest.TestCase):
         # Its own id, far from the fixed ids the other tests use.
         old = ok(A, "create", "--id", "1700000000077c62eb", "--brief", LINK, "Stale one")
         ok(A, "log", old, "status=ready")
-        with open(self.dir / f"{old}.md", "a") as fh:
-            fh.write("2020-01-01T00:00:00Z 9a1b2c3d status=claimed\n")
+        self.seed(old, "2020-01-01T00:00:00Z 9a1b2c3d status=claimed")
         self.assertEqual(fact(old, "holder_stale"), "yes", "an old claim folds stale")
         ok(A, "claim", old)
         self.assertEqual(fact(old, "holder"), "077c62eb", "a stale claim can be taken")
         self.assertEqual(fact(old, "holder_stale"), "no", "a fresh claim is not stale")
+
+    def test_07e_the_log_folds_by_timestamp_not_file_order(self):
+        # A union merge puts the other machine's lines after ours, older or not.
+        it = ok(A, "create", "--id", "1700000050077c62eb", "--brief", LINK, "Merged")
+        p = self.dir / f"{it}.md"
+        head = p.read_text().split("## Log\n")[0]
+        p.write_text(head + "## Log\n"
+                     "2026-01-01T00:00:00Z 077c62eb status=open owner=agent\n"
+                     "2026-01-03T00:00:00Z 077c62eb status=done evidence=x\n"
+                     "2026-01-03T00:00:00Z 077c62eb model=opus\n"
+                     "2026-01-02T00:00:00Z 9a1b2c3d status=claimed\n"
+                     "2026-01-02T00:00:00Z 9a1b2c3d model=sonnet\n")
+        self.assertEqual(fact(it, "status"), "done", "the newest status wins, wherever it sits")
+        self.assertEqual(fact(it, "holder"), "", "an older claim is not a holder")
+        self.assertEqual(fact(it, "model"), "opus", "facts fold by time too")
+        self.assertEqual(fact(it, "created"), "2026-01-01T00:00:00Z")
+        self.assertEqual(fact(it, "updated"), "2026-01-03T00:00:00Z", "updated is the newest line")
+        with open(p, "a") as fh:
+            fh.write("2026-01-03T00:00:00Z 9a1b2c3d status=ready\n")
+        self.assertEqual(fact(it, "status"), "ready", "a tie keeps file order")
 
     def session(self, sid, status="idle", alive=True, newer=False):
         """A registry entry and (when alive) a fake /proc entry for the session."""
@@ -208,8 +233,7 @@ class WorkItemTest(unittest.TestCase):
         def held(n, line_ts, **kw):
             it = ok(A, "create", "--id", f"17000001{n}077c62eb", "--brief", LINK, f"Local {n}")
             ok(A, "log", it, "status=ready")
-            with open(self.dir / f"{it}.md", "a") as fh:
-                fh.write(f"{line_ts} 9a1b2c3d status=claimed\n")
+            self.seed(it, f"{line_ts} 9a1b2c3d status=claimed")
             return it
         old, fresh = "2020-01-01T00:00:00Z", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         # alive and busy: held, though its last line on the item is years old
@@ -250,14 +274,12 @@ class WorkItemTest(unittest.TestCase):
         it = ok(A, "create", "--id", "1700000014077c62eb", "--brief", LINK, "Unseen")
         ok(A, "log", it, "status=ready")
         ago = lambda s: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - s))
-        with open(self.dir / f"{it}.md", "a") as fh:
-            fh.write(f"{ago(330)} 9a1b2c3d status=claimed\n")
+        self.seed(it, f"{ago(330)} 9a1b2c3d status=claimed")
         self.assertEqual(fact(it, "holder_stale"), "no", "5.5 minutes: still held")
         self.assertEqual(run(A, "claim", it).returncode, 1)
         it2 = ok(A, "create", "--id", "1700000015077c62eb", "--brief", LINK, "Lapsed")
         ok(A, "log", it2, "status=ready")
-        with open(self.dir / f"{it2}.md", "a") as fh:
-            fh.write(f"{ago(3700)} 9a1b2c3d status=claimed\n")
+        self.seed(it2, f"{ago(3700)} 9a1b2c3d status=claimed")
         self.assertEqual(fact(it2, "holder_stale"), "yes", "past the hour: free")
 
     def test_07d_a_holder_whose_job_is_done_has_let_go(self):
