@@ -49,6 +49,8 @@
       "Bash(~/.claude/bin/pr-blockers *)",
       "Bash(~/.claude/bin/grind-watch *)",
       "Bash(~/.claude/bin/dispatch-room *)",
+      "Bash(~/.claude/bin/reap-idle-sessions *)",
+      "Bash(cat ~/.claude/skills/maxims-check/checks/*.md)",
       "Bash(~/.claude/bin/prose-budget *)",
       "Bash(~/.claude/bin/worklist)",
       "Bash(~/.claude/bin/worklist *)",

@@ -344,6 +344,18 @@ class DriverStart(unittest.TestCase):
         self.assertEqual(self.moves(), ["release"])
         self.assertTrue(any(" relay 1 " in c for c in self.calls() if c.startswith("--bg")), self.calls())
 
+    def test_memory_pressure_refuses_a_start_but_not_a_relay(self):
+        (self.proc / "pressure").mkdir()
+        (self.proc / "pressure" / "memory").write_text(
+            "some avg10=60.00 avg60=55.00 avg300=20.00 total=1\nfull avg10=50.00 avg60=45.00 avg300=15.00 total=1\n")
+        r = self.run_tool(PARENT)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("memory pressure 45% full avg60, at or over", r.stderr)
+        self.assertEqual(self.calls(), [])
+        r = self.relay()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.moves(), ["release"])
+
     def test_relay_from_a_non_holder_is_refused(self):
         self.has_driver("old-1")
         for me in ("", "bbbbbbbb-1111", "stranger"):

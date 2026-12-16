@@ -197,6 +197,19 @@ class AgentDecisionTest(unittest.TestCase):
         self.assertEqual((p.returncode, "cannot read" in p.stderr), (1, True), p.stderr)
         self.assertEqual(self.bullets(self.branch_log())[-1][:8], "- both (", "gh down logged an unjudged entry")
 
+    def test_repo_as_owner_name_finds_the_checkout_here(self):
+        git("config", "remote.origin.url", "git@github.com:o/r.git", cwd=self.repo, env=self.env)
+        git("config", "url." + str(self.origin) + ".insteadOf", "git@github.com:o/r.git", cwd=self.repo, env=self.env)
+        self.pr(9)
+        p = subprocess.run([sys.executable, str(AD), "--repo", "o/r", "--pr", "9", "by name"],
+                           env=self.env, capture_output=True, text=True, cwd=self.repo)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.bullets(self.branch_log())[-1][:9], "- by name")
+        p = subprocess.run([sys.executable, str(AD), "--repo", "o/other", "--pr", "9", "elsewhere"],
+                           env=self.env, capture_output=True, text=True, cwd=self.repo)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("is not a git checkout directory", p.stderr)
+
     def test_cloud_403_falls_back_to_rest_at_every_pr_view_site(self):
         """No pr_view.json: the stub gh fails like the cloud's GraphQL 403, so only REST answers."""
         pull = {"number": 7, "html_url": "https://github.com/o/r/pull/7", "state": "open", "merged_at": None,
@@ -335,12 +348,13 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.assertEqual(p.returncode, 1)
         self.assertIn("is not a git checkout directory", p.stderr)
         self.assertIn(repr(self.tmp.name), p.stderr)
-        # claude#376: an owner/name slug is named back, with what --repo takes instead
+        # claude#376: an owner/name slug with no checkout here or at ~/<name> is named back
         p = subprocess.run([sys.executable, str(AD), "--repo", "mark-brannan/dotfiles", "a call"],
-                           env=self.env, capture_output=True, text=True)
+                           env=dict(self.env, HOME=self.tmp.name), capture_output=True, text=True,
+                           cwd=self.tmp.name)
         self.assertEqual(p.returncode, 1)
         self.assertIn("--repo 'mark-brannan/dotfiles' is not a git checkout directory", p.stderr)
-        self.assertIn("takes a checkout dir, not owner/name", p.stderr)
+        self.assertIn("for a checkout of it here or at ~/<name>", p.stderr)
         self.assertNotIn("pass --repo", p.stderr, "told to pass the flag it was given")
 
     def test_unknown_curia_writes_nothing(self):
