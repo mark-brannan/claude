@@ -18,8 +18,8 @@
 #   2. The freeze, every cord in parallel: each executable in
 #      ~/.config/andon/cords/ is run as `<cord> pause` and pauses its thing so
 #      it can be resumed (a print paused, a watcher stopped). Exit 0 means the
-#      thing confirmed it paused; any other exit, 64 from a cord that has no
-#      pause, means it runs on, and it is named.
+#      thing confirmed it paused, or was paused already; any other exit, 64
+#      from a cord that has no pause, means it runs on, and it is named.
 #   3. The snapshot: right after its pause, each cord's `<cord> status` line,
 #      with the mark and the pause results, goes to a file under
 #      ~/.local/state/andon/snapshots/, printed instead when it can't be written.
@@ -156,8 +156,19 @@ def pull(stop=False):
     if not cords():
         print(f"  no cords in {CORDS}: no machine was paused or stopped")
         return 0 if marked else 1
-    print("Freeze: pausing what pauses for free; what can't runs on.", flush=True)
     shot = [f"mark: {mark_line() if marked else 'not written'}"]
+    if stop:  # the user's stop never waits on a freeze: stop at once, snapshot after
+        print("Hard stop: stopping every cord for real.", flush=True)
+        bad = 0
+        for name, rc, line, state in each("stop", then_status):
+            bad += rc != 0
+            print(f"  {name:12} {'STOPPED' if rc == 0 else 'NOT CONFIRMED'}  {line}", flush=True)
+            shot.append(f"{name}: {'stopped' if rc == 0 else 'stop not confirmed'} ({line}); status: {state}")
+        snapshot(shot)
+        if bad:
+            print(f"{bad} cord(s) not confirmed: stop them by hand now.")
+        return 1 if bad or not marked else 0
+    print("Freeze: pausing what pauses for free; what can't runs on.", flush=True)
     running, frozen = [], []
     for name, rc, line, state in each("pause", then_status):
         (running if rc != 0 else frozen).append(name)
@@ -168,7 +179,7 @@ def pull(stop=False):
         print(f"{len(running)} cord(s) not paused, still running: {', '.join(sorted(running))}.")
     sys.stdout.flush()
     names = [f"{n} (runs on)" for n in sorted(running)] + [f"{n} (paused)" for n in sorted(frozen)]
-    if not (stop or wants_stop(names)):
+    if not wants_stop(names):
         return 1 if running or not marked else 0
     print("Hard stop: stopping every cord for real.", flush=True)
     bad = 0
