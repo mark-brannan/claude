@@ -1343,3 +1343,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261216t214911z
 - fixed only work-item fold(); listed the other file-order readers (metrics-live, asks, agent_est, metrics-db card_est, grind-watch, prt) in the PR body instead of fixing them ([#636](https://github.com/mark-brannan/claude/pull/636))
+
+### 20261216t215545z
+- credential line shows every session while something is broken credential check lives in session-start-jobs.py, not a new hook ([#637](https://github.com/mark-brannan/claude/pull/637))
