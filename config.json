@@ -54,8 +54,11 @@
       "survey_slice_rows": 400
     },
     "dispatch": {
+      "source": "lib/memfloor.py dispatch_room() and bin/reap-idle-sessions read these. Pencil, set 2026-12-16 from ~/.local/state/mem-sample/samples.jsonl (3,531 one-minute samples, 12-14 to 12-16): 1-minute load tracked memory pressure (r 0.95 with PSI full avg60), so the gate reads the pressure itself; full avg60 at 15% would have shut 45 of 105 drain minutes on 12-15 where load1 at 0.75/core shut 74. load5 at 3.0/core is a CPU backstop only (estimated load5 over 3.0/core in 13 of those 105 minutes)",
       "mem_available_floor_gb": 2.0,
-      "load_per_core_ceiling": 0.75
+      "psi_full_avg60_ceiling": 15,
+      "load5_per_core_ceiling": 3.0,
+      "reap_idle_after_min": 30
     }
   },
   "unattended_merge": {

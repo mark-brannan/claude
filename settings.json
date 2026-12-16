@@ -299,7 +299,7 @@
         ]
       },
       {
-        "matcher": "Agent|Task|Workflow|Bash",
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
