@@ -43,7 +43,11 @@ Then rule on each row yourself:
   at once is what the stamp and `--force-with-lease` catch. Green PRs are
   the review sessions'.
 - **Rate each issue for an agent** — low / medium / high, the triage
-  convention. Low and medium go to Sonnet, high to Opus.
+  convention. Low and medium go to Sonnet, high to Opus. The kind of
+  work comes first: a mechanical fix (a red check, lint or type errors,
+  a conflict or rebase, a small review nit) goes to Sonnet at any
+  rating, and prose, a governing document or a nuanced design call to
+  Opus or Fable.
 - **Call out browser storage.** An issue that adds browser storage, cookies
   or similar persistence is an API-class change (pencil): the plan table
   names it, the worker's task says so, and it is planned for, never a halt.

@@ -23,7 +23,7 @@
   },
   "limits": {
     "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
-    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "dispatch.mem_available_floor_gb", "dispatch.load_per_core_ceiling"],
+    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "dispatch.mem_available_floor_gb", "dispatch.load_per_core_ceiling"],
     "orchestrate": {
       "budget_usd": 60,
       "pr_cap": 0,
@@ -51,7 +51,8 @@
       "questions": 3,
       "stall_minutes": 5,
       "driver_restarts": 1,
-      "survey_slice_rows": 400
+      "survey_slice_rows": 400,
+      "graphql_floor": 1000
     },
     "dispatch": {
       "mem_available_floor_gb": 2.0,
