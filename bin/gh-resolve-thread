@@ -12,7 +12,9 @@
 # hard-coded; the id and body travel as GraphQL variables, never interpolated.
 #
 # Signed, as rules/code.md says: first line opens with "🤖 ", last line is
-# "🤖 <model> · <effort> · <8 hex>". BODY must be. For the bare resolve, the
+# "🤖 <model> · <effort> · <8 hex>". BODY must be; the opening mark, and the
+# hex where the last line names model and effort, are added when missing
+# (lib/sign_reply.py), never the model. For the bare resolve, the
 # thread's last comment must be signed and the caller's own: review bots sign
 # their findings too, so a signature alone would close a thread nobody
 # answered. One a bot posted on after the agent's reply stays open as well.
@@ -75,7 +77,9 @@ if [ $# -eq 3 ]; then
     --reply-only) mode=reply-only ;;
     *) usage ;;
   esac
-  body=$3
+  # The opening mark and a missing session hex are filled in; a reply with no
+  # signature line is refused with the exact line (lib/sign_reply.py).
+  body=$(python3 -I "$(cd "$(dirname "$0")" && pwd)/../lib/sign_reply.py" "$3") || exit 1
   signed "$body" "the reply" || exit 1
   [ "$mode" = reply-only ] || answered "$body" "the reply" || exit 1
 fi

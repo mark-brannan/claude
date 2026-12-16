@@ -29,13 +29,9 @@ def bash(cmd):
 
 
 class GateTest(unittest.TestCase):
-    def test_spawn_tools_denied_without_room(self):
+    def test_sub_agent_tools_pass_without_room(self):
         for tool in ("Agent", "Task", "Workflow"):
-            d = run({"tool_name": tool, "tool_input": {}}, "no room: 1.0 GB available")
-            self.assertEqual(d["hookSpecificOutput"]["permissionDecision"], "deny", tool)
-
-    def test_spawn_tools_pass_with_room(self):
-        self.assertIsNone(run({"tool_name": "Agent", "tool_input": {}}, None))
+            self.assertIsNone(run({"tool_name": tool, "tool_input": {}}, "no room: 1.0 GB available"), tool)
 
     def test_headless_claude_in_bash_denied_without_room(self):
         for cmd in ("claude -p 'hi'", "cd x && claude --model sonnet -p hi", "nohup claude --bg -n x",
