@@ -13,20 +13,25 @@
 #
 # Each row `claude agents --json` lists as a background session with a live
 # process (a pid), state `done` or `failed`, idle at least MINUTES (default
-# config.json limits.dispatch.reap_idle_after_min, else 30), not started
-# with --remote-control, and not this session, is stopped with `claude stop
-# <id>`: the process ends, the conversation is kept, and `claude attach <id>`
-# resumes it. Idle is measured from the session's transcript
+# config.json limits.dispatch.reap_idle_after_min, else 30), launched by the
+# batch, and not this session, is stopped with `claude stop <id>`: the
+# process ends, the conversation is kept, and `claude attach <id>` resumes
+# it. Idle is measured from the session's transcript
 # (~/.claude/projects/*/<session id>.jsonl), written at every turn, since the
 # row carries only its start time: a session started hours ago whose turn
-# ended a minute ago is not idle. No transcript found, no stop. A
-# --remote-control session may be one the user drives from a phone or a
-# browser between replies, so it is never stopped when its command line says
-# so; one claimed from a warm spare shows only `bg-spare` there and is judged
-# by idle time alone. A session that is working, or blocked on a question
-# or a permission, is never touched, only counted. The parked spare itself, the one the service keeps warm for
-# the next start, is not listed and not touched; the service drops it on its
-# own under low memory.
+# ended a minute ago is not idle. No transcript found, no stop.
+#
+# Launched by the batch: a driver, named "Driver <parent>..." by
+# driver-start (its relays too), reaped though it runs with Remote Control.
+# The user's own are never touched: a "Hand-off: ..." session from
+# handoff-start, and any other session started with --remote-control, which
+# the user may drive from a phone or a browser between replies. A session
+# claimed from a warm spare shows only `bg-spare` in its command line and,
+# unless named a hand-off, is judged by idle time alone. A session that is
+# working, or blocked on a question or a permission, is never touched, only
+# counted. The parked spare itself, the one the service keeps warm for the
+# next start, is not listed and not touched; the service drops it on its own
+# under low memory.
 #
 #   stopped 7648a28b, Driver 17973380448561ba58: portolani 2026-12-15 relay 1 (done, 312 MB)
 #   reaped 1 finished background session, ~312 MB; 2 sessions blocked on input left running
@@ -89,6 +94,17 @@ def last_active(sid):
     return max(times) if times else None
 
 
+def batch_launched(row):
+    """A driver-start driver, or a spare-claimed session that is no hand-off;
+    never a hand-off or another --remote-control session."""
+    name = row.get("name") or ""
+    if name.startswith("Driver "):
+        return True
+    if name.startswith("Hand-off"):
+        return False
+    return "--remote-control" not in cmdline(row["pid"]).split()
+
+
 def sessions():
     """`claude agents --json`'s rows, or None with a stderr line when it cannot be read."""
     try:
@@ -105,7 +121,7 @@ def sessions():
 
 def pick(rows, after_s, now, me):
     """(to stop, blocked count): finished background rows with a live process,
-    idle long enough, not under Remote Control, and not this session."""
+    idle long enough, launched by the batch (header), and not this session."""
     stop, blocked = [], 0
     for row in rows:
         if row.get("kind") != "background" or not row.get("pid") or not row.get("id"):
@@ -115,7 +131,7 @@ def pick(rows, after_s, now, me):
             continue
         if me and row.get("sessionId") == me:
             continue
-        if "--remote-control" in cmdline(row["pid"]).split():
+        if not batch_launched(row):
             continue
         active = last_active(row.get("sessionId") or "")
         if active is None or now - active < after_s:

@@ -2,9 +2,11 @@
 # Tests for reap-idle-sessions. Run: python3 bin/reap-idle-sessions.test.py
 #
 # What matters: only a background session with a live process, finished
-# (done or failed), idle long enough by its transcript, not under Remote
-# Control, and not this one is stopped; one started long ago but active a
-# minute ago, one with no transcript, a --remote-control one, a blocked or
+# (done or failed), idle long enough by its transcript, launched by the batch
+# (a driver, Remote Control or not; a spare-claimed session that is no
+# hand-off), and not this one is stopped; one started long ago but active a
+# minute ago, one with no transcript, a hand-off or another --remote-control
+# session, a blocked or
 # working one, an interactive one, or one with no process is never touched;
 # a blocked one is counted; --dry-run stops nothing; a failed stop exits 1;
 # a `claude` that cannot be read exits 0 with one stderr line. `claude` is a
@@ -98,12 +100,34 @@ class ReapTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.stops(), [], "started 5 h ago but active a minute ago, or no transcript: kept")
 
-    def test_a_remote_control_session_is_never_stopped(self):
+    def test_a_driver_is_reaped_under_remote_control(self):
+        self.process(5151, "claude --session-id x --remote-control Driver 1797 -n Driver 1797 /pickup 1797")
+        self.fake([self.transcript(row("aaaa0001", "done", pid=5151, name="Driver 1797: tooling 2026-12-15 relay 2"), 90)])
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.stops(), ["aaaa0001"])
+
+    def test_a_hand_off_is_never_stopped(self):
         self.process(5151, "claude --session-id x --remote-control Hand-off -n Hand-off /pickup y")
-        self.fake([self.transcript(row("aaaa0001", "done", pid=5151), 90)])
+        self.fake([self.transcript(row("aaaa0001", "done", pid=5151, name="Hand-off: Connect to the Macs"), 90),
+                   self.transcript(row("aaaa0002", "done", name="Hand-off: claimed from a spare"), 90)])
         r = self.run_tool()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.stops(), [])
+
+    def test_another_remote_control_session_is_never_stopped(self):
+        self.process(5151, "claude --session-id x --remote-control Confer x -n Confer x")
+        self.fake([self.transcript(row("aaaa0001", "done", pid=5151, name="Confer signed comments"), 90)])
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.stops(), [])
+
+    def test_a_spare_claimed_session_is_judged_by_idle_time(self):
+        self.fake([self.transcript(row("aaaa0001", "done", name="needs-a-hand NucBoxK12"), 90),
+                   self.transcript(row("aaaa0002", "done", name="grind follow-on"), 5)])
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.stops(), ["aaaa0001"])
 
     def test_dry_run_stops_nothing(self):
         self.fake([self.transcript(row("aaaa0001", "done"), 45)])
