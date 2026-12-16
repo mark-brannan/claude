@@ -31,10 +31,11 @@ the harness then refuses from the shared checkout, `cd` or not.
   child it starts only if the PR reached main, and otherwise ends
   `not started`.
 - **Admission, one at a time.** Before a child's worker starts, an agent
-  on `haiku` makes the stop check, then waits for room in one Bash call,
-  `~/.claude/bin/dispatch-room --wait`, and again, after a stop check,
-  when that ends with no room (exit 1). One call returns within the
-  prompt cache's five minutes, so each loop turn reads its context warm.
+  on `haiku` makes the stop check, then waits for room in one Bash call
+  at the tool's longest timeout, `~/.claude/bin/dispatch-room --wait`,
+  and again, after a stop check, when that ends with no room (exit 1).
+  One call returns within the prompt cache's five minutes, so each loop
+  turn reads its context warm.
   Admissions run in series across the whole script, so starts are
   spaced and each reads the machine after the last. No semaphore and no
   worker count.
@@ -92,8 +93,8 @@ the whole job. The batch's rules are the parent's brief,
 worker" passage and follow it.
 
 First command, alone in its Bash call: <the start line>. Refused for
-room: `~/.claude/bin/dispatch-room --wait`, one Bash call, and again
-until it exits 0; then run the start line
+room: `~/.claude/bin/dispatch-room --wait`, one Bash call at the tool's
+longest timeout, and again until it exits 0; then run the start line
 again. Refused because the branch or worktree is there already: an
 earlier run of this child made it. If `gh pr list --repo <owner/repo>
 --head claude/<slug>` shows its PR, take that PR with the landing start
@@ -109,7 +110,8 @@ Do the work and open the PR to the PR-ownership rules in
 ~/.claude/rules/code.md, then `~/.claude/bin/work-item log <parent-id>
 child=<n> pr=<owner/repo>#<pr>`. Bring it to green with
 `~/.claude/bin/pr-blockers --wait <owner/repo>#<pr>`, the ref in that
-form, in the foreground, and again while it exits 4 (timed out, checks
+form, in the foreground at the Bash tool's longest timeout, and again
+while it exits 4 (timed out, checks
 still pending): never in the background, never a sleep loop, never the
 Monitor tool. Work the threads
 open then to ~/.claude/skills/pickup/SKILL.md section 6, one at a time,
@@ -174,7 +176,8 @@ sentence about the claim and step 7 go. Step 1 is
 `~/.claude/bin/worker-start -C <repo> --pr <pr> --worktree
 <repo>/.claude/worktrees/fix-<pr>-<round>`, alone in its Bash call, the
 start-sha check made with `git -C`; refused for room, it runs
-`~/.claude/bin/dispatch-room --wait`, one Bash call, again until it
+`~/.claude/bin/dispatch-room --wait`, one Bash call at the tool's
+longest timeout, again until it
 exits 0, then the start line again. `<push>` is step 2's, or `none` once
 the script has seen a `last`. "Never call EnterWorktree" and `/pickup`
 §1's shell block follow it.
