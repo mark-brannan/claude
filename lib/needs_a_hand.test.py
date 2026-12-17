@@ -315,14 +315,14 @@ class GitHub(Base):
                "code-scanning": nah.GhError("HTTP 404: no analysis found"),
                "secret-scanning": nah.GhError("HTTP 404: Secret scanning is disabled on this repository.")}
         items = self.gather(github=True, run=self.fake([], off))
-        self.assertEqual([s for s, _ in self.texts(items)], ["github ghost"])
+        self.assertEqual([s for s, _ in self.texts(items)], [])
 
     def test_code_scanning_not_enabled_is_no_item(self):
         off = {"dependabot": [], "secret-scanning": [],
                "code-scanning": nah.GhError("gh: Code scanning is not enabled for this repository. "
                                             "Please enable code scanning in the repository settings. (HTTP 403)")}
         items = self.gather(github=True, run=self.fake([], off))
-        self.assertEqual([s for s, _ in self.texts(items)], ["github ghost"])
+        self.assertEqual([s for s, _ in self.texts(items)], [])
 
     def test_a_saml_403_is_the_check_breaking(self):
         saml = nah.GhError("HTTP 403: Resource protected by organization SAML enforcement.")
