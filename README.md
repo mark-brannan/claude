@@ -33,7 +33,7 @@ it go live from `main`, never by editing the live clone in place.
 | `config.json` | `~/.claude/config.json` | the state repo's name and search places, and the plan figures |
 | `rules/`, `skills/` | `~/.claude/rules/`, `~/.claude/skills/` | every session, by path or by name |
 | `bin/` | `~/.claude/bin/` | when a hook, skill or person calls a tool |
-| `lib/` | `~/.claude/lib/` | imported by `bin/` and `hooks/`; any check or row status is `lib/status.py`'s OK, WARN or FAIL |
+| `lib/` | `~/.claude/lib/` | imported by `bin/` and `hooks/` |
 | `prose/` | `~/.claude/prose/` | never; `bin/prose-accept` reads it, by hand or on dispatch |
 | `dashboards/` | `~/.claude/dashboards/` | when the telemetry stack's Grafana reads `$CLAUDE_CHECKOUT` |
 
