@@ -4,6 +4,7 @@
 # in a prompt is a permission dialog, and a program nobody ran.
 #
 #   grind-watch batch [--pr-cap N] [--stop-usd <dollars>] [--meter] [--since <time>] [--session <id>]...
+#                     [--target-usd <dollars> --margin-usd <dollars>]
 #                     [--idle-minutes N] [--once] <parent-id>...
 #   grind-watch driver --session <id> [--agents <dir>] [--clock <epoch seconds>]
 #                      [--stop-usd <dollars>] [--parent <parent-id>] [--once]
@@ -61,7 +62,7 @@
 #                                driver session the parents log, predecessors
 #                                included, is at or over it. One budget for the
 #                                whole batch; a plan's share is a target only.
-#   METER <HH:MM>Z <total> [batch <usd> others <usd>]
+#   METER <HH:MM>Z <total> [batch <usd> others <usd> [band <band>]]
 #                                with --meter: limits.grind.meter_minutes
 #                                (config.json) have passed since the last such
 #                                line, or none has printed. The tool cannot
@@ -71,7 +72,15 @@
 #                                the reading. With --since, the window's spend
 #                                split as `spend` splits it follows. The one
 #                                line a watch prints more than once, each
-#                                with its own time.
+#                                with its own time. With --target-usd, the
+#                                band the batch's own dollars stand in
+#                                follows (skills/grind §3, "The bands"):
+#                                run under the target less the margin,
+#                                taper under the target, target under it
+#                                plus half the margin, wrap under it plus
+#                                the margin, hard from there. A drain gives
+#                                --margin-usd 0: run, then hard at its
+#                                budget. The account meter never moves it.
 #
 # driver is a driver's watch over its own Workflow:
 #   STALL <agent> <tool> <call>  a transcript under --agents (default: the
@@ -349,10 +358,20 @@ def silent_driver(job, newest, now, idle):
     return word, int((now - since) // 60)
 
 
+def band(mine, target, margin):
+    """The band the batch's own dollars stand in, against its target and margin in dollars."""
+    for name, line in (("run", target - margin), ("taper", target), ("target", target + margin / 2),
+                       ("wrap", target + margin)):
+        if mine < line:
+            return name
+    return "hard"
+
+
 def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop_usd=None, cost=None,
-               job=driver_job, now=None, idle=30, meter_minutes=None, attribute=None):
+               job=driver_job, now=None, idle=30, meter_minutes=None, attribute=None, bands=None):
     """One pass over the parents: {parent id: (item path, its Seen)}. attribute, given
-    the drivers' sessions, returns (the batch's dollars, everyone's) for the METER line."""
+    the drivers' sessions, returns (the batch's dollars, everyone's) for the METER line;
+    bands, (target, margin) in dollars, adds the band those dollars stand in."""
     waits, sessions = set(), set()
     now = time.time() if now is None else now
     sidlive.reread()  # sidlive caches the registry per process; each pass reads it fresh
@@ -402,6 +421,8 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
             if attribute:
                 mine, everyone = attribute(sessions)
                 line += f" batch {mine:.2f} others {everyone - mine:.2f}"
+                if bands:
+                    line += f" band {band(mine, *bands)}"
             print(line, flush=True)
             for seen in seens:
                 seen.note(f"METER at {int(now)}")
@@ -813,6 +834,8 @@ def main(argv):
     b.add_argument("--meter", action="store_true")
     b.add_argument("--idle-minutes", type=float, default=30.0)
     b.add_argument("--since")
+    b.add_argument("--target-usd", type=float)
+    b.add_argument("--margin-usd", type=float)
     b.add_argument("--session", action="append", default=[])
     b.add_argument("--once", action="store_true")
     b.add_argument("parents", nargs="+")
@@ -885,13 +908,21 @@ def main(argv):
         items = items_dir()
         parents = {parent: (item_path(items, parent), Seen.of(parent)) for parent in a.parents}
         every = minutes_of("meter_minutes") if a.meter else None
-        attribute = None
+        attribute, bands = None, None
+        if (a.target_usd is None) != (a.margin_usd is None):
+            die("--target-usd and --margin-usd go together")
+        if a.target_usd is not None:
+            if not (a.meter and a.since):
+                die("--target-usd needs --meter and --since: the band rides the METER line's batch dollars")
+            if a.target_usd <= 0 or a.margin_usd < 0:
+                die("--target-usd must be above 0 and --margin-usd not below 0")
+            bands = (a.target_usd, a.margin_usd)
         if a.since:
             since = epoch_arg(a.since)
             own = set(a.session or [os.environ.get("CLAUDE_CODE_SESSION_ID") or "-"])
             attribute = lambda drivers: split_spend(window_spend(since), own | drivers)[1:]  # noqa: E731
         return loop(a.once, lambda: batch_pass(parents, a.pr_cap, stop_usd=a.stop_usd, idle=a.idle_minutes,
-                                               meter_minutes=every, attribute=attribute))
+                                               meter_minutes=every, attribute=attribute, bands=bands))
     minutes, seen = stall_minutes(), Seen.of(key(a.session, "session id"))
     parent = item_path(items_dir(), a.parent) if a.parent else None
     return loop(a.once, lambda: driver_pass(seen, agents_dirs(a.agents, a.session), minutes, a.clock,

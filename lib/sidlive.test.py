@@ -193,5 +193,39 @@ class VerdictCacheTest(TakeoverTest):
             self.assertEqual(got, None if sid == "nobody" else want, sid)
 
 
+class NoProcTest(TakeoverTest):
+    """macOS has no /proc: the start time cannot be compared, so only a pid
+    the kernel reports gone reads dead; a running one never does."""
+
+    def setUp(self):
+        super().setUp()
+        sys.path.insert(0, str(HERE))
+        import state
+        self.state = state
+
+    def entry(self, sid, pid):
+        now = int(time.time()) * 1000
+        (self.reg / f"{pid}.json").write_text(json.dumps({
+            "pid": pid, "sessionId": sid, "cwd": str(self.wt), "procStart": "777",
+            "status": "busy", "statusUpdatedAt": now, "updatedAt": now}))
+
+    def test_running_pid_is_not_dead(self):
+        self.entry("aaaaaaaa-live", os.getpid())
+        got = self.state.holder_liveness("aaaaaaaa-live", 0, str(self.reg), str(self.dir / "no-proc"))
+        self.assertEqual(got, "live")
+
+    def test_gone_pid_is_dead(self):
+        p = subprocess.Popen([sys.executable, "-c", "pass"])
+        p.wait()
+        self.entry("bbbbbbbb-gone", p.pid)
+        got = self.state.holder_liveness("bbbbbbbb-gone", 0, str(self.reg), str(self.dir / "no-proc"))
+        self.assertEqual(got, "dead")
+
+    def test_unsignalable_pid_is_not_dead(self):
+        self.entry("cccccccc-root", 1)  # init: exists, EPERM when not root
+        got = self.state.holder_liveness("cccccccc-root", 0, str(self.reg), str(self.dir / "no-proc"))
+        self.assertNotEqual(got, "dead")
+
+
 if __name__ == "__main__":
     unittest.main()

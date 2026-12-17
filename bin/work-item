@@ -10,7 +10,12 @@
 #                                                  its id, creating it only if none
 #   work-item brief <id> [--points <n>] <text>|-   replace the brief, log `briefed`
 #   work-item log <id> <word>...                   append one log line
-#   work-item claim <id>                           take it: `status=claimed`
+#   work-item claim <id>                           take it: `status=claimed`; a
+#                                                  child's is a lease on origin too
+#   work-item renew <id>                           renew this session's lease on a
+#                                                  child, once it is RENEW old
+#   work-item lease <id>                           a child's lease, local, no fetch:
+#                                                  `free` or `live|lapsed <sid8> <at> <age>m`
 #   work-item release <id>                         hand it back: `status=ready`
 #   work-item show <id>                            print the file
 #   work-item fold <id>                            print its folded state
@@ -49,6 +54,21 @@
 # WORK_ITEM_STALE_SECS (an hour) silent on the item; a GATE --
 # a write that cannot land, or is refused, exits non-zero (1 refused, 2 usage).
 # Writes are plain files in the state repo; the Stop hook commits and pushes.
+#
+# A grind child (an item with a parent) is the unit several machines take
+# from one queue (docs/distributed-grind.md §3), so its claim is also a
+# lease on origin, lib/lease.py's, at state/global/grind/queue/<id>/LEASE,
+# held by the sid8 alone: one push built on origin's tip, so two machines
+# cannot both hold it. While the lease is live another session's claim is
+# refused, whatever this machine's log says; lapsed, it is taken over, and
+# the branch and PR stay for the new holder. It lapses
+# limits.grind.lease_minutes (config.json) after its last renewal; the
+# holder's `renew`, and its own `log` lines once the lease is
+# limits.grind.renew_minutes old, renew it. `release`, and the holder's
+# `status=ready` or `status=done`, remove it. Origin that cannot be reached
+# fails a claim (2): a lease another machine cannot see is no lease. Until
+# liveness reads the lease alone, a holder this machine reads as gone (as
+# for the log, below) has let go of its lease too.
 # Python 3 stdlib only.
 import os
 import re
@@ -213,6 +233,82 @@ def stale_secs():
     return int(os.environ.get("WORK_ITEM_STALE_SECS") or 3600)
 
 
+QUEUE = "state/global/grind/queue"  # the shared queue, relative to the state repo
+LABEL = "work item"
+
+
+def is_child(f):
+    """A grind child: an item with a parent, whose claim is a lease on origin."""
+    return f.get("parent", "") not in ("", "-")
+
+
+def minutes(key, env):
+    """A lease timing in seconds: $<env> (seconds) over config.json's
+    limits.grind.<key> (minutes)."""
+    if os.environ.get(env):
+        return int(os.environ[env])
+    try:
+        import config
+        return int(float(config.get(f"limits.grind.{key}")) * 60)
+    except Exception as e:  # noqa: BLE001 -- no config, no key, not a number
+        die(f"limits.grind.{key}: {e}")
+
+
+class Lease:
+    """A child's lease on origin, at QUEUE/<id>/LEASE in the state repo."""
+
+    def __init__(self, item_id):
+        try:
+            import lease
+            import state
+        except ImportError as e:
+            die(f"lib/ not found for the lease ({e})")
+        repo = state.state_repo()
+        if not repo:
+            die("no state repo on lib/state.py's search path: a child's claim is a lease on origin")
+        self.lib, self.repo, self.path = lease, repo, f"{QUEUE}/{item_id}/LEASE"
+        self.secs = minutes("lease_minutes", "WORK_ITEM_LEASE_SECS")
+
+    def __call__(self, fn, *args, **kw):
+        """fn(repo, path, *args), Unreachable made exit 2."""
+        try:
+            return fn(self.repo, self.path, *args, label=LABEL, **kw)
+        except self.lib.Unreachable as e:
+            raise Exit(2, f"the lease on origin ({self.path}): {e}")
+
+    def read(self):
+        return self.lib.read(self.repo, self.path)
+
+    def take(self, sid):
+        return self(self.lib.take, sid, self.secs, renew=True, dead=lambda h: holder_gone(h, "", ""))
+
+    def drop(self, sid, item_id):
+        """Release sid's lease after the item let go here; a note, never a
+        failure: the local write has landed, and the lease lapses on its own."""
+        try:
+            o = self(self.lib.release, sid)
+        except Exit as e:
+            sys.stderr.write(f"work-item: {item_id} let go here, but its lease stays until it lapses: {e}\n")
+            return
+        if o.rc:
+            sys.stderr.write(f"work-item: {item_id}'s lease on origin is {o.was.holder}'s; left in place\n")
+
+    def renew_due(self, sid, item_id):
+        """Renew sid's lease once it is RENEW old; a note, never a failure, so
+        a holder's log line always lands."""
+        h = self.read()
+        if h and h.holder == sid and h.age < minutes("renew_minutes", "WORK_ITEM_RENEW_SECS"):
+            return
+        try:
+            o = self(self.lib.renew, sid, wait=0)  # never queue behind the Stop hook's push lock
+        except Exit as e:
+            sys.stderr.write(f"work-item: {e}\n")
+            return
+        if o.rc:
+            sys.stderr.write(f"work-item: {item_id}'s lease is not renewed: "
+                             + (f"{o.was.holder} holds it\n" if o.was else "there is none; claim it again\n"))
+
+
 def fold(path, cutoff=""):
     """An item's state, folded from its file: (key, value) pairs, the last
     value of each log fact winning. The log is `<iso> <sid8> <words>`; a word
@@ -320,6 +416,13 @@ class Item:
         """Hold the item's write lock for the rest of the process, waiting up to 10s."""
         self.lockf = hold_lock(self.id, f"item {self.id}")
 
+    def unlock(self):
+        """Let the write lock go before a network call, so other writers
+        never wait on origin."""
+        if self.lockf:
+            self.lockf.close()
+            self.lockf = None
+
     def facts(self):
         try:
             return dict(fold(self.path, iso(time.time() - stale_secs())))
@@ -334,18 +437,20 @@ class Item:
         except OSError:
             refuse(f"could not write {self.path}")
 
-    def move(self, sid, to):
-        """Check a status move against the transitions and the holder, under the lock."""
+    def move(self, sid, to, leased=False):
+        """Check a status move against the transitions and the holder, under
+        the lock. leased: this session holds the child's lease on origin,
+        which outranks a holder this machine's log reads as live."""
         if to not in STATUSES:
             die(f"unknown status {to} (one of {' '.join(STATUSES)})")
         f = self.facts()
         holder = f["holder"]
         live = holder if holder and f["holder_stale"] == "no" else ""
-        if live and live != sid:
+        if live and live != sid and not leased:
             refuse(f"{self.id} is held by {live} since {f['held_since']} "
                    f"(last wrote {f['holder_last']})")
-        if to == "claimed" and holder and not live:
-            return  # a stale holder has let go: the item reads as handed back
+        if to == "claimed" and holder and (not live or live != sid):
+            return  # a stale holder has let go, or lost the lease: the item reads as handed back
         if f["status"] != to and (f["status"], to) not in ALLOWED:
             refuse(f"{self.id}: {f['status']} -> {to} is not a transition")
 
@@ -644,7 +749,7 @@ def main(argv):
     if cmd == "dir":
         print(items_dir())
         return 0
-    if cmd not in ("brief", "log", "claim", "release", "show", "fold"):
+    if cmd not in ("brief", "log", "claim", "release", "renew", "lease", "show", "fold"):
         head = Path(__file__).read_text().splitlines()[4:]
         sys.stderr.write("".join(l[4:] + "\n" for l in head[:head.index("#")]))
         return 2
@@ -691,30 +796,87 @@ def main(argv):
             refuse("status=done needs evidence=<link>: the PR, commit, roll anchor or "
                    "decisions line that shows it")
         it.lock()
+        f = it.facts()
         if to:
             it.move(sid, to)
         it.append(sid, line)
+        it.unlock()
+        if is_child(f) and f["holder"] == sid:
+            try:  # no state repo or config: the line has landed
+                if to in ("ready", "done"):
+                    Lease(it.id).drop(sid, it.id)
+                else:
+                    Lease(it.id).renew_due(sid, it.id)
+            except Exit as e:
+                sys.stderr.write(f"work-item: lease not updated: {e}\n")
     elif cmd == "claim":
         sid = me()
         # the stamp read is a network call: it stays outside the write lock
         # (advisory, so the small race costs nothing the lock was buying)
-        held = stamp_holder(it.facts()["home"], sid)
+        f = it.facts()
+        held = stamp_holder(f["home"], sid)
         if held:
-            refuse(f"{it.id}: its home {it.facts()['home']} carries a live claim stamp "
+            refuse(f"{it.id}: its home {f['home']} carries a live claim stamp "
                    f"from session {held}")
+        lease = took = None
+        if is_child(f):
+            # the lease first, outside the write lock: it is a push to origin
+            lease = Lease(it.id)
+            o = lease.take(sid)
+            if o.rc:
+                refuse(f"{it.id} is leased on origin by {o.was.holder} since {o.was.at} "
+                       f"({o.was.age // 60}m of {lease.secs // 60}m)")
+            if o.done == "taken over":
+                sys.stderr.write(f"work-item: took over {it.id}'s lease from {o.was.holder}, "
+                                 f"{o.was.age // 60}m since its last renewal\n")
+            took = o.done in ("taken", "taken over", "retaken")
         it.lock()
         f = it.facts()
-        it.move(sid, "claimed")
+        try:
+            it.move(sid, "claimed", leased=lease is not None)
+        except Exit:
+            if took:  # refused here: the lease just taken goes back
+                it.unlock()
+                try:
+                    lease(lease.lib.release, sid)
+                except Exit:
+                    pass  # it lapses on its own
+            raise
         it.append(sid, "status=claimed")
         if f["holder"] and f["holder"] != sid and f["holder_stale"] == "yes":
             tell_holder(f["holder"], f"work item {it.id}")
     elif cmd == "release":
         sid = me()
         it.lock()
-        if it.facts()["holder"] != sid:
+        f = it.facts()
+        if f["holder"] != sid:
             refuse(f"{it.id} is not held by this session ({sid})")
         it.move(sid, "ready")
         it.append(sid, "status=ready")
+        it.unlock()
+        if is_child(f):
+            try:
+                Lease(it.id).drop(sid, it.id)
+            except Exit as e:  # the release has landed; the lease lapses on its own
+                sys.stderr.write(f"work-item: lease not dropped: {e}\n")
+    elif cmd in ("renew", "lease"):
+        if not is_child(it.facts()):
+            refuse(f"{it.id} has no parent, so no lease: only a grind child's claim is one")
+        lease = Lease(it.id)
+        if cmd == "lease":
+            h = lease.read()
+            print(f"{'lapsed' if h.age >= lease.secs else 'live'} {h.holder} {h.at} {h.age // 60}m"
+                  if h else "free")
+            return 0
+        sid = me()
+        h = lease.read()
+        if h and h.holder == sid and h.age < minutes("renew_minutes", "WORK_ITEM_RENEW_SECS"):
+            print(f"fresh: {h.age // 60}m of {lease.secs // 60}m")
+            return 0
+        o = lease(lease.lib.renew, sid)
+        if o.rc:
+            refuse(f"{it.id}: lease lost: " + (f"{o.was.holder} holds it" if o.was else "there is none; claim it again"))
+        print(f"renewed: {lease.path}")
     return 0
 
 

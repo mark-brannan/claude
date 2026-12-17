@@ -5,6 +5,12 @@ is the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-17 — work-item id: each item's id is made once, by its creator, and held,
+  and the store refuses a second write of the same id; the same-second
+  idempotency row goes, because with random hex two creates in one
+  session-second get two ids ([spec](work-item-id.md),
+  [claude#639](https://github.com/mark-brannan/claude/pull/639)).
+
 - 2026-12-17 — work-item id: epoch seconds, then the creating session's
   eight hex, then four random hex from `secrets`, no separator
   (`179747328267be36257a62`); recognition accepts every id ever issued,
