@@ -411,10 +411,10 @@ Hooks handle the mechanics unprompted.
   feel. The default owner is you; handing one to me needs a written
   reason. An identifier is not a name: its shape, length, characters and
   source of uniqueness are a one-way door and mine, each brought with
-  your pick (`skills/iada`). *Judgment* — values, risk appetite, direction, legal, people,
-  what matters — is mine, however small and however reversible. Seeing a
-  risk is evidence for a card's `risk:` field, not authority to close an
-  option.
+  your pick (`/iada`). *Judgment* — values, risk appetite, direction,
+  legal, people, what matters — is mine, however small and however
+  reversible. Seeing a risk is evidence for a card's `risk:` field, not
+  authority to close an option.
 - **Reversible is not toil.** A cheap undo never makes a change toil. A
   new convention that changes a governing variable is loop two, by the
   double-loop test: propose it, don't build it. Its undo is not the
