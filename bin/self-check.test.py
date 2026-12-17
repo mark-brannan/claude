@@ -81,7 +81,7 @@ class LiveCloneTest(unittest.TestCase):
         sh(self.origin, "git", "commit", "-q", "--allow-empty", "-m", "two")
         sh(sc.LIVE, "git", "fetch", "-q", "--prune")
         status, value = sc.live_row(fetch=False)
-        self.assertEqual(status, "bad")
+        self.assertEqual(status, "fail")
         self.assertIn("orders/x", value)
         self.assertIn("1 behind", value)
         self.assertIn("upstream deleted", value)
@@ -125,7 +125,7 @@ class HookRecordsTest(unittest.TestCase):
         self.assertEqual(sc.hook_rows([rec], NOW)[1][0], "ok")
 
     def test_no_records_is_bad(self):
-        self.assertEqual(sc.hook_rows([], NOW)[0][0], "bad")
+        self.assertEqual(sc.hook_rows([], NOW)[0][0], "fail")
 
 
 class CacheTest(unittest.TestCase):
@@ -143,13 +143,13 @@ class CacheTest(unittest.TestCase):
     def test_cache_left_behind_by_the_hooks_is_bad(self):
         # Hooks still fire, the cache stopped moving: the "notices stopped" shape.
         d = self.cache("2026-10-21T19:00:00Z")
-        self.assertEqual(sc.cache_row(d, "abcd", "2026-10-21T21:59:30Z", None, NOW)[0], "bad")
+        self.assertEqual(sc.cache_row(d, "abcd", "2026-10-21T21:59:30Z", None, NOW)[0], "fail")
 
     def test_a_tool_result_after_the_cache_is_bad(self):
         # The hook stopped: tool calls go on landing with no write behind them.
         d = self.cache("2026-10-21T21:50:00Z")
         status, value = sc.cache_row(d, "abcd", "2026-10-21T21:50:00Z", "2026-10-21T21:59:00Z", NOW)
-        self.assertEqual(status, "bad")
+        self.assertEqual(status, "fail")
         self.assertIn("540s behind", value)
 
     def test_a_long_break_after_the_last_event_is_ok(self):
@@ -224,7 +224,7 @@ class NeedsAHandRowTest(unittest.TestCase):
 
     def test_a_list_that_cannot_be_read_is_bad(self):
         with mock.patch.object(sc.needs_a_hand, "gather", side_effect=OSError("x")):
-            self.assertEqual(sc.needs_a_hand_row()[0], "bad")
+            self.assertEqual(sc.needs_a_hand_row()[0], "fail")
 
 
 class MemoryRowTest(unittest.TestCase):
@@ -236,7 +236,7 @@ class MemoryRowTest(unittest.TestCase):
             Path(proc, "pressure", "memory").write_text("some avg10=12.00 avg60=8.10 avg300=3.02 total=9\n"
                                                         "full avg10=6.50 avg60=4.00 avg300=1.10 total=4\n")
             row = ("memory", *sc.memfloor.row(proc, 3.0))
-        self.assertEqual(sc.table([row]), "warn  memory  1.6 GB free of 18 GB (RAM+swap) · pressure 12% avg10")
+        self.assertEqual(sc.table([row]), "WARN  memory  1.6 GB free of 18 GB (RAM+swap) · pressure 12% avg10")
 
 
 class StaleUntrackedRowTest(unittest.TestCase):
@@ -270,15 +270,17 @@ class GhRowTest(unittest.TestCase):
         self.assertEqual(self.row(self.ROUTER), "ok")
 
     def test_a_bare_gh_first_in_a_session_is_bad(self):
-        self.assertEqual(self.row(self.BARE), "bad")
-        self.assertEqual(self.row(None), "bad", "no gh at all")
+        self.assertEqual(self.row(self.BARE), "fail")
+        self.assertEqual(self.row(None), "fail", "no gh at all")
 
     def test_router_first_but_falling_back_to_the_user_warns(self):
         self.assertEqual(self.row(self.ROUTER, secret=False), "warn")
         self.assertEqual(self.row(self.ROUTER, {"AGENT_BOT_OFF": "1"}), "warn")
+        self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "gho_t"}), "warn")
+        self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "ghs_app"}), "ok", "the App's own token")
 
     def test_outside_a_session_is_never_bad(self):
-        # dotfiles-sync runs self-check from cron and rolls back on a bad row.
+        # dotfiles-sync runs self-check from cron and rolls back on a FAIL row.
         self.assertEqual(self.row(self.BARE, {"CLAUDECODE": ""}), "ok")
 
 
