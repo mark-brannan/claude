@@ -1349,3 +1349,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261217t021636z
 - lib/status.py: a status's value is its printed word (OK/WARN/FAIL); github-limits no-limit rows are OK and 100% is FAIL; prose-accept errored runs print FAIL; shell tools get a comment pointer, not a shared shell file ([#642](https://github.com/mark-brannan/claude/pull/642))
+
+### 20261217t032822z
+- The distributed grind spec lives at docs/distributed-grind-spec.md. Undo: rename the file ([#647](https://github.com/mark-brannan/claude/pull/647))
