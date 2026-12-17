@@ -866,7 +866,7 @@ it lists the newest):
 One table: the live `~/.claude` clone's branch and sha against `origin/main`,
 its dirty files, this session's hook records by event and the last one, the
 metrics cache's last event, and the metrics hook run by hand on this
-session's transcript with its stderr kept. Exit 1 when any row is `bad`.
+session's transcript with its stderr kept. Exit 1 when any row is `FAIL`.
 
 - `live ~/.claude` bad → the clone is off `main` or behind it, so no fix has
   reached the hooks. `git -C ~/.claude reflog -10` says how it got there;
@@ -876,7 +876,7 @@ session's transcript with its stderr kept. Exit 1 when any row is `bad`.
 - `hook records` bad → nothing is wired; see
   [A hook didn't fire in a cloud session](#a-hook-didnt-fire-in-a-cloud-session).
 
-Verify: a second `self-check` shows every row `ok` or `warn`.
+Verify: a second `self-check` shows every row `OK` or `WARN`.
 
 ## Session state went to `~/.claude/state/global`
 

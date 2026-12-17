@@ -31,22 +31,22 @@ BUDDY = ("Node 0, zone    DMA32   5349   5724   5263   5496   3757   2356   1301
 
 class WslRowTest(unittest.TestCase):
     def test_few_relays_and_free_blocks_is_ok(self):
-        self.assertEqual(sc.wsl_row(["Relay"] * 3 + ["bash"], BUDDY % 902), ("ok", "3 Relay, 902 free order-7 blocks"))
+        self.assertEqual(sc.wsl_row(["Relay"] * 3 + ["bash"], BUDDY % 902), ("OK", "3 Relay, 902 free order-7 blocks"))
 
     def test_leaked_relays_warn_and_name_the_fix(self):
         status, value = sc.wsl_row(["Relay"] * 124, BUDDY % 902)
-        self.assertEqual(status, "warn")
+        self.assertEqual(status, "WARN")
         self.assertIn("124 Relay", value)
         self.assertIn("wsl.exe --shutdown", value)
 
     def test_no_order7_blocks_in_normal_warns_despite_dma32(self):
         status, value = sc.wsl_row([], BUDDY % 0)
-        self.assertEqual(status, "warn")
+        self.assertEqual(status, "WARN")
         self.assertIn("sudo sysctl vm.compact_memory=1", value)
 
     def test_both_exhausted_names_both_fixes(self):
         status, value = sc.wsl_row(["Relay"] * 124, BUDDY % 0)
-        self.assertEqual(status, "warn")
+        self.assertEqual(status, "WARN")
         self.assertIn("sudo sysctl vm.compact_memory=1", value)
         self.assertIn("wsl.exe --shutdown", value)
 
@@ -68,7 +68,7 @@ class LiveCloneTest(unittest.TestCase):
 
     def test_on_main_and_current_is_ok(self):
         status, value = sc.live_row(fetch=True)
-        self.assertEqual(status, "ok", value)
+        self.assertEqual(status, "OK", value)
         self.assertIn("0 behind", value)
 
     def test_stranded_on_a_deleted_branch_is_bad(self):
@@ -81,21 +81,21 @@ class LiveCloneTest(unittest.TestCase):
         sh(self.origin, "git", "commit", "-q", "--allow-empty", "-m", "two")
         sh(sc.LIVE, "git", "fetch", "-q", "--prune")
         status, value = sc.live_row(fetch=False)
-        self.assertEqual(status, "fail")
+        self.assertEqual(status, "FAIL")
         self.assertIn("orders/x", value)
         self.assertIn("1 behind", value)
         self.assertIn("upstream deleted", value)
 
     def test_unfetched_or_failed_fetch_is_never_ok(self):
-        self.assertEqual(sc.live_row(fetch=False)[0], "warn")
+        self.assertEqual(sc.live_row(fetch=False)[0], "WARN")
         sh(sc.LIVE, "git", "remote", "set-url", "origin", "/nonexistent")
         status, value = sc.live_row(fetch=True)
-        self.assertEqual(status, "warn")
+        self.assertEqual(status, "WARN")
         self.assertIn("fetch failed", value)
 
     def test_dirty_paths_keep_their_first_letter(self):
         Path(sc.LIVE, "settings.json").write_text("{}")
-        self.assertEqual(sc.dirty_row(), ("warn", "1: settings.json"))
+        self.assertEqual(sc.dirty_row(), ("WARN", "1: settings.json"))
 
 
 NOW = sc.when("2026-10-21T22:00:00Z")
@@ -115,17 +115,17 @@ class HookRecordsTest(unittest.TestCase):
             counts, last = sc.hook_rows(sc.hook_records(fh.name), NOW)
         finally:
             os.unlink(fh.name)
-        self.assertEqual(counts, ("warn", "PostToolUse 1, SessionStart 1; 1 non-zero exits"))
-        self.assertEqual(last[0], "ok")
+        self.assertEqual(counts, ("WARN", "PostToolUse 1, SessionStart 1; 1 non-zero exits"))
+        self.assertEqual(last[0], "OK")
         self.assertIn("PostToolUse:Bash", last[1])
 
     def test_an_old_last_record_is_not_bad(self):
         # Away from the keyboard for two hours: the record is old and nothing is wrong.
         rec = {"ts": "2026-10-21T20:00:00Z", "event": "PostToolUse", "name": "PostToolUse:Bash", "type": "hook_success", "exit": 0}
-        self.assertEqual(sc.hook_rows([rec], NOW)[1][0], "ok")
+        self.assertEqual(sc.hook_rows([rec], NOW)[1][0], "OK")
 
     def test_no_records_is_bad(self):
-        self.assertEqual(sc.hook_rows([], NOW)[0][0], "fail")
+        self.assertEqual(sc.hook_rows([], NOW)[0][0], "FAIL")
 
 
 class CacheTest(unittest.TestCase):
@@ -138,23 +138,23 @@ class CacheTest(unittest.TestCase):
 
     def test_cache_written_with_the_last_hook_is_ok(self):
         d = self.cache("2026-10-21T21:59:30Z")
-        self.assertEqual(sc.cache_row(d, "abcd", "2026-10-21T21:59:30.500Z", "2026-10-21T21:59:31Z", NOW)[0], "ok")
+        self.assertEqual(sc.cache_row(d, "abcd", "2026-10-21T21:59:30.500Z", "2026-10-21T21:59:31Z", NOW)[0], "OK")
 
     def test_cache_left_behind_by_the_hooks_is_bad(self):
         # Hooks still fire, the cache stopped moving: the "notices stopped" shape.
         d = self.cache("2026-10-21T19:00:00Z")
-        self.assertEqual(sc.cache_row(d, "abcd", "2026-10-21T21:59:30Z", None, NOW)[0], "fail")
+        self.assertEqual(sc.cache_row(d, "abcd", "2026-10-21T21:59:30Z", None, NOW)[0], "FAIL")
 
     def test_a_tool_result_after_the_cache_is_bad(self):
         # The hook stopped: tool calls go on landing with no write behind them.
         d = self.cache("2026-10-21T21:50:00Z")
         status, value = sc.cache_row(d, "abcd", "2026-10-21T21:50:00Z", "2026-10-21T21:59:00Z", NOW)
-        self.assertEqual(status, "fail")
+        self.assertEqual(status, "FAIL")
         self.assertIn("540s behind", value)
 
     def test_a_long_break_after_the_last_event_is_ok(self):
         d = self.cache("2026-10-21T18:00:00Z")
-        self.assertEqual(sc.cache_row(d, "abcd", "2026-10-21T18:00:00Z", "2026-10-21T18:00:00.400Z", NOW)[0], "ok")
+        self.assertEqual(sc.cache_row(d, "abcd", "2026-10-21T18:00:00Z", "2026-10-21T18:00:00.400Z", NOW)[0], "OK")
 
 
 class LastEventTest(unittest.TestCase):
@@ -206,25 +206,25 @@ class FindTranscriptTest(unittest.TestCase):
 
 class HookErrorsRowTest(unittest.TestCase):
     def test_none_is_ok(self):
-        self.assertEqual(sc.hook_errors_row("/unused", rows=[])[0], "ok")
+        self.assertEqual(sc.hook_errors_row("/unused", rows=[])[0], "OK")
 
     def test_a_traced_hook_is_named(self):
         status, value = sc.hook_errors_row("/unused", rows=[{"hook": "log-commit", "stage": "main", "error": "E: x"}])
-        self.assertEqual(status, "warn")
+        self.assertEqual(status, "WARN")
         self.assertIn("log-commit x1", value)
 
 
 class NeedsAHandRowTest(unittest.TestCase):
     def test_empty_is_ok(self):
-        self.assertEqual(sc.needs_a_hand_row([]), ("ok", "nothing"))
+        self.assertEqual(sc.needs_a_hand_row([]), ("OK", "nothing"))
 
     def test_items_warn_with_count_and_oldest_age(self):
         self.assertEqual(sc.needs_a_hand_row([{"age_days": 35}, {"age_days": 1}]),
-                         ("warn", "2 items, oldest 35 d; run `needs-a-hand`"))
+                         ("WARN", "2 items, oldest 35 d; run `needs-a-hand`"))
 
     def test_a_list_that_cannot_be_read_is_bad(self):
         with mock.patch.object(sc.needs_a_hand, "gather", side_effect=OSError("x")):
-            self.assertEqual(sc.needs_a_hand_row()[0], "fail")
+            self.assertEqual(sc.needs_a_hand_row()[0], "FAIL")
 
 
 class MemoryRowTest(unittest.TestCase):
@@ -250,12 +250,12 @@ class StaleUntrackedRowTest(unittest.TestCase):
                 t = os.path.getmtime(os.path.join(sr, name)) - 2 * 86400
                 os.utime(os.path.join(sr, name), (t, t))
             now = os.path.getmtime(os.path.join(sr, "new.md"))
-            self.assertEqual(sc.stale_untracked_row(sr, now), ("warn", "1: old.md"))
+            self.assertEqual(sc.stale_untracked_row(sr, now), ("WARN", "1: old.md"))
             os.unlink(os.path.join(sr, "old.md"))
-            self.assertEqual(sc.stale_untracked_row(sr, now)[0], "ok")
+            self.assertEqual(sc.stale_untracked_row(sr, now)[0], "OK")
 
     def test_no_state_repo_is_ok(self):
-        self.assertEqual(sc.stale_untracked_row(None, 0)[0], "ok")
+        self.assertEqual(sc.stale_untracked_row(None, 0)[0], "OK")
 
 
 class GhRowTest(unittest.TestCase):
@@ -267,21 +267,21 @@ class GhRowTest(unittest.TestCase):
         return sc.gh_row(env, which=lambda *_a, **_k: first, exists=files.__contains__)[0]
 
     def test_router_first_with_the_secret_is_the_app(self):
-        self.assertEqual(self.row(self.ROUTER), "ok")
+        self.assertEqual(self.row(self.ROUTER), "OK")
 
     def test_a_bare_gh_first_in_a_session_is_bad(self):
-        self.assertEqual(self.row(self.BARE), "fail")
-        self.assertEqual(self.row(None), "fail", "no gh at all")
+        self.assertEqual(self.row(self.BARE), "FAIL")
+        self.assertEqual(self.row(None), "FAIL", "no gh at all")
 
     def test_router_first_but_falling_back_to_the_user_warns(self):
-        self.assertEqual(self.row(self.ROUTER, secret=False), "warn")
-        self.assertEqual(self.row(self.ROUTER, {"AGENT_BOT_OFF": "1"}), "warn")
-        self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "gho_t"}), "warn")
-        self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "ghs_app"}), "ok", "the App's own token")
+        self.assertEqual(self.row(self.ROUTER, secret=False), "WARN")
+        self.assertEqual(self.row(self.ROUTER, {"AGENT_BOT_OFF": "1"}), "WARN")
+        self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "gho_t"}), "WARN")
+        self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "ghs_app"}), "OK", "the App's own token")
 
     def test_outside_a_session_is_never_bad(self):
         # dotfiles-sync runs self-check from cron and rolls back on a FAIL row.
-        self.assertEqual(self.row(self.BARE, {"CLAUDECODE": ""}), "ok")
+        self.assertEqual(self.row(self.BARE, {"CLAUDECODE": ""}), "OK")
 
 
 if __name__ == "__main__":

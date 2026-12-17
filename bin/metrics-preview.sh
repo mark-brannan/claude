@@ -64,8 +64,9 @@ done
 
 fails=0
 say() { [ -n "$QUIET" ] || printf '%s\n' "$*"; }
-ok()   { say "  ok    $1"; }
-bad()  { printf '  FAIL  %s\n' "$1" >&2; fails=$((fails + 1)); }
+# Row statuses are lib/status.py's words: OK, WARN, FAIL.
+ok()   { say "  OK    $1"; }
+fail() { printf '  FAIL  %s\n' "$1" >&2; fails=$((fails + 1)); }
 
 # shellcheck disable=SC2012  # session ids are hex; `find -printf` is not POSIX
 tp=$(ls -t "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | head -1)
@@ -85,7 +86,7 @@ if jq -e -L "$HOOKS" 'include "lib-metrics-fmt"; .' /dev/null >/dev/null 2>&1 \
    || jq -n -L "$HOOKS" 'include "lib-metrics-fmt"; empty' >/dev/null; then
   ok "lib-metrics-fmt.jq compiles"
 else
-  bad "lib-metrics-fmt.jq does not compile -- fix that first"
+  fail "lib-metrics-fmt.jq does not compile -- fix that first"
   jq -n -L "$HOOKS" 'include "lib-metrics-fmt"; empty' 2>&1 | sed 's/^/        /' >&2
   exit 1
 fi
@@ -109,11 +110,11 @@ out=$(payload "git commit -m preview" \
         METRICS_FRICTION_N=999999 \
         python3 "$HOOKS/metrics-live.py" prompt 0 show 2>&1)
 if [ -z "$out" ]; then ok "prompt event prints nothing (would become model context)"
-else bad "prompt event printed: $out"; fi
+else fail "prompt event printed: $out"; fi
 
 out=$(payload "ls -la" | python3 "$HOOKS/metrics-live.py" git 0 show 2>&1)
 if [ -z "$out" ]; then ok "non-git Bash command is filtered out"
-else bad "non-git command printed: $out"; fi
+else fail "non-git command printed: $out"; fi
 
 # --- block -----------------------------------------------------------------
 # Straight from metrics-live.py, including the SHOW guard and the
@@ -126,7 +127,7 @@ for ev in git question stop; do
   if [ -n "$msg" ]; then
     say "$msg"
   else
-    bad "$ev produced no systemMessage; raw: ${out:-<empty>}"
+    fail "$ev produced no systemMessage; raw: ${out:-<empty>}"
   fi
 done
 
@@ -137,7 +138,7 @@ row=$(jq -nc --arg sid "$sid" --arg cwd "$PWD" \
         '{session_id:$sid, cwd:$cwd, model:{display_name:"Opus 5"}}' \
       | python3 "$HOOKS/statusline-metrics.py" 2>&1)
 case "$row" in
-  ""|*"warming up"*|*"⛁ —"*) bad "statusline fell back to: ${row:-<empty>}" ;;
+  ""|*"warming up"*|*"⛁ —"*) fail "statusline fell back to: ${row:-<empty>}" ;;
   *) say "$row" ;;
 esac
 
@@ -153,7 +154,7 @@ esac
 # totals happen to absorb.
 check_friction() {
   fx="$1"; label="$2"; wt="$3"; wc="$4"; wo="$5"; wr="$6"; wrp="$7"; wp="$8"
-  [ -f "$fx" ] || { bad "$label: fixture missing at $fx"; return; }
+  [ -f "$fx" ] || { fail "$label: fixture missing at $fx"; return; }
   got=$(jq -s --arg sid "friction-preview" --arg repo "preview" \
           --arg branch "preview" --arg cwd "$PWD" --arg now "1970-01-01T00:00:00Z" \
           -f "$HOOKS/session-metrics.jq" "$fx" 2>&1 | jq -c '.session.friction' 2>&1)
@@ -167,7 +168,7 @@ check_friction() {
      && [ "$gr" = "$wr" ] && [ "$grp" = "$wrp" ] && [ "$gp" = "$wp" ]; then
     ok "$label: total $gt [${gc}c ${go}o ${gr}r], repeat $grp, pushback $gp"
   else
-    bad "$label: got total=$gt correction=$gc override=$go rebuke=$gr repeat=$grp pushback=$gp -- want total=$wt correction=$wc override=$wo rebuke=$wr repeat=$wrp pushback=$wp"
+    fail "$label: got total=$gt correction=$gc override=$go rebuke=$gr repeat=$grp pushback=$gp -- want total=$wt correction=$wc override=$wo rebuke=$wr repeat=$wrp pushback=$wp"
   fi
 }
 
@@ -179,7 +180,7 @@ check_friction() {
 # the blocked fixture is a file nothing reads.
 check_blocked() {
   fx="$1"; label="$2"; wt="$3"; wc="$4"; wr="$5"; wu="$6"
-  [ -f "$fx" ] || { bad "$label: fixture missing at $fx"; return; }
+  [ -f "$fx" ] || { fail "$label: fixture missing at $fx"; return; }
   got=$(jq -s --arg sid "blocked-preview" --arg repo "preview" \
           --arg branch "preview" --arg cwd "$PWD" --arg now "1970-01-01T00:00:00Z" \
           -f "$HOOKS/session-metrics.jq" "$fx" 2>&1 | jq -c '.session.blocked' 2>&1)
@@ -190,7 +191,7 @@ check_blocked() {
   if [ "$gt" = "$wt" ] && [ "$gc" = "$wc" ] && [ "$gr" = "$wr" ] && [ "$gu" = "$wu" ]; then
     ok "$label: total $gt [${gc} classifier, ${gr} rule, ${gu} user]"
   else
-    bad "$label: got total=$gt classifier=$gc rule=$gr user=$gu -- want total=$wt classifier=$wc rule=$wr user=$wu"
+    fail "$label: got total=$gt classifier=$gc rule=$gr user=$gu -- want total=$wt classifier=$wc rule=$wr user=$wu"
   fi
 }
 
