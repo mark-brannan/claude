@@ -28,15 +28,18 @@
 #                                stall=, stop=, wrap=, walk=, status=done, or
 #                                child=<n> outcome=denied
 #   WAITING <parent> <session>   the parent's newest driver_session= reads
-#                                `waiting`, as driver-start reads a logged
-#                                driver (lib/sidlive.py): it sits at a
-#                                permission prompt
-#   DEAD <parent> <session>      it read `dead` on two passes; <session> is
-#                                `-` for a parent with no driver_session line.
+#                                `waiting` in this machine's registry
+#                                (lib/sidlive.py): it sits at a permission
+#                                prompt
+#   LAPSED <parent> <session>    the parent's lease on origin (`work-item
+#                                lease --fetch`) read lapsed or free on two
+#                                passes, so driver-start gives it a successor;
+#                                <session> is `-` for a parent with no
+#                                driver_session line. Liveness is the lease
+#                                alone (docs/distributed-grind.md §5): no
+#                                registry verdict names a driver gone, and a
+#                                lease origin cannot give reads as nothing.
 #                                A parent logged status=done is not read.
-#   GONE <parent> <session>      on two passes the registry here held no such
-#                                session, so driver-start refuses a successor:
-#                                it may run on another machine
 #   BLOCKED <parent> <session> <n>m <detail>
 #                                the driver's job state (state.json under
 #                                ~/.claude/jobs/<first 8 of the session>, or
@@ -99,6 +102,14 @@
 #   WRAP                         with --parent: the parent's log has a wrap=
 #                                line
 #   STOP hard                    with --parent: it has a stop=hard line
+#   LOST <holder>                with --parent: each pass renews the parent's
+#                                lease as --session (`work-item renew`, a push
+#                                only once it is due), the renewal that keeps
+#                                the driver live on origin; LOST says another
+#                                session holds it, `-` that none does. Not
+#                                after the parent's status=done; a renewal
+#                                origin refuses for any other reason is
+#                                tried again next pass.
 #
 # stopped is the stop check an admission agent and a worker make before they
 # start: `stopped: clock` at or past --clock, `stopped: <log line>` for the
@@ -293,12 +304,38 @@ def pr_state(ref):
 
 
 def driver_liveness(sid):
-    """dead | live | parked | waiting as driver-start reads a logged driver, or
-    `gone` where it reads none: the registry here does not hold the session."""
+    """What this machine's registry reads the session as, or "unseen". It
+    names WAITING only: liveness is the lease (parent_lease)."""
     try:
-        return sidlive.verdict(sid) or "gone"
-    except Exception:  # an odd registry: unseen, as driver-start has it
-        return "gone"
+        return sidlive.verdict(sid) or "unseen"
+    except Exception:  # an odd registry
+        return "unseen"
+
+
+def parent_lease(parent):
+    """live | lapsed | free for the parent's lease at origin's tip, as
+    driver-start reads it, or unknown when it cannot be read."""
+    try:
+        r = subprocess.run([WORK_ITEM, "lease", "--fetch", parent], text=True, capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    word = r.stdout.split()[:1] if r.returncode == 0 else []
+    return word[0] if word and word[0] in ("live", "lapsed", "free") else "unknown"
+
+
+def renew_lease(parent, session):
+    """(lost, holder) for `work-item renew <parent>` as <session>: lost True
+    when another session holds the lease (holder its sid8) or none does
+    (holder `-`); anything else, renewed, fresh or origin unread, is not lost."""
+    try:
+        r = subprocess.run([WORK_ITEM, "renew", parent], text=True, capture_output=True, timeout=120,
+                           env=dict(os.environ, CLAUDE_CODE_SESSION_ID=session))
+    except (OSError, subprocess.SubprocessError):
+        return False, ""
+    if r.returncode != 1 or "lease lost:" not in r.stderr:
+        return False, ""
+    m = re.search(r"lease lost: (\S+) holds it", r.stderr)
+    return True, m.group(1) if m else "-"
 
 
 def utc(text):
@@ -368,8 +405,11 @@ def band(mine, target, margin):
 
 
 def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop_usd=None, cost=None,
-               job=driver_job, now=None, idle=30, meter_minutes=None, attribute=None, bands=None):
-    """One pass over the parents: {parent id: (item path, its Seen)}. attribute, given
+               job=driver_job, now=None, idle=30, meter_minutes=None, attribute=None, bands=None,
+               lease=parent_lease):
+    """One pass over the parents: {parent id: (item path, its Seen)}. lease, given a
+    parent id, reads its lease on origin; liveness, this machine's registry, names
+    WAITING only. attribute, given
     the drivers' sessions, returns (the batch's dollars, everyone's) for the METER line;
     bands, (target, margin) in dollars, adds the band those dollars stand in."""
     waits, sessions = set(), set()
@@ -393,11 +433,10 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
         if quiet and seen.note(f"{quiet[0].lower()} {parent} {sid}"):
             what = " ".join(str(j.get("needs") or j.get("detail") or "").split())[:120]
             print(f"{quiet[0]} {parent} {sid} {quiet[1]}m {what}".rstrip(), flush=True)
-        verdict = "dead" if sid == "-" else liveness(sid)
-        if verdict == "waiting":
+        if sid != "-" and liveness(sid) == "waiting":
             seen.say(f"WAITING {parent} {sid}")
-        elif verdict in ("dead", "gone") and not seen.note(f"{verdict[0]}1 {parent} {sid}"):
-            seen.say(f"{verdict.upper()} {parent} {sid}")
+        if lease(parent) in ("lapsed", "free") and not seen.note(f"l1 {parent} {sid}"):
+            seen.say(f"LAPSED {parent} {sid}")
     seens = [seen for _, seen in parents.values()]
     if stop_usd is not None and not any(l.startswith("STOP budget") for seen in seens for l in seen.lines):
         total = sum(c for c in map(cost or live_cost, sorted(sessions)) if c is not None)
@@ -741,7 +780,8 @@ def check_claims(prs, read=claim_lines):
     return lines or [f"{OK} claims: no live claim on {len(prs)} PRs"]
 
 
-def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None):
+def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, renew=None):
+    """renew, given with parent, renews its lease: (lost, holder) as renew_lease."""
     for d in dirs:
         for path in sorted(glob.glob(os.path.join(glob.escape(d), "**", "agent-*.jsonl"), recursive=True)):
             try:
@@ -761,11 +801,17 @@ def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None):
         seen.say("STOP clock")
     if stop_usd is not None and cost is not None and cost >= stop_usd:
         seen.say("STOP budget")
+    done = False
     for _, facts in log_lines(parent) if parent else []:
+        done = done or facts.startswith("status=done")
         if facts.startswith("wrap="):
             seen.say("WRAP")
         elif facts.startswith("stop=hard"):
             seen.say("STOP hard")
+    if parent and renew and not done:
+        lost, holder = renew()
+        if lost:
+            seen.say(f"LOST {holder}")
 
 
 def minutes_of(name, what="minutes"):
@@ -927,7 +973,8 @@ def main(argv):
     parent = item_path(items_dir(), a.parent) if a.parent else None
     return loop(a.once, lambda: driver_pass(seen, agents_dirs(a.agents, a.session), minutes, a.clock,
                                             a.stop_usd, live_cost(a.session) if a.stop_usd is not None else None,
-                                            time.time(), parent=parent))
+                                            time.time(), parent=parent,
+                                            renew=lambda: renew_lease(a.parent, a.session)))
 
 
 if __name__ == "__main__":

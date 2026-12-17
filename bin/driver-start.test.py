@@ -4,10 +4,12 @@
 # What matters: one background session per parent, with Remote Control on and
 # `/pickup <parent>` as its prompt, in --cwd; the parent's model and effort
 # passed when its create line names them; `driver_session=<uuid>` logged on
-# the parent; a parent whose logged driver is not dead (live, parked, or unknown
-# to a faked session registry) refused, and nothing started; a dead one gets a
-# successor logged with relayed_from=, unless another session holds the parent; the
-# claude.ai/code link read from the session's output and printed, or said
+# the parent; liveness is the parent's lease on origin alone: live is refused
+# and nothing started, whatever a faked session registry reads; a logged driver
+# whose lease lapsed or is gone gets a successor logged with relayed_from=; a
+# logged driver with no lease, or a lease origin cannot give, is refused; the
+# new session is claimed as itself, and a claim lost to another box stops it
+# and logs nothing; the claude.ai/code link read from the session's output and printed, or said
 # missing without failing; a failing `claude --bg` passes its code through.
 # --relay: allowed only from the session holding the parent, however the
 # driver was started; it releases the parent, starts a successor under the
@@ -51,15 +53,20 @@ exit 0
 '''
 
 # work-item stub: `show` prints $STUB_ITEM; `log` appends to $STUB_ITEM.log;
-# `fold` prints holder=$STUB_HOLDER; `release` and `claim` append their verb to
-# $STUB_ITEM.moves ($STUB_CLAIM_RC makes claim fail).
+# `fold` prints holder=$STUB_HOLDER; `lease --fetch` prints $STUB_LEASE (free
+# by default; $STUB_LEASE_RC makes it fail); `release` appends its verb to
+# $STUB_ITEM.moves, `claim` its verb and session ($STUB_CLAIM_RC makes it fail).
 WORK_ITEM = r'''#!/bin/sh
 case "$1" in
   show) [ -f "$STUB_ITEM" ] || { echo "no such item" >&2; exit 1; }; cat "$STUB_ITEM" ;;
   log) shift; echo "$*" >> "$STUB_ITEM.log"; [ -z "$STUB_LOG_RC" ] || exit "$STUB_LOG_RC" ;;
   fold) echo "holder=$STUB_HOLDER"; echo "holder_stale=${STUB_HOLDER_STALE:-no}" ;;
-  release|claim) echo "$1" >> "$STUB_ITEM.moves"
-    [ "$1" = claim ] && [ -n "$STUB_CLAIM_RC" ] && { echo "held elsewhere" >&2; exit "$STUB_CLAIM_RC"; }
+  lease) [ "$2" = --fetch ] || exit 9
+    [ -n "$STUB_LEASE_RC" ] && { echo "lease unread" >&2; exit "$STUB_LEASE_RC"; }
+    echo "${STUB_LEASE:-free}" ;;
+  release) echo release >> "$STUB_ITEM.moves"; exit 0 ;;
+  claim) echo "claim:$CLAUDE_CODE_SESSION_ID" >> "$STUB_ITEM.moves"
+    [ -n "$STUB_CLAIM_RC" ] && { echo "held elsewhere" >&2; exit "$STUB_CLAIM_RC"; }
     exit 0 ;;
 esac
 '''
@@ -158,7 +165,7 @@ class DriverStart(unittest.TestCase):
         r = self.run_tool(PARENT, STUB_LOGGED_OUT="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("claude auth login", r.stderr)
-        self.assertEqual(self.calls(), ["agents --json", "auth status"])
+        self.assertEqual(self.calls(), ["auth status"])
         self.assertEqual(self.logged(), [])
 
     def test_under_the_memory_floor_is_refused_with_the_numbers(self):
@@ -183,15 +190,19 @@ class DriverStart(unittest.TestCase):
         bg = [c for c in self.calls() if c.startswith("--bg")][0]
         self.assertIn("--model opus --effort high /pickup", bg)
 
-    def test_refuses_a_parent_that_has_a_driver(self):
+    LIVE = "live c0ffee00 2026-11-06T10:07:00Z 3m"
+    LAPSED = "lapsed c0ffee00 2026-11-06T10:07:00Z 31m"
+
+    def test_refuses_a_parent_whose_lease_is_live(self):
         self.item.write_text(ITEM % ("-", "-") + "2026-11-06T10:07:00Z c116ad7b driver_session=%s\n" % UUID)
-        r = self.run_tool(PARENT)
+        r = self.run_tool(PARENT, STUB_LEASE=self.LIVE)
         self.assertEqual(r.returncode, 1)
-        self.assertIn("one session per yes", r.stderr)
+        self.assertIn("lease on origin is c0ffee00's, renewed 3m ago: one session per yes", r.stderr)
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.logged(), [])
 
-    # A logged driver read as /pickup reads a claim's holder: only a dead one gets a successor.
+    # Liveness is the parent's lease on origin (docs/distributed-grind.md §5),
+    # never this box's session registry, faked here to show it is not read.
     OLD = "c0ffee00-1111-2222-3333-444455556666"
 
     def register(self, sid, pid, alive=True, status="busy", updated=1000):
@@ -206,82 +217,58 @@ class DriverStart(unittest.TestCase):
         self.item.write_text(ITEM % ("-", "-") + "2026-11-06T10:07:00Z c116ad7b driver_session=%s "
                              "driver_about=batch-x\n" % sid)
 
-    def test_a_dead_driver_gets_a_successor(self):
+    def test_a_lapsed_driver_gets_a_successor_claimed_as_itself(self):
         self.logged_driver(self.OLD)
-        self.register(self.OLD, 4242, alive=False)
-        r = self.run_tool(PARENT, STUB_HOLDER="c0ffee00", STUB_HOLDER_STALE="yes")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        n = "Driver %s: batch-x 2026-11-06 relay 1" % PARENT
-        bg = [c for c in self.calls() if c.startswith("--bg")]
-        self.assertEqual(bg, ["--bg --remote-control %s -n %s /pickup %s" % (n, n, PARENT)])
-        self.assertEqual(self.logged(), ["%s driver_session=%s driver_about=batch-x relayed_from=c0ffee00"
-                                         % (PARENT, UUID)])
-        self.assertEqual(self.moves(), [])
+        self.register(self.OLD, 4242)  # live here, and it makes no difference
+        for lease in (self.LAPSED, "free"):
+            for f in (self.claude_log, Path(str(self.item) + ".log"), Path(str(self.item) + ".moves")):
+                f.unlink(missing_ok=True)
+            r = self.run_tool(PARENT, STUB_LEASE=lease)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            n = "Driver %s: batch-x 2026-11-06 relay 1" % PARENT
+            bg = [c for c in self.calls() if c.startswith("--bg")]
+            self.assertEqual(bg, ["--bg --remote-control %s -n %s /pickup %s" % (n, n, PARENT)])
+            self.assertEqual(self.logged(), ["%s driver_session=%s driver_about=batch-x relayed_from=c0ffee00"
+                                             % (PARENT, UUID)])
+            self.assertEqual(self.moves(), ["claim:" + UUID])
 
-    def test_a_dead_driver_whose_successor_cannot_start_claims_nothing(self):
+    def test_a_lapsed_driver_whose_successor_cannot_start_claims_nothing(self):
         self.logged_driver(self.OLD)
-        self.register(self.OLD, 4242, alive=False)
-        r = self.run_tool(PARENT, STUB_BG_RC="3")
+        r = self.run_tool(PARENT, STUB_LEASE=self.LAPSED, STUB_BG_RC="3")
         self.assertEqual(r.returncode, 3)
         self.assertEqual(self.moves(), [])
         self.assertEqual(self.logged(), [])
 
-    def assert_refused(self, r, verdict):
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("session %s, %s: one session per yes" % (self.OLD, verdict), r.stderr)
+    def test_a_live_lease_is_refused_whatever_this_box_reads(self):
+        self.logged_driver(self.OLD)
+        for status, alive in (("busy", False), ("idle", True)):  # dead here; parked here
+            self.register(self.OLD, 4242, alive=alive, status=status)
+            r = self.run_tool(PARENT, STUB_LEASE=self.LIVE)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("one session per yes", r.stderr)
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.logged(), [])
 
-    def test_a_live_driver_is_refused(self):
+    def test_a_logged_driver_with_no_lease_is_refused(self):
         self.logged_driver(self.OLD)
-        self.register(self.OLD, 4242)
-        self.assert_refused(self.run_tool(PARENT), "live")
-
-    def listed(self, sid, name):
-        return json.dumps([{"id": sid[:8], "sessionId": sid, "name": name, "state": "working"}])
-
-    def test_a_named_driver_the_log_does_not_know_is_refused(self):
-        # 2026-12-12: a first start cut off before driver_session= landed; the second made two.
-        self.register(self.OLD, 4242)
-        r = self.run_tool(PARENT, STUB_AGENTS=self.listed(self.OLD, "Driver %s: batch-x 2026-11-06" % PARENT))
+        r = self.run_tool(PARENT, STUB_LEASE_RC="1")
         self.assertEqual(r.returncode, 1)
-        self.assertIn("already has a running driver session, %s" % self.OLD, r.stderr)
-        self.assertEqual([c for c in self.calls() if c.startswith("--bg")], [])
-        self.assertEqual(self.logged(), [])
-
-    def test_a_dead_or_other_named_session_does_not_refuse(self):
-        self.register(self.OLD, 4242, alive=False)
-        r = self.run_tool(PARENT, STUB_AGENTS=self.listed(self.OLD, "Driver %s: batch-x" % PARENT))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        other = "Driver %sff: batch-y" % PARENT
-        r = self.run_tool(PARENT, STUB_AGENTS=self.listed(self.OLD, other))
-        self.assertEqual(r.returncode, 0, r.stderr)
-
-    def test_a_parked_driver_is_refused(self):
-        # Idle while the user prompts elsewhere is how a driver waits on its workflow.
-        self.logged_driver(self.OLD)
-        self.register(self.OLD, 4242, status="idle", updated=1000)
-        self.register("other-session", 5151, updated=2000)
-        self.assert_refused(self.run_tool(PARENT), "parked")
-
-    def test_a_driver_this_box_does_not_know_is_refused(self):
-        self.logged_driver(self.OLD)
-        self.assert_refused(self.run_tool(PARENT), "not known on this box")
-
-    def test_a_waiting_driver_is_refused(self):
-        # A permission prompt: alive, and never free to replace.
-        self.logged_driver(self.OLD)
-        self.register(self.OLD, 4242, status="waiting")
-        self.assert_refused(self.run_tool(PARENT), "waiting")
-
-    def test_a_dead_driver_is_not_replaced_while_another_session_holds_the_parent(self):
-        self.logged_driver(self.OLD)
-        self.register(self.OLD, 4242, alive=False)
-        r = self.run_tool(PARENT, STUB_HOLDER="bbbbbbbb")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("session bbbbbbbb holds the parent", r.stderr)
+        self.assertIn("no lease on origin to say it has gone", r.stderr)
         self.assertEqual(self.calls(), [])
-        self.assertEqual(self.logged(), [])
+
+    def test_a_lease_origin_cannot_give_is_refused(self):
+        r = self.run_tool(PARENT, STUB_LEASE_RC="2")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("cannot read %s's lease on origin" % PARENT, r.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_claim_lost_to_another_box_stops_the_new_session(self):
+        r = self.run_tool(PARENT, STUB_CLAIM_RC="1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("claim for the new session %s was refused, so it is stopped: held elsewhere" % UUID,
+                      r.stderr)
+        self.assertIn("stop 3aa1df25", self.calls())
+        self.assertEqual(self.logged(), [], "the loser names no driver_session")
 
     def test_refuses_an_unreadable_parent(self):
         self.item.unlink()
@@ -336,12 +323,12 @@ class DriverStart(unittest.TestCase):
         self.assertEqual(bg, ["--bg --remote-control %s -n %s /pickup %s" % (n, n, PARENT)])
         self.assertEqual(self.logged(), ["%s driver_session=%s driver_about=batch-x relayed_from=aaaaaaaa"
                                          % (PARENT, UUID)])
-        self.assertEqual(self.moves(), ["release"])
+        self.assertEqual(self.moves(), ["release", "claim:" + UUID])
 
     def test_relay_needs_no_driver_session_in_the_log(self):
         r = self.relay()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.moves(), ["release"])
+        self.assertEqual(self.moves(), ["release", "claim:" + UUID])
         self.assertTrue(any(" relay 1 " in c for c in self.calls() if c.startswith("--bg")), self.calls())
 
     def test_memory_pressure_refuses_a_start_but_not_a_relay(self):
@@ -354,7 +341,7 @@ class DriverStart(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         r = self.relay()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.moves(), ["release"])
+        self.assertEqual(self.moves(), ["release", "claim:" + UUID])
 
     def test_relay_from_a_non_holder_is_refused(self):
         self.has_driver("old-1")
@@ -369,7 +356,7 @@ class DriverStart(unittest.TestCase):
         self.has_driver("old-1")
         r = self.relay(STUB_BG_RC="3")
         self.assertEqual(r.returncode, 3)
-        self.assertEqual(self.moves(), ["release", "claim"])
+        self.assertEqual(self.moves(), ["release", "claim:aaaaaaaa-1111-2222"])
         self.assertEqual(self.logged(), [])
 
     def test_a_refused_claim_back_is_said(self):

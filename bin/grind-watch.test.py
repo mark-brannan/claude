@@ -4,8 +4,8 @@
 # What matters: a watch prints each event once, however often it passes and
 # however often it is armed again on the same seen file. batch: a parent's
 # stall, stop, walk, done and denied log lines print, and nothing the brief
-# says does; a waiting driver is named at once, a dead one on its second
-# reading, the newest driver_session being the driver; a done parent is not
+# says does; a waiting driver is named at once, a lapsed lease on its second
+# reading and no registry verdict ever, the newest driver_session being the driver; a done parent is not
 # read for liveness; the PR cap counts the batch's left, waiting and denied
 # PRs that are open now, across parents, once each. driver: a tool call with
 # no result is a stall only past limits.grind.stall_minutes plus the call's
@@ -99,8 +99,9 @@ class Base(unittest.TestCase):
         return out.getvalue().splitlines()
 
     def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None, jobs=None, at=None, idle=30,
-              meter=None):
-        """One pass by a watch armed afresh: each parent's seen file is read anew."""
+              meter=None, leases=None):
+        """One pass by a watch armed afresh: each parent's seen file is read anew.
+        live is the registry's verdict per session, leases the lease per parent."""
         self.reads = []
 
         def read_state(ref):
@@ -111,7 +112,7 @@ class Base(unittest.TestCase):
                                                read_state=read_state, stop_usd=stop_usd,
                                                cost=lambda sid: (costs or {}).get(sid),
                                                job=lambda sid: (jobs or {}).get(sid), now=at or self.now, idle=idle,
-                                               meter_minutes=meter))
+                                               meter_minutes=meter, lease=lambda p: (leases or {}).get(p, "live")))
 
     def agent(self, name, records, age_minutes, raw=""):
         path = self.agents / "workflows" / "wf_1" / f"agent-{name}.jsonl"
@@ -119,9 +120,9 @@ class Base(unittest.TestCase):
         at = self.now - age_minutes * 60
         os.utime(path, (at, at))
 
-    def driver(self, minutes=5, clock=None, stop_usd=None, cost=None, seen=None, parent=None):
+    def driver(self, minutes=5, clock=None, stop_usd=None, cost=None, seen=None, parent=None, renew=None):
         return self.said(lambda: gw.driver_pass(seen or gw.Seen(self.seen_file), [str(self.agents)], minutes,
-                                                clock, stop_usd, cost, self.now, parent=parent))
+                                                clock, stop_usd, cost, self.now, parent=parent, renew=renew))
 
 
 class BatchTest(Base):
@@ -141,8 +142,8 @@ class BatchTest(Base):
         paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s1",
                                "2026-12-04T10:30:00Z cccccccc stop=clock")}
         parents = {P1: (paths[P1], gw.Seen(str(self.tmp / (P1 + ".seen"))))}
-        self.assertEqual(len(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live"))), 1)
-        self.assertEqual(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live")), [])
+        self.assertEqual(len(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live", lease=lambda p: "live"))), 1)
+        self.assertEqual(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live", lease=lambda p: "live")), [])
         self.assertEqual(self.batch(paths), [])
         with open(self.items / (P1 + ".md"), "a") as f:
             f.write("2026-12-04T10:40:00Z cccccccc stall=child 4, Bash\n")
@@ -154,13 +155,13 @@ class BatchTest(Base):
                  P2: self.item(P2, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-live")}
         self.assertEqual(self.batch(paths, live={"s-wait": "waiting"}), [f"WAITING {P1} s-wait"])
 
-    def test_a_dead_driver_is_named_on_its_second_reading_and_the_newest_session_is_the_driver(self):
+    def test_a_lapsed_lease_is_named_on_its_second_reading_and_the_newest_session_is_the_driver(self):
         paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-old",
                                "2026-12-04T10:09:00Z aaaaaaaa driver_session=s-new relayed_from=aaaaaaaa")}
-        live = {"s-old": "live", "s-new": "dead"}
-        self.assertEqual(self.batch(paths, live=live), [])
-        self.assertEqual(self.batch(paths, live=live), [f"DEAD {P1} s-new"])
-        self.assertEqual(self.batch(paths, live=live), [])
+        leases = {P1: "lapsed"}
+        self.assertEqual(self.batch(paths, leases=leases), [])
+        self.assertEqual(self.batch(paths, leases=leases), [f"LAPSED {P1} s-new"])
+        self.assertEqual(self.batch(paths, leases=leases), [])
 
     def test_the_2026_12_10_drivers_that_sat_blocked_are_named(self):
         """The two batch-2 parents' logs as they ran (trimmed to the driver lines
@@ -226,28 +227,28 @@ class BatchTest(Base):
             self.assertEqual(gw.driver_job("e916ff2b-ce11"), {"state": "blocked"})
             self.assertIsNone(gw.driver_job("ffffffff-0000"))
 
-    def test_a_driver_the_registry_does_not_hold_is_gone_not_dead(self):
-        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-elsewhere")}
-        self.assertEqual(self.batch(paths, live={"s-elsewhere": "gone"}), [])
-        self.assertEqual(self.batch(paths, live={"s-elsewhere": "gone"}), [f"GONE {P1} s-elsewhere"])
-        self.assertEqual(self.batch(paths, live={"s-elsewhere": "gone"}), [])
+    def test_no_registry_verdict_names_a_driver_gone(self):
+        # docs/distributed-grind.md §5: liveness is the lease on origin alone.
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s1")}
+        for verdict in ("dead", "parked", "unseen"):
+            for lease in ("live", "unknown"):
+                for _ in (1, 2):
+                    self.assertEqual(self.batch(paths, live={"s1": verdict}, leases={P1: lease}), [], (verdict, lease))
         with mock.patch.object(gw.sidlive, "verdict", return_value=None):
-            self.assertEqual(gw.driver_liveness("s-elsewhere"), "gone")
+            self.assertEqual(gw.driver_liveness("s-elsewhere"), "unseen")
         with mock.patch.object(gw.sidlive, "verdict", side_effect=ValueError("an odd registry")):
-            self.assertEqual(gw.driver_liveness("s-elsewhere"), "gone")
-        with mock.patch.object(gw.sidlive, "verdict", return_value="parked"):
-            self.assertEqual(gw.driver_liveness("s-elsewhere"), "parked")
+            self.assertEqual(gw.driver_liveness("s-elsewhere"), "unseen")
 
-    def test_a_parent_with_no_driver_reads_dead(self):
+    def test_a_parent_with_no_driver_and_no_lease_reads_lapsed(self):
         paths = {P1: self.item(P1)}
-        self.batch(paths)
-        self.assertEqual(self.batch(paths), [f"DEAD {P1} -"])
+        self.batch(paths, leases={P1: "free"})
+        self.assertEqual(self.batch(paths, leases={P1: "free"}), [f"LAPSED {P1} -"])
 
     def test_a_done_parent_is_not_read_for_liveness(self):
         paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s-dead",
                                "2026-12-04T11:00:01Z dddddddd status=done evidence=walk.md")}
         for _ in (1, 2):
-            lines = self.batch(paths, live={"s-dead": "dead"})
+            lines = self.batch(paths, leases={P1: "lapsed"})
         self.assertEqual(lines, [])
 
     def test_the_cap_counts_open_prs_left_waiting_or_denied_across_parents_once_each(self):
@@ -353,6 +354,43 @@ class DriverTest(Base):
         self.assertEqual(self.driver(parent=path), [])
         self.assertEqual(self.driver(seen=gw.Seen(str(self.tmp / "other"))), [], "no --parent, no line")
 
+    def test_each_pass_renews_the_parents_lease_and_a_lost_one_prints_once(self):
+        calls = []
+
+        def renew(result):
+            return lambda: calls.append(1) or result
+        path = self.item(P1, "2026-12-04T10:20:00Z cccccccc status=claimed")
+        self.assertEqual(self.driver(parent=path, renew=renew((False, ""))), [])
+        self.assertEqual(self.driver(parent=path, renew=renew((True, "9a1b2c3d"))), ["LOST 9a1b2c3d"])
+        self.assertEqual(self.driver(parent=path, renew=renew((True, "9a1b2c3d"))), [])
+        self.assertEqual(len(calls), 3, "every pass")
+        path = self.item(P1, "2026-12-04T10:40:00Z cccccccc status=done evidence=walk.md")
+        self.assertEqual(self.driver(parent=path, renew=renew((True, "-"))), [])
+        self.assertEqual(len(calls), 3, "a done parent's lease is not renewed")
+
+    def test_the_lease_reads_and_the_renewal_go_through_work_item(self):
+        stub = self.tmp / "work-item"
+        stub.write_text('#!/bin/sh\necho "$CLAUDE_CODE_SESSION_ID $*" >> "$STUB_LOG"\n'
+                        'case "$1" in\n  lease) echo "$STUB_OUT"; exit "${STUB_RC:-0}" ;;\n'
+                        '  renew) echo "$STUB_ERR" >&2; exit "${STUB_RC:-0}" ;;\nesac\n')
+        stub.chmod(0o755)
+        log = self.tmp / "stub.log"
+        with mock.patch.object(gw, "WORK_ITEM", str(stub)), \
+                mock.patch.dict(os.environ, {"STUB_LOG": str(log), "STUB_OUT": "", "STUB_ERR": "", "STUB_RC": "0"}):
+            for out, rc, want in (("live 077c62eb 2026-12-04T10:20:00Z 3m", "0", "live"), ("free", "0", "free"),
+                                  ("lapsed 077c62eb 2026-12-04T10:20:00Z 30m", "0", "lapsed"),
+                                  ("", "2", "unknown"), ("", "1", "unknown")):
+                os.environ.update(STUB_OUT=out, STUB_RC=rc)
+                self.assertEqual(gw.parent_lease(P1), want, (out, rc))
+            self.assertIn(f"lease --fetch {P1}", log.read_text())
+            for err, rc, want in (("renewed: x", "0", (False, "")), ("work-item: x: lease lost: 9a1b2c3d holds it", "1",
+                                                                     (True, "9a1b2c3d")),
+                                  ("work-item: x: lease lost: there is none; claim it again", "1", (True, "-")),
+                                  ("work-item: the lease on origin: origin cannot be read", "2", (False, ""))):
+                os.environ.update(STUB_ERR=err, STUB_RC=rc)
+                self.assertEqual(gw.renew_lease(P1, "s-driver"), want, err)
+            self.assertIn(f"s-driver renew {P1}", log.read_text(), "renewed as the driver's session")
+
     def test_the_live_cost_is_read_from_the_sessions_live_metrics_file(self):
         repo = self.tmp / "state-repo"
         live = repo / "state" / "global" / "metrics" / "live" / "ab"
@@ -428,8 +466,8 @@ class WaitTest(Base):
 
 class ToolTest(Base):
     """The commands as a session runs them: a stub gh on PATH and a registry
-    of one session whose process is gone, so that driver reads dead and any
-    other is one the registry does not hold."""
+    of one session whose process is gone, which names no driver gone: the
+    parents carry no driver=, so they have no lease to read."""
 
     def setUp(self):
         super().setUp()
@@ -466,7 +504,7 @@ class ToolTest(Base):
         self.assertEqual(r.stdout.splitlines(), [f"{P1} {denied}", f"{P1} {stop}",
                                                  "CAP 2 of the batch's PRs wait on the user"])
         r = self.run_tool(*args)
-        self.assertEqual(r.stdout.splitlines(), [f"DEAD {P1} s-dead", f"GONE {P2} s-gone-too"])
+        self.assertEqual(r.stdout.splitlines(), [], "a registry's dead and unseen are no verdict")
 
     def test_a_parent_with_no_item_is_a_usage_error(self):
         r = self.run_tool("batch", "--once", P3)
@@ -591,7 +629,7 @@ class SpendTest(Base):
         def attribute(drivers):
             asked.append(set(drivers))
             return 30.0, 100.0
-        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", cost=lambda s: 5.0,
+        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p: "live", cost=lambda s: 5.0,
                                               job=lambda s: None, now=1796378400, meter_minutes=10,
                                               attribute=attribute))
         self.assertEqual(out, ["METER 10:00Z 5.00 batch 30.00 others 70.00"])
@@ -602,7 +640,7 @@ class SpendTest(Base):
         # the bands read the account meter, which other sessions moved.
         path = self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1")
         parents = {P1: (path, gw.Seen(str(self.tmp / "p1.seen")))}
-        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", cost=lambda s: 5.0,
+        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p: "live", cost=lambda s: 5.0,
                                               job=lambda s: None, now=1796378400, meter_minutes=10,
                                               attribute=lambda d: (3.0, 500.0), bands=(20.0, 4.0)))
         self.assertEqual(out, ["METER 10:00Z 5.00 batch 3.00 others 497.00 band run"])

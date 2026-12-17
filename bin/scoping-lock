@@ -29,12 +29,10 @@ because a lock another machine cannot see is no lock.
 A lease, not a hold: a scoping runs 10 to 25 minutes,
 and the lock lapses SCOPING_LOCK_STALE_SECS (default 25m) after it was
 taken. The lapse is the release; nothing has to run at minute 25. The 25
-minutes is the sitting's time budget, not a liveness test, and it stays. One
-thing frees a lock sooner: a holder that lib/state.py's process test reads as
-dead on this machine (its registry entry's process is gone) is free at once.
-The lock records no machine, so a holder the registry here does not know is
-read as another machine's and keeps the lease. The
-holder's own re-take keeps the original time, so re-taking never extends a
+minutes is the sitting's time budget, and it stays. Nothing frees a lock
+sooner: liveness is read from the lease alone (docs/distributed-grind.md
+§5), so a holder this machine reads as dead keeps it, as one it does not
+know does. Its own release ends it early. The holder's own re-take keeps the original time, so re-taking never extends a
 run; only a re-take after the lapse starts a new lease. A lapsed lock is
 taken over, and the takeover says whose it was.
 
@@ -112,19 +110,9 @@ def lock_of(d):
     return p / "LOCK"
 
 
-def holder_dead(sid):
-    """True when this machine's registry knows the session and its process
-    is gone. Unknown to the registry is not dead: it may be another machine's."""
-    try:
-        import sidlive
-        return sidlive.verdict(sid) == "dead"
-    except Exception:  # an odd registry reads as unknown
-        return False
-
-
 def describe(h):
     """(live|stale, sid, at, read, age in minutes) for one lease.Holding."""
-    state = "stale" if lease.lapsed(h, LEASE, holder_dead) else "live"
+    state = "stale" if lease.lapsed(h, LEASE) else "live"
     return state, h.holder, h.at, h.rest or "?", h.age // 60
 
 
@@ -140,7 +128,7 @@ def take(lock, sid, read_at):
     rf = Path(read_at) if Path(read_at).is_absolute() else SR / read_at
     if rf.is_file():
         read_at = read_of(rf)
-    o = lease.take(SR, lock, sid, LEASE, rest=read_at, dead=holder_dead, label=LABEL)
+    o = lease.take(SR, lock, sid, LEASE, rest=read_at, label=LABEL)
     if o.rc == 1:
         _, holder, at, read, age = describe(o.was)
         print(f"held: {holder} since {at}, read {read}, {age}m ago ({lock})")
