@@ -120,17 +120,22 @@ class Jobs(Base):
             f.write(f"=== {stamp(NOW)} clone-ff\nb: half\n")
         self.assertEqual(self.texts(self.gather()), [("job clone-ff", "a: found")])
 
-    def test_a_job_added_within_one_period_is_not_yet_a_fault(self):
+    def test_a_job_never_run_is_held_back_for_its_stale_window_from_first_sight(self):
         self.job("fresh", cron="10 * * * *", ended=None)
-        os.utime(self.home / ".config/jobs", (NOW - 3600, NOW - 3600))
-        self.assertEqual([t for t in self.texts(self.gather()) if t[0] == "job fresh"], [])
+        fresh = lambda now: [t for t in self.texts(self.gather(now=now)) if t[0] == "job fresh"]
+        self.assertEqual(fresh(NOW), [])
+        self.assertEqual(nah.cached(now=NOW + DAY), [])  # stored, yet held off the cached list too
+        self.job("other", ended=NOW + DAY)  # an edit to another line leaves the window alone
+        self.assertEqual(fresh(NOW + DAY), [])
+        self.assertEqual(fresh(NOW + 3 * DAY), [("job fresh", "no run recorded")])
+        self.assertEqual([i["source"] for i in nah.cached(now=NOW + 3 * DAY)], ["job fresh"])
 
     def test_missing_and_stale_runs(self):
         self.job("never", ended=None)
         self.job("daily", ended=NOW - 3 * DAY)
         self.job("weekly", cron="0 4 * * 1", ended=NOW - 3 * DAY)
         self.job("elsewhere", host="host=other", ended=None)
-        os.utime(self.home / ".config/jobs", (NOW - 30 * DAY, NOW - 30 * DAY))  # long past any grace window
+        self.gather(now=NOW - 30 * DAY)  # first seen long past any grace window
         got = dict(self.texts(self.gather()))
         self.assertEqual(got["job never"], "no run recorded")
         self.assertIn("no run in 2 days", got["job daily"])

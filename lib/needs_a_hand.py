@@ -22,6 +22,9 @@ Item: {"id", "source", "text", "first_seen", "last_seen", "age_days"}, and
 "url" where one helps. The id is drawn from the collector, the scope (one
 job, clone or repo) and a key that holds no number, so "61 behind" becoming
 "62 behind" is the same item.
+An item with a "grace" (seconds) is stored and dated like any other but
+left off the list until it was first seen that long ago, so a job just added
+is not a fault before it is due.
 First-seen dates persist in the store (items.json, atomic, under a lock); an
 item that stops appearing is dropped from it, unless its collector did not
 run or broke, when the old entry is kept until it next runs cleanly.
@@ -181,30 +184,26 @@ def job_items(home, now, host=None):
             jobs, bad = parse_jobs(f.read(), host)
     except FileNotFoundError:
         return []  # no scheduled jobs on this machine (a cloud session)
-    try:
-        added = os.path.getmtime(os.path.join(home, ".config", "jobs"))
-    except OSError:
-        added = 0
     out = [item("jobs", "~/.config/jobs", f"line {n} is not `name timeout [host=] m h dom mon dow command`",
                 key=f"badline:{n}") for n in bad]
     for name, cron in jobs:
         src = f"job {name}"
         try:
-            out += _one_job(d, name, cron, now, src, added)
+            out += _one_job(d, name, cron, now, src)
         except Exception as e:  # noqa: BLE001 -- one job's breakage is its own item
             out.append(broke("jobs", f"job {name}", e, scope=f"jobs:{name}", source=src))
     return out
 
 
-def _one_job(d, name, cron, now, src, added=0):
+def _one_job(d, name, cron, now, src):
     sc = f"jobs:{name}"
     try:
         with open(os.path.join(d, f"{name}.last"), encoding="utf-8", errors="replace") as f:
             rec = json.loads(f.read(65536))
     except FileNotFoundError:
-        if now - added < stale_after(cron):
-            return []  # added to the config within one period: not yet due, so not a fault
-        return [item("jobs", src, "no run recorded", key="norun", scope=sc)]
+        it = item("jobs", src, "no run recorded", key="norun", scope=sc)
+        it["grace"] = stale_after(cron)  # held back until first seen that long ago: a new job is not yet due
+        return [it]
     except ValueError:
         rec = None
     if not isinstance(rec, dict):
@@ -514,6 +513,8 @@ def _read_store(path, found=None):
 
 def _date(it, stored, now):
     t = min(x for x in (_epoch((stored or {}).get("first_seen")), it.get("since"), now) if x is not None)
+    if it.get("grace"):
+        it["held_until"] = when.stamp(t + it["grace"])
     it["first_seen"] = when.stamp(t)
     it["last_seen"] = when.stamp(now)
     it["age_days"] = max(0, int((now - t) // 86400))
@@ -536,7 +537,8 @@ def merge(found, ran, now, d, save=True, wait=2):
         keep = {k: v for k, v in stored.items()
                 if v.get("collector") not in ran or v.get("collector") in dead or v.get("scope") in broken}
         keep.update({i["id"]: {"collector": i["collector"], "scope": i["scope"], "source": i["source"],
-                               "text": i["text"], "first_seen": i["first_seen"], "last_seen": i["last_seen"]}
+                               "text": i["text"], "first_seen": i["first_seen"], "last_seen": i["last_seen"],
+                               **({"held_until": i["held_until"]} if "held_until" in i else {})}
                      for i in found})
         return keep
 
@@ -553,7 +555,14 @@ def merge(found, ran, now, d, save=True, wait=2):
                 apply(_read_store(path, found))
         finally:
             os.close(fd)
-    return sorted(found, key=lambda i: (i["first_seen"], i["source"], i["text"]))
+    shown = [i for i in found if not _held(i, now)]
+    return sorted(shown, key=lambda i: (i["first_seen"], i["source"], i["text"]))
+
+
+def _held(entry, now):
+    """True while an item is inside its grace: stored, not yet listed."""
+    until = _epoch(entry.get("held_until"))
+    return until is not None and now < until
 
 
 def gather(home=None, now=None, github=False, save=True, run=gh, cfg=None, host=None, wait=2, gt=GIT_TIMEOUT):
@@ -574,7 +583,7 @@ def cached(home=None, now=None):
     out = []
     for key, v in _read_store(os.path.join(store_dir(home), "items.json")).items():
         first = _epoch(v.get("first_seen"))
-        if first is None or not v.get("text"):
+        if first is None or not v.get("text") or _held(v, now):
             continue
         out.append({"id": key, "collector": v.get("collector", ""), "source": str(v.get("source") or "needs-a-hand"),
                     "text": str(v["text"]), "first_seen": v["first_seen"],
