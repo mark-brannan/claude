@@ -413,10 +413,10 @@ Hooks handle the mechanics unprompted.
   feel. The default owner is you; handing one to me needs a written
   reason. An identifier is not a name: one others will store (an id, a
   path, an enum value) has a shape, length, characters and source of
-  uniqueness, each a one-way door and mine, brought with your pick
-  (`/iada`). *Judgment* — values, risk appetite, direction,
-  legal, people, what matters — is mine, however small and however
-  reversible. Seeing a risk is evidence for a card's `risk:` field, not
+  uniqueness, each a one-way door and mine, brought with your pick by
+  the steps in `~/.claude/skills/iada/SKILL.md`. *Judgment* — values,
+  risk appetite, direction, legal, people, what matters — is mine,
+  however small and however reversible. Seeing a risk is evidence for a card's `risk:` field, not
   authority to close an option.
 - **Reversible is not toil.** A cheap undo never makes a change toil. A
   new convention that changes a governing variable is loop two, by the
