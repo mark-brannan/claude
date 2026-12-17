@@ -258,5 +258,29 @@ class StaleUntrackedRowTest(unittest.TestCase):
         self.assertEqual(sc.stale_untracked_row(None, 0)[0], "ok")
 
 
+class GhRowTest(unittest.TestCase):
+    ROUTER, BARE = "/layer/bin/gh", "/brew/bin/gh"
+
+    def row(self, first, env=None, secret=True):
+        env = {"CLAUDECODE": "1", "PATH": "x", "AGENT_BOT_SECRETS": "/s", **(env or {})}
+        files = {"/layer/bin/gh-agent"} | ({"/s"} if secret else set())
+        return sc.gh_row(env, which=lambda *_a, **_k: first, exists=files.__contains__)[0]
+
+    def test_router_first_with_the_secret_is_the_app(self):
+        self.assertEqual(self.row(self.ROUTER), "ok")
+
+    def test_a_bare_gh_first_in_a_session_is_bad(self):
+        self.assertEqual(self.row(self.BARE), "bad")
+        self.assertEqual(self.row(None), "bad", "no gh at all")
+
+    def test_router_first_but_falling_back_to_the_user_warns(self):
+        self.assertEqual(self.row(self.ROUTER, secret=False), "warn")
+        self.assertEqual(self.row(self.ROUTER, {"AGENT_BOT_OFF": "1"}), "warn")
+
+    def test_outside_a_session_is_never_bad(self):
+        # dotfiles-sync runs self-check from cron and rolls back on a bad row.
+        self.assertEqual(self.row(self.BARE, {"CLAUDECODE": ""}), "ok")
+
+
 if __name__ == "__main__":
     unittest.main()
