@@ -111,12 +111,12 @@ class MemFloorTest(unittest.TestCase):
     def test_row_under_the_floor_warns(self):
         p = self.proc(1.4, 0.2)
         self.assertEqual(memfloor.row(p, 3.0),
-                         ("warn", "1.6 GB free of 18 GB (RAM+swap) · pressure 12% avg10"))
+                         ("WARN", "1.6 GB free of 18 GB (RAM+swap) · pressure 12% avg10"))
 
     def test_row_with_room_is_ok(self):
         p = self.proc(9.0, 4.0, avg10="0.00")
         self.assertEqual(memfloor.row(p, 3.0),
-                         ("ok", "13.0 GB free of 18 GB (RAM+swap) · pressure 0% avg10"))
+                         ("OK", "13.0 GB free of 18 GB (RAM+swap) · pressure 0% avg10"))
 
     def test_row_without_pressure_says_unread(self):
         p = self.proc(9.0, 4.0, avg10=None)

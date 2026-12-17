@@ -13,7 +13,7 @@ Anticipated keys (one per line, # comments) are names the hooks-guards curia
 holds that languette has not shipped; they pass until it does.
 It reads languette's main unpinned, so a rename there reddens this repo's CI
 until settings.json follows: list the new key as anticipated before it ships.
-Exit 0 ok, 1 stale keys, 2 could not read an input.
+Exit 0 OK, 1 stale keys, 2 could not read an input.
 """
 import argparse
 import json
@@ -74,7 +74,7 @@ def main(argv=None):
         for k in stale:
             print(f"::error::settings.json sets languette option '{k}', which plugin.json does not define; the plugin ignores it")
         return 1
-    print(f"ok: {len(used)} languette option keys in settings.json, all defined by plugin.json")
+    print(f"OK: {len(used)} languette option keys in settings.json, all defined by plugin.json")
     return 0
 
 

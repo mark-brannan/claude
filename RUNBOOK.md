@@ -384,10 +384,10 @@ to grandfather).
 
 A config change that weakens the guard — a cap raised, an exemption added, a
 rule switched off — is itself a finding unless it is the only thing in the
-diff. Land it alone, with the reason in the commit or PR body, or put the
-`mixed-loops-ok` label on the PR: the shared workflow then passes
-`--allow-relax` and the raise rides with the content that needed it
-(headroom still applies):
+diff. A raise MAY ride in the same PR as the work that needs it, with the
+reason in the PR body; the `mixed-loops-ok` label, which the user SHOULD add,
+makes the shared workflow pass `--allow-relax` (headroom still applies). Landing it
+alone also passes:
 
 ```bash
 git add docs/budgets.json && git commit          # nothing else staged
@@ -677,6 +677,13 @@ with a `gh-agent:` message; it never falls back to you. Mergify refuses the
 App's commands (it lacks write access), so `prt` and `pr-label-audit` post
 `@mergifyio` comments with `AGENT_BOT_OFF=1`.
 
+Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
+`~/.claude/bin` first on the PATH the Claude app starts sessions with (dotfiles'
+`.zprofile`). Apply on a Mac: `yadm status` shows no ` M .zprofile` (if it does,
+`yadm checkout -- .zprofile`), then quit and relaunch the Claude app. Check, in a
+session: `~/.claude/bin/self-check`; its `gh for agents` row reads `OK`, or `FAIL`
+naming the `gh` in the way and the fix.
+
 Which identity is live:
 
 ```bash
@@ -860,17 +867,17 @@ it lists the newest):
 One table: the live `~/.claude` clone's branch and sha against `origin/main`,
 its dirty files, this session's hook records by event and the last one, the
 metrics cache's last event, and the metrics hook run by hand on this
-session's transcript with its stderr kept. Exit 1 when any row is `bad`.
+session's transcript with its stderr kept. Exit 1 when any row is `FAIL`.
 
-- `live ~/.claude` bad → the clone is off `main` or behind it, so no fix has
+- `live ~/.claude` FAIL → the clone is off `main` or behind it, so no fix has
   reached the hooks. `git -C ~/.claude reflog -10` says how it got there;
   `git -C ~/.claude checkout main && git -C ~/.claude pull --ff-only` puts
   it back.
-- `metrics hook by hand` bad → its stderr is the bug; every wiring hides it.
-- `hook records` bad → nothing is wired; see
+- `metrics hook by hand` FAIL → its stderr is the bug; every wiring hides it.
+- `hook records` FAIL → nothing is wired; see
   [A hook didn't fire in a cloud session](#a-hook-didnt-fire-in-a-cloud-session).
 
-Verify: a second `self-check` shows every row `ok` or `warn`.
+Verify: a second `self-check` shows every row `OK` or `WARN`.
 
 ## Session state went to `~/.claude/state/global`
 
