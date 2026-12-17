@@ -835,7 +835,7 @@ def kept_plans(items, now):
     out = []
     for built, item, fact, title in sorted(plans):
         mine = kids.get(item, [])
-        runnable = sum(1 for k in mine if k.get("status") == "ready" and k.get("lane") != "gated")
+        runnable = sum(1 for k in mine if k.get("status") in ("open", "ready") and k.get("lane") != "gated")
         est = sum(number(k.get("estimate")) for k in mine)
         age = (now - (utc(built) or now)) / 3600
         ago = f"{age:.0f}h" if age < 48 else f"{age / 24:.0f}d"

@@ -700,8 +700,8 @@ class KeptTest(Base):
         self.item(P2, "2026-12-04T08:00:00Z a kept=p2.md built_usd=2.00usd",
                   "2026-12-04T10:00:00Z b taken=log/grind.md share=40.00usd clock=none")
         self.item(P3, "2026-12-04T07:00:00Z a kept=p3.md", "2026-12-04T11:00:00Z b status=done evidence=w.md")
-        for kid, lines in (("1796000004dddddddd", ("status=ready estimate=10.00usd",)),
-                           ("1796000005eeeeeeee", ("status=ready estimate=6.50usd", "lane=gated")),
+        for kid, lines in (("1796000004dddddddd", ("status=open estimate=10.00usd",)),
+                           ("1796000005eeeeeeee", ("status=open estimate=6.50usd", "lane=gated")),
                            ("1796000006ffffffff", ("status=claimed estimate=2.00usd",))):
             self.item(kid, f"2026-12-04T10:00:01Z a parent={P1}",
                       *(f"2026-12-04T10:00:0{2 + i}Z a {w}" for i, w in enumerate(lines)))

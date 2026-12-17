@@ -267,8 +267,9 @@ dollars climb after the target, and how far the readings lag the spend.
 
 A `/grind plan` and a `/grind all` start here. An order first reads the
 kept plans, `~/.claude/bin/grind-watch kept`, and surveys only when their
-estimates fall short of its bench line (§5); that survey leaves out every
-item a kept child carries, by its `graded=` sources. Start in the same
+estimates fall short of its bench line (§5). Every survey, an order's or a
+`/grind plan`'s, leaves out every item a kept child carries, by its
+`graded=` sources, so no item is filed twice. Start in the same
 turn as the order; ask nothing first. Map the sources
 into this session's scratchpad, then fan out surveyors: `general-purpose`
 agents on `sonnet`, each started while `dispatch-room` says room.
@@ -414,14 +415,11 @@ the budget, target, clock and share lines, its yes files and starts
 nothing. Every filing, a `/grind plan`'s or an order's, records two
 things (§6.1):
 
-- **What each child was graded against:** the card it carries, the issue
-  or PR it lands, and the files its brief turns on, as `owner/repo:path`.
-  `grind-watch graded` logs their versions on the child; a child whose
-  source cannot be read is left out and listed, since it could not be
-  checked when taken.
-- **What the plan cost to build:** this session's `cost_usd` through the
-  filing (`/orchestrate` §5 has the read), split evenly across the plans
-  it filed, logged on each parent as `built_usd=`.
+- **What each child was graded against,** `grind-watch graded`: its
+  card, the issue or PR it lands, the files its brief reads.
+  A source that cannot be read leaves that child out, listed.
+- **What the plan cost to build,** `built_usd=` on each parent: the
+  session's `cost_usd` at the filing, split across its plans.
 
 A child checks itself when taken: what it was graded against moved, it
 goes back to the survey instead of running (docs/distributed-grind.md
@@ -444,6 +442,9 @@ and nothing an agent infers widens or narrows it.
 1. **File.** One filing agent per plan, on `opus`, follows
    [on-the-yes.md](../scoping/on-the-yes.md) whole for its proposal,
    except its last step: it starts nothing. A grind plan adds:
+   - a child is filed without that file's `status=ready` line and stays
+     `open`, so `/pickup` cannot claim it before its plan is taken
+     (§6.3 readies it);
    - the parent's create line carries `--model opus --effort high`, which
      `driver-start` hands the driver;
    - a child's brief ends with its `After: <child id> (same file|needs)`
@@ -476,7 +477,8 @@ and nothing an agent infers widens or narrows it.
 3. **Take.** Each started plan, kept or new, is taken with one line on
    its parent: `~/.claude/bin/work-item log <parent-id> taken=<the grind
    log's path> share=<n>usd clock=<epoch seconds, or none>`, and
-   `allow=<criterion>` where the user opened one. Those are the plan's
+   `allow=<criterion>` where the user opened one, and `status=ready` on
+   each of its children, so they are claimable only now. Those are the plan's
    stops, and driver.md reads them there. A bench plan stays kept until
    §7 takes it.
 4. **Start.** `~/.claude/bin/driver-start --cwd <state repo checkout>
