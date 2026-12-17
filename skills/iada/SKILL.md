@@ -41,7 +41,9 @@ higher one was the part that was never supposed to move.
    you keep it forever. Design every identifier as if it will be dug up as
    archaeology.
 3. **Identifiers are opaque strings.** Consumers compare them for equality
-   and store them; they never parse, split, sort, or infer from them. A
+   and store them, and may check that a string is a valid one; no
+   invariant or business logic ever draws a meaning from one (when it
+   was issued, where it lives). Analysis by hand may, with care. A
    prefix or namespace saying *who minted it* is allowed and useful, since
    it lets ids from different owners share one space without colliding.
    Anything about the *content* is not. The canonical trap is a location
@@ -62,6 +64,15 @@ higher one was the part that was never supposed to move.
 7. **"It was reviewed" is a reason to protect the top two layers, not the
    bottom two.** Caution spent on preserving a data-layer choice is caution
    in the wrong place.
+8. **Prefer ids that need no coordination.** First a logical composite
+   that is unique by construction (a session id and its turn number);
+   then a probabilistically unique one, a time prefix for ordering and
+   enough random characters after it; slugs and sequences last, since
+   they need locks and duplicate checks. A check that the id is free
+   before using it is the smell.
+9. **Every choice about an identifier is a one-way door, and mine.**
+   Shape, length, character set and source of uniqueness come to me with
+   a recommendation, never as an agent's default.
 
 ## How to apply it
 
