@@ -41,6 +41,7 @@ store, measured 2026-12-17); every one issued after is 22.
 | No separator, letters and digits only | "if we keep a shorter ID, that has no hyphens … pure alpha numeric" | roll.md#20261001t064414z |
 | Fire and forget: no lock, no sleep, no look at the store | "Fire and forget and coutn on the power of probability" · "mint and trust the probabalistic uniqueness of what you jsut got." | typed/c5c2301d 2026-10-01T07:21:14Z, 07:22:00Z |
 | Never edited, never reused; a closed item's file may be deleted, git keeps it | "we must treat them as immutable and 'eternal'" · "We can certainly delete our old things when we're sure we dont' need them" | roll.md#20261001t171953z, #20261002t004851z |
+| Made once and held: a session creates an id once and holds it, and the store refuses a second write of the same id | "Use the spec's pick", answering what was open question 1, whose pick this row is | typed/c566b0f6 2026-12-17T02:58Z |
 | Opaque: recognising an id is allowed; drawing a meaning from it is never an invariant or business logic | "ID's should be treated as opaque. … it happens to but we do not \"know\" that it does." · "Confirming \"this is a valid ID\" is an acceptable form of 'parse'. … no \"business logic\" should ever depend on that form of parsing" | roll.md#20261001t213901z; typed/67be3625 2026-12-17 |
 
 Why random hex and not the clock's sub-second digits: back-to-back creates can
@@ -54,13 +55,7 @@ is about the curia roll's stamp, not this id.
 
 The user's to decide. Each pick is the drafting agent's.
 
-1. **What row 35 of `work-item-lifecycle.md` becomes.** It reads "same
-   session-second … idempotent", from "It is actually a beautiful and elegant
-   *feature* … lean on that for idempotency" (roll.md#20261001t172704z).
-   With random hex added, two creates in one session-second get two ids.
-   Pick: rewrite it. A session creates an id once and holds it, and the store
-   refuses a second write of the same id.
-2. **Whether claude#113's step-ahead comes back.** It moved to the next second
+1. **Whether claude#113's step-ahead comes back.** It moved to the next second
    when the store already held the id, and claude#256 removed it. Pick: it
    stays gone, because it looks at the store, which "fire and forget" rules out.
 
@@ -74,5 +69,3 @@ Where the code and docs depart from this spec. Each is named here, not fixed:
 - `bin/card-id`'s header says "eight random hex" and "no session" (same PR).
 - `lib/state.py` `is_card_id` and `bin/work-item` `is_item_id` recognise only
   18 characters, so they would refuse a 22-character id.
-- `docs/work-item-lifecycle.md`'s same-second idempotency row
-  (open question 1).
