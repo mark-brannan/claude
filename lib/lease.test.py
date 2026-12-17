@@ -118,6 +118,24 @@ class LeaseTest(unittest.TestCase):
         h = lease.parse("sid notatime x y")
         self.assertEqual(("sid", "x y"), (h.holder, h.rest))
         self.assertTrue(lease.lapsed(h, 1500), "an undatable line reads lapsed")
+        self.assertTrue(lease.lapsed(lease.parse(""), 1500), "an empty file reads lapsed")
+        self.assertTrue(lease.lapsed(lease.parse("  \n"), 1500), "a blank file reads lapsed")
+
+    def test_11_wait_zero_does_not_queue_on_a_held_push_lock(self):
+        git("clone", "-q", str(self.S / "origin.git"), "d", cwd=self.S)
+        d = self.S / "d"
+        code = ("import sys; sys.path.insert(0, %r); import state, time; "
+                "h = state.push_lock_take(5, %r); print(h, flush=True); time.sleep(8)") % (str(Path(__file__).resolve().parent), str(d))
+        p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual("True", p.stdout.readline().strip())
+            t = time.time()
+            with self.assertRaises(lease.Unreachable):
+                lease.renew(d, KEY, "sid-one", wait=0)
+            self.assertLess(time.time() - t, 2)
+        finally:
+            p.kill()
+            p.wait()
 
 
 if __name__ == "__main__":

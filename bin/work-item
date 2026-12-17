@@ -283,12 +283,13 @@ class Lease:
         return self(self.lib.take, sid, self.secs, renew=True, dead=lambda h: holder_gone(h, "", ""))
 
     def drop(self, sid, item_id):
-        """Release sid's lease after the item let go here; never refuses: the
-        local write has landed. Unreachable is exit 2, said so."""
+        """Release sid's lease after the item let go here; a note, never a
+        failure: the local write has landed, and the lease lapses on its own."""
         try:
             o = self(self.lib.release, sid)
         except Exit as e:
-            raise Exit(2, f"{item_id} let go here, but its lease stays until it lapses: {e}")
+            sys.stderr.write(f"work-item: {item_id} let go here, but its lease stays until it lapses: {e}\n")
+            return
         if o.rc:
             sys.stderr.write(f"work-item: {item_id}'s lease on origin is {o.was.holder}'s; left in place\n")
 
@@ -299,13 +300,13 @@ class Lease:
         if h and h.holder == sid and h.age < minutes("renew_minutes", "WORK_ITEM_RENEW_SECS"):
             return
         try:
-            o = self(self.lib.renew, sid)
+            o = self(self.lib.renew, sid, wait=0)  # never queue behind the Stop hook's push lock
         except Exit as e:
             sys.stderr.write(f"work-item: {e}\n")
             return
         if o.rc:
             sys.stderr.write(f"work-item: {item_id}'s lease is not renewed: "
-                             + (f"{o.was.holder} holds it\n" if o.was else "there is none\n"))
+                             + (f"{o.was.holder} holds it\n" if o.was else "there is none; claim it again\n"))
 
 
 def fold(path, cutoff=""):
@@ -801,13 +802,13 @@ def main(argv):
         it.append(sid, line)
         it.unlock()
         if is_child(f) and f["holder"] == sid:
-            if to in ("ready", "done"):
-                Lease(it.id).drop(sid, it.id)
-            else:
-                try:
+            try:  # no state repo or config: the line has landed
+                if to in ("ready", "done"):
+                    Lease(it.id).drop(sid, it.id)
+                else:
                     Lease(it.id).renew_due(sid, it.id)
-                except Exit as e:  # no state repo or config: the line has landed
-                    sys.stderr.write(f"work-item: lease not renewed: {e}\n")
+            except Exit as e:
+                sys.stderr.write(f"work-item: lease not updated: {e}\n")
     elif cmd == "claim":
         sid = me()
         # the stamp read is a network call: it stays outside the write lock
@@ -854,7 +855,10 @@ def main(argv):
         it.append(sid, "status=ready")
         it.unlock()
         if is_child(f):
-            Lease(it.id).drop(sid, it.id)
+            try:
+                Lease(it.id).drop(sid, it.id)
+            except Exit as e:  # the release has landed; the lease lapses on its own
+                sys.stderr.write(f"work-item: lease not dropped: {e}\n")
     elif cmd in ("renew", "lease"):
         if not is_child(it.facts()):
             refuse(f"{it.id} has no parent, so no lease: only a grind child's claim is one")

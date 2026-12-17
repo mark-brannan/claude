@@ -59,9 +59,10 @@ _depth = 0
 
 
 @contextlib.contextmanager
-def locked(repo):
+def locked(repo, wait=None):
     """The state clone's push lock for the block, re-entrant within this
-    process, so a caller's own git calls and the lease's share one hold."""
+    process, so a caller's own git calls and the lease's share one hold.
+    wait is seconds to wait for it; None is state.PUSH_LOCK_SECS."""
     global _depth
     if _depth:
         _depth += 1
@@ -71,7 +72,7 @@ def locked(repo):
             _depth -= 1
         return
     import state
-    with state.push_lock(repo=str(repo)) as held:
+    with state.push_lock(*(() if wait is None else (wait,)), repo=str(repo)) as held:
         if not held:
             raise Unreachable("the state clone's push lock is held; try again once the Stop hook has pushed")
         _depth = 1
@@ -105,7 +106,7 @@ def parse(line, now=None):
     so a line nobody can date reads lapsed."""
     f = (line or "").split(None, 2)
     if not f:
-        return Holding("?", "?", "", 0)
+        return Holding("?", "?", "", int(now or time.time()))
     try:
         at = when.unstamp(f[1]) if len(f) > 1 else 0
     except ValueError:
@@ -159,13 +160,13 @@ def _commit_on(repo, tip, path, text, message):
                 "commit-tree", tree.stdout.strip(), "-p", tip, "-m", message) or None
 
 
-def publish(repo, path, decide):
+def publish(repo, path, decide, wait=None):
     """Read path on origin's tip, let decide(line) say what to write, and push
     that one commit as origin's branch. decide returns (outcome, text,
     message): outcome not None stops there with nothing pushed; text None
     removes the file. A push lost to a moved tip decides again on the new
-    tip. Returns decide's outcome, or raises Unreachable."""
-    with locked(repo):
+    tip. wait is locked's. Returns decide's outcome, or raises Unreachable."""
+    with locked(repo, wait):
         tip = _fetch_tip(repo)
         for _ in range(TRIES):
             if not tip:
@@ -215,10 +216,10 @@ def take(repo, path, holder, secs, rest="", renew=False, dead=None, label="lease
     return publish(repo, path, decide)
 
 
-def renew(repo, path, holder, rest=None, label="lease"):
+def renew(repo, path, holder, rest=None, label="lease", wait=None):
     """Renew holder's own lease: the time is now. rc 1 when none is there
     (done free) or another holds it (done lost, was names whose). rest None
-    keeps the line's own."""
+    keeps the line's own; wait is publish's."""
     def decide(line):
         if line is None:
             return Outcome(1, "free", None), None, None
@@ -228,7 +229,7 @@ def renew(repo, path, holder, rest=None, label="lease"):
         keep = h.rest if rest is None else rest
         return Outcome(0, "renewed", h), _line(holder, when.stamp(), keep), f"{label}: renew {path} ({holder[:8]})"
 
-    return publish(repo, path, decide)
+    return publish(repo, path, decide, wait)
 
 
 def release(repo, path, holder, label="lease"):
