@@ -313,7 +313,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -382,7 +382,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -449,7 +449,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -471,7 +471,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -504,7 +504,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -557,7 +557,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -594,7 +594,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -604,7 +604,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -614,7 +614,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
@@ -624,7 +624,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true"
           }
         ]
       }
