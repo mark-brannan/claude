@@ -1,7 +1,7 @@
 ---
 name: grind
-description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "/grind pace --unattended" (the order is the yes), "/grind all" (what the whole backlog would cost, nothing filed), "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
-argument-hint: "<budget|all> [--until <time>] [--pr-cap N] [--unattended]"
+description: Spend a chosen slice of spare capacity on a very large batch of unattended agent work from every backlog — survey and grade all of it, propose plans of hand-picked items, and on one yes file them and start a driver per plan, which works its children to merged PRs under the unattended-merge criteria in config.json. Ends with a walk per plan and every PR sorted for triage. Use on "/grind 15%", "/grind $300 --until 06:00", "/grind drain", "/grind pace", "/grind pace --unattended" (the order is the yes), "/grind all" (what the whole backlog would cost, nothing filed), "/grind plan" (build plans and keep them for a later order, nothing started), "use up the spare capacity", "a big batch across all the backlogs". Not for one umbrella's plan (/scoping), one repo's issues worked from this session (/orchestrate) or the open PRs alone (/prt). Fable or Opus; surveyors Sonnet; drafting, filing and drivers Opus; workers as each card says.
+argument-hint: "<budget|all|plan> [--until <time>] [--pr-cap N] [--unattended]"
 disable-model-invocation: true
 ---
 
@@ -17,6 +17,10 @@ A **grind batch** is one run of this skill: several **plans**, each a
 parent card with its children and its own driver. `/scoping`'s files call
 each parent "the batch"; here the batch is the set filed on one yes. A
 lane is still `/scoping`'s: autonomous or gated.
+
+A plan is built ahead of any order and kept (§5, "Kept plans"). An order
+takes kept plans and sets each one's share; it surveys only for what the
+kept plans lack.
 
 Most of the method has an owner already, and this file points at it: the
 proposal, the yes and the filing are `/scoping`'s, the driver is
@@ -37,6 +41,7 @@ split into plans, the batch's stops, and what a grind driver runs,
 | `drain` | what is left before the reset, less the reserve and the others' projected spend; one band, the hard stop |
 | `pace` | the meter's lag behind an even spend to the reset, less the others' projected spend; on pace, no batch |
 | `all` | no budget: price the whole backlog and stop, no yes offered, no flag read (§5, "The whole backlog") |
+| `plan` | no budget: survey, cut and file plans and keep them for a later order; starts nothing (§5, "Kept plans") |
 
 - `--until <time>` is the clock, read as local time at its next
   occurrence. Without the flag it is `limits.grind.hours` from the yes; 0
@@ -77,6 +82,7 @@ preflight: quota ok · signing ok · node ok · claude#590 held by 75630ba6, lef
 
 surveyed  1,200 cards · 150 issues · 40 PRs · 10 curia · 20 research files
 graded    GREEN 130 · AMBER 60 · RED 220 · DEAD 800
+kept      4 plans built ahead, 9h to 2d old, $6.10 to build · 1 built now
 
  #  Plan                      Children  Runnable     Est.   % wk    Share  % wk  Driver     Proposal
  1  land the open PRs               20        18  $100.00    5.0   $69.16   3.5  opus·high  <link>
@@ -137,7 +143,7 @@ yours, 15 open: 4 merge unread, 7 glance, 4 agent review
 say yes to a row and it is queued; ask for a digest of any agent-review row
 
 not started, 13, each ready again: tooling 25 to 30 · build 14 to 20 (target)
-bench never started, 1 plan, ready again: backlog close-outs
+bench never started, 1 plan, still kept: backlog close-outs
 ```
 
 An end outside the margin says so in that line, with its cause: `batch
@@ -259,7 +265,12 @@ dollars climb after the target, and how far the readings lag the spend.
 
 ## 4. Survey every backlog
 
-Start in the same turn as the order; ask nothing first. Map the sources
+A `/grind plan` and a `/grind all` start here. An order first reads the
+kept plans, `~/.claude/bin/grind-watch kept`, and surveys only when their
+estimates fall short of its bench line (§5). Every survey, an order's or a
+`/grind plan`'s, leaves out every item a kept child carries, by its
+`graded=` sources, so no item is filed twice. Start in the same
+turn as the order; ask nothing first. Map the sources
 into this session's scratchpad, then fan out surveyors: `general-purpose`
 agents on `sonnet`, each started while `dispatch-room` says room.
 
@@ -356,15 +367,17 @@ this session as §2 there says, its record the survey's time.
 
 Plans rank most valuable first; a `drain`'s rank most runnable children
 first, since a gated child ends at best at a PR waiting on the owner and
-a drain has only the hours to the reset. They are filed in rank order to
-`limits.grind.bench_pct` of the budget by estimate. That is far past
+a drain has only the hours to the reset. Kept plans rank with the new
+ones, their age beside them. An order fills, kept plans first, in rank
+order to `limits.grind.bench_pct` of the budget by estimate; a
+`/grind plan` files every GREEN plan. That is far past
 the budget on purpose: measured
 spend has run well under estimate, work found nearly done costs little,
 and a batch that runs out of work ends short of its target. The top-ranked
 plans, to `limits.grind.fill_pct`, start on the yes. The rest
-are the bench: filed whole on the same yes, in the proposal's order, and
-started one at a time as §7 says. Where the survey holds less than the
-bench line, all of it is filed and the proposal says the batch may end
+are the bench: kept plans, or new ones filed whole on the same yes, in
+the proposal's order, and started one at a time as §7 says. Where the
+kept plans and the survey hold less than the bench line, all of it is filed and the proposal says the batch may end
 short. The children past the bench are left out and listed.
 
 The budget, less this session's `cost_usd` so far, is split across the
@@ -395,22 +408,43 @@ offers no yes, files nothing and writes no log: its last line is the
 order that would spend it, `/grind <GREEN total as % of week>` by §3's
 ratio, or `/grind $<GREEN total>` where §3 finds no meter.
 
+**Kept plans.** A plan is kept from its filing until an order takes it,
+so its grades, its cut and its cards outlive the session that built
+them. `/grind plan` builds them with no budget: §2's proposal without
+the budget, target, clock and share lines, its yes files and starts
+nothing. Every filing, a `/grind plan`'s or an order's, records two
+things (§6.1):
+
+- **What each child was graded against,** `grind-watch graded`: its
+  card, the issue or PR it lands, the files its brief reads.
+  A source that cannot be read leaves that child out, listed.
+- **What the plan cost to build,** `built_usd=` on each parent: the
+  session's `cost_usd` at the filing, split across its plans.
+
+A child checks itself when taken: what it was graded against moved, it
+goes back to the survey instead of running (docs/distributed-grind.md
+§2). The share is no part of a kept plan: an order sets it when it takes
+the plan (§6.3).
+
 Show the §2 proposal and stop, as `/scoping` §5 stops. Under
 `--unattended`, do not stop: write the proposal to each plan's folder
 and the log, with `yes=unattended` and the order in place of the user's
 words, and go on to §6 in the same turn. The yes covers the
 plans, the split, the models and the merge criteria as shown;
 under `--unattended` every pick stands as shown: AMBER items stay out,
-no brief carries `--allow`, merges stay under `unattended_merge` as read
+no plan is taken with `allow=`, merges stay under `unattended_merge` as read
 now, and the user reads the log and the end (§2) after the fact; a criterion
-the user opens for the batch becomes `--allow` in each brief, and nothing
-an agent infers widens or narrows it.
+the user opens for the batch becomes `allow=` on each plan's take (§6.3),
+and nothing an agent infers widens or narrows it.
 
 ## 6. On the yes
 
 1. **File.** One filing agent per plan, on `opus`, follows
    [on-the-yes.md](../scoping/on-the-yes.md) whole for its proposal,
    except its last step: it starts nothing. A grind plan adds:
+   - a child is filed without that file's `status=ready` line and stays
+     `open`, so `/pickup` cannot claim it before its plan is taken
+     (§6.3 readies it);
    - the parent's create line carries `--model opus --effort high`, which
      `driver-start` hands the driver;
    - a child's brief ends with its `After: <child id> (same file|needs)`
@@ -422,10 +456,16 @@ an agent infers widens or narrows it.
      dispatch. Where it differs from this brief or from `/pickup` §6,
      driver.md is the rule." Its passages on who merges, on reviews and
      on running over say "as driver.md has it" and nothing more;
-   - the brief carries the plan's stops (its share as a target in
-     dollars, the clock in epoch seconds and UTC, any `--allow`) and a
-     "Traps for every worker" passage: what the survey found in this
-     plan's repos, their own instructions' rules for a worker included.
+   - the brief carries a "Traps for every worker" passage: what the
+     survey found in this plan's repos, their own instructions' rules for
+     a worker included. It carries no stops: the take sets them (step 3);
+   - each child's sources are read before it is created,
+     `~/.claude/bin/grind-watch graded <source>...`: an exit 1 names the
+     one it could not read, and that child is not filed but listed. Once
+     created, the same line with `--child <id>` logs them on it;
+   - the parent, once its children are, logs
+     `kept=<proposal path> built_usd=<n>usd`. A `/grind plan` ends here:
+     it releases its locks and prints `grind-watch kept`.
 2. **Log.** Write `log/YYYY-MM-DDTHH-MM-grind.md` in the state repo, one
    per batch: the order, the ratio's `log:` line, the meter at the
    order, a `pace` or `drain`'s sizing with the others' projection, the
@@ -434,7 +474,14 @@ an agent infers widens or narrows it.
    seconds, each parent id with its share,
    or `bench` and its place in the order. Every later event is appended
    as it happens, each reading among them; compaction will come.
-3. **Start.** `~/.claude/bin/driver-start --cwd <state repo checkout>
+3. **Take.** Each started plan, kept or new, is taken with one line on
+   its parent: `~/.claude/bin/work-item log <parent-id> taken=<the grind
+   log's path> share=<n>usd clock=<epoch seconds, or none>`, and
+   `allow=<criterion>` where the user opened one, and `status=ready` on
+   each of its children, so they are claimable only now. Those are the plan's
+   stops, and driver.md reads them there. A bench plan stays kept until
+   §7 takes it.
+4. **Start.** `~/.claude/bin/driver-start --cwd <state repo checkout>
    --about "<plan>" <parent-id>`, one per started plan; a bench plan
    gets no driver until §7 starts it. It refuses with the
    numbers when the machine has no room: wait for room with
@@ -474,7 +521,8 @@ each reads).
   line; the band does not wait on it.
   - **Run.** A started plan that has ended (`walk=`, `status=done`) or
     parked (`WAITING`, `GONE`, a `DEAD` past its restarts) is replaced:
-    the next bench plan gets §6.3's line, and the Monitor is stopped and
+    the next bench plan is taken (§6.3, its share what the plan it
+    replaces left) and gets §6.4's line, and the Monitor is stopped and
     armed again with its parent added. With a clock, the next bench plan
     also starts when the batch's own dollars since the yes, kept up to
     the clock at their rate, would end under the taper line, a drain's
@@ -495,7 +543,7 @@ each reads).
   fill it; more work is a new order.
 
 - **The Monitor expiring:** arm it again and ask for the hold again.
-- `DEAD` (dead on two readings): run §6.3's line for that parent again;
+- `DEAD` (dead on two readings): run §6.4's line for that parent again;
   it gives a dead driver a successor. Past
   `limits.grind.driver_restarts` of them for one parent, start no more:
   the plan goes to the user with the parent's last log lines.
@@ -529,7 +577,8 @@ row from the parent's `child=` lines, and says so.
   session's own `cost_usd` for the survey and filing (`/orchestrate` §5
   has the read), against the budget, and the meter read again, with
   `grind-watch spend --since <the order>`'s split of its rise: the
-  batch's part and the other sessions'.
+  batch's part and the other sessions'. A kept plan's `built_usd=` is
+  shown beside its row, outside the batch's dollars.
 - **Every PR the batch opened or worked,** from the walks. Merged ones in
   one line. The open ones are the user's, sorted by what
   `~/.claude/bin/prt <refs> --dry-run --json` gives each: `rating` low is
@@ -538,7 +587,7 @@ row from the parent's `child=` lines, and says so.
   one with an open thread, a red check or a spent round cap is agent
   review. Each row carries `prt`'s `why`, or the child's own.
 - **Children not started,** by plan, with the stop that left them, and
-  the bench plans never started.
+  the bench plans never started, which stay kept for a later order.
 
 A yes to a row is `/prt` §6's "When the user answers"; a digest of an
 agent-review row is `/prt` §4. End with what remains, in one line.
