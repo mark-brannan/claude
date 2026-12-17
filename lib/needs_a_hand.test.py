@@ -130,6 +130,7 @@ class Jobs(Base):
         self.job("daily", ended=NOW - 3 * DAY)
         self.job("weekly", cron="0 4 * * 1", ended=NOW - 3 * DAY)
         self.job("elsewhere", host="host=other", ended=None)
+        os.utime(self.home / ".config/jobs", (NOW - 30 * DAY, NOW - 30 * DAY))  # long past any grace window
         got = dict(self.texts(self.gather()))
         self.assertEqual(got["job never"], "no run recorded")
         self.assertIn("no run in 2 days", got["job daily"])
