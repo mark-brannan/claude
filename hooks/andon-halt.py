@@ -13,7 +13,7 @@ from pathlib import Path
 MARK = Path(os.environ.get("ANDON_STATE", Path.home() / ".local/state/andon")) / "pulled"
 READS = {"Read", "Grep", "Glob", "LS", "ToolSearch", "TaskStop", "KillShell", "TaskOutput"}
 UI = ("mcp__ccd_turn__",)  # the task list and wrap-up box: how a halted agent tells the user
-ANDON = re.compile(r"^\s*(?:(?:~|/home/[^/\s]+|/Users/[^/\s]+)/\.claude/bin/)?andon(?:\s+(?:pull|status))?\s*$")
+ANDON = re.compile(r"^\s*(?:(?:~|/home/[^/\s]+|/Users/[^/\s]+)/\.claude/bin/)?andon(?:\s+(?:pull(?:\s+--hard)?|status))?\s*$")
 STOPS = {"TERM", "KILL", "INT", "STOP", "QUIT", "15", "9", "2", "19", "3"}  # never CONT, HUP, USR*
 
 

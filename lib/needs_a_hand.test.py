@@ -120,11 +120,22 @@ class Jobs(Base):
             f.write(f"=== {stamp(NOW)} clone-ff\nb: half\n")
         self.assertEqual(self.texts(self.gather()), [("job clone-ff", "a: found")])
 
+    def test_a_job_never_run_is_held_back_for_its_stale_window_from_first_sight(self):
+        self.job("fresh", cron="10 * * * *", ended=None)
+        fresh = lambda now: [t for t in self.texts(self.gather(now=now)) if t[0] == "job fresh"]
+        self.assertEqual(fresh(NOW), [])
+        self.assertEqual(nah.cached(now=NOW + DAY), [])  # stored, yet held off the cached list too
+        self.job("other", ended=NOW + DAY)  # an edit to another line leaves the window alone
+        self.assertEqual(fresh(NOW + DAY), [])
+        self.assertEqual(fresh(NOW + 3 * DAY), [("job fresh", "no run recorded")])
+        self.assertEqual([i["source"] for i in nah.cached(now=NOW + 3 * DAY)], ["job fresh"])
+
     def test_missing_and_stale_runs(self):
         self.job("never", ended=None)
         self.job("daily", ended=NOW - 3 * DAY)
         self.job("weekly", cron="0 4 * * 1", ended=NOW - 3 * DAY)
         self.job("elsewhere", host="host=other", ended=None)
+        self.gather(now=NOW - 30 * DAY)  # first seen long past any grace window
         got = dict(self.texts(self.gather()))
         self.assertEqual(got["job never"], "no run recorded")
         self.assertIn("no run in 2 days", got["job daily"])
@@ -302,7 +313,7 @@ class GitHub(Base):
         self.assertIn(("github alpha", "open security alerts: 2 dependabot"), got)
         self.assertTrue(any("secret-scanning alerts of owner/alpha check broke" in t for _, t in got))
         self.assertTrue(any("code-scanning alerts of owner/alpha check broke" in t for _, t in got))
-        self.assertIn(("github ghost", "no clone at ~/ghost, so its GitHub name is unknown"), got)
+        self.assertFalse(any(s == "github ghost" for s, _ in got))  # listed, never cloned here: not assigned here
         self.assertEqual(sum(1 for s, _ in got if s == "github alpha"), 5)  # listed twice, read once
 
     def test_a_feature_that_is_off_is_no_item(self):
@@ -310,14 +321,14 @@ class GitHub(Base):
                "code-scanning": nah.GhError("HTTP 404: no analysis found"),
                "secret-scanning": nah.GhError("HTTP 404: Secret scanning is disabled on this repository.")}
         items = self.gather(github=True, run=self.fake([], off))
-        self.assertEqual([s for s, _ in self.texts(items)], ["github ghost"])
+        self.assertEqual([s for s, _ in self.texts(items)], [])
 
     def test_code_scanning_not_enabled_is_no_item(self):
         off = {"dependabot": [], "secret-scanning": [],
                "code-scanning": nah.GhError("gh: Code scanning is not enabled for this repository. "
                                             "Please enable code scanning in the repository settings. (HTTP 403)")}
         items = self.gather(github=True, run=self.fake([], off))
-        self.assertEqual([s for s, _ in self.texts(items)], ["github ghost"])
+        self.assertEqual([s for s, _ in self.texts(items)], [])
 
     def test_a_saml_403_is_the_check_breaking(self):
         saml = nah.GhError("HTTP 403: Resource protected by organization SAML enforcement.")

@@ -238,10 +238,11 @@ when the script returns; it prints no line twice:
 - `STOP clock`:
   `~/.claude/bin/work-item log <parent-id> stop=clock`. The stop check
   does the rest. With no clock, leave the flag out. The budget is the
-  batch's, one for every plan: the batch session reads the meter and
-  logs `stop=taper`, `stop=target`, `wrap=` and `stop=hard` on the
-  parent as each band is reached (`stop=budget` where there is no
-  meter), and the stop check and the wrap check read them. The plan's
+  batch's, one for every plan, measured on the batch's own sessions'
+  dollars: the batch session logs `stop=taper`, `stop=target`, `wrap=`
+  and `stop=hard` on the parent as each band is reached, and
+  `stop=hard` at the account meter's reserve guard, and the stop check
+  and the wrap check read them. The plan's
   share is a target to pace by, never a stop.
 - `WRAP`: the batch is past its target. The wrap check does the rest;
   the walk starts the moment the script returns.
