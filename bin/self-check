@@ -5,7 +5,8 @@
 #
 # Rows: the live ~/.claude clone's branch and sha against origin/main, its
 # dirty files, the hooks that traced a swallowed error in the last day, the
-# needs-a-hand list's count and oldest age (bin/needs-a-hand), the
+# needs-a-hand list's count and oldest age (bin/needs-a-hand), whose gh an
+# agent runs in a session (the layer's router or a bare gh, bin/gh), the
 # memory free (RAM plus swap) and its pressure, warn under the start floor
 # (lib/memfloor.py) where /proc/meminfo reads, on WSL
 # the interop headroom (leaked Relay processes, fragmented memory), the
@@ -26,6 +27,7 @@ import collections
 import glob
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -238,6 +240,29 @@ def needs_a_hand_row(items=None):
     return ("warn", "%d item%s, oldest %d d; run `needs-a-hand`" % (n, "" if n == 1 else "s", items[0]["age_days"]))
 
 
+def gh_row(env=None, which=shutil.which, exists=os.path.exists):
+    """Whose gh an agent runs: the layer's router (bin/gh, the agent App) or a bare gh (the user's
+    login). RUNBOOK "Act on GitHub as the agent App". Judged only in a session, whose PATH is the
+    one agents get; elsewhere (cron, a terminal) the PATH differs and says nothing about them."""
+    env = os.environ if env is None else env
+    if env.get("CLAUDECODE") != "1":
+        return ("ok", "not in a session; run inside one to judge")
+    found = which("gh", path=env.get("PATH", ""))
+    if not found:
+        return ("bad", "no gh on PATH")
+    if not exists(os.path.join(os.path.dirname(os.path.realpath(found)), "gh-agent")):
+        return ("bad", "%s is the first gh on PATH, not ~/.claude/bin/gh: agents post as you; put ~/.claude/bin first on PATH, relaunch the app" % found)
+    token = env.get("GH_TOKEN", "")
+    if token and not token.startswith("ghs_"):
+        return ("warn", "router first, but GH_TOKEN is set: agents post as you")
+    if env.get("AGENT_BOT_OFF", "") not in ("", "0"):
+        return ("warn", "router first, but AGENT_BOT_OFF is set: agents post as you")
+    secrets = env.get("AGENT_BOT_SECRETS") or os.path.expanduser("~/.config/secrets/agent-bot.env")
+    if not exists(secrets):
+        return ("warn", "router first, but no App secret at %s: agents post as you" % secrets)
+    return ("ok", "router first: agents post as the App")
+
+
 def hook_errors_row(sd, rows=None):
     """Hooks that traced a swallowed error in the last day (lib/hooktrace.py)."""
     rows = hooktrace.recent(sd) if rows is None else rows
@@ -329,7 +354,7 @@ def main(argv):
     args = ap.parse_args(argv)
 
     rows = [("live ~/.claude", *live_row(not args.offline)), ("dirty files", *dirty_row()),
-            ("hook errors", *hook_errors_row(state_dir())), ("needs a hand", *needs_a_hand_row())]
+            ("hook errors", *hook_errors_row(state_dir())), ("needs a hand", *needs_a_hand_row()), ("gh for agents", *gh_row())]
     mem = memfloor.row()
     if mem:
         rows.append(("memory", *mem))

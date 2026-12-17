@@ -676,6 +676,13 @@ with a `gh-agent:` message; it never falls back to you. Mergify refuses the
 App's commands (it lacks write access), so `prt` and `pr-label-audit` post
 `@mergifyio` comments with `AGENT_BOT_OFF=1`.
 
+Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
+`~/.claude/bin` first on the PATH the Claude app starts sessions with (dotfiles'
+`.zprofile`). Apply on a Mac: `yadm status` shows no ` M .zprofile` (if it does,
+`yadm checkout -- .zprofile`), then quit and relaunch the Claude app. Check, in a
+session: `~/.claude/bin/self-check`; its `gh for agents` row reads `ok`, or `bad`
+naming the `gh` in the way and the fix.
+
 Which identity is live:
 
 ```bash
