@@ -1346,3 +1346,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261216t215545z
 - credential line shows every session while something is broken credential check lives in session-start-jobs.py, not a new hook ([#637](https://github.com/mark-brannan/claude/pull/637))
+
+### 20261217t021636z
+- lib/status.py: a status's value is its printed word (OK/WARN/FAIL); github-limits no-limit rows are OK and 100% is FAIL; prose-accept errored runs print FAIL; shell tools get a comment pointer, not a shared shell file ([#642](https://github.com/mark-brannan/claude/pull/642))
