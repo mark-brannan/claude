@@ -33,8 +33,8 @@ The id's shape, sources and open questions: [work-item-id.md](work-item-id.md).
 
 | Rule | Code |
 |---|---|
-| The id has the shape [work-item-id.md](work-item-id.md) gives, created by the agent at write time, fire and forget, never edited, never reused | `card-id`, `work-item create` |
-| Each item's id is made once, by its creator before the write, and held; a second write of the same id is refused by the store, never retried with a fresh id | `work-item create` refuses an existing id |
+| Shaped as [work-item-id.md](work-item-id.md) gives; made by the agent at write time, fire and forget, never edited, never reused | `card-id`, `work-item create` |
+| Each item's id is made once by its creator and held; the store refuses a second write of the same id | `work-item create` refuses an existing id |
 | One id for the item's whole life: the sessions that touch it are listed on it in order, and the Stop hook updates the item it touched instead of writing one per session | the log |
 | The id is the Identifier layer; the file path, shard and board line are Data and may change under it | — |
 | The id is opaque and the file is the lookup: nothing parses the id; the date is the create line's timestamp, the title the brief's first line, the link the `home=` fact; no slug, no second identifier | `work-item show` |
