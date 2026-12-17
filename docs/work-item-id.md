@@ -41,7 +41,7 @@ store, measured 2026-12-17); every one issued after is 22.
 | No separator, letters and digits only | "if we keep a shorter ID, that has no hyphens … pure alpha numeric" | roll.md#20261001t064414z |
 | Fire and forget: no lock, no sleep, no look at the store | "Fire and forget and coutn on the power of probability" · "mint and trust the probabalistic uniqueness of what you jsut got." | typed/c5c2301d 2026-10-01T07:21:14Z, 07:22:00Z |
 | Never edited, never reused; a closed item's file may be deleted, git keeps it | "we must treat them as immutable and 'eternal'" · "We can certainly delete our old things when we're sure we dont' need them" | roll.md#20261001t171953z, #20261002t004851z |
-| Made once and held: a session creates an id once and holds it, and the store refuses a second write of the same id | "Use the spec's pick", answering what was open question 1, whose pick this row is | typed/c566b0f6 2026-12-17T02:58Z |
+| Made once and held: the store refuses a second write of the same id | "Use the spec's pick", answering the open question of what the lifecycle's same-second row becomes; this row is that pick | typed/c566b0f6 2026-12-17T02:58Z |
 | Opaque: recognising an id is allowed; drawing a meaning from it is never an invariant or business logic | "ID's should be treated as opaque. … it happens to but we do not \"know\" that it does." · "Confirming \"this is a valid ID\" is an acceptable form of 'parse'. … no \"business logic\" should ever depend on that form of parsing" | roll.md#20261001t213901z; typed/67be3625 2026-12-17 |
 
 Why random hex and not the clock's sub-second digits: back-to-back creates can
