@@ -120,6 +120,11 @@ class Jobs(Base):
             f.write(f"=== {stamp(NOW)} clone-ff\nb: half\n")
         self.assertEqual(self.texts(self.gather()), [("job clone-ff", "a: found")])
 
+    def test_a_job_added_within_one_period_is_not_yet_a_fault(self):
+        self.job("fresh", cron="10 * * * *", ended=None)
+        os.utime(self.home / ".config/jobs", (NOW - 3600, NOW - 3600))
+        self.assertEqual([t for t in self.texts(self.gather()) if t[0] == "job fresh"], [])
+
     def test_missing_and_stale_runs(self):
         self.job("never", ended=None)
         self.job("daily", ended=NOW - 3 * DAY)
@@ -302,7 +307,7 @@ class GitHub(Base):
         self.assertIn(("github alpha", "open security alerts: 2 dependabot"), got)
         self.assertTrue(any("secret-scanning alerts of owner/alpha check broke" in t for _, t in got))
         self.assertTrue(any("code-scanning alerts of owner/alpha check broke" in t for _, t in got))
-        self.assertIn(("github ghost", "no clone at ~/ghost, so its GitHub name is unknown"), got)
+        self.assertFalse(any(s == "github ghost" for s, _ in got))  # listed, never cloned here: not assigned here
         self.assertEqual(sum(1 for s, _ in got if s == "github alpha"), 5)  # listed twice, read once
 
     def test_a_feature_that_is_off_is_no_item(self):

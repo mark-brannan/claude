@@ -181,23 +181,29 @@ def job_items(home, now, host=None):
             jobs, bad = parse_jobs(f.read(), host)
     except FileNotFoundError:
         return []  # no scheduled jobs on this machine (a cloud session)
+    try:
+        added = os.path.getmtime(os.path.join(home, ".config", "jobs"))
+    except OSError:
+        added = 0
     out = [item("jobs", "~/.config/jobs", f"line {n} is not `name timeout [host=] m h dom mon dow command`",
                 key=f"badline:{n}") for n in bad]
     for name, cron in jobs:
         src = f"job {name}"
         try:
-            out += _one_job(d, name, cron, now, src)
+            out += _one_job(d, name, cron, now, src, added)
         except Exception as e:  # noqa: BLE001 -- one job's breakage is its own item
             out.append(broke("jobs", f"job {name}", e, scope=f"jobs:{name}", source=src))
     return out
 
 
-def _one_job(d, name, cron, now, src):
+def _one_job(d, name, cron, now, src, added=0):
     sc = f"jobs:{name}"
     try:
         with open(os.path.join(d, f"{name}.last"), encoding="utf-8", errors="replace") as f:
             rec = json.loads(f.read(65536))
     except FileNotFoundError:
+        if now - added < stale_after(cron):
+            return []  # added to the config within one period: not yet due, so not a fault
         return [item("jobs", src, "no run recorded", key="norun", scope=sc)]
     except ValueError:
         rec = None
@@ -402,8 +408,7 @@ def repo_items(name, home, run=gh):
     sc = f"github:{name}"
     src = f"github {name}"
     if not os.path.isdir(os.path.join(clone, ".git")):
-        return [item("github", src, f"no clone at ~/{name}, so its GitHub name is unknown",
-                     key=f"noclone:{name}", scope=sc)]
+        return []  # the lists name repos for every machine; one never cloned here is not assigned here
     slug = slug_of(clone)
     if not slug:
         return [item("github", src, f"~/{name} has no GitHub origin", key=f"noslug:{name}", scope=sc)]
