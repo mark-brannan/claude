@@ -1361,3 +1361,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261217t033059z
 - grind bands: margin in dollars with no one-point floor; drain is margin 0; target is budget less CI's share; no-meter batches keep the bands, no reserve guard; band log lines record batch dollars Undo: edit skills/grind/SKILL.md §3 ([#649](https://github.com/mark-brannan/claude/pull/649))
+
+### 20261217t051538z
+- claude#639: made-once row drops 'never retried with a fresh id' to match the answered pick; step-ahead stays open in the spec (no PR, branch detached)
