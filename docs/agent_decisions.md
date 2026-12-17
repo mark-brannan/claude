@@ -1370,3 +1370,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261217t065309z
 - Kept grind plans: a card source's version is its newest log stamp; a file's is its 12-hex last commit; an unreadable source logs nothing; built_usd splits the build session's cost evenly across its plans; no expiry on kept plans; stops move to one taken= share= clock= [allow=] line on the parent. Undo: revert the graded/kept tools and skills/grind §5-§6 edits ([#652](https://github.com/mark-brannan/claude/pull/652))
+
+### 20261217t070456z
+- A batch parent (driver= in its log) is a grind item, leased like a child; non-grind cards keep the registry and the hour's window; a done job no longer frees a grind item's holder; driver-start claims the parent as the new session and drops the claude-agents name check; an unreadable lease is unknown, never lapsed. Undo: drop driver from is_grind in bin/work-item ([#653](https://github.com/mark-brannan/claude/pull/653))
