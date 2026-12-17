@@ -1355,3 +1355,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261217t032830z
 - The distributed grind spec names the work items that build its rows by a short italic name, never by id. Undo: edit the names ([#647](https://github.com/mark-brannan/claude/pull/647))
+
+### 20261217t032837z
+- The distributed grind spec cites each decisions line once per section, not per row. Undo: add a citation column ([#647](https://github.com/mark-brannan/claude/pull/647))
