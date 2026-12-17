@@ -237,7 +237,7 @@ def delta(now, prev, good):
     """good: "up", "down", or None when no direction is wanted (the delta stays uncoloured)."""
     if prev not in (None, 0) and now is not None:
         pct = (now - prev) / prev * 100
-        cls = "flat" if good is None or abs(pct) < 1 else "good" if (pct > 0) == (good == "up") else "bad"
+        cls = "flat" if good is None or abs(pct) < 1 else "good" if (pct > 0) == (good == "up") else "bad"  # not a status: a trend's CSS class
         return f'<small class="{cls}">{"+" if pct >= 0 else ""}{pct:.0f}% vs prior</small>'
     if prev is not None:
         return '<small class="flat">prior: ' + fmt(prev) + '</small>'

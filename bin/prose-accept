@@ -42,6 +42,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 import gitrun  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
+from status import FAIL, OK, line  # noqa: E402
 PROSE_FILE = "CLAUDE.md"
 WORKTREE = "WORKTREE"
 HEADER = "Contents of ~/.claude/CLAUDE.md (user's private global instructions for all projects):\n\n"
@@ -204,7 +205,7 @@ def log_runs(records, judge_model):
         os.makedirs(d, exist_ok=True)
         with open(os.path.join(d, NAME + ".jsonl"), "a", encoding="utf-8") as f:
             for r in records:
-                outcome = "error" if r.get("error") else "pass" if r["passed"] else "fail"
+                outcome = "error" if r.get("error") else "pass" if r["passed"] else "fail"  # not a status: the headless-runs log's own field
                 f.write(json.dumps({"ts": when.stamp(), "what": NAME, "model": r["model"],
                                     "total_cost_usd": r["cost"], "outcome": outcome, "scenario": r["scenario"],
                                     "ref": r["ref"], "judge_model": judge_model}) + "\n")
@@ -280,11 +281,11 @@ def main(argv=None):
     print(table(records, refs, models, scs))
     for r in records:
         if r.get("error"):
-            print("\nerror  %s %s %s: %s" % (r["scenario"], r["ref"], r["model"], r["error"]))
+            print("\n" + line(FAIL, "%s %s %s: %s" % (r["scenario"], r["ref"], r["model"], r["error"])))
         elif a.answers or not r["passed"]:
             why = "" if r["passed"] else "  failed: " + "; ".join(r["failed"])
-            print("\n%s  %s %s %s%s\n  %s" % ("pass" if r["passed"] else "FAIL", r["scenario"], r["ref"],
-                                              r["model"], why, (r["answer"] or "").replace("\n", "\n  ")))
+            print("\n" + line(OK if r["passed"] else FAIL, "%s %s %s%s\n  %s" % (
+                r["scenario"], r["ref"], r["model"], why, (r["answer"] or "").replace("\n", "\n  "))))
     return 0
 
 
