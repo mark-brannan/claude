@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """SessionStart: one line when the latest github-limits snapshot has a row
-at warn or over; silent below warn or when the snapshot is more than two days old.
+at WARN or FAIL (lib/status.py); silent below WARN or when the snapshot is more than two days old.
 
 Reads only ~/.local/state/github-limits/snapshots.jsonl (written daily by
 bin/github-limits-snapshot): no network, no git.
@@ -43,10 +43,11 @@ def stale(rec):
 
 
 def line(rec):
-    rows = [r for r in rec["rows"] if isinstance(r, dict) and r.get("status") in ("warn", "over")]
+    from status import FAIL, WARN  # lib/, on sys.path above
+    rows = [r for r in rec["rows"] if isinstance(r, dict) and r.get("status") in (WARN, FAIL)]
     if not rows:
         return None
-    rows.sort(key=lambda r: (r["status"] != "over", -(r.get("used") or 0)))
+    rows.sort(key=lambda r: (r["status"] != FAIL, -(r.get("used") or 0)))
     r = rows[0]
     used = r.get("used")
     pct = "" if used is None else f" ({used:.0%})"

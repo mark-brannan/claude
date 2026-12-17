@@ -34,6 +34,7 @@ import os
 import re
 
 import config
+from status import OK, WARN
 
 KB_PER_GB = 1024 * 1024
 
@@ -113,7 +114,7 @@ def refusal(room=True):
 
 
 def row(proc=None, floor=None):
-    """self-check's memory row: (status, value), or None when /proc/meminfo
+    """self-check's memory row: (lib/status.py status, value), or None when /proc/meminfo
     is unreadable (not Linux), so the row is left out rather than warned."""
     info = meminfo(proc)
     if info is None:
@@ -124,7 +125,7 @@ def row(proc=None, floor=None):
     value = "%.1f GB free of %.0f GB (RAM+swap) · pressure %s" % (
         gb(free), gb(total), "%.0f%% avg10" % p if p is not None else "unread")
     floor = floor_gb() if floor is None else floor
-    return ("warn" if floor is not None and gb(free) < floor else "ok", value)
+    return (WARN if floor is not None and gb(free) < floor else OK, value)
 
 
 def _limit(key):

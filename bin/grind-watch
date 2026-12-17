@@ -123,7 +123,7 @@
 # `noise:` and the last logged ratio.
 #
 # preflight checks what a batch's plans need before any is drafted, a line
-# each, `ok` or `FAIL`: GitHub's GraphQL and core quota against
+# each, lib/status.py's `OK` or `FAIL`: GitHub's GraphQL and core quota against
 # limits.grind.graphql_floor; the commit signing key, when commits are
 # signed with ssh, among the login's signing keys on GitHub; node and npm on
 # this host for each --repo with a package.json; and no live claim from
@@ -153,6 +153,7 @@ try:
     import config  # noqa: E402
     import sidlive  # noqa: E402
     import state  # noqa: E402
+    from status import FAIL, OK  # noqa: E402
 except ImportError:
     sys.exit("grind-watch: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -635,17 +636,17 @@ def check_quota(floor, gh=gh_run):
     except (ValueError, KeyError, TypeError):
         res = None
     if not isinstance(res, dict):
-        return ["FAIL quota: gh api rate_limit gave no answer; every PR step reads GitHub"]
+        return [f"{FAIL} quota: gh api rate_limit gave no answer; every PR step reads GitHub"]
     lines = []
     for name in ("graphql", "core"):
         r = res.get(name) or {}
         left, reset = r.get("remaining"), r.get("reset")
         at = time.strftime("%H:%MZ", time.gmtime(reset)) if isinstance(reset, (int, float)) else "?"
         if not isinstance(left, int) or left < floor:
-            lines.append(f"FAIL quota {name}: {left} left, under {floor} (limits.grind.graphql_floor, one floor for both quotas), resets {at}:"
+            lines.append(f"{FAIL} quota {name}: {left} left, under {floor} (limits.grind.graphql_floor, one floor for both quotas), resets {at}:"
                          " plans that read PRs wait for the reset")
         else:
-            lines.append(f"ok quota {name}: {left} of {r.get('limit')} left, resets {at}")
+            lines.append(f"{OK} quota {name}: {left} of {r.get('limit')} left, resets {at}")
     return lines
 
 
@@ -663,10 +664,10 @@ def key_body(key):
 
 def check_signing(gitcfg=git_config, gh=gh_run):
     if gitcfg("commit.gpgsign") != "true":
-        return ["ok signing: commits are not signed on this host"]
+        return [f"{OK} signing: commits are not signed on this host"]
     fmt = gitcfg("gpg.format") or "openpgp"
     if fmt != "ssh":
-        return [f"ok signing: gpg.format {fmt}, not checked here"]
+        return [f"{OK} signing: gpg.format {fmt}, not checked here"]
     key = gitcfg("user.signingkey")
     body = key_body(key)
     code, login = gh(["api", "user", "-q", ".login"])
@@ -677,22 +678,22 @@ def check_signing(gitcfg=git_config, gh=gh_run):
     except (ValueError, AttributeError, TypeError):
         known = None
     if code2 or known is None:
-        return ["FAIL signing: GitHub's signing keys for the login could not be read"]
+        return [f"{FAIL} signing: GitHub's signing keys for the login could not be read"]
     if body and body in known:
-        return [f"ok signing: the key git signs with is {login}'s on GitHub"]
-    return [f"FAIL signing: the key git signs with ({key or 'none set'}) is not among {login}'s signing keys on"
+        return [f"{OK} signing: the key git signs with is {login}'s on GitHub"]
+    return [f"{FAIL} signing: the key git signs with ({key or 'none set'}) is not among {login}'s signing keys on"
             " GitHub: every push here reads unsigned; plans that push run on a host whose key is, or wait"]
 
 
 def check_node(repos, gh=gh_run, which=shutil.which):
     need = [r for r in repos if gh(["api", f"repos/{r}/contents/package.json", "--silent"])[0] == 0]
     if not need:
-        return [f"ok node: none of {len(repos)} repos has a package.json"]
+        return [f"{OK} node: none of {len(repos)} repos has a package.json"]
     missing = [t for t in ("node", "npm") if not which(t)]
     if missing:
-        return [f"FAIL node: {' and '.join(missing)} missing on this host, and these repos need it: "
+        return [f"{FAIL} node: {' and '.join(missing)} missing on this host, and these repos need it: "
                 + " ".join(need) + "; their plans run on a host that has it, or drop"]
-    return [f"ok node: node and npm here for {len(need)} repos"]
+    return [f"{OK} node: node and npm here for {len(need)} repos"]
 
 
 def claim_lines(ref):
@@ -713,10 +714,10 @@ def check_claims(prs, read=claim_lines):
         for line in read(ref):
             f = line.split("\t")
             if f[0] == "live" and len(f) >= 4:
-                lines.append(f"FAIL claim: {ref} held by {f[1]} ({f[3]} ago): leave it out; its holder works it")
+                lines.append(f"{FAIL} claim: {ref} held by {f[1]} ({f[3]} ago): leave it out; its holder works it")
             elif line.startswith("unverified"):
-                lines.append(f"FAIL claim: {ref} {line}: leave it out until it reads")
-    return lines or [f"ok claims: no live claim on {len(prs)} PRs"]
+                lines.append(f"{FAIL} claim: {ref} {line}: leave it out until it reads")
+    return lines or [f"{OK} claims: no live claim on {len(prs)} PRs"]
 
 
 def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None):
@@ -864,7 +865,7 @@ def main(argv):
         lines = (check_quota(int(minutes_of("graphql_floor", "requests"))) + check_signing() + check_node(a.repo)
                  + check_claims(a.pr))
         print("\n".join(lines))
-        return 1 if any(l.startswith("FAIL") for l in lines) else 0
+        return 1 if any(l.startswith(FAIL) for l in lines) else 0
 
     if a.cmd == "pr":
         if not REF.fullmatch(a.ref):

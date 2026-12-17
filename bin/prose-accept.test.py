@@ -181,7 +181,7 @@ class RunTest(unittest.TestCase):
             code, out = self.run_main("--runs", "1")
             self.assertEqual(code, 0)
             self.assertIn("(1 err)", out)
-            self.assertRegex(out, r"error\s+s2 WORKTREE haiku: subject .*(No such file|Permission denied)")
+            self.assertRegex(out, r"FAIL\s+s2 WORKTREE haiku: subject .*(No such file|Permission denied)")
 
     def test_is_error_carries_the_cli_reason(self):
         fake = Path(self.repo) / "fake-claude"

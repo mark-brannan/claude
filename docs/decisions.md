@@ -19,6 +19,25 @@ maintainer's words.
   an id outlives the code that reads it and agents drifted this one
   ([iada](../skills/iada/SKILL.md)).
 
+- 2026-12-17 — a grind budget is measured by the batch's own meter, its
+  own sessions' dollars, with other work assumed to run beside it;
+  `pace` and `drain` read the account meter once, at the order, to size
+  the budget, and keep it after that only as the reserve guard, because
+  the account meter moved a 1% batch to its target before any child
+  started ([distributed grind](distributed-grind.md)).
+- 2026-12-17 — grind plans are built ahead of time and kept in a shared
+  queue in the state repo; a machine takes one child by an atomic push to
+  origin, as a lease that lapses when not renewed, and a child whose
+  grading source has moved goes back to the survey, because claims synced
+  on the end-of-turn push let two machines claim one card ([distributed grind](distributed-grind.md)).
+- 2026-12-17 — a card an agent wrote on its own is RED for grind until the
+  user confirms it, because the 12-17 test ran a card written from a
+  thread where the user had rejected its reasoning ([distributed grind](distributed-grind.md)).
+- 2026-12-17 — liveness across machines is read from the lease on origin,
+  never from one machine's session list, and a successor starts only once
+  the lease has lapsed, because a live driver was read as DEAD from another
+  machine's view ([distributed grind](distributed-grind.md)).
+
 - 2026-12-16 — worker and fixer models (current thinking): a mechanical
   fix (a red check, lint or type errors, a conflict or rebase, a small
   review nit) runs on Sonnet; prose, governing documents and nuanced
