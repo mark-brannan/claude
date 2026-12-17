@@ -5,7 +5,7 @@ is the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
-- 2026-12-17 — work-item id: a session creates an id once and holds it,
+- 2026-12-17 — work-item id: each item's id is made once, by its creator, and held,
   and the store refuses a second write of the same id; the same-second
   idempotency row goes, because with random hex two creates in one
   session-second get two ids ([spec](work-item-id.md),
