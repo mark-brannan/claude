@@ -20,7 +20,8 @@
 #
 # The session defaults to $CLAUDE_CODE_SESSION_ID; outside a session, with none
 # given, it lists the newest sessions with hook records to pick from.
-# --offline skips the fetch of origin/main. Exit 1 when any row is bad, 0 otherwise, 2 on usage.
+# --offline skips the fetch of origin/main. Exit 1 when any row is FAIL, 0 otherwise, 2 on usage.
+# Row statuses are lib/status.py's OK, WARN, FAIL.
 # Python 3 stdlib only; needs lib/ beside it or in ~/.claude/lib (exit 3 if not).
 import argparse
 import collections
@@ -44,6 +45,8 @@ try:
     import memfloor  # noqa: E402
     import needs_a_hand  # noqa: E402
     import state  # noqa: E402
+    import status  # noqa: E402
+    from status import FAIL, OK, WARN  # noqa: E402
     import when as when_  # noqa: E402
 except ImportError:
     print("%s: lib/ not found (looked beside the tool and in ~/.claude/lib)" % NAME, file=sys.stderr)
@@ -63,11 +66,11 @@ def live_row(fetch):
     fetched = git("fetch", "-q", "origin", "main", timeout=20) is not None if fetch else None
     branch = git("rev-parse", "--abbrev-ref", "HEAD")
     if branch is None:
-        return ("bad", "%s is not a git clone" % LIVE)
+        return (FAIL, "%s is not a git clone" % LIVE)
     sha = git("rev-parse", "--short", "HEAD")
     main = git("rev-parse", "--short", "origin/main")
     if main is None:
-        return ("bad", "%s @ %s, no origin/main" % (branch, sha))
+        return (FAIL, "%s @ %s, no origin/main" % (branch, sha))
     track = git("for-each-ref", "--format=%(upstream:track)", "refs/heads/" + branch) or ""
     counts = git("rev-list", "--left-right", "--count", "HEAD...origin/main")
     ahead, behind = (int(n) for n in counts.split()) if counts else (0, 0)
@@ -77,28 +80,28 @@ def live_row(fetch):
     if fetched is not True:
         value += ", not fetched" if fetched is None else ", fetch failed (origin/main may be stale)"
     if branch != "main" or behind or "gone" in track:
-        return ("bad", value)
-    return ("warn" if ahead or fetched is not True else "ok", value)
+        return (FAIL, value)
+    return (WARN if ahead or fetched is not True else OK, value)
 
 
 def dirty_row():
     out = git("status", "--porcelain")
     if out is None:
-        return ("bad", "git status failed")
+        return (FAIL, "git status failed")
     paths = [line[3:] for line in out.splitlines()]
     if not paths:
-        return ("ok", "clean")
-    return ("warn", "%d: %s" % (len(paths), ", ".join(paths[:5]) + (" ..." if len(paths) > 5 else "")))
+        return (OK, "clean")
+    return (WARN, "%d: %s" % (len(paths), ", ".join(paths[:5]) + (" ..." if len(paths) > 5 else "")))
 
 
 def stale_untracked_row(sr, now):
     """State-repo files untracked for over a day: the Stop hook commits
     everything else, so these are what it holds back, or what it never ran on."""
     if not sr:
-        return ("ok", "no state repo here")
+        return (OK, "no state repo here")
     p = gitrun.run("-C", sr, "ls-files", "-z", "--others", "--exclude-standard", errors="surrogateescape")
     if p.returncode:
-        return ("bad", "git ls-files failed in %s" % sr)
+        return (FAIL, "git ls-files failed in %s" % sr)
     old = []
     for path in filter(None, p.stdout.split("\0")):
         try:
@@ -107,8 +110,8 @@ def stale_untracked_row(sr, now):
         except OSError:
             pass
     if not old:
-        return ("ok", "none over a day")
-    return ("warn", "%d: %s" % (len(old), ", ".join(sorted(old)[:5]) + (" ..." if len(old) > 5 else "")))
+        return (OK, "none over a day")
+    return (WARN, "%d: %s" % (len(old), ", ".join(sorted(old)[:5]) + (" ..." if len(old) > 5 else "")))
 
 
 def hook_records(transcript):
@@ -163,7 +166,7 @@ def ago(t, now):
 
 def hook_rows(recs, now):
     if not recs:
-        return [("bad", "none in this transcript"), ("bad", "-")]
+        return [(FAIL, "none in this transcript"), (FAIL, "-")]
     by_event = collections.Counter(r["event"] for r in recs)
     failed = sum(1 for r in recs if r["exit"] not in (None, 0))
     counts = ", ".join("%s %d" % kv for kv in sorted(by_event.items()))
@@ -171,8 +174,8 @@ def hook_rows(recs, now):
         counts += "; %d non-zero exits" % failed
     # A record lands only when a hook prints something, so its age says nothing about liveness.
     last, t = recs[-1], when(recs[-1]["ts"])
-    return [("warn" if failed else "ok", counts),
-            ("ok", "%s %s, %s" % (last["name"], last["type"], ago(t, now)))]
+    return [(WARN if failed else OK, counts),
+            (OK, "%s %s, %s" % (last["name"], last["type"], ago(t, now)))]
 
 
 def cache_row(state_dir, sid, last_record, last_evt, now):
@@ -185,16 +188,16 @@ def cache_row(state_dir, sid, last_record, last_evt, now):
         with open(path, encoding="utf-8") as fh:
             cache = json.load(fh)
     except (OSError, ValueError):
-        return ("bad", "no cache at %s" % path)
+        return (FAIL, "no cache at %s" % path)
     t, hook_t, evt_t = when(cache.get("updated_at")), when(last_record), when(last_evt)
     value = "%s, %s" % (cache.get("last_event", "?"), ago(t, now))
     if t is None:
-        return ("bad", value)
+        return (FAIL, value)
     if evt_t and (evt_t - t).total_seconds() > CACHE_BEHIND_EVENT_SECONDS:
-        return ("bad", value + ", %ds behind the last tool result or prompt" % (evt_t - t).total_seconds())
+        return (FAIL, value + ", %ds behind the last tool result or prompt" % (evt_t - t).total_seconds())
     if hook_t and (hook_t - t).total_seconds() > STALE_CACHE_SECONDS:
-        return ("bad", value + ", older than the last hook record")
-    return ("ok", value)
+        return (FAIL, value + ", older than the last hook record")
+    return (OK, value)
 
 
 state_dir = state.state_dir
@@ -203,7 +206,7 @@ state_dir = state.state_dir
 def hand_run_row(transcript, sid, cwd):
     """metrics-live.py as PostToolUse wires it, against a scratch state repo, stderr kept."""
     if not os.path.isfile(HOOK):
-        return ("bad", "%s missing" % HOOK)
+        return (FAIL, "%s missing" % HOOK)
     payload = json.dumps({"session_id": sid, "transcript_path": transcript, "cwd": cwd,
                           "hook_event_name": "PostToolUse", "tool_name": "Bash",
                           "tool_input": {"command": "true"}})
@@ -214,7 +217,7 @@ def hand_run_row(transcript, sid, cwd):
             p = subprocess.run([sys.executable, HOOK, "posttooluse", "0", "show"], input=payload, env=env,
                                capture_output=True, text=True, timeout=60)
         except subprocess.TimeoutExpired:
-            return ("bad", "timed out after 60s")
+            return (FAIL, "timed out after 60s")
     try:
         msg = json.loads(p.stdout).get("systemMessage", "") if p.stdout.strip() else ""
     except ValueError:
@@ -224,8 +227,8 @@ def hand_run_row(transcript, sid, cwd):
         p.returncode, "%d lines" % len(msg.splitlines()) if msg else "empty",
         repr(err[0][:80]) if err else "empty")
     if p.returncode or err:
-        return ("bad", value)
-    return ("ok" if msg else "warn", value)
+        return (FAIL, value)
+    return (OK if msg else WARN, value)
 
 
 def needs_a_hand_row(items=None):
@@ -233,11 +236,11 @@ def needs_a_hand_row(items=None):
     try:
         items = needs_a_hand.gather(save=False) if items is None else items
     except Exception as e:  # noqa: BLE001 -- one row's failure is that row, not the table's
-        return ("bad", "needs-a-hand could not run: %s: %s" % (type(e).__name__, e))
+        return (FAIL, "needs-a-hand could not run: %s: %s" % (type(e).__name__, e))
     if not items:
-        return ("ok", "nothing")
+        return (OK, "nothing")
     n = len(items)
-    return ("warn", "%d item%s, oldest %d d; run `needs-a-hand`" % (n, "" if n == 1 else "s", items[0]["age_days"]))
+    return (WARN, "%d item%s, oldest %d d; run `needs-a-hand`" % (n, "" if n == 1 else "s", items[0]["age_days"]))
 
 
 def gh_row(env=None, which=shutil.which, exists=os.path.exists):
@@ -246,29 +249,29 @@ def gh_row(env=None, which=shutil.which, exists=os.path.exists):
     one agents get; elsewhere (cron, a terminal) the PATH differs and says nothing about them."""
     env = os.environ if env is None else env
     if env.get("CLAUDECODE") != "1":
-        return ("ok", "not in a session; run inside one to judge")
+        return (OK, "not in a session; run inside one to judge")
     found = which("gh", path=env.get("PATH", ""))
     if not found:
-        return ("bad", "no gh on PATH")
+        return (FAIL, "no gh on PATH")
     if not exists(os.path.join(os.path.dirname(os.path.realpath(found)), "gh-agent")):
-        return ("bad", "%s is the first gh on PATH, not ~/.claude/bin/gh: agents post as you; put ~/.claude/bin first on PATH, relaunch the app" % found)
+        return (FAIL, "%s is the first gh on PATH, not ~/.claude/bin/gh: agents post as you; put ~/.claude/bin first on PATH, relaunch the app" % found)
     token = env.get("GH_TOKEN", "")
     if token and not token.startswith("ghs_"):
-        return ("warn", "router first, but GH_TOKEN is set: agents post as you")
+        return (WARN, "router first, but GH_TOKEN is set: agents post as you")
     if env.get("AGENT_BOT_OFF", "") not in ("", "0"):
-        return ("warn", "router first, but AGENT_BOT_OFF is set: agents post as you")
+        return (WARN, "router first, but AGENT_BOT_OFF is set: agents post as you")
     secrets = env.get("AGENT_BOT_SECRETS") or os.path.expanduser("~/.config/secrets/agent-bot.env")
     if not exists(secrets):
-        return ("warn", "router first, but no App secret at %s: agents post as you" % secrets)
-    return ("ok", "router first: agents post as the App")
+        return (WARN, "router first, but no App secret at %s: agents post as you" % secrets)
+    return (OK, "router first: agents post as the App")
 
 
 def hook_errors_row(sd, rows=None):
     """Hooks that traced a swallowed error in the last day (lib/hooktrace.py)."""
     rows = hooktrace.recent(sd) if rows is None else rows
     if not rows:
-        return ("ok", "none traced in the last day")
-    return ("warn", "%d: %s" % (len(rows), hooktrace.summary(rows)))
+        return (OK, "none traced in the last day")
+    return (WARN, "%d: %s" % (len(rows), hooktrace.summary(rows)))
 
 
 # Orphaned interop Relays seen alive before accept4 failed: 124. /proc/<pid>/comm reads
@@ -292,8 +295,8 @@ def wsl_row(comms, buddyinfo):
     if relays > RELAY_MAX:
         fixes.append("leaked, cleared by: wsl.exe --shutdown")
     if fixes:
-        return ("warn", value + "; " + "; ".join(fixes))
-    return ("ok", value)
+        return (WARN, value + "; " + "; ".join(fixes))
+    return (OK, value)
 
 
 def wsl_inputs():
@@ -344,7 +347,7 @@ def recent_sessions(now, n=5, scan=50):
 
 def table(rows):
     w = max(len(r[0]) for r in rows)
-    return "\n".join("%-4s  %-*s  %s" % (s, w, label, value) for label, s, value in rows)
+    return "\n".join("%s  %-*s  %s" % (status.cell(s), w, label, value) for label, s, value in rows)
 
 
 def main(argv):
@@ -372,15 +375,15 @@ def main(argv):
                                               last_event(transcript), now)),
                  ("metrics hook by hand", *hand_run_row(transcript, sid, os.getcwd()))]
     elif sid:
-        rows.append(("transcript", "bad", "no single transcript for session %r" % sid))
+        rows.append(("transcript", FAIL, "no single transcript for session %r" % sid))
     else:
-        rows.append(("session", "warn", "none given; pass one of the newest below"))
+        rows.append(("session", WARN, "none given; pass one of the newest below"))
 
     print("%s  session %s  %s\n" % (NAME, (sid or "-")[:8], when_.stamp(now.timestamp())))
     print(table(rows))
     if not sid:
         print("\n" + "\n".join("  " + s for s in recent_sessions(now)))
-    return 1 if any(s == "bad" for _, s, _ in rows) else 0
+    return status.exit_code(s for _, s, _ in rows)
 
 
 if __name__ == "__main__":
