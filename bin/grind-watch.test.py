@@ -13,7 +13,9 @@
 # the clock and the live cost each stop once. stopped: a stop= log line or a
 # passed clock, never a word in the brief. pr: waits out OPEN, gives up at
 # the timeout (4) and on a second failed read (2).
-# The pacing bands: batch's METER line comes back every
+# The pacing bands read the batch's own dollars, never another session's,
+# each band from its own line, a drain's run straight to its hard stop.
+# batch's METER line comes back every
 # limits.grind.meter_minutes and only under --meter, a watch armed again
 # inside the window stays quiet; a driver given its parent prints WRAP and
 # STOP hard once each; wrapping is a wrap= or stop=hard line and no other
@@ -492,6 +494,15 @@ class ToolTest(Base):
         r = self.run_tool("stopped", "--clock", "1", P1)
         self.assertEqual((r.returncode, r.stdout), (1, "stopped: clock\n"))
 
+    def test_bands_need_both_dollars_and_the_split(self):
+        self.item(P1)
+        r = self.run_tool("batch", "--meter", "--once", "--target-usd", "20", P1)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("go together", r.stderr)
+        r = self.run_tool("batch", "--meter", "--once", "--target-usd", "20", "--margin-usd", "4", P1)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("needs --meter and --since", r.stderr)
+
     def test_the_bands_as_a_session_runs_them(self):
         self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-live")
         r = self.run_tool("batch", "--meter", "--once", P1)
@@ -585,6 +596,25 @@ class SpendTest(Base):
                                               attribute=attribute))
         self.assertEqual(out, ["METER 10:00Z 5.00 batch 30.00 others 70.00"])
         self.assertEqual(asked, [{"s1"}])
+
+    def test_the_band_reads_the_batch_dollars_never_the_others(self):
+        # The 2026-12-17 1% test reached its target before any child started:
+        # the bands read the account meter, which other sessions moved.
+        path = self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1")
+        parents = {P1: (path, gw.Seen(str(self.tmp / "p1.seen")))}
+        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", cost=lambda s: 5.0,
+                                              job=lambda s: None, now=1796378400, meter_minutes=10,
+                                              attribute=lambda d: (3.0, 500.0), bands=(20.0, 4.0)))
+        self.assertEqual(out, ["METER 10:00Z 5.00 batch 3.00 others 497.00 band run"])
+
+    def test_each_band_starts_at_its_line(self):
+        # target $20, margin $4: taper from 16, target at 20, wrap at 22, hard at 24.
+        got = {usd: gw.band(usd, 20.0, 4.0) for usd in (0, 15.99, 16, 19.99, 20, 21.99, 22, 23.99, 24, 90)}
+        self.assertEqual(got, {0: "run", 15.99: "run", 16: "taper", 19.99: "taper", 20: "target",
+                               21.99: "target", 22: "wrap", 23.99: "wrap", 24: "hard", 90: "hard"})
+
+    def test_a_drain_runs_until_its_hard_stop(self):
+        self.assertEqual([gw.band(usd, 50.0, 0.0) for usd in (0, 49.99, 50, 60)], ["run", "run", "hard", "hard"])
 
 
 class RatioTest(unittest.TestCase):

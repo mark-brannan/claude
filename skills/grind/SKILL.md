@@ -32,10 +32,10 @@ split into plans, the batch's stops, and what a grind driver runs,
 
 | budget | means |
 |---|---|
-| `15%` | that many points of the weekly meter, and in dollars at this week's measured ratio |
+| `15%` | that share of the week, in dollars at this week's measured ratio, spent by the batch's own sessions |
 | `$300` | dollars, as given |
-| `drain` | everything left before the reset, less `limits.grind.drain_reserve_pct`; its one band is the hard stop |
-| `pace` | the meter's lag behind an even spend to the reset; on pace, one line and no batch |
+| `drain` | everything left before the reset, less `limits.grind.drain_reserve_pct` and the other sessions' projected spend, sized at the order; its one band is the hard stop |
+| `pace` | the meter's lag behind an even spend to the reset, less the other sessions' projected spend, sized at the order; on pace, one line and no batch |
 | `all` | no budget: price the whole backlog and stop, no yes offered, no flag read (§5, "The whole backlog") |
 
 - `--until <time>` is the clock, read as local time at its next
@@ -68,8 +68,9 @@ The proposal, once, before anything is filed:
 /grind 15% --until 06:00   weekly meter 40% used, resets Tue 14:00 UTC
 ratio $20.00 per 1%, measured: $800.00 spent since the last reset / 40%
 budget 15% = $300, survey so far $8.00 (0.4%): $292.00 (14.6%) to split
-target: meter 55% · taper from 51% · wrap up at 57% · hard stop at 59%
-  margin 4 points, a quarter of the budget; the meter counts every session on the account
+target: batch $240.00 · taper from $180.00 · wrap up at $270.00 · hard stop at $300.00
+  the batch's own sessions' dollars, CI's 20% part taken off; margin $60.00, a quarter of the target
+  reserve guard: the account meter at 97% is a hard stop, whoever spent it
 clock 06:00 PST (14:00 UTC), 7h 10m · no PR cap
 room: 6.0 GB available (floor 2.0), load 0.10 per core of 16 (ceiling 0.75)
 preflight: quota ok · signing ok · node ok · claude#590 held by 75630ba6, left out
@@ -113,10 +114,10 @@ The end, once, complete:
 
 ```
 grind batch 22:50 to 06:14 PST · ended: target
-meter 40% to 56%: 1 over the target of 55%, inside the margin of 4
-spent $262.00 (13.1%) of $300 (15%), measured: drivers $185.00 (9.3%),
-CI review $65.00 (3.3%), survey and filing $12.00 (0.6%)
-the meter's rise beside it: other sessions $58.00 (2.9%), measured
+batch $242.00 (12.1%): $2.00 over the target of $240.00, inside the margin of $60.00
+spent $302.00 (15.1%) of $300 (15%), measured: drivers $230.00 (11.5%),
+CI review $60.00 (3.0%), survey and filing $12.00 (0.6%)
+meter 40% to 58%: other sessions $58.00 (2.9%) of its rise, measured
 
  #  Plan                 Children  Merged  Open  No PR  Not started     Est.  % wk   Actual  % wk
  1  land the open PRs          20      13     5      2            0  $100.00   5.0   $70.00   3.5
@@ -139,9 +140,11 @@ not started, 13, each ready again: tooling 25 to 30 · build 14 to 20 (target)
 bench never started, 1 plan, ready again: backlog close-outs
 ```
 
-An end outside the margin puts that first, in place of the meter line,
-with its cause: `meter 40% to 46%: 9 under the target of 55%, outside the
-margin of 4: out of work, bench empty at 03:10`.
+An end outside the margin says so in that line, with its cause: `batch
+$110.00 (5.5%): $130.00 under the target of $240.00, outside the margin
+of $60.00: out of work, bench empty at 03:10`. An end at the reserve
+guard says that: `batch $150.00 (7.5%): stopped by the reserve guard,
+meter 97%, other sessions $310.00 (15.5%) of its rise`.
 
 ## 3. The budget in dollars
 
@@ -163,62 +166,72 @@ reset the user names goes in as `--reset <time>` and its `reset=` in the
 log; otherwise ask once, in one line, before the proposal. `noise:` is
 under `limits.grind.ratio_min_pct` used: take the last logged ratio it
 names, or with none `plan.week_usd` over 100, config's estimate. The
-proposal says the ratio is measured and from what. A share larger than
-what is
-left, 100 less `percentUsed` less `limits.grind.drain_reserve_pct`, is
-cut to that, and the proposal says so. `pace` is a percent: the share of
-the week elapsed since the last reset, at the time the batch would end
-(the clock, or the reset when that is sooner; with no clock, now), less `percentUsed`, less the part of any batch still running that its
-drivers have not yet spent. A batch is running while one of its grind
-log's parents has a driver that is not dead, read as `driver-start`
-reads one, and `grind-watch stopped --clock <its logged clock> <parent>`
-says `clear`; a batch with no such parent has no unspent part. That part
-is its logged target less `percentUsed`, where that is above zero; for a
-batch logged with no meter, its logged live stop less the `cost_usd`
-summed over its parents' driver sessions, as its watch sums them, turned
-into a percent by this run's ratio. The meter does not see a running
-batch's spend until it is
-spent, and a second order would buy the same lag twice. Zero or
-less: print `pace: meter N%, even spend M%, on pace` and stop, before the
-survey; above zero, the proposal's budget line shows both figures. With no meter (the CLI, or a
-status other than `ok`), a percent converts by the last ratio a grind log
-recorded, or `plan.week_usd` over 100, and the proposal says which;
-`pace` and `drain` read `percentUsed` and cannot run: say so in one line
-and stop.
+proposal says the ratio is measured and from what.
 
-Those dollars count CI's review runs, and a driver's live figure does
-not. CI's part is measured from the same output,
-`jq '([.bot[].cost] | add) / ([.day[].cost] | add)'`, and the batch's live
-stop is the budget less that part. It is the stop only where there is no
-meter to read.
+The account meter is read for three things only: the ratio, the size of
+a `pace` or `drain` budget at the order, and the reserve guard while the
+batch runs (below). It never says where the batch stands against its
+budget: other sessions move it, and on 2026-12-17 a 1% batch met its
+target on the meter before any child started.
+
+A share larger than what is left, 100 less `percentUsed` less
+`limits.grind.drain_reserve_pct`, is cut to that, and the proposal says
+so. `pace` and `drain` are sized here, once, at the order, and are dollar
+budgets from then on, spent against the batch's own dollars like any
+other. Each is what is spare at the time the batch would end (the clock,
+or the reset when that is sooner; with no clock, now; a `drain`'s is the
+reset or `--until`), in points:
+
+- `pace`: the share of the week elapsed since the last reset at that
+  time, less `percentUsed`; `drain`: 100 less `percentUsed` less
+  `limits.grind.drain_reserve_pct`.
+- Less the other sessions' spend projected to that time at their rate
+  since the last reset: `percentUsed`, less what a running batch's own
+  sessions spent in it, over the hours since the reset, times the hours
+  from now to that time. Work outside the batch is assumed to keep
+  running beside it.
+- Less the part of any batch still running that it has not yet spent.
+  A batch is running while one of its grind log's parents has a driver
+  that is not dead, read as `driver-start` reads one, and
+  `grind-watch stopped --clock <its logged clock> <parent>` says
+  `clear`; a batch with no such parent has no unspent part. That part is
+  its logged target in dollars less its own dollars since its order
+  (`grind-watch spend --since <its order> <its parents>`'s batch part),
+  where that is above zero, turned into points by this run's ratio. A
+  batch logged with its target in meter points: that target less
+  `percentUsed`. The meter does not see a running batch's spend until it
+  is spent, and a second order would buy the same lag twice.
+
+Zero or less: print `pace: meter N%, even spend M%, on pace` (a
+`drain`: `drain: nothing spare before the reset`) and stop, before the
+survey; above zero, the proposal's budget line shows the figures and
+the others' projection. With no meter (the CLI, or a status other than
+`ok`), a percent converts by the last ratio a grind log recorded, or
+`plan.week_usd` over 100, and the proposal says which; `pace` and
+`drain` read `percentUsed` and cannot run: say so in one line and stop.
+
+Those dollars count CI's review runs, and the batch's own dollars, priced
+from this host's transcripts, do not. CI's part is measured from the same
+output, `jq '([.bot[].cost] | add) / ([.day[].cost] | add)'`, a share,
+and the batch's target is the budget less that share of it.
 
 ### The bands
 
-The budget is a target, and the meter says where the batch stands
-against it: the dollars a driver reports miss part of the spend. The
-target is the meter's reading at the order plus the budget in points, a
-dollar budget turned into points by the ratio. The margin is
-`limits.grind.margin_share` of the budget, rounded to whole points, at
-least 1 and at most `limits.grind.margin_max_pct`. The hard stop is never
-past 100 less `limits.grind.drain_reserve_pct`; where the target plus the
-margin would pass that line, the hard stop is that line and the target
-is that line less the margin, and the proposal says the target was
-lowered. A `drain` has no target, taper or wrap-up band: the run band
-holds until its hard stop, 100 less the reserve, and its proposal's
-target line reads `drain: no bands · hard stop at <line>%`. Its bands
-would sit a point apart, a point being the week's measured ratio in
-dollars, and brake on anyone's spend.
-Percent and `pace` orders keep every band.
-
-The meter counts every session on the account, this batch's or not, and
-so do the bands; the proposal says so. The log and the user never hear
-another session's spend as the batch's: before any stop or question a
-reading drives, from the proposal on,
+The budget is a target, and the batch's own dollars say where it stands
+against it: what its own sessions have spent since the order (this
+session's survey and filing, its drivers, their workers), as
 `~/.claude/bin/grind-watch spend --since <the order> <parent-id>...`
-splits the meter's rise by session, the batch's and the others', priced
-from the transcripts, and the line says that split, measured.
+splits it, priced from the transcripts. The target is the budget in
+dollars less CI's share (above). The margin is
+`limits.grind.margin_share` of the target, at most
+`limits.grind.margin_max_pct` points in dollars by the ratio. A `drain`
+has no taper or wrap-up band: its margin is 0, so the run band holds
+until its hard stop at the target, and its proposal's target line reads
+`drain: no bands · hard stop at $<target>`. What it leaves at the reset
+is lost, so it has nothing to slow for. Percent, dollar and `pace`
+orders keep every band.
 
-| the meter reads | band | the batch |
+| the batch's own dollars | band | the batch |
 |---|---|---|
 | under the target less the margin | run | every started plan admits work; one that ends or parks is replaced from the bench |
 | from there up to the target | taper | no bench plan starts; plans stop admitting one by one, fewest runnable first, spread evenly across the band |
@@ -226,16 +239,24 @@ from the transcripts, and the line says that split, measured.
 | the target plus half the margin | wrap up | a running child starts no new fix round or review and ends `left`, its PR open; the drivers walk |
 | the target plus the margin | hard stop | every driver stops its Workflow; a child still running ends `left`, its branch and PR kept |
 
+The watch (§7) prints the band with each reading. Another session's
+spend moves no band, and the log and the user never hear it as the
+batch's: a line that says what the account meter did says the split,
+the batch's part and the others', measured.
+
+**The reserve guard.** The account meter keeps one job while the batch
+runs: read at each of the watch's readings, at or past 100 less
+`limits.grind.drain_reserve_pct` it is the hard stop, whatever the
+batch's own dollars say, and the line says it was the guard and gives
+the split. With no meter there is no guard, and the bands hold as above.
+
 §7 has what this session writes at each band, and driver.md what a
 driver does with it. An end outside the margin, over or under, has
 missed, and the end's first line says by how much and why. The floor
 cannot be forced: a batch that runs out of work an agent can finish ends
 short and says so. The widths are pencil until a batch's log has measured
-what they guard against, from its `meter=` lines: how far the meter runs
-behind the spend, and how far it climbs after the target.
-
-With no meter there are no bands: the batch has one stop, the live stop
-in dollars, and the proposal shows that in place of the target line.
+what they guard against, from its `batch=` lines: how far the batch's
+dollars climb after the target, and how far the readings lag the spend.
 
 ## 4. Survey every backlog
 
@@ -408,11 +429,12 @@ an agent infers widens or narrows it.
      plan's repos, their own instructions' rules for a worker included.
 2. **Log.** Write `log/YYYY-MM-DDTHH-MM-grind.md` in the state repo, one
    per batch: the order, the ratio's `log:` line, the meter at the
-   order, the target
-   and each band's line in meter points (with no meter, the live stop in
-   dollars), the clock in epoch seconds, each parent id with its share,
+   order, a `pace` or `drain`'s sizing with the others' projection, the
+   target and each band's line in the batch's own dollars, the reserve
+   guard's line in meter points (none with no meter), the clock in epoch
+   seconds, each parent id with its share,
    or `bench` and its place in the order. Every later event is appended
-   as it happens, each meter reading among them; compaction will come.
+   as it happens, each reading among them; compaction will come.
 3. **Start.** `~/.claude/bin/driver-start --cwd <state repo checkout>
    --about "<plan>" <parent-id>`, one per started plan; a bench plan
    gets no driver until §7 starts it. It refuses with the
@@ -428,39 +450,43 @@ report says so and names the title bar's "Keep computer awake". Then one
 `Monitor` at the longest timeout it takes, and end the turn:
 
 ```sh
-~/.claude/bin/grind-watch batch --meter --since <the order, epoch seconds> --pr-cap <the PR cap, or 0> <the started parents' ids>
+~/.claude/bin/grind-watch batch --meter --since <the order, epoch seconds> --target-usd <the target> --margin-usd <the margin, 0 for a drain> --pr-cap <the PR cap, or 0> <the started parents' ids>
 ```
 
-With no meter, `--stop-usd <the batch's live stop>` takes the place of
-`--meter` and `--since`.
+The same with no meter: the bands read the batch's own dollars, which
+need none.
 
 Each line is one event, printed once however often the watch passes or
 is armed: a parent's new `stall=`, `stop=`, `walk=`, `status=done` and
 `outcome=denied` log lines, each after its parent's id, and the tool's
-own `METER`, `WAITING`, `DEAD`, `GONE`, `CAP` and `STOP budget` (its
-header has what each reads).
+own `METER`, `WAITING`, `DEAD`, `GONE` and `CAP` (its header has what
+each reads).
 
-- `METER <time> <dollars> batch <usd> others <usd>`: read the meter as
-  §3 has it, append `meter=<percent> usd=<the line's dollars>
-  batch=<usd> others=<usd>` to the grind log, and do what the reading's
-  band says (§3, "The bands"); a band it moves the batch to is told with
-  that split. Each line below is
+- `METER <time> <dollars> batch <usd> others <usd> band <band>`: read
+  the meter as §3 has it, for the reserve guard alone, and append
+  `meter=<percent> usd=<the line's dollars> batch=<usd> others=<usd>
+  band=<band>` to the grind log (no `meter=` with no meter). Do what the
+  line's band says (§3, "The bands"); a meter at or past the guard's
+  line is the hard stop whatever the band, and the hard stop's line says
+  `guard meter <percent>` and the split. Each line below is
   written with `~/.claude/bin/work-item log <parent-id>`, once per
   parent; a reading that has passed more than one band does each in
-  order. A read that fails is logged and made again at the next line.
+  order. A meter read that fails is logged and made again at the next
+  line; the band does not wait on it.
   - **Run.** A started plan that has ended (`walk=`, `status=done`) or
     parked (`WAITING`, `GONE`, a `DEAD` past its restarts) is replaced:
     the next bench plan gets §6.3's line, and the Monitor is stopped and
     armed again with its parent added. With a clock, the next bench plan
-    also starts when the meter's rise since the yes, kept up to the
-    clock, would end under the taper line, a drain's under its hard
-    stop. One bench plan a reading.
-  - **Taper.** No bench plan starts. `stop=taper meter <percent>` on
+    also starts when the batch's own dollars since the yes, kept up to
+    the clock at their rate, would end under the taper line, a drain's
+    under its hard stop. One bench plan a reading.
+  - **Taper.** No bench plan starts. `stop=taper batch <usd>` on
     each plan whose step the reading has reached, fewest runnable first.
-  - **Target.** `stop=target meter <percent>` on every parent with no
+  - **Target.** `stop=target batch <usd>` on every parent with no
     stop yet.
-  - **Wrap up.** `wrap=meter <percent>` on every parent.
-  - **Hard stop.** `stop=hard meter <percent>` on every parent. A driver
+  - **Wrap up.** `wrap=batch <usd>` on every parent.
+  - **Hard stop.** `stop=hard batch <usd>` on every parent (`stop=hard
+    guard meter <percent>` at the reserve guard). A driver
     that has logged no `walk=` `limits.grind.hard_grace_minutes` later
     is stopped from here, `mcp__ccd_session_mgmt__stop_session`, and its
     plan's row comes from the parent's `child=` lines (§8).
@@ -468,8 +494,6 @@ header has what each reads).
   parked, under the taper line: the batch ends short, and §8's first
   line says so. Nothing is surveyed again and no AMBER item is taken to
   fill it; more work is a new order.
-- `STOP budget` (no meter): `~/.claude/bin/work-item log <parent-id>
-  stop=budget` on each parent; each driver's stop check does the rest.
 
 - **The Monitor expiring:** arm it again and ask for the hold again.
 - `DEAD` (dead on two readings): run §6.3's line for that parent again;
@@ -498,9 +522,10 @@ When every parent is done, or has no driver left and none to come, read
 each walk and print the §2 end, complete. A plan with no walk gets its
 row from the parent's `child=` lines, and says so.
 
-- **Against the target, first:** the meter at the order and now, how far
-  that is over or under the target, and whether it is inside the margin;
-  outside it, the cause.
+- **Against the target, first:** the batch's own dollars since the
+  order, `grind-watch spend --since <the order> <parent-id>...`'s batch
+  part, how far that is over or under the target, and whether it is
+  inside the margin; outside it, or at the reserve guard, the cause.
 - **Spent,** measured, never left out: each parent's `actual=`, plus this
   session's own `cost_usd` for the survey and filing (`/orchestrate` §5
   has the read), against the budget, and the meter read again, with
