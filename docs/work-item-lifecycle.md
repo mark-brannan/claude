@@ -29,6 +29,8 @@ has a `docs/decisions.md`, a row cites its line there.
 
 ## The identifier
 
+The id's shape, sources and open questions: [work-item-id.md](work-item-id.md).
+
 | Rule | Code |
 |---|---|
 | The id is epoch seconds then the creating session's eight hex, no separator (`1790836842077c62eb`), created by the agent at write time, fire and forget, never edited, never reused | `card-id`, `work-item create` |

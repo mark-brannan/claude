@@ -5,6 +5,20 @@ is the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-17 — work-item id: epoch seconds, then the creating session's
+  eight hex, then four random hex from `secrets`, no separator
+  (`179747328267be36257a62`); recognition accepts every id ever issued,
+  because the session hex already separates sessions and random hex
+  separate one session's back-to-back creates where clock digits would
+  not ([spec](work-item-id.md),
+  [claude#256](https://github.com/mark-brannan/claude/pull/256#discussion_r4347279513)).
+
+- 2026-12-17 — identifiers: checking that a string is a valid id is
+  allowed; no invariant or business logic draws a meaning from an id;
+  every identifier choice is the maintainer's, a one-way door, because
+  an id outlives the code that reads it and agents drifted this one
+  ([iada](../skills/iada/SKILL.md)).
+
 - 2026-12-16 — worker and fixer models (current thinking): a mechanical
   fix (a red check, lint or type errors, a conflict or rebase, a small
   review nit) runs on Sonnet; prose, governing documents and nuanced
