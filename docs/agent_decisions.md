@@ -1352,3 +1352,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261217t032822z
 - The distributed grind spec lives at docs/distributed-grind-spec.md. Undo: rename the file ([#647](https://github.com/mark-brannan/claude/pull/647))
+
+### 20261217t032830z
+- The distributed grind spec names the work items that build its rows by a short italic name, never by id. Undo: edit the names ([#647](https://github.com/mark-brannan/claude/pull/647))
