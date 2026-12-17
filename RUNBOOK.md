@@ -383,9 +383,9 @@ to grandfather).
 
 A config change that weakens the guard — a cap raised, an exemption added, a
 rule switched off — is itself a finding unless it is the only thing in the
-diff. A raise rides in the same PR as the work that needs it, with the reason
-in the PR body; the `mixed-loops-ok` label, which the user adds, makes
-the shared workflow pass `--allow-relax` (headroom still applies). Landing it
+diff. A raise MAY ride in the same PR as the work that needs it, with the
+reason in the PR body; the `mixed-loops-ok` label, which the user SHOULD add,
+makes the shared workflow pass `--allow-relax` (headroom still applies). Landing it
 alone also passes:
 
 ```bash
