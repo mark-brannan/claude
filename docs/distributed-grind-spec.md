@@ -14,7 +14,7 @@ lands, that row is unenforced.
 | *lease on origin* | `scoping-lock`'s atomic push and lease as a shared library, keyed by any state-repo path |
 | *liveness from the lease* | every holder-is-dead check reads the lease on origin |
 | *batch spend* | the bands read the batch's own dollars |
-| *provenance gate* | the survey's RED for an unconfirmed agent-written card; not filed until its fact has a name |
+| *provenance gate* | the survey's RED for an unconfirmed agent-written card; its card waits on the fact's name, open below |
 | *plans built ahead* | a survey that runs before any order and keeps its plans |
 | *recheck at take* | a child taken compares what it was graded against with now |
 | *two-machine trial* | a 1% run on two machines from one queue, against the design's "Why" table |
@@ -53,7 +53,7 @@ Same decisions line as §2.
 
 | Rule | Code |
 |---|---|
-| The queue lives in the state repo on origin, beside the cards | `state/global/items/` (*lease on origin*) |
+| The queue lives in the state repo on origin, beside the cards | `work-item create`; the Stop hook's push |
 | The unit taken is one child, not a plan, so several machines work one plan together | `work-item claim` as a lease (*lease on origin*) |
 | Take is one push built on origin's tip; a push that loses the race is refused | the shared lease, from `scoping-lock` (*lease on origin*) |
 | A claim is a lease the holder renews on origin; one not renewed in time lapses, and the lapse is the release | the shared lease (*lease on origin*) |
@@ -80,7 +80,7 @@ from the lease on origin".
 | Liveness is read from origin alone: the lease and its renewals | the shared lease (*liveness from the lease*) |
 | No machine reads another's session as DEAD from its own list; one it does not know is not dead | `lib/sidlive.py` (*liveness on macOS*); its callers (*liveness from the lease*) |
 | A successor starts only once the lease has lapsed on origin, by the same atomic push | `driver-start` (*liveness from the lease*) |
-| Two drivers on one plan from two machines is normal; two holding one child cannot happen | the per-child lease (*lease on origin*); checked by *two-machine trial* |
+| Two drivers on one plan from two machines is normal; two holding one child cannot happen | the per-child lease (*lease on origin*) |
 
 Open, and the user's: machine identifiers in the queue or the lease, and the
 name of §4's confirmation fact.
