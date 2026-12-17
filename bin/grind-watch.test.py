@@ -29,7 +29,9 @@
 # window starts at a reset this week a log holds, in each form logs have
 # written one, and a ratio far off the recent ones is flagged. preflight:
 # each of the 2026-12-12 and 12-15 walls fails its line (quota, an unknown
-# signing key, no node where a repo needs it, a live claim).
+# signing key, no node where a repo needs it, a live claim). graded: each
+# source at its own version, and a source it cannot read logs nothing at all.
+# kept: a plan built and not yet taken or done, its children counted.
 # Temporary directories, a stub `gh` and a made-up registry: no network, no session.
 import contextlib
 import importlib.machinery
@@ -527,6 +529,20 @@ class ToolTest(Base):
         self.assertEqual(self.run_tool("pr", "o/r#99").returncode, 2)
         self.assertEqual(self.run_tool("pr", "12").returncode, 2)
 
+    def test_graded_logs_on_the_child_or_nothing_when_a_source_is_unread(self):
+        self.item(P1)
+        self.item(P2, "2026-12-04T12:00:00Z b status=ready")
+        self.env["CLAUDE_CODE_SESSION_ID"] = "abcdef01-0000"
+        r = self.run_tool("graded", P2)
+        self.assertEqual((r.returncode, r.stdout), (0, f"graded={P2}@2026-12-04T12:00:00Z\n"), r.stderr)
+        r = self.run_tool("graded", "--child", P1, P2, P3)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(P3, r.stderr)
+        self.assertNotIn("graded=", (self.items / (P1 + ".md")).read_text())
+        r = self.run_tool("graded", "--child", P1, P2)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"abcdef01 graded={P2}@2026-12-04T12:00:00Z", (self.items / (P1 + ".md")).read_text())
+
     def test_spend_splits_the_window_by_session_from_the_transcripts(self):
         t = 1796378400  # 2026-12-04T10:00:00Z
         root = self.tmp / "home" / ".claude" / "projects" / "p"
@@ -653,6 +669,45 @@ class RatioTest(unittest.TestCase):
         lines = self.report(["Ratio $21.21 per 1%", "Ratio $20.32 per 1%"], used=3)
         self.assertEqual((len(lines), self.asked), (1, []))
         self.assertTrue(lines[0].startswith("noise:") and "20.32" in lines[0], lines)
+
+
+class KeptTest(Base):
+    def test_each_source_is_read_at_its_own_version(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        calls = []
+
+        def gh(args):
+            calls.append(args[1])
+            return {"repos/o/r/issues/7": (0, "2026-12-17T01:35:26Z\n"),
+                    "repos/o/r/commits?path=docs/a%2Bb.md&per_page=1": (0, sha + "\n")}.get(args[1], (1, ""))
+        words, missing = gw.graded(["o/r#7", "o/r:docs/a+b.md", P2], gh, card=lambda i: "2026-12-16T09:00:00Z")
+        self.assertEqual(words, ["graded=o/r#7@2026-12-17T01:35:26Z", "graded=o/r:docs/a+b.md@0123456789ab",
+                                 f"graded={P2}@2026-12-16T09:00:00Z"])
+        self.assertEqual(missing, [])
+        self.assertEqual(gw.graded(["o/r#8", P3], gh, card=lambda i: "")[1], ["o/r#8", P3],
+                         "a source gh cannot read, or a card with no log, is named, never logged blank")
+        with self.assertRaises(SystemExit):
+            gw.graded(["docs/a.md"], gh)
+
+    def test_a_cards_version_is_its_newest_log_line_whatever_the_file_order(self):
+        self.item(P2, "2026-12-04T12:00:00Z b status=ready", "2026-12-04T11:00:00Z c note=merged-in-late")
+        self.assertEqual(gw.card_updated(P2, str(self.items)), "2026-12-04T12:00:00Z")
+        self.assertEqual(gw.card_updated(P3, str(self.items)), "")
+
+    def test_kept_lists_plans_not_taken_and_not_done_with_their_children(self):
+        kept = "2026-12-04T09:00:00Z a kept=state/global/scoping/x/p.md built_usd=1.50usd"
+        self.item(P1, kept)
+        self.item(P2, "2026-12-04T08:00:00Z a kept=p2.md built_usd=2.00usd",
+                  "2026-12-04T10:00:00Z b taken=log/grind.md share=40.00usd clock=none")
+        self.item(P3, "2026-12-04T07:00:00Z a kept=p3.md", "2026-12-04T11:00:00Z b status=done evidence=w.md")
+        for kid, lines in (("1796000004dddddddd", ("status=ready estimate=10.00usd",)),
+                           ("1796000005eeeeeeee", ("status=ready estimate=6.50usd", "lane=gated")),
+                           ("1796000006ffffffff", ("status=claimed estimate=2.00usd",))):
+            self.item(kid, f"2026-12-04T10:00:01Z a parent={P1}",
+                      *(f"2026-12-04T10:00:0{2 + i}Z a {w}" for i, w in enumerate(lines)))
+        now = gw.utc("2026-12-04T15:00:00Z")
+        self.assertEqual(gw.kept_plans(str(self.items), now),
+                         [f"{P1}  built 2026-12-04T09:00Z (6h)  children 3, 1 runnable  est $18.50  built $1.50  Batch"])
 
 
 class PreflightTest(unittest.TestCase):
