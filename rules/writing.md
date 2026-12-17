@@ -48,7 +48,9 @@ shows it dead weight, never for being long.
 - **The bar is a number in the repo.** `docs/budgets.json` caps README lines
   and words per change; `prose-budget` runs in CI and the gate needs it. A
   repo without the file has only the one-line check above; say so in the
-  PR. Raising a cap lands alone, with its reason.
+  PR. A cap is raised in the same PR as the work that needs it, with its
+  reason in the body; the label the budget check asks for is the user's to
+  add, never an agent's.
 
 ## Don't touch a human-written doc without being asked
 

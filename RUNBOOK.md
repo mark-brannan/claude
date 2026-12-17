@@ -383,10 +383,10 @@ to grandfather).
 
 A config change that weakens the guard — a cap raised, an exemption added, a
 rule switched off — is itself a finding unless it is the only thing in the
-diff. Land it alone, with the reason in the commit or PR body, or put the
-`mixed-loops-ok` label on the PR: the shared workflow then passes
-`--allow-relax` and the raise rides with the content that needed it
-(headroom still applies):
+diff. A raise rides in the same PR as the work that needs it, with the reason
+in the PR body; the `mixed-loops-ok` label, which only the user adds, makes
+the shared workflow pass `--allow-relax` (headroom still applies). Landing it
+alone also passes:
 
 ```bash
 git add docs/budgets.json && git commit          # nothing else staged
