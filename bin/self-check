@@ -5,7 +5,8 @@
 #
 # Rows: the live ~/.claude clone's branch and sha against origin/main, its
 # dirty files, the hooks that traced a swallowed error in the last day, the
-# needs-a-hand list's count and oldest age (bin/needs-a-hand), the
+# needs-a-hand list's count and oldest age (bin/needs-a-hand), whose gh an
+# agent runs in a session (the layer's router or a bare gh, bin/gh), the
 # memory free (RAM plus swap) and its pressure, warn under the start floor
 # (lib/memfloor.py) where /proc/meminfo reads, on WSL
 # the interop headroom (leaked Relay processes, fragmented memory), the
@@ -250,7 +251,10 @@ def gh_row(env=None, which=shutil.which, exists=os.path.exists):
     if not found:
         return ("bad", "no gh on PATH")
     if not exists(os.path.join(os.path.dirname(os.path.realpath(found)), "gh-agent")):
-        return ("bad", "%s comes before ~/.claude/bin/gh: agents post as you; put ~/.claude/bin first on PATH, relaunch the app" % found)
+        return ("bad", "%s is the first gh on PATH, not ~/.claude/bin/gh: agents post as you; put ~/.claude/bin first on PATH, relaunch the app" % found)
+    token = env.get("GH_TOKEN", "")
+    if token and not token.startswith("ghs_"):
+        return ("warn", "router first, but GH_TOKEN is set: agents post as you")
     if env.get("AGENT_BOT_OFF", "") not in ("", "0"):
         return ("warn", "router first, but AGENT_BOT_OFF is set: agents post as you")
     secrets = env.get("AGENT_BOT_SECRETS") or os.path.expanduser("~/.config/secrets/agent-bot.env")
