@@ -105,7 +105,7 @@ def parse(line, now=None):
     so a line nobody can date reads lapsed."""
     f = (line or "").split(None, 2)
     if not f:
-        return Holding("?", "?", "", 0)
+        return Holding("?", "?", "", int(now or time.time()))
     try:
         at = when.unstamp(f[1]) if len(f) > 1 else 0
     except ValueError:

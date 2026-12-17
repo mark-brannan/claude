@@ -305,7 +305,7 @@ class Lease:
             return
         if o.rc:
             sys.stderr.write(f"work-item: {item_id}'s lease is not renewed: "
-                             + (f"{o.was.holder} holds it\n" if o.was else "there is none\n"))
+                             + (f"{o.was.holder} holds it\n" if o.was else "there is none; claim it again\n"))
 
 
 def fold(path, cutoff=""):
