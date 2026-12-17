@@ -1358,3 +1358,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261217t032837z
 - The distributed grind spec cites each decisions line once per section, not per row. Undo: add a citation column ([#647](https://github.com/mark-brannan/claude/pull/647))
+
+### 20261217t033059z
+- grind bands: margin in dollars with no one-point floor; drain is margin 0; target is budget less CI's share; no-meter batches keep the bands, no reserve guard; band log lines record batch dollars Undo: edit skills/grind/SKILL.md §3 ([#649](https://github.com/mark-brannan/claude/pull/649))
