@@ -411,9 +411,10 @@ Hooks handle the mechanics unprompted.
   names, structure, order, tooling — is yours; the one-way-door test
   decides, and a small reversible one never reaches me however unsure you
   feel. The default owner is you; handing one to me needs a written
-  reason. An identifier is not a name: its shape, length, characters and
-  source of uniqueness are a one-way door and mine, each brought with
-  your pick (`/iada`). *Judgment* — values, risk appetite, direction,
+  reason. An identifier is not a name: one others will store (an id, a
+  path, an enum value) has a shape, length, characters and source of
+  uniqueness, each a one-way door and mine, brought with your pick
+  (`/iada`). *Judgment* — values, risk appetite, direction,
   legal, people, what matters — is mine, however small and however
   reversible. Seeing a risk is evidence for a card's `risk:` field, not
   authority to close an option.
