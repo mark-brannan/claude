@@ -1220,8 +1220,25 @@ def _worktree_of(cwd, t):
     return p
 
 
+def _pid_gone(pid):
+    """True only when the kernel says no such process (ESRCH); EPERM means it
+    exists, and any other doubt is not gone."""
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return True
+    except (OSError, ValueError, OverflowError):
+        return False
+    return False
+
+
 def _entry_liveness(e, others, grace, proc_root, now_ms):
-    if not e.get("procStart") or _proc_start(e["pid"], proc_root) != str(e["procStart"]):
+    if not os.path.isdir(proc_root):
+        # No /proc (macOS): the start time cannot be compared, so only a pid
+        # the kernel says is gone reads dead; anything else is not dead.
+        if _pid_gone(e["pid"]):
+            return "dead"
+    elif not e.get("procStart") or _proc_start(e["pid"], proc_root) != str(e["procStart"]):
         return "dead"  # gone, or its pid now names another process
     status = e.get("status")
     if status == "waiting":
