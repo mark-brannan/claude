@@ -203,12 +203,6 @@ class NoProcTest(TakeoverTest):
         import state
         self.state = state
 
-    def setUp(self):
-        super().setUp()
-        sys.path.insert(0, str(HERE))
-        import state
-        self.state = state
-
     def entry(self, sid, pid):
         now = int(time.time()) * 1000
         (self.reg / f"{pid}.json").write_text(json.dumps({
