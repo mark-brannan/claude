@@ -34,8 +34,8 @@ split into plans, the batch's stops, and what a grind driver runs,
 |---|---|
 | `15%` | that share of the week, in dollars at this week's measured ratio, spent by the batch's own sessions |
 | `$300` | dollars, as given |
-| `drain` | everything left before the reset, less `limits.grind.drain_reserve_pct` and the other sessions' projected spend, sized at the order; its one band is the hard stop |
-| `pace` | the meter's lag behind an even spend to the reset, less the other sessions' projected spend, sized at the order; on pace, one line and no batch |
+| `drain` | what is left before the reset, less the reserve and the others' projected spend; one band, the hard stop |
+| `pace` | the meter's lag behind an even spend to the reset, less the others' projected spend; on pace, no batch |
 | `all` | no budget: price the whole backlog and stop, no yes offered, no flag read (§5, "The whole backlog") |
 
 - `--until <time>` is the clock, read as local time at its next
@@ -171,8 +171,7 @@ proposal says the ratio is measured and from what.
 The account meter is read for three things only: the ratio, the size of
 a `pace` or `drain` budget at the order, and the reserve guard while the
 batch runs (below). It never says where the batch stands against its
-budget: other sessions move it, and on 2026-12-17 a 1% batch met its
-target on the meter before any child started.
+budget: other sessions move it.
 
 A share larger than what is left, 100 less `percentUsed` less
 `limits.grind.drain_reserve_pct`, is cut to that, and the proposal says
@@ -225,7 +224,7 @@ splits it, priced from the transcripts. The target is the budget in
 dollars less CI's share (above). The margin is
 `limits.grind.margin_share` of the target, at most
 `limits.grind.margin_max_pct` points in dollars by the ratio. A `drain`
-has no taper or wrap-up band: its margin is 0, so the run band holds
+has no target, taper or wrap-up band: its margin is 0, so the run band holds
 until its hard stop at the target, and its proposal's target line reads
 `drain: no bands · hard stop at $<target>`. What it leaves at the reset
 is lost, so it has nothing to slow for. Percent, dollar and `pace`

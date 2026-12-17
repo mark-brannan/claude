@@ -915,7 +915,7 @@ def main(argv):
             if not (a.meter and a.since):
                 die("--target-usd needs --meter and --since: the band rides the METER line's batch dollars")
             if a.target_usd <= 0 or a.margin_usd < 0:
-                die("--target-usd must be above 0 and --margin-usd not below it")
+                die("--target-usd must be above 0 and --margin-usd not below 0")
             bands = (a.target_usd, a.margin_usd)
         if a.since:
             since = epoch_arg(a.since)
