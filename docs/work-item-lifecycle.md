@@ -33,7 +33,7 @@ The id's shape, sources and open questions: [work-item-id.md](work-item-id.md).
 
 | Rule | Code |
 |---|---|
-| The id is epoch seconds then eight random hex, no separator (`1790836842077c62eb`), created by the agent at write time, fire and forget, never edited, never reused | `card-id`, `work-item create` |
+| The id is epoch seconds, then the creating session's eight hex, then four random hex, no separator (`179747328267be36257a62`), created by the agent at write time, fire and forget, never edited, never reused | `card-id`, `work-item create` |
 | A second create in the same session-second is the design, not a hole: the id is idempotent, and a second write of the same id is refused by the store, never retried with a fresh id | `work-item create` refuses an existing id |
 | One id for the item's whole life: the sessions that touch it are listed on it in order, and the Stop hook updates the item it touched instead of writing one per session | the log |
 | The id is the Identifier layer; the file path, shard and board line are Data and may change under it | — |
@@ -108,7 +108,7 @@ notes, not here.
 | card | the one line a view shows for an item; the brief is its body |
 | board | the view folded from `state/global/items/`; kanban.md goes |
 | bucket | a lane of the board by owner: Needs ruling, the user's click work, the agent's queue |
-| item id | epoch seconds then eight random hex; opaque, never parsed, never reused |
+| item id | epoch seconds, then the creating session's eight hex, then four random hex; opaque, never parsed, never reused |
 | pickup | the verb: claim an item and read it |
 | claim | a session's hold on an item; valid from any status, lapsing an hour after the holder's last Stop |
 | owner | human-ruling, human-click or agent: who the item exists for |

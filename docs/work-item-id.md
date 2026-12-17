@@ -74,7 +74,5 @@ Where the code and docs depart from this spec. Each is named here, not fixed:
 - `bin/card-id`'s header says "eight random hex" and "no session" (same PR).
 - `lib/state.py` `is_card_id` and `bin/work-item` `is_item_id` recognise only
   18 characters, so they would refuse a 22-character id.
-- PR [claude#639](https://github.com/mark-brannan/claude/pull/639) (open)
-  writes random eight hex into `docs/work-item-lifecycle.md`.
-- Rows 34 and 35 of `docs/work-item-lifecycle.md` give the old shape and the
-  same-second idempotency.
+- `docs/work-item-lifecycle.md`'s same-second idempotency row
+  (open question 1).
