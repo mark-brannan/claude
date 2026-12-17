@@ -467,7 +467,7 @@ def scoping(o, verbose):
         last = props[-1] if props else None
         filed = bool(last and re.search(r"^## Filed\b", last.read_text(errors="replace"), re.M))
         lock = (d / "LOCK").read_text().strip() if (d / "LOCK").is_file() else ""
-        lk = sl.describe(lock) if lock else None
+        lk = sl.describe(sl.lease.parse(lock)) if lock else None
         if not last:
             mark = "never started"
         elif not filed or (lk and lk[0] == "stale"):
