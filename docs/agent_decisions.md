@@ -1364,3 +1364,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261217t051538z
 - claude#639: made-once row drops 'never retried with a fresh id' to match the answered pick; step-ahead stays open in the spec (no PR, branch detached)
+
+### 20261217t054945z
+- lease queue path state/global/grind/queue/<child-id>/LEASE lease lapses at 25m, renews every 5m, in config.json limits.grind lease holder is the sid8 alone, no machine only a grind child (an item with a parent) takes a lease on claim a child claim refused locally after its lease was taken releases the lease Undo: move the path ([#651](https://github.com/mark-brannan/claude/pull/651))
