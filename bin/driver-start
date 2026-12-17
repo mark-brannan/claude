@@ -13,7 +13,9 @@
 # `driver_session=` whose lease has lapsed, or is gone, gets a successor as a
 # relay would, logged with `relayed_from=` the old one. A logged driver on a
 # parent with no lease (no `driver=`) is refused: nothing can say it has
-# gone. Origin that cannot be read refuses too (exit 2). Otherwise it runs
+# gone. A `free` one with a logged driver gets a successor only once
+# `work-item fold` reads that holder stale (the hour's window): no lease file
+# has not lapsed. Origin that cannot be read refuses too (exit 2). Otherwise it runs
 #
 #   claude --bg --remote-control "Driver <parent-id>" -n "Driver <parent-id>"
 #          [--model <m>] [--effort <e>] "/pickup <parent-id>"
@@ -238,6 +240,11 @@ def check_lease(item, held):
     if lease[0] == "live":
         die("%s already has one: its lease on origin is %s's, renewed %s ago: one session per yes; "
             "a successor starts once it lapses" % (item, lease[1], lease[-1]))
+    if held and lease[0] == "free" and not holder_of(item)[1]:
+        # no lease file is not a lapsed one: a parent claimed before parents
+        # were leased reads free with its driver alive; fold's hour says when
+        die("%s already has one, session %s, and no lease on origin yet to say it has lapsed: "
+            "one session per yes" % (item, held))
     return sid8(held) if held else ""
 
 

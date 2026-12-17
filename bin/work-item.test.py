@@ -645,6 +645,18 @@ class ChildLeaseTest(unittest.TestCase):
         r = self.wi("two", B, "lease", "--fetch", batch)
         self.assertRegex(r.stdout, r"^live 077c62eb ", "--fetch reads origin's tip: " + r.stderr)
 
+    def test_07c_a_batch_parent_with_no_lease_file_has_not_let_go(self):
+        # claimed before parents were leased: driver= but no LEASE, a minute-old log
+        item = "1700000104077c62eb"
+        self.wi("one", A, "create", "--id", item, "--brief", LINK, "Old batch")
+        self.wi("one", A, "log", item, "driver=workflow")
+        self.wi("one", A, "claim", item)
+        self.wi("one", A, "release", item)  # drops its lease; the claim below is by hand
+        self.wi("one", A, "log", item, "status=claimed")
+        self.assertIsNone(self.on_origin(item))
+        r = self.wi("one", B, "fold", item)
+        self.assertEqual("no", dict(l.split("=", 1) for l in r.stdout.splitlines())["holder_stale"], r.stdout)
+
     def test_08_unreachable_origin_fails_the_claim(self):
         subprocess.run(["git", "remote", "set-url", "origin", str(self.T / "gone.git")],
                        cwd=self.T / "two", check=True)

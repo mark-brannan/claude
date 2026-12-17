@@ -112,7 +112,7 @@ class Base(unittest.TestCase):
                                                read_state=read_state, stop_usd=stop_usd,
                                                cost=lambda sid: (costs or {}).get(sid),
                                                job=lambda sid: (jobs or {}).get(sid), now=at or self.now, idle=idle,
-                                               meter_minutes=meter, lease=lambda p: (leases or {}).get(p, "live")))
+                                               meter_minutes=meter, lease=lambda p, f=True: (leases or {}).get(p, "live")))
 
     def agent(self, name, records, age_minutes, raw=""):
         path = self.agents / "workflows" / "wf_1" / f"agent-{name}.jsonl"
@@ -142,8 +142,8 @@ class BatchTest(Base):
         paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s1",
                                "2026-12-04T10:30:00Z cccccccc stop=clock")}
         parents = {P1: (paths[P1], gw.Seen(str(self.tmp / (P1 + ".seen"))))}
-        self.assertEqual(len(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live", lease=lambda p: "live"))), 1)
-        self.assertEqual(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live", lease=lambda p: "live")), [])
+        self.assertEqual(len(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live", lease=lambda p, f=True: "live"))), 1)
+        self.assertEqual(self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda sid: "live", lease=lambda p, f=True: "live")), [])
         self.assertEqual(self.batch(paths), [])
         with open(self.items / (P1 + ".md"), "a") as f:
             f.write("2026-12-04T10:40:00Z cccccccc stall=child 4, Bash\n")
@@ -368,6 +368,14 @@ class DriverTest(Base):
         self.assertEqual(self.driver(parent=path, renew=renew((True, "-"))), [])
         self.assertEqual(len(calls), 3, "a done parent's lease is not renewed")
 
+    def test_a_pass_fetches_origin_once_for_all_its_parents(self):
+        seen = []
+        parents = {p: (self.item(p, "2026-12-04T10:40:00Z cccccccc driver_session=9a1b2c3d-0000"),
+                       gw.Seen(str(self.tmp / (p + ".seen")))) for p in (P1, "1700000000bbbbbbbb")}
+        self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", now=self.now,
+                                        lease=lambda p, f=True: seen.append(f) or "live"))
+        self.assertEqual(seen, [True, False])
+
     def test_the_lease_reads_and_the_renewal_go_through_work_item(self):
         stub = self.tmp / "work-item"
         stub.write_text('#!/bin/sh\necho "$CLAUDE_CODE_SESSION_ID $*" >> "$STUB_LOG"\n'
@@ -383,6 +391,8 @@ class DriverTest(Base):
                 os.environ.update(STUB_OUT=out, STUB_RC=rc)
                 self.assertEqual(gw.parent_lease(P1), want, (out, rc))
             self.assertIn(f"lease --fetch {P1}", log.read_text())
+            gw.parent_lease(P1, fetch=False)
+            self.assertIn(f"lease {P1}\n", log.read_text(), "no --fetch when the pass already fetched")
             for err, rc, want in (("renewed: x", "0", (False, "")), ("work-item: x: lease lost: 9a1b2c3d holds it", "1",
                                                                      (True, "9a1b2c3d")),
                                   ("work-item: x: lease lost: there is none; claim it again", "1", (True, "-")),
@@ -629,7 +639,7 @@ class SpendTest(Base):
         def attribute(drivers):
             asked.append(set(drivers))
             return 30.0, 100.0
-        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p: "live", cost=lambda s: 5.0,
+        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p, f=True: "live", cost=lambda s: 5.0,
                                               job=lambda s: None, now=1796378400, meter_minutes=10,
                                               attribute=attribute))
         self.assertEqual(out, ["METER 10:00Z 5.00 batch 30.00 others 70.00"])
@@ -640,7 +650,7 @@ class SpendTest(Base):
         # the bands read the account meter, which other sessions moved.
         path = self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1")
         parents = {P1: (path, gw.Seen(str(self.tmp / "p1.seen")))}
-        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p: "live", cost=lambda s: 5.0,
+        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p, f=True: "live", cost=lambda s: 5.0,
                                               job=lambda s: None, now=1796378400, meter_minutes=10,
                                               attribute=lambda d: (3.0, 500.0), bands=(20.0, 4.0)))
         self.assertEqual(out, ["METER 10:00Z 5.00 batch 3.00 others 497.00 band run"])

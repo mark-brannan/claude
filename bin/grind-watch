@@ -312,11 +312,13 @@ def driver_liveness(sid):
         return "unseen"
 
 
-def parent_lease(parent):
+def parent_lease(parent, fetch=True):
     """live | lapsed | free for the parent's lease at origin's tip, as
-    driver-start reads it, or unknown when it cannot be read."""
+    driver-start reads it, or unknown when it cannot be read. fetch False
+    reads the tip an earlier fetch in this pass already moved, so a pass
+    holds the state repo's lock for one fetch, not one per parent."""
     try:
-        r = subprocess.run([WORK_ITEM, "lease", "--fetch", parent], text=True, capture_output=True, timeout=120)
+        r = subprocess.run([WORK_ITEM, "lease"] + (["--fetch"] if fetch else []) + [parent], text=True, capture_output=True, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     word = r.stdout.split()[:1] if r.returncode == 0 else []
@@ -408,11 +410,12 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
                job=driver_job, now=None, idle=30, meter_minutes=None, attribute=None, bands=None,
                lease=parent_lease):
     """One pass over the parents: {parent id: (item path, its Seen)}. lease, given a
-    parent id, reads its lease on origin; liveness, this machine's registry, names
+    parent id and whether to fetch, reads its lease on origin; liveness, this machine's registry, names
     WAITING only. attribute, given
     the drivers' sessions, returns (the batch's dollars, everyone's) for the METER line;
     bands, (target, margin) in dollars, adds the band those dollars stand in."""
     waits, sessions = set(), set()
+    fetched = False  # one origin fetch per pass; the lease reads after it share the tip
     now = time.time() if now is None else now
     sidlive.reread()  # sidlive caches the registry per process; each pass reads it fresh
     for parent, (path, seen) in parents.items():
@@ -435,7 +438,9 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
             print(f"{quiet[0]} {parent} {sid} {quiet[1]}m {what}".rstrip(), flush=True)
         if sid != "-" and liveness(sid) == "waiting":
             seen.say(f"WAITING {parent} {sid}")
-        if lease(parent) in ("lapsed", "free") and not seen.note(f"l1 {parent} {sid}"):
+        word = lease(parent, not fetched)
+        fetched = fetched or word != "unknown"
+        if word in ("lapsed", "free") and not seen.note(f"l1 {parent} {sid}"):
             seen.say(f"LAPSED {parent} {sid}")
     seens = [seen for _, seen in parents.values()]
     if stop_usd is not None and not any(l.startswith("STOP budget") for seen in seens for l in seen.lines):

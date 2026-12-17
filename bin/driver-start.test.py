@@ -223,7 +223,7 @@ class DriverStart(unittest.TestCase):
         for lease in (self.LAPSED, "free"):
             for f in (self.claude_log, Path(str(self.item) + ".log"), Path(str(self.item) + ".moves")):
                 f.unlink(missing_ok=True)
-            r = self.run_tool(PARENT, STUB_LEASE=lease)
+            r = self.run_tool(PARENT, STUB_LEASE=lease, STUB_HOLDER_STALE="yes")
             self.assertEqual(r.returncode, 0, r.stderr)
             n = "Driver %s: batch-x 2026-11-06 relay 1" % PARENT
             bg = [c for c in self.calls() if c.startswith("--bg")]
@@ -231,6 +231,15 @@ class DriverStart(unittest.TestCase):
             self.assertEqual(self.logged(), ["%s driver_session=%s driver_about=batch-x relayed_from=c0ffee00"
                                              % (PARENT, UUID)])
             self.assertEqual(self.moves(), ["claim:" + UUID])
+
+    def test_a_free_lease_with_a_fresh_driver_is_refused(self):
+        # a parent claimed before parents were leased has no LEASE: not a lapsed one
+        self.logged_driver(self.OLD)
+        r = self.run_tool(PARENT, STUB_LEASE="free", STUB_HOLDER_STALE="no")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no lease on origin yet to say it has lapsed", r.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.logged(), [])
 
     def test_a_lapsed_driver_whose_successor_cannot_start_claims_nothing(self):
         self.logged_driver(self.OLD)

@@ -255,13 +255,16 @@ def is_grind(f):
 def lease_holds(item_id, holder):
     """True when holder holds item_id's lease, live, as this clone's copy of
     origin reads it (no fetch); None when there is no lease to read: no
-    state repo, lib or config."""
+    state repo, lib or config, or no LEASE file at all (an item claimed
+    before it was leased), which has not lapsed."""
     try:
         lease = Lease(item_id)
     except Exit:
         return None
     h = lease.read()
-    return bool(h) and h.holder == holder and not lease.lib.lapsed(h, lease.secs)
+    if h is None:
+        return None
+    return h.holder == holder and not lease.lib.lapsed(h, lease.secs)
 
 
 def minutes(key, env):
