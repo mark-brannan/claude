@@ -2,6 +2,7 @@
 # Live smoke for worklist: runs it against the real board and real GitHub.
 # Local only (needs gh auth and the state repo); CI runs worklist.test.sh.
 # Run: bash bin/worklist.live.sh
+# Statuses are lib/status.py's words: OK, FAIL.
 set -uo pipefail
 WL="$(cd "$(dirname "$0")" && pwd)/worklist"
 fail=0
@@ -14,7 +15,7 @@ check() { # check <name> <worklist args...>
   elif [ "$1" = --json ] && ! printf '%s' "$out" | jq -e .buckets >/dev/null 2>&1; then
     printf 'FAIL: %s (no buckets in JSON)\n' "$name"; fail=1
   else
-    printf 'ok: %s\n' "$name"
+    printf 'OK: %s\n' "$name"
   fi
   rm -f "$err"
 }

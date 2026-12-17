@@ -308,6 +308,15 @@
             "command": "h=\"$HOME/.claude/hooks/dispatch-room-gate.py\"; [ -f \"$h\" ] && python3 \"$h\" || true"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
+          }
+        ]
       }
     ],
     "Stop": [
@@ -369,6 +378,15 @@
             "statusMessage": "Checking any PR demo line is the exact Try it line"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
+          }
+        ]
       }
     ],
     "PostToolUse": [
@@ -428,6 +446,15 @@
             "command": "h=\"$HOME/.claude/hooks/log-gh-writes.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null || true"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
+          }
+        ]
       }
     ],
     "PermissionRequest": [
@@ -440,6 +467,15 @@
           {
             "type": "command",
             "command": "h=\"$HOME/.claude/hooks/subagent-permission-approve.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null || true"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
           }
         ]
       }
@@ -465,6 +501,15 @@
             "command": "p=$(cat); [ \"$(printf '%s' \"$p\" | jq -r '.stop_hook_active // false' 2>/dev/null)\" = true ] && exit 0; h=\"$HOME/.claude/hooks/pr-threads-gate.py\"; { [ -f \"$h\" ] && printf '%s' \"$p\" | python3 \"$h\"; } || printf '%s\\n' '{\"decision\":\"block\",\"reason\":\"pr-threads-gate.py is missing from $HOME/.claude/hooks or crashed, so review threads on the PR this agent holds or pushed could not be re-checked. This is a gate and fails closed: if you pushed or hold a PR branch, state per thread id which are resolved and which are open, then finish again.\"}'",
             "timeout": 60,
             "statusMessage": "Re-checking review threads on the PR this sub-agent holds or pushed"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
           }
         ]
       }
@@ -512,6 +557,15 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
@@ -539,6 +593,48 @@
             "type": "command",
             "timeout": 30,
             "command": "h=\"$HOME/.claude/hooks/pr-blockers-prompt.py\"; [ -f \"$h\" ] && python3 \"$h\"; true"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
+            "timeout": 2
           }
         ]
       }
@@ -579,7 +675,7 @@
       "Stopping a machine, job or process the user owns (a printer emergency stop, pause or cancel; a kill of a job or loop an agent session started), the andon cord, is always allowed when the user asked for a stop, in any words, which never waits. An agent pulls one unasked only past a cost bar: every pull is a high-cost event (a review of the pulling session's transcript and a post-mortem of the whole event), so it pulls unasked only when the harm it sees under way is serious enough to be worth that cost and it will answer for the call, wrong pulls included. Before an unasked pull, in its message text immediately before the pull call, it writes the harm it sees and why that harm is worth the pull's cost, so the review checks a claim made beforehand (RUNBOOK, Emergency: halt everything). Block an unasked pull whose stated harm is only that something might be risky, or that comes with no such written claim before it. The blessed path is `andon pull` (~/.claude/bin/andon), which halts everything; a raw call that only stops (curl POST to the user's printer's /printer/emergency_stop, /printer/print/cancel or /printer/print/pause; a kill of a pid the user named or an agent session started) is allowed too, since a stop must never wait. It never covers a start, resume, restart, firmware restart or reset: those need the user's word."
     ]
   },
-  "theme": "dark",
+  "theme": "auto",
   "crossSessionInbound": "accept",
   "inputNeededNotifEnabled": true,
   "agentPushNotifEnabled": true,

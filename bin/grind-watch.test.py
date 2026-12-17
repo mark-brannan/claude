@@ -635,7 +635,7 @@ class PreflightTest(unittest.TestCase):
         body = json.dumps({"resources": {"graphql": {"limit": 5000, "remaining": 12, "reset": 1797350160},
                                          "core": {"limit": 5000, "remaining": 4000, "reset": 1797350160}}})
         lines = gw.check_quota(1000, self.gh({"api rate_limit": (0, body)}))
-        self.assertEqual([l.split()[0] for l in lines], ["FAIL", "ok"])
+        self.assertEqual([l.split()[0] for l in lines], ["FAIL", "OK"])
         self.assertEqual(gw.check_quota(1000, self.gh({}))[0].split()[0], "FAIL")
 
     def test_a_signing_key_github_does_not_know_fails_as_the_2026_12_12_mac_did(self):
@@ -650,18 +650,18 @@ class PreflightTest(unittest.TestCase):
             return {"commit.gpgsign": sign, "gpg.format": "ssh", "user.signingkey": key}.get
         word = lambda key, sign="true": gw.check_signing(lambda n: cfg(key, sign)(n) or "", gh)[0].split()[0]  # noqa: E731
         self.assertEqual(word("key::ssh-ed25519 AAAAmac"), "FAIL")
-        self.assertEqual(word("key::ssh-ed25519 AAAAwsl"), "ok")
-        self.assertEqual(word(str(pub)), "ok")
-        self.assertEqual(word("key::sk-ssh-ed25519@openssh.com AAAAwsl"), "ok", "a literal FIDO key is no path")
-        self.assertEqual(word("key::ssh-ed25519 AAAAmac", sign="false"), "ok", "unsigned commits need no key")
+        self.assertEqual(word("key::ssh-ed25519 AAAAwsl"), "OK")
+        self.assertEqual(word(str(pub)), "OK")
+        self.assertEqual(word("key::sk-ssh-ed25519@openssh.com AAAAwsl"), "OK", "a literal FIDO key is no path")
+        self.assertEqual(word("key::ssh-ed25519 AAAAmac", sign="false"), "OK", "unsigned commits need no key")
         self.assertEqual(gw.check_signing(lambda n: cfg(str(pub))(n) or "", self.gh({}))[0].split()[0], "FAIL")
 
     def test_node_missing_fails_for_the_repos_that_need_it_only(self):
         gh = self.gh({"api repos/o/web/contents/package.json": (0, "")})
         lines = gw.check_node(["o/web", "o/py"], gh, which=lambda t: None)
         self.assertTrue(lines[0].startswith("FAIL") and "o/web" in lines[0] and "o/py" not in lines[0], lines)
-        self.assertEqual(gw.check_node(["o/py"], gh, which=lambda t: None)[0].split()[0], "ok")
-        self.assertEqual(gw.check_node(["o/web"], gh, which=lambda t: "/usr/bin/" + t)[0].split()[0], "ok")
+        self.assertEqual(gw.check_node(["o/py"], gh, which=lambda t: None)[0].split()[0], "OK")
+        self.assertEqual(gw.check_node(["o/web"], gh, which=lambda t: "/usr/bin/" + t)[0].split()[0], "OK")
 
     def test_a_live_or_unread_claim_fails_and_a_stale_one_does_not(self):
         reads = {"o/r#1": ["live\t75630ba6\tbox\t8m\thttps://github.com/o/r/pull/1"],
@@ -669,7 +669,7 @@ class PreflightTest(unittest.TestCase):
                  "o/r#3": ["unverified: gh failed"], "o/r#4": ["free https://github.com/o/r/pull/4"]}
         lines = gw.check_claims(list(reads), reads.get)
         self.assertEqual([(l.split()[0], l.split()[2]) for l in lines], [("FAIL", "o/r#1"), ("FAIL", "o/r#3")])
-        self.assertEqual(gw.check_claims(["o/r#2", "o/r#4"], reads.get)[0].split()[0], "ok")
+        self.assertEqual(gw.check_claims(["o/r#2", "o/r#4"], reads.get)[0].split()[0], "OK")
 
 
 if __name__ == "__main__":

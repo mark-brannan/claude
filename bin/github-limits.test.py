@@ -34,10 +34,8 @@ class PureTest(unittest.TestCase):
         self.assertEqual(gl.peak_per_minute([]), (0, "-"))
 
     def test_status_bands(self):
-        self.assertEqual(gl.status(2, 6), "ok")
-        self.assertEqual(gl.status(3, 6), "warn")
-        self.assertEqual(gl.status(6, 6), "over")
-        self.assertEqual(gl.status(9, None), "info")
+        self.assertEqual([gl.judge(v, l) for v, l in ((2, 6), (3, 6), (6, 6), (9, None))],
+                         ["OK", "WARN", "FAIL", "OK"])
 
 
 class RepoTest(unittest.TestCase):
@@ -67,7 +65,7 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(rows["tracked files"]["value"], 4)
         self.assertEqual(rows["remote branches"]["value"], 1)
         self.assertEqual(rows["commits on HEAD"]["value"], 1)
-        self.assertTrue(all(r["status"] in ("ok", "info") for r in rows.values()))
+        self.assertTrue(all(r["status"] == "OK" for r in rows.values()))
 
     def test_cli_exit_zero_when_nothing_over(self):
         p = subprocess.run([sys.executable, str(ENGINE), str(self.repo), "--offline"], capture_output=True, text=True)
@@ -104,7 +102,7 @@ class MissingLibTest(unittest.TestCase):
             r = subprocess.run([sys.executable, str(Path(t) / "bin" / "github-limits"), "--version"],
                                capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 3)
-            self.assertIn("lib/gitrun.py or lib/when.py not found", r.stderr)
+            self.assertIn("lib/ not found", r.stderr)
 
 
 if __name__ == "__main__":

@@ -3,8 +3,8 @@
 # "well within" is a number rather than a feeling.
 #
 # Each row is one measurement beside the documented limit it mirrors, the
-# share of that limit used, and a status: ok under 50%, warn from 50%,
-# over at 100%. Limits are GitHub's recommendations unless the row says
+# share of that limit used, and a lib/status.py status: OK under 50%, WARN
+# from 50%, FAIL at 100%; a row with no limit is OK. Limits are GitHub's recommendations unless the row says
 # "hard"; sources:
 #   docs.github.com/en/repositories/creating-and-managing-repositories/repository-limits
 #   docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github
@@ -14,7 +14,7 @@
 #
 # REPO_DIR defaults to $CLAUDE_STATE_REPO; one or the other is required. --offline skips the three
 # `gh api` calls (repo size, push activity, rate limit); rate_limit itself
-# costs no quota. Exit 1 when any row is over, 0 otherwise, 2 on usage,
+# costs no quota. Exit 1 when any row is FAIL, 0 otherwise, 2 on usage,
 # 3 when git or gh fails (no network, not logged in, not a repo).
 # Python 3 stdlib only; needs lib/ beside it or in ~/.claude/lib (exit 3 if not).
 import argparse
@@ -33,12 +33,14 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 try:
     import gitrun  # noqa: E402
     import when  # noqa: E402
+    import status  # noqa: E402
+    from status import FAIL, OK, WARN  # noqa: E402
 except ImportError:
-    print("%s: lib/gitrun.py or lib/when.py not found (looked beside the tool and in ~/.claude/lib)" % NAME, file=sys.stderr)
+    print("%s: lib/ not found (looked beside the tool and in ~/.claude/lib)" % NAME, file=sys.stderr)
     sys.exit(3)
 
 MIB = 1024 * 1024
-WARN, OVER = 0.5, 1.0
+WARN_AT, FAIL_AT = 0.5, 1.0
 
 
 def git(repo, *args):
@@ -73,17 +75,17 @@ def peak_per_minute(timestamps):
     return max(((n, m) for m, n in c.items()), default=(0, "-"))
 
 
-def status(value, limit):
+def judge(value, limit):
     if limit is None:
-        return "info"
+        return OK
     share = value / limit
-    return "over" if share >= OVER else "warn" if share >= WARN else "ok"
+    return FAIL if share >= FAIL_AT else WARN if share >= WARN_AT else OK
 
 
 def row(metric, value, limit, unit="", note=""):
     return {"metric": metric, "value": value, "limit": limit, "unit": unit,
             "used": None if limit is None else round(value / limit, 3),
-            "status": status(value, limit), "note": note}
+            "status": judge(value, limit), "note": note}
 
 
 def local_rows(repo):
@@ -138,13 +140,12 @@ def remote_rows(repo):
 
 
 def render(rows):
-    mark = {"ok": " ", "warn": "!", "over": "X", "info": " "}
     w = max(len(r["metric"]) for r in rows)
     out = []
     for r in rows:
         lim = "-" if r["limit"] is None else f"{r['limit']:,}"
         pct = "" if r["used"] is None else f"{r['used']:.0%}"
-        out.append(f"{mark[r['status']]} {r['metric']:<{w}}  {r['value']:>10,} / {lim:<6} {r['unit']:<7} {pct:>5}  {r['note']}".rstrip())
+        out.append(f"{status.cell(r['status'])}  {r['metric']:<{w}}  {r['value']:>10,} / {lim:<6} {r['unit']:<7} {pct:>5}  {r['note']}".rstrip())
     return "\n".join(out)
 
 
@@ -166,7 +167,7 @@ def main(argv=None):
         print(json.dumps({"at": when.stamp(), "rows": rows}))
     else:
         print(render(rows))
-    return 1 if any(r["status"] == "over" for r in rows) else 0
+    return status.exit_code(r["status"] for r in rows)
 
 
 if __name__ == "__main__":
