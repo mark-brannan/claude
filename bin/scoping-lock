@@ -13,13 +13,10 @@ record's path, `take` records the commit this clone has for it (+dirty when
 the file has edits); given anything else (an issue's updatedAt), it records
 that as is.
 
-The lock lives on origin, not in this clone's tree. `take` and `release`
-fetch, read the lock on origin's tip, and push one commit built on that tip
-from a temporary index; `check` and `read` read the remote-tracking copy,
-local and with no fetch. No checkout, stash, reset or rebase ever touches
-the clone's tree, branch or stash list: other sessions write there, and an
-autostash a failed pull leaves behind is their work orphaned. The tree's
-copy of LOCK arrives with the next ordinary pull.
+The lock is a lease on origin, lib/lease.py's, keyed by the target's LOCK:
+`take` and `release` push one commit built on origin's tip and never touch
+the clone's tree, branch or stash list; `check` and `read` read the
+remote-tracking copy, local and with no fetch.
 
 A GATE, NOT A CONVENIENCE: anything that stops the lock being read from
 origin, taken and pushed -- no state repo on lib/state.py's search path, no
@@ -59,8 +56,6 @@ state/global/curia/<id> for a curia, state/global/scoping/<key> otherwise.
 """
 import os
 import sys
-import tempfile
-import time
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # no __pycache__ left in the seeded tree
@@ -85,10 +80,11 @@ def state_repo():
 SR = state_repo()
 try:
     import gitrun
-    import when
+    import lease
 except ImportError:  # main() says so after the usage line, which needs no git
-    gitrun = when = None
+    gitrun = lease = None
 LEASE = int(os.environ.get("SCOPING_LOCK_STALE_SECS") or 1500)
+LABEL = "scoping lock"
 
 
 def die(msg):
@@ -126,104 +122,10 @@ def holder_dead(sid):
         return False
 
 
-def describe(line):
-    """(live|stale, sid, at, read, age in minutes) for one lock line."""
-    f = line.split()
-    if len(f) < 2:
-        return "stale", "?", "?", "?", "?"
-    try:
-        at = when.unstamp(f[1])
-    except ValueError:
-        at = 0
-    age = int(time.time() - at)
-    return ("stale" if age >= LEASE or holder_dead(f[0]) else "live"), f[0], f[1], (f[2] if len(f) > 2 else "?"), age // 60
-
-
-def locked(fn):
-    """fn() under lib/state.py's push lock, the one every actor that runs git
-    in this clone shares, held for the whole of fn: its fetches, objects and
-    push never interleave with the Stop hook's git calls. Exits 2 when the
-    lock is not taken in time; die() inside fn releases it on the way out."""
-    import state
-    with state.push_lock(repo=str(SR)) as held:
-        if not held:
-            die("the state clone's push lock is held; try again once the Stop hook has pushed")
-        return fn()
-
-
-BRANCH = "main"  # the branch every machine reads the lock from, unless origin/HEAD names another
-TRIES = 3
-
-
-def branch():
-    head = git_out("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
-    return head.split("/", 1)[1] if head.startswith("origin/") else BRANCH
-
-
-def fetch_tip():
-    """origin's tip of the lock branch after a fetch; None when origin cannot
-    be read. A fetch moves only remote-tracking refs, never the tree."""
-    if not git("fetch", "-q", "origin", timeout=60):
-        return None
-    return git_out("rev-parse", "-q", "--verify", f"refs/remotes/origin/{branch()}^{{commit}}") or None
-
-
-def lock_at(tip, lock):
-    """The lock's line on commit tip, or None when there is none."""
-    r = gitrun.run("show", f"{tip}:{lock}", cwd=SR)
-    return r.stdout if r.returncode == 0 else None
-
-
-def commit_on(tip, lock, text, message):
-    """A commit on tip that writes the lock (text) or removes it (None), built
-    in a temporary index: no checkout, stash, reset or rebase touches the
-    clone's tree, its branch or its stash list."""
-    with tempfile.TemporaryDirectory() as d:
-        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
-        steps = [("read-tree", tip)]
-        if text is None:
-            steps.append(("update-index", "--force-remove", "--", str(lock)))
-        else:
-            blob = gitrun.run("hash-object", "-w", "--stdin", cwd=SR, input=text)
-            if blob.returncode:
-                return None
-            steps.append(("update-index", "--add", "--cacheinfo", f"100644,{blob.stdout.strip()},{lock}"))
-        for step in steps:
-            if gitrun.run(*step, cwd=SR, env=env).returncode:
-                return None
-        tree = gitrun.run("write-tree", cwd=SR, env=env)
-    if tree.returncode:
-        return None
-    return git_out("-c", f"user.name={os.environ.get('GIT_AUTHOR_NAME', 'Claude')}",
-                   "-c", f"user.email={os.environ.get('GIT_AUTHOR_EMAIL', 'noreply@anthropic.com')}",
-                   "commit-tree", tree.stdout.strip(), "-p", tip, "-m", message) or None
-
-
-def publish(lock, decide):
-    """Read the lock on origin's tip, let decide(line) say what to write, and
-    push that one commit as origin's branch. decide returns (rc, text,
-    message): text None removes the lock, rc not None stops with nothing
-    pushed. A push lost to a moved tip reads the lock again on the new tip.
-    Returns decide's rc, 0 once pushed, or 2 when origin cannot be read or
-    written."""
-    tip = fetch_tip()
-    for _ in range(TRIES):
-        if not tip:
-            return 2
-        rc, text, message = decide(lock_at(tip, lock))
-        if rc is not None:
-            return rc
-        new = commit_on(tip, lock, text, message)
-        if not new:
-            die(f"cannot build the commit for {lock}")
-        if git("push", "-q", "origin", f"{new}:refs/heads/{branch()}", timeout=120):
-            git("update-ref", f"refs/remotes/origin/{branch()}", new)
-            return 0
-        moved = fetch_tip()
-        if moved == tip:  # not a race: auth, a hook or the network
-            return 2
-        tip = moved
-    return 2
+def describe(h):
+    """(live|stale, sid, at, read, age in minutes) for one lease.Holding."""
+    state = "stale" if lease.lapsed(h, LEASE, holder_dead) else "live"
+    return state, h.holder, h.at, h.rest or "?", h.age // 60
 
 
 def read_of(f):
@@ -238,41 +140,24 @@ def take(lock, sid, read_at):
     rf = Path(read_at) if Path(read_at).is_absolute() else SR / read_at
     if rf.is_file():
         read_at = read_of(rf)
-    said = {}
-
-    def decide(line):
-        said.clear()  # a retry decides afresh on the new tip
-        at, done = when.stamp(), "taken"
-        if line is not None:
-            state, holder, held_at, held_read, age = describe(line)
-            if holder != sid:
-                if state == "live":
-                    print(f"held: {holder} since {held_at}, read {held_read}, {age}m ago ({lock})")
-                    return 1, None, None
-                said["stale"] = f"stale: {holder} since {held_at}, {age}m ago; taking it over"
-            elif state == "live":
-                at, done = held_at, f"kept, {age}m of {LEASE // 60}m"
-                if held_read != read_at:
-                    said["moved"] = f"read moved: {held_read} -> {read_at}"
-            else:
-                done = "retaken"
-        said["done"] = done
-        text = f"{sid} {at} {read_at}\n"
-        if text == line:  # a re-take that writes the same line has nothing to push
-            return 0, None, None
-        return None, text, f"scoping lock: take {lock} ({sid[:8]})"
-
-    rc = publish(lock, decide)
-    for k in ("stale", "moved"):
-        if k in said and rc == 0:
-            print(said[k])
-    if rc == 2:
-        die("lock not pushed, so not taken; another machine may hold it, or origin cannot be reached")
-    if rc == 0:
-        print(f"{said['done']}: {lock}")
-        if rf.is_file():
-            behind(rf)
-    return rc
+    o = lease.take(SR, lock, sid, LEASE, rest=read_at, dead=holder_dead, label=LABEL)
+    if o.rc == 1:
+        _, holder, at, read, age = describe(o.was)
+        print(f"held: {holder} since {at}, read {read}, {age}m ago ({lock})")
+        return 1
+    done = o.done
+    if done == "taken over":
+        _, holder, at, _, age = describe(o.was)
+        print(f"stale: {holder} since {at}, {age}m ago; taking it over")
+        done = "taken"
+    elif done == "kept":
+        if o.was.rest != read_at:
+            print(f"read moved: {o.was.rest or '?'} -> {read_at}")
+        done = f"kept, {o.was.age // 60}m of {LEASE // 60}m"
+    print(f"{done}: {lock}")
+    if rf.is_file():
+        behind(rf)
+    return 0
 
 
 def behind(rf):
@@ -283,17 +168,17 @@ def behind(rf):
         rel = rf.resolve().relative_to(SR.resolve())
     except ValueError:
         return
-    theirs = git_out("log", "-1", "--format=%h", f"refs/remotes/origin/{branch()}", "--", str(rel))
+    theirs = git_out("log", "-1", "--format=%h", lease.tracking(SR), "--", str(rel))
     if theirs and not git("merge-base", "--is-ancestor", theirs, "HEAD"):
         print(f"record behind origin: {rel} has {theirs} there; pull before reading it")
 
 
 def check(lock, sid):
-    line = lock_at(f"refs/remotes/origin/{branch()}", lock)
-    if line is None:
+    h = lease.read(SR, lock)
+    if h is None:
         print("free")
         return 3
-    state, holder, _, _, age = describe(line)
+    state, holder, _, _, age = describe(h)
     if holder == sid:
         if state == "live":
             print(f"ours {age}m of {LEASE // 60}m")
@@ -308,25 +193,12 @@ def check(lock, sid):
 
 
 def release(lock, sid):
-    said = {}
-
-    def decide(line):
-        if line is None:
-            said["out"] = "free"
-            return 0, None, None
-        holder = (line.split() or ["?"])[0]
-        if holder != sid:
-            print(f"not ours: {holder} holds {lock}; left in place")
-            return 1, None, None
-        said["out"] = f"released: {lock}"
-        return None, None, f"scoping lock: release {lock} ({sid[:8]})"
-
-    rc = publish(lock, decide)
-    if rc == 2:
-        die("release not pushed: origin cannot be read or written; the lease lapses on its own")
-    if rc == 0:
-        print(said["out"])
-    return rc
+    o = lease.release(SR, lock, sid, label=LABEL)
+    if o.rc == 1:
+        print(f"not ours: {o.was.holder} holds {lock}; left in place")
+        return 1
+    print("free" if o.done == "free" else f"released: {lock}")
+    return 0
 
 
 def main(argv):
@@ -343,22 +215,26 @@ def main(argv):
         die("no state repo on lib/state.py's search path")
     lock = lock_of(args[0])
     if cmd == "read":
-        line = lock_at(f"refs/remotes/origin/{branch()}", lock)
-        if line is not None:
-            print("{} {} {} {} {}m".format(*describe(line)))
-        else:
-            print("free")
+        h = lease.read(SR, lock)
+        print("{} {} {} {} {}m".format(*describe(h)) if h else "free")
         return 0
     if cmd == "take":
         if len(args) != 3:
             die("take needs <dir> <session-id> <record-file|read>")
-        return locked(lambda: take(lock, args[1], args[2]))
+        try:
+            with lease.locked(SR):  # the record's reads share the lease's hold
+                return take(lock, args[1], args[2])
+        except lease.Unreachable as e:
+            die(f"lock not pushed, so not taken ({e}); another machine may hold it, or origin cannot be reached")
     if cmd in ("check", "release"):
         if len(args) < 2 or not args[1]:
             die(f"{cmd} needs <dir> <session-id>")
         if cmd == "check":
             return check(lock, args[1])
-        return locked(lambda: release(lock, args[1]))
+        try:
+            return release(lock, args[1])
+        except lease.Unreachable as e:
+            die(f"release not pushed ({e}); the lease lapses on its own")
     die(f"unknown command {cmd}")
 
 

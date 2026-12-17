@@ -515,5 +515,118 @@ class WorkItemTest(unittest.TestCase):
                              "without WORK_ITEM_DIR the store is lib/state.py's state_dir")
 
 
+class ChildLeaseTest(unittest.TestCase):
+    """A grind child's claim is a lease on origin (docs/distributed-grind.md
+    §3). Two machines, each its own state clone and items folder, share one
+    origin: what matters is that the second machine's claim is refused while
+    the first holds the lease, whatever its own log says, and that a lapsed
+    lease is taken over. The steps share one origin and run in order."""
+    CHILD, PARENT, OTHER = "1700000100077c62eb", "1700000099077c62eb", "1700000101077c62eb"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        T = cls.T = Path(cls.tmp.name)
+        quiet = T / "quiet-stamp.py"
+        quiet.write_text("#!/usr/bin/env python3\n")
+        for d in ("sessions", "proc", "home"):
+            (T / d).mkdir()
+        base = {"HOME": str(T / "home"), "TMPDIR": str(T), "WORK_ITEM_CLAIM_STAMP": str(quiet),
+                "CLAUDE_SESSIONS_DIR": str(T / "sessions"), "CLAUDE_PROC_ROOT": str(T / "proc"),
+                "XDG_STATE_HOME": str(T / "state"), "CLAUDE_JOBS_DIR": str(T / "jobs"),
+                "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
+                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        g = lambda *a, cwd=T: subprocess.run(["git", *a], cwd=cwd, env={**os.environ, **base},
+                                             check=True, capture_output=True)
+        g("init", "-q", "--bare", "-b", "main", "origin.git")
+        g("clone", "-q", "origin.git", "one")
+        (T / "one" / "README").write_text("state\n")
+        for args in (["add", "."], ["commit", "-qm", "init"], ["push", "-q", "origin", "HEAD:main"]):
+            g(*args, cwd=T / "one")
+        g("clone", "-q", "origin.git", "two")
+        cls.env = {m: {**os.environ, **base, "CLAUDE_STATE_REPO": str(T / m), "WORK_ITEM_DIR": str(T / f"items-{m}")}
+                   for m in ("one", "two")}
+        for n in (cls.CHILD, cls.OTHER):
+            cls.wi("one", A, "create", "--id", n, "--parent", cls.PARENT, "--brief", LINK, f"Child {n}")
+        cls.wi("one", A, "create", "--id", cls.PARENT, "--brief", LINK, "Parent")
+        # machine two has the same cards, synced before any claim
+        shutil.copytree(T / "items-one", T / "items-two")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    @classmethod
+    def wi(cls, machine, sid, *args, **extra):
+        return subprocess.run([sys.executable, str(WI), *args], capture_output=True, text=True,
+                              env={**cls.env[machine], "CLAUDE_CODE_SESSION_ID": sid, **extra})
+
+    def on_origin(self, item):
+        r = subprocess.run(["git", "--git-dir", str(self.T / "origin.git"), "show",
+                            f"main:state/global/grind/queue/{item}/LEASE"], capture_output=True, text=True)
+        return r.stdout if r.returncode == 0 else None
+
+    def test_01_claim_takes_the_lease(self):
+        r = self.wi("one", A, "claim", self.CHILD)
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.assertRegex(self.on_origin(self.CHILD), r"^077c62eb \S+Z\n$", "held by the sid8 alone, no machine")
+        self.assertRegex(self.wi("one", A, "lease", self.CHILD).stdout, r"^live 077c62eb \S+ 0m\n$")
+
+    def test_02_the_other_machine_is_refused(self):
+        r = self.wi("two", B, "claim", self.CHILD)
+        self.assertEqual(1, r.returncode, "its own log shows no claim; the lease on origin refuses")
+        self.assertIn("leased on origin by 077c62eb", r.stderr)
+        self.assertNotIn("status=claimed", (self.T / "items-two" / f"{self.CHILD}.md").read_text(),
+                         "and nothing is logged there")
+        self.assertEqual(1, self.wi("two", B, "renew", self.CHILD).returncode, "nor may it renew")
+
+    def test_03_renew(self):
+        self.assertIn("fresh:", self.wi("one", A, "renew", self.CHILD).stdout, "not due: nothing pushed")
+        before = self.on_origin(self.CHILD)
+        time.sleep(1.1)
+        r = self.wi("one", A, "renew", self.CHILD, WORK_ITEM_RENEW_SECS="1")
+        self.assertIn("renewed:", r.stdout, r.stderr)
+        self.assertNotEqual(before, self.on_origin(self.CHILD), "the time moved")
+        time.sleep(1.1)
+        before = self.on_origin(self.CHILD)
+        self.assertEqual(0, self.wi("one", A, "log", self.CHILD, "pr=o/r#1", WORK_ITEM_RENEW_SECS="1").returncode)
+        self.assertNotEqual(before, self.on_origin(self.CHILD), "the holder's log renews a due lease")
+
+    def test_04_a_lapsed_lease_is_taken_over(self):
+        r = self.wi("two", B, "claim", self.CHILD, WORK_ITEM_LEASE_SECS="0")
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.assertIn("took over", r.stderr)
+        self.assertIn("from 077c62eb", r.stderr, "and says whose it was")
+        self.assertTrue(self.on_origin(self.CHILD).startswith("9a1b2c3d "))
+        r = self.wi("one", A, "renew", self.CHILD, WORK_ITEM_RENEW_SECS="0")
+        self.assertEqual(1, r.returncode)
+        self.assertIn("lease lost: 9a1b2c3d holds it", r.stderr)
+
+    def test_05_done_drops_the_lease(self):
+        r = self.wi("two", B, "log", self.CHILD, "status=done", "evidence=o/r#1")
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.assertIsNone(self.on_origin(self.CHILD))
+        self.assertEqual("free\n", self.wi("two", B, "lease", self.CHILD).stdout)
+
+    def test_06_release_drops_the_lease(self):
+        self.assertEqual(0, self.wi("one", A, "claim", self.OTHER).returncode)
+        self.assertIsNotNone(self.on_origin(self.OTHER))
+        r = self.wi("one", A, "release", self.OTHER)
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.assertIsNone(self.on_origin(self.OTHER))
+
+    def test_07_a_card_with_no_parent_has_no_lease(self):
+        self.assertEqual(0, self.wi("one", A, "claim", self.PARENT).returncode)
+        self.assertIsNone(self.on_origin(self.PARENT), "only a child's claim is a lease")
+        self.assertEqual(1, self.wi("one", A, "renew", self.PARENT).returncode)
+
+    def test_08_unreachable_origin_fails_the_claim(self):
+        subprocess.run(["git", "remote", "set-url", "origin", str(self.T / "gone.git")],
+                       cwd=self.T / "two", check=True)
+        r = self.wi("two", B, "claim", self.OTHER)
+        self.assertEqual(2, r.returncode, r.stderr)
+        self.assertNotIn("status=claimed", (self.T / "items-two" / f"{self.OTHER}.md").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

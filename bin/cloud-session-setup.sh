@@ -108,6 +108,7 @@ lib/sidlive.py
 lib/ids.py
 lib/lock.py
 lib/gitrun.py
+lib/lease.py
 lib/proccwd.py
 lib/lanes.py
 lib/card_time.py
