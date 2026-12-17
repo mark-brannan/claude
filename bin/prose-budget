@@ -11,9 +11,10 @@
 # any other, so an agent that trips a limit can simply raise it in the same
 # commit. A change that weakens the guard -- a cap that rises, an exemption
 # that appears, a coverage list that shrinks, a rule turned off -- is a finding
-# unless it lands on its own, where it can be reviewed and rejected on its own,
-# or a human waives that with --allow-relax (the shared CI workflow passes it
-# when the PR carries the mixed-loops-ok label). Tightening is always free.
+# unless it lands on its own or a human waives it with --allow-relax (the
+# shared CI workflow passes it when the PR carries the mixed-loops-ok label,
+# which the user SHOULD add). A weakening MAY ride with the work that needs
+# it, its reason in the PR body, under that waiver. Tightening is always free.
 # The same waiver covers `land_alone`.
 #
 # Usage: prose-budget [--config PATH] [--tree | --staged | --base REF]
@@ -955,9 +956,9 @@ class Checker:
         if self.allow_relax:
             self.info.append(f"config: weakened alongside content, waived by --allow-relax -- {detail}")
             return
-        self.add("config", self.config_rel, f"this change weakens the guard ({detail}); a weakening lands "
-                 "in its own change with the reason in the body, so it can be reviewed and rejected on its "
-                 "own -- tightening needs no ceremony. Also changed: "
+        self.add("config", self.config_rel, f"this change weakens the guard ({detail}); a weakening MAY "
+                 "ride with the work that needs it, with the reason in the PR body, and passes with the "
+                 "mixed-loops-ok label, which the user SHOULD add -- tightening needs no ceremony. Also changed: "
                  + ", ".join(strays[:5]) + (", ..." if len(strays) > 5 else ""))
 
     def check_headroom(self, old, new):
