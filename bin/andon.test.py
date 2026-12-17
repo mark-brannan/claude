@@ -41,7 +41,9 @@ class Andon(unittest.TestCase):
         return subprocess.run([sys.executable, str(TOOL), *args], env=env, capture_output=True, text=True, stdin=stdin)
 
     def log(self, name):
-        return (self.tmp / f"{name}.log").read_text().split()
+        # pause and status run at once, so they land in either order; stop comes after both.
+        verbs = (self.tmp / f"{name}.log").read_text().split()
+        return sorted(verbs[:2]) + verbs[2:]
 
     def snapshot(self):
         (shot,) = (self.tmp / "state/snapshots").iterdir()
