@@ -271,6 +271,14 @@ class DriverStart(unittest.TestCase):
         self.assertIn("cannot read %s's lease on origin" % PARENT, r.stderr)
         self.assertEqual(self.calls(), [])
 
+    def test_a_session_claude_agents_does_not_list_is_stopped_not_claimed_as_its_short_id(self):
+        r = self.run_tool(PARENT, STUB_AGENTS="[]", DRIVER_START_UUID_WAIT="0")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("could not be read", r.stderr)
+        self.assertIn("stop 3aa1df25", self.calls())
+        self.assertEqual(self.moves(), [], "never claimed as the short id")
+        self.assertEqual(self.logged(), [])
+
     def test_a_claim_lost_to_another_box_stops_the_new_session(self):
         r = self.run_tool(PARENT, STUB_CLAIM_RC="1")
         self.assertEqual(r.returncode, 1)

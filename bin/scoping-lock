@@ -29,10 +29,11 @@ because a lock another machine cannot see is no lock.
 A lease, not a hold: a scoping runs 10 to 25 minutes,
 and the lock lapses SCOPING_LOCK_STALE_SECS (default 25m) after it was
 taken. The lapse is the release; nothing has to run at minute 25. The 25
-minutes is the sitting's time budget, and it stays. Nothing frees a lock
-sooner: liveness is read from the lease alone (docs/distributed-grind.md
-§5), so a holder this machine reads as dead keeps it, as one it does not
-know does. Its own release ends it early. The holder's own re-take keeps the original time, so re-taking never extends a
+minutes is the sitting's time budget, and it stays. Nothing but the
+holder's own release frees a lock sooner: liveness is read from the lease
+alone (docs/distributed-grind.md §5), so a holder this machine reads as
+dead keeps it, as one it does not know does. The holder's own re-take
+keeps the original time, so re-taking never extends a
 run; only a re-take after the lapse starts a new lease. A lapsed lock is
 taken over, and the takeover says whose it was.
 

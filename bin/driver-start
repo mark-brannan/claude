@@ -128,17 +128,26 @@ def session_name(parent, text, about):
     return "Driver %s: %s" % (parent, tail) if tail else "Driver %s" % parent
 
 
-def session_uuid(short):
-    """The full session id `claude agents --json` lists for <short>, or ""."""
-    r = subprocess.run(["claude", "agents", "--json"], text=True, capture_output=True)
-    try:
-        rows = json.loads(r.stdout) if r.returncode == 0 else []
-    except ValueError:
-        rows = []
-    for row in rows if isinstance(rows, list) else []:
-        if isinstance(row, dict) and row.get("id") == short:
-            return row.get("sessionId") or ""
-    return ""
+UUID_WAIT = float(os.environ.get("DRIVER_START_UUID_WAIT") or 6)  # seconds
+
+
+def session_uuid(short, wait=0):
+    """The full session id `claude agents --json` lists for <short>, or "";
+    with <wait>, polled that many seconds, as remote_link polls for the link."""
+    end = time.monotonic() + wait
+    while True:
+        r = subprocess.run(["claude", "agents", "--json"], text=True, capture_output=True)
+        try:
+            rows = json.loads(r.stdout) if r.returncode == 0 else []
+        except ValueError:
+            rows = []
+        for row in rows if isinstance(rows, list) else []:
+            if isinstance(row, dict) and row.get("id") == short and row.get("sessionId"):
+                return row["sessionId"]
+        left = end - time.monotonic()
+        if left <= 0:
+            return ""
+        time.sleep(min(1.0, left))
 
 
 def require_login():
@@ -307,7 +316,14 @@ def start(item, text, name, prompt, key, facts, cwd, wait, relay=False, extra=""
         die("claude --bg printed no session id; `claude agents` lists what runs")
     short = m.group(1)
 
-    sid = session_uuid(short) or short
+    sid = session_uuid(short, UUID_WAIT if claim else 0) or short
+    if claim and sid == short:
+        # claude agents has not listed it: a claim as the short id would name a
+        # holder the session is not, and lock its own /pickup out for a lease
+        subprocess.run(["claude", "stop", short], text=True, capture_output=True)
+        reclaim(item, relay)
+        die("%s: the new session %s is stopped: its full session id could not be read from "
+            "`claude agents --json`, so it cannot be claimed as itself" % (item, short))
     lost = claim_as(item, sid) if claim else ""
     if lost:
         subprocess.run(["claude", "stop", short], text=True, capture_output=True)
@@ -358,7 +374,8 @@ def main():
         name += " relay %d" % (len(re.findall(r"\brelayed_from=", text)) + 1)
     prompt = "/pickup %s" % a.parent
     if lapsed:
-        print("driver session %s: its lease on origin has lapsed; starting a successor" % held, flush=True)
+        print("driver session %s: its lease on origin has lapsed, or there is none and it let go; "
+              "starting a successor" % held, flush=True)
         extra = ("%s relayed_from=%s" % (extra, lapsed)).strip()
         return start(a.parent, text, name, prompt, "driver_session", facts, a.cwd, a.wait,
                      extra=extra, replace=True, claim=True)
