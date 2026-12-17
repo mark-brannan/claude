@@ -1367,3 +1367,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261217t054945z
 - lease queue path state/global/grind/queue/<child-id>/LEASE lease lapses at 25m, renews every 5m, in config.json limits.grind lease holder is the sid8 alone, no machine only a grind child (an item with a parent) takes a lease on claim a child claim refused locally after its lease was taken releases the lease Undo: move the path ([#651](https://github.com/mark-brannan/claude/pull/651))
+
+### 20261217t065309z
+- Kept grind plans: a card source's version is its newest log stamp; a file's is its 12-hex last commit; an unreadable source logs nothing; built_usd splits the build session's cost evenly across its plans; no expiry on kept plans; stops move to one taken= share= clock= [allow=] line on the parent. Undo: revert the graded/kept tools and skills/grind §5-§6 edits ([#652](https://github.com/mark-brannan/claude/pull/652))
