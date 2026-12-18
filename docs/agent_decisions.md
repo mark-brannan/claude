@@ -1373,3 +1373,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261217t070456z
 - A batch parent (driver= in its log) is a grind item, leased like a child; non-grind cards keep the registry and the hour's window; a done job no longer frees a grind item's holder; driver-start claims the parent as the new session and drops the claude-agents name check; an unreadable lease is unknown, never lapsed. Undo: drop driver from is_grind in bin/work-item ([#653](https://github.com/mark-brannan/claude/pull/653))
+
+### 20261218t211353z
+- state push settles a conflicted pickup item by the later updated: stamp, origin's on a tie Undo: revert the PR ([#654](https://github.com/mark-brannan/claude/pull/654))
