@@ -263,6 +263,11 @@ when the script returns; it prints no line twice:
   hung child ended `left: hung`. Finished agents replay from the
   journal; one cut off mid-work starts again, and a worker finds its
   branch as its prompt says.
+- `LOST <holder>`: session `<holder>` holds the parent's lease now, so it
+  is the batch's driver. Stop the Workflow, resume nothing and log nothing
+  more on the parent: the successor resumes the children from their
+  branches and PRs. `LOST -`: no lease is there; `~/.claude/bin/work-item claim <parent-id>`, and if that is
+  refused, as above.
 
 A Workflow lives in the session that launched it, so the relay of
 `/pickup` §1 happens only between runs. A driver that says it is winding

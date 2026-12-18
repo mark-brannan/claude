@@ -2,9 +2,10 @@
 # Tests for lib/lease.py. Run: python3 lib/lease.test.py
 #
 # What matters: one holder per key; a re-take keeps the time unless it
-# renews; renew and release are the holder's alone; a lapsed lease, or one
-# whose holder the caller reads as gone, is taken over and says whose it
-# was; the push lock is re-entrant, so a caller can widen the hold; origin
+# renews; renew and release are the holder's alone; a lapsed lease, and
+# only a lapsed one, is taken over and says whose it was; fresh reads
+# origin's tip, read the local copy; the push lock is re-entrant, so a
+# caller can widen the hold; origin
 # that cannot be reached raises. bin/scoping-lock.test.py covers the race,
 # the push lock and the untouched clone through the CLI. The steps share
 # one origin and run in order, so they are numbered.
@@ -90,11 +91,16 @@ class LeaseTest(unittest.TestCase):
         self.assertEqual((1, "lost"), tuple(lease.renew(self.a, KEY, "sid-one"))[:2],
                          "the old holder's renew finds it lost")
 
-    def test_06_a_gone_holder_is_taken_over(self):
-        o = lease.take(self.a, KEY, "sid-one", 1500, dead=lambda h: h == "sid-two")
+    def test_06_fresh_reads_origin_read_the_tracking_copy(self):
+        time.sleep(1.1)
+        self.assertEqual("renewed", lease.renew(self.b, KEY, "sid-two").done)
+        self.assertNotEqual(lease.read(self.a, KEY).at, lease.fresh(self.a, KEY).at,
+                            "a's copy trails until it fetches")
+        self.assertEqual(lease.fresh(self.a, KEY).at, lease.read(self.a, KEY).at, "and the fetch brings it")
+        o = lease.take(self.a, KEY, "sid-one", 1500)
+        self.assertEqual(1, o.rc, "live is held, whatever a caller knows of its session")
+        o = lease.take(self.a, KEY, "sid-one", 0)
         self.assertEqual(("taken over", "sid-two"), (o.done, o.was.holder))
-        o = lease.take(self.b, KEY, "sid-two", 1500, dead=lambda h: False)
-        self.assertEqual(1, o.rc, "unknown is not gone")
 
     def test_07_release(self):
         self.assertEqual("released", lease.release(self.a, KEY, "sid-one").done)
