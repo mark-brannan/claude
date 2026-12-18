@@ -1820,34 +1820,43 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(read(A / "drafts" / "live.json"), "ours\n", "untracked, local: the local bytes are back")
         self.assertFalse((A / ".git" / "claude-pull-aside").exists(), "untracked, local: nothing left aside")
 
-        # --- a pickup item two clones both wrote: the higher status, then the later `updated:`, stands ---
+        # --- a pickup item two clones both wrote: section 9's rule picks the side ---
         # A session's Stop rewrites its item whole while a /pickup elsewhere
         # marks it taken; left as a conflict, it stopped every push.
         item = "state/global/pickup/2026-01-01T00-00-cafef00d.md"
 
-        def pickup(c, stamp, status):
+        def pickup(c, second, status, prompt, body=None):
             (c / item).parent.mkdir(parents=True, exist_ok=True)
-            (c / item).write_text(f"status: {status}\nupdated: {stamp}\nsession: cafef00d\n---\nbody {status}\n")
+            (c / item).write_text(f"status: {status}\nupdated: 2026-01-01T00:00:{second:02}Z\nsession: cafef00d\n"
+                                  f"prompt: {prompt}\n---\n{body or prompt}\n")
 
-        # (origin's stamp, origin's status, the local stamp, the local status, which stands)
-        for (theirs, tstat, ours, ostat, keep) in (
-                ("2026-01-01T00:00:02Z", "open", "2026-01-01T00:00:01Z", "open", "origin"),
-                ("2026-01-01T00:00:03Z", "open", "2026-01-01T00:00:04Z", "open", "local"),
-                # The race this guards: a Stop that never saw the take rewrites it open, later.
-                ("2026-01-01T00:00:06Z", "open", "2026-01-01T00:00:05Z", "taken", "local")):
+        # Each case starts from the side the one before it kept.
+        # (case, origin's write, the local write, which stands)
+        for case, theirs, ours, keep in (
+                ("no base, both open: the later", (2, "open", "p1"), (1, "open", "p1"), "origin"),
+                ("both open: the later", (3, "open", "p1"), (4, "open", "p1"), "local"),
+                ("a take, then a stale open rewrite", (6, "open", "p1"), (5, "taken", "p1"), "local"),
+                ("a release of a taken item", (8, "taken", "p1"), (7, "open", "p1"), "local"),
+                ("a take, then a new prompt", (9, "taken", "p1"), (10, "open", "p2"), "local"),
+                ("a new prompt, then a take", (12, "taken", "p2"), (11, "open", "p3"), "origin"),
+                ("a release, its stamp the later", (14, "open", "p2"), (13, "taken", "p2"), "origin"),
+                ("a hand-off taken, then a new prompt", (15, "taken", "p2", "hand-off"), (16, "open", "p4"), "origin"),
+                ("done, then a stale taken rewrite", (18, "taken", "p2", "hand-off"), (17, "done", "p2"), "local"),
+                ("both changed a done item: taken over open", (20, "open", "p2"), (19, "taken", "p2"), "local")):
             w.gitq(B, "add", "-A")
             w.gitq(B, "commit", "-q", "--allow-empty", "-m", "b-state")
             w.gitq(B, "pull", "-q", "--rebase")
-            pickup(B, theirs, tstat)
+            pickup(B, *theirs)
             w.gitq(B, "add", item)
             w.gitq(B, "commit", "-q", "-m", "other-writes-item")
             w.gitq(B, "push", "-q", "origin", "main")
-            pickup(A, ours, ostat)
+            pickup(A, *ours)
             stop(A, SA).communicate(w.payload(SA, WORK).encode(), timeout=120)
-            want = f"updated: {theirs}" if keep == "origin" else f"updated: {ours}"
-            self.assertIn(want, w.git(ORIGIN, "show", f"main:{item}"), f"pickup item: the later write stands ({keep})")
-            self.assertEqual(even(A), "0\t0", f"pickup item: pushed, and the clone is even with origin ({keep})")
-            self.assertFalse(w.git(A, "ls-files", "-u"), f"pickup item: no conflict left in the clone ({keep})")
+            want = theirs if keep == "origin" else ours
+            self.assertIn(f"status: {want[1]}\nupdated: 2026-01-01T00:00:{want[0]:02}Z",
+                          w.git(ORIGIN, "show", f"main:{item}"), f"pickup item: {case}: {keep} stands")
+            self.assertEqual(even(A), "0\t0", f"pickup item: {case}: pushed, and the clone is even with origin")
+            self.assertFalse(w.git(A, "ls-files", "-u"), f"pickup item: {case}: no conflict left in the clone")
 
         # --- a log conflict that is not two appends is not unioned ---------------
         # One side deletes the log, the other appends: no line-wise answer, so

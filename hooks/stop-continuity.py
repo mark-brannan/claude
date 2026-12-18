@@ -1910,35 +1910,48 @@ def staged_markers():
 UNION_SUFFIXES = (".jsonl",)
 # A pickup item is rewritten whole by its session's every Stop, and a /pickup
 # in another clone marks it taken: two clones can each commit it. Left as a
-# conflict, one such item stopped every push from the clone. A take or a
-# close stands over an open write, however late: a Stop that never saw the
-PICKUP_RANK = {"open": 0, "taken": 1, "done": 2}
+# conflict, one such item stopped every push from the clone.
 PICKUP_ITEM = re.compile(r"(^|/)state/[^/]+/pickup/[^/]+\.md$")
-PICKUP_RANK = {"open": 0, "taken": 1, "handed-off": 1, "done": 2, "closed": 2}
+PICKUP_RANK = {"open": 0, "taken": 1, "done": 2}
 
 
-def pickup_header(data, key):
-    """A header value in a pickup item, or ""."""
-    for ln in data.decode("utf-8", "replace").splitlines():
-        if ln == "---":
-            break
-        if ln.startswith(f"{key}: "):
-            return ln[len(key) + 2:].strip()
-    return ""
+def pickup_fields(data):
+    """A pickup item's header as a dict, its body under "---"."""
+    head, _, body = data.decode("utf-8", "replace").partition("\n---\n")
+    fields = dict(ln.split(": ", 1) for ln in head.splitlines() if ": " in ln)
+    return {k: v.strip() for k, v in {**fields, "---": body}.items()}
 
 
-def pickup_order(data):
-    """How a pickup item's write ranks against another's: status, then `updated:`."""
-    return (PICKUP_RANK.get(pickup_header(data, "status"), 0), pickup_header(data, "updated"))
+def pickup_side(base, origin, local):
+    """The one of origin's and local's bytes that stands, or None when either
+    has no `updated:`. The rule is the one a Stop applies in a single clone:
+    a status change stands over a write that only carried the old status, and
+    a new prompt since then reopens the item unless it was handed off. base
+    is the version both started from, b"" when there was none."""
+    was, o, n = (pickup_fields(d) for d in (base, origin, local))
+    if not (o.get("updated") and n.get("updated")):
+        return None
+    later = n if n["updated"] > o["updated"] else o
+    if o.get("status") == n.get("status"):
+        keep = later
+    else:
+        if was.get("status") in (o.get("status"), n.get("status")):
+            keep = n if o.get("status") == was.get("status") else o
+        else:  # both changed it, or there is no base
+            keep = max(o, n, key=lambda f: PICKUP_RANK.get(f.get("status"), 0))
+        handed_off = keep.get("status") == "taken" and keep["---"] != keep.get("prompt", "")
+        if (later is not keep and later.get("status") == "open"
+                and later.get("prompt") != keep.get("prompt") and not handed_off):
+            keep = later
+    return local if keep is n else origin
 
 
 def union_tree(tree, conflicts):
     """tree, with each conflicted path settled, built in a temporary index:
     an append-only log as a union of its lines, a pickup item as the side
-    whose status ranks higher (taken or closed over open), then the later
-    `updated:`, origin's on a tie. "" when any conflict is
-    neither, or not a regular file both sides changed. conflicts maps a path
-    to its stages, {"1"|"2"|"3": (mode, blob)}, as `merge-tree -z` lists them."""
+    pickup_side() picks. "" when any conflict is neither, or not a regular
+    file both sides changed. conflicts maps a path to its stages,
+    {"1"|"2"|"3": (mode, blob)}, as `merge-tree -z` lists them."""
     if not conflicts:
         return ""
     with tempfile.TemporaryDirectory() as d:
@@ -1955,13 +1968,12 @@ def union_tree(tree, conflicts):
                 blob = gitrun.run("cat-file", "blob", stages[s][1], binary=True) if s in stages else None
                 if blob is not None and blob.returncode:
                     return ""
+                data[s] = blob.stdout if blob else b""
+            if pickup:
                 # Stage 2 is origin's tip (onto() passes it first).
-                origin, local = pickup_order(data["2"]), pickup_order(data["3"])
-                if not (origin[1] and local[1]):
+                result = pickup_side(data["1"], data["2"], data["3"])
+                if result is None:
                     return ""
-                result = data["3"] if local > origin else data["2"]
-                    return ""
-                result = data["3"] if theirs > ours else data["2"]
             else:
                 sides = []
                 for s in ("2", "1", "3"):
