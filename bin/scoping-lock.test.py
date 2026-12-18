@@ -161,23 +161,19 @@ class ScopingLockTest(unittest.TestCase):
                 "4242 (claude) " + " ".join(["S"] + ["0"] * 18 + ["777"] + ["0"] * 10) + "\n")
         return {"CLAUDE_SESSIONS_DIR": str(reg), "CLAUDE_PROC_ROOT": str(proc)}
 
-    def test_08b_a_dead_holder_is_free_at_once(self):
+    def test_08b_only_the_lapse_frees_a_lock(self):
+        # docs/distributed-grind.md §5: liveness is the lease on origin, never
+        # this machine's registry, whatever it reads.
         self.assertIn("taken:", self.run_sl("a", "take", D, "sid-dead-0001", self.read_at)[1])
         git("pull", "-q", "--rebase", cwd=self.S / "b")
-        # alive in the registry: the lease holds, however idle
-        e = self.session("sid-dead-0001", alive=True)
-        rc, out = self.run_sl("b", "take", D, "sid-three", "x", **e)
-        self.assertEqual((1, True), (rc, "held: sid-dead-0001" in out), "a live holder keeps the lock")
-        # unknown to the registry (another machine's): the lease holds
-        e = self.session("some-other-session", alive=False)
-        self.assertEqual(1, self.run_sl("b", "take", D, "sid-three", "x", **e)[0])
-        self.assertIn("held sid-dead-0001", self.run_sl("b", "check", D, "sid-three", **e)[1])
-        # its process gone: free at once, with the lease nowhere near run out
-        e = self.session("sid-dead-0001", alive=False)
-        self.assertEqual((3, "free\n"), self.run_sl("b", "check", D, "sid-three", **e))
-        rc, out = self.run_sl("b", "take", D, "sid-three", "x", **e)
+        for sid, alive in (("sid-dead-0001", True), ("some-other-session", False), ("sid-dead-0001", False)):
+            e = self.session(sid, alive=alive)
+            rc, out = self.run_sl("b", "take", D, "sid-three", "x", **e)
+            self.assertEqual((1, True), (rc, "held: sid-dead-0001" in out), (sid, alive))
+            self.assertIn("held sid-dead-0001", self.run_sl("b", "check", D, "sid-three", **e)[1])
+        rc, out = self.run_sl("b", "take", D, "sid-three", "x", lease=0, **e)
         self.assertEqual(0, rc)
-        self.assertIn("stale: sid-dead-0001", out, "and says whose it was")
+        self.assertIn("stale: sid-dead-0001", out, "lapsed, it is taken over and says whose it was")
         self.assertIn("released:", self.run_sl("b", "release", D, "sid-three")[1])
         git("pull", "-q", "--rebase", cwd=self.S / "a")
 

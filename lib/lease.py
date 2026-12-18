@@ -11,13 +11,18 @@ lease runs from; it lapses <secs> after, and the lapse is the release, so
 nothing has to run when it does. <rest> is the caller's: bin/scoping-lock
 records the commit its run read.
 
-  take     free, lapsed or the holder gone: taken, and a lapsed one taken
-           over says whose it was. Ours and live: kept at its time, so a
-           re-take never extends a lease, unless renew=True.
+  take     free or lapsed: taken, and a lapsed one taken over says whose
+           it was. Ours and live: kept at its time, so a re-take never
+           extends a lease, unless renew=True.
   renew    ours, live or lapsed but not yet taken over: the time is now.
            Anyone else's, or none: lost.
   release  ours: removed. Anyone else's is left in place.
   read     the remote-tracking copy, local, no fetch.
+  fresh    origin's tip, after a fetch.
+
+Liveness is the lease alone (docs/distributed-grind.md §5): only the lapse
+frees one, never what this machine knows of the holder's session, so no
+caller can pass a verdict of its own.
 
 Take, renew and release fetch, read the line on origin's tip, and push one
 commit built on that tip from a temporary index. A push that loses the race
@@ -115,16 +120,26 @@ def parse(line, now=None):
     return Holding(f[0], f[1] if len(f) > 1 else "?", rest, int((now or time.time()) - at))
 
 
-def lapsed(h, secs, dead=None):
-    """True when the lease is free to take: old enough, or its holder gone by
-    the caller's test (dead(holder) True)."""
-    return h.age >= secs or bool(dead and dead(h.holder))
+def lapsed(h, secs):
+    """True when the lease is free to take: not renewed for secs."""
+    return h.age >= secs
 
 
 def read(repo, path):
     """The lease as the remote-tracking copy has it, local and with no
     fetch; None when there is none."""
     line = line_at(repo, tracking(repo), path)
+    return parse(line) if line is not None else None
+
+
+def fresh(repo, path, wait=None):
+    """The lease as origin's tip has it, after a fetch; None when there is
+    none. wait is locked's; raises Unreachable."""
+    with locked(repo, wait):
+        tip = _fetch_tip(repo)
+        if not tip:
+            raise Unreachable("origin cannot be read")
+        line = line_at(repo, tip, path)
     return parse(line) if line is not None else None
 
 
@@ -191,7 +206,7 @@ def _line(holder, at, rest):
     return f"{holder} {at}" + (f" {rest}" if rest else "") + "\n"
 
 
-def take(repo, path, holder, secs, rest="", renew=False, dead=None, label="lease"):
+def take(repo, path, holder, secs, rest="", renew=False, label="lease"):
     """Take the lease at path for holder. done is taken, taken over (was
     names whose), kept (ours and live, time unchanged), renewed (ours and
     live, renew=True) or retaken (ours, lapsed); rc 1 with done held when
@@ -202,7 +217,7 @@ def take(repo, path, holder, secs, rest="", renew=False, dead=None, label="lease
             return Outcome(0, "taken", None), _line(holder, now, rest), f"{label}: take {path} ({holder[:8]})"
         h = parse(line)
         if h.holder != holder:
-            if not lapsed(h, secs, dead):
+            if not lapsed(h, secs):
                 return Outcome(1, "held", h), None, None
             return Outcome(0, "taken over", h), _line(holder, now, rest), f"{label}: take over {path} ({holder[:8]})"
         if h.age >= secs:

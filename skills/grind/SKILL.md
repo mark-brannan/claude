@@ -196,8 +196,8 @@ reset or `--until`), in points:
   from now to that time. Work outside the batch is assumed to keep
   running beside it.
 - Less the part of any batch still running that it has not yet spent.
-  A batch is running while one of its grind log's parents has a driver
-  that is not dead, read as `driver-start` reads one, and
+  A batch is running while one of its grind log's parents has a live
+  lease on origin (`work-item lease --fetch <parent>` says `live`), and
   `grind-watch stopped --clock <its logged clock> <parent>` says
   `clear`; a batch with no such parent has no unspent part. That part is
   its logged target in dollars less its own dollars since its order
@@ -505,7 +505,7 @@ need none.
 Each line is one event, printed once however often the watch passes or
 is armed: a parent's new `stall=`, `stop=`, `walk=`, `status=done` and
 `outcome=denied` log lines, each after its parent's id, and the tool's
-own `METER`, `WAITING`, `DEAD`, `GONE` and `CAP` (its header has what
+own `METER`, `WAITING`, `LAPSED` and `CAP` (its header has what
 each reads).
 
 - `METER <time> <dollars> batch <usd> others <usd> band <band>`: read
@@ -520,7 +520,7 @@ each reads).
   order. A meter read that fails is logged and made again at the next
   line; the band does not wait on it.
   - **Run.** A started plan that has ended (`walk=`, `status=done`) or
-    parked (`WAITING`, `GONE`, a `DEAD` past its restarts) is replaced:
+    parked (`WAITING`, a `LAPSED` past its restarts) is replaced:
     the next bench plan is taken (§6.3, its share what the plan it
     replaces left) and gets §6.4's line, and the Monitor is stopped and
     armed again with its parent added. With a clock, the next bench plan
@@ -543,14 +543,11 @@ each reads).
   fill it; more work is a new order.
 
 - **The Monitor expiring:** arm it again and ask for the hold again.
-- `DEAD` (dead on two readings): run §6.4's line for that parent again;
-  it gives a dead driver a successor. Past
+- `LAPSED` (the parent's lease on origin lapsed on two readings): run
+  §6.4's line for that parent again; it gives the driver a successor, or
+  refuses if another machine's has just taken the lease. Past
   `limits.grind.driver_restarts` of them for one parent, start no more:
   the plan goes to the user with the parent's last log lines.
-- `GONE`: this machine's registry no longer holds the driver, and
-  `driver-start` refuses a successor for one it cannot read as dead.
-  Start none: the plan goes to the user at once, with the parent's last
-  log lines.
 - `WAITING`: the driver sits at a permission dialog with no one there
   to answer. Say which, in one line, at once; that plan is held until
   the user answers it in that session.
