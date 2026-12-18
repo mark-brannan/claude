@@ -1376,3 +1376,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261218t211353z
 - state push settles a conflicted pickup item by the later updated: stamp, origin's on a tie Undo: revert the PR ([#654](https://github.com/mark-brannan/claude/pull/654))
+
+### 20261218t212015z
+- prune-worktrees patch-id cache kept under the existing prune-worktrees state dir, keyed by a hash of the git common dir Undo: revert the PR; the cache dir can then be deleted by hand ([#655](https://github.com/mark-brannan/claude/pull/655))
