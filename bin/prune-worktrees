@@ -170,9 +170,9 @@ class Landed:
         if self._base_ids is None:
             r = git(self.repo, "rev-list", "--no-merges", "--since=120.days", self.base)
             shas = r.stdout.split()
-            path = os.path.join(STATE, "patch-ids", hashlib.sha1(
-                git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
-                .stdout.strip().encode()).hexdigest() + ".json")
+            key = (git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+                   + git(self.repo, "config", "--get-regexp", r"^diff\.").stdout)  # diff.* changes every patch-id
+            path = os.path.join(STATE, "patch-ids", hashlib.sha1(key.encode()).hexdigest() + ".json")
             try:
                 with open(path) as f:
                     cache = json.load(f)
@@ -180,19 +180,21 @@ class Landed:
                 cache = {}
             new = [s for s in shas if s not in cache]
             if new:
-                log = gitrun.run("--no-optional-locks", "-C", self.repo, "log", "-p",
-                                 "--no-walk=unsorted", "--stdin", input="\n".join(new) + "\n",
-                                 env=GIT_ENV, errors="surrogateescape").stdout
-                pairs = patch_ids(self.repo, log)  # <patch-id> <commit> pairs
+                lp = gitrun.run("--no-optional-locks", "-C", self.repo, "log", "-p",
+                                "--no-walk=unsorted", "--stdin", input="\n".join(new) + "\n",
+                                env=GIT_ENV, errors="surrogateescape")
+                pairs = patch_ids(self.repo, lp.stdout)  # <patch-id> <commit> pairs
                 found = dict(zip(pairs[1::2], pairs[::2]))
-                cache.update({s: found.get(s, "") for s in new})  # "": empty diff
+                # "": empty diff. A failed log is partial: keep only the ids it
+                # printed, so the rest retry next run.
+                cache.update({s: found.get(s, "") for s in new if s in found or not lp.returncode})
             if not r.returncode and (new or len(cache) != len(shas)):
                 os.makedirs(os.path.dirname(path), exist_ok=True)
                 tmp = f"{path}.{os.getpid()}.tmp"
                 with open(tmp, "w") as f:
-                    json.dump({s: cache[s] for s in shas}, f)
+                    json.dump({s: cache[s] for s in shas if s in cache}, f)
                 os.replace(tmp, path)
-            self._base_ids = {cache[s] for s in shas if cache.get(s)}
+            self._base_ids = {cache[s] for s in shas if cache.get(s)}  # skips uncached (failed) shas
         return self._base_ids
 
     def reason(self, sha, branch):
