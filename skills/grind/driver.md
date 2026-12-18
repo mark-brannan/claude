@@ -25,6 +25,10 @@ the harness then refuses from the shared checkout, `cd` or not.
   `lane=gated` from the child's log, and the open PR a child lands or
   the report it writes. A fact the gate turns on is read from a card or
   from `prt`, never taken from a worker's report.
+- **The stops come from the take.** A plan is built before any order,
+  so its brief has none: they are the parent's newest `taken=` line,
+  `share=`, `clock=` (`none`: leave `--clock` out below) and any
+  `allow=`.
 - **Series in code.** Each run of `After:` lines is one chain, awaited
   child by child; chains run side by side. After a `same file` child the
   next starts when that child has ended, merged or not; after a `needs`
@@ -194,7 +198,7 @@ It runs the critical-review skill, never calls EnterWorktree, and
 records `~/.claude/bin/prt verdict <ref> <head sha> reviewed --by <agent id>`.
 
 **3. Merge is one command,** run by an agent on `haiku`:
-`~/.claude/bin/prt queue <ref> --merge`, with the brief's `--allow` if
+`~/.claude/bin/prt queue <ref> --merge`, with the take's `allow=` as `--allow` if
 it has one. It checks config.json's `unattended_merge` against the PR as
 it stands and queues it or refuses with the reasons. No agent runs
 `gh pr merge`. The step is skipped, and the child ends `left`, for a
