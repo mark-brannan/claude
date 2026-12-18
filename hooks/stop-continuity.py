@@ -1909,26 +1909,34 @@ def staged_markers():
 # as git's own union driver does.
 UNION_SUFFIXES = (".jsonl",)
 # A pickup item is rewritten whole by its session's every Stop, and a /pickup
-# in another clone marks it taken: two clones can each commit it. Each write
-# is the whole record as of its `updated:` stamp, so the later one stands.
-# Left as a conflict, one such item stopped every push from the clone.
+# in another clone marks it taken: two clones can each commit it. Left as a
+# conflict, one such item stopped every push from the clone. A take or a
+# close stands over an open write, however late: a Stop that never saw the
+# take must not undo it. Between writes of one rank the later `updated:` stands.
 PICKUP_ITEM = re.compile(r"(^|/)state/[^/]+/pickup/[^/]+\.md$")
+PICKUP_RANK = {"open": 0, "taken": 1, "handed-off": 1, "done": 2, "closed": 2}
 
 
-def updated_stamp(data):
-    """The `updated:` value in a pickup item's header, or ""."""
+def pickup_header(data, key):
+    """A header value in a pickup item, or ""."""
     for ln in data.decode("utf-8", "replace").splitlines():
         if ln == "---":
             break
-        if ln.startswith("updated: "):
-            return ln[len("updated: "):].strip()
+        if ln.startswith(f"{key}: "):
+            return ln[len(key) + 2:].strip()
     return ""
+
+
+def pickup_order(data):
+    """How a pickup item's write ranks against another's: status, then `updated:`."""
+    return (PICKUP_RANK.get(pickup_header(data, "status"), 0), pickup_header(data, "updated"))
 
 
 def union_tree(tree, conflicts):
     """tree, with each conflicted path settled, built in a temporary index:
     an append-only log as a union of its lines, a pickup item as the side
-    with the later `updated:` (origin's on a tie). "" when any conflict is
+    whose status ranks higher (taken or closed over open), then the later
+    `updated:`, origin's on a tie. "" when any conflict is
     neither, or not a regular file both sides changed. conflicts maps a path
     to its stages, {"1"|"2"|"3": (mode, blob)}, as `merge-tree -z` lists them."""
     if not conflicts:
@@ -1950,8 +1958,8 @@ def union_tree(tree, conflicts):
                 data[s] = blob.stdout if blob else b""
             if pickup:
                 # Stage 2 is origin's tip (onto() passes it first).
-                ours, theirs = updated_stamp(data["2"]), updated_stamp(data["3"])
-                if not (ours and theirs):
+                ours, theirs = pickup_order(data["2"]), pickup_order(data["3"])
+                if not (ours[1] and theirs[1]):
                     return ""
                 result = data["3"] if theirs > ours else data["2"]
             else:
