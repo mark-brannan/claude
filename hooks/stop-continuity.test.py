@@ -1820,6 +1820,31 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(read(A / "drafts" / "live.json"), "ours\n", "untracked, local: the local bytes are back")
         self.assertFalse((A / ".git" / "claude-pull-aside").exists(), "untracked, local: nothing left aside")
 
+        # --- a pickup item two clones both wrote: the later `updated:` stands ---
+        # A session's Stop rewrites its item whole while a /pickup elsewhere
+        # marks it taken; left as a conflict, it stopped every push.
+        item = "state/global/pickup/2026-01-01T00-00-cafef00d.md"
+
+        def pickup(c, stamp, status):
+            (c / item).parent.mkdir(parents=True, exist_ok=True)
+            (c / item).write_text(f"status: {status}\nupdated: {stamp}\nsession: cafef00d\n---\nbody {status}\n")
+
+        for (theirs, ours, keep) in (("2026-01-01T00:00:02Z", "2026-01-01T00:00:01Z", "origin"),
+                                     ("2026-01-01T00:00:03Z", "2026-01-01T00:00:04Z", "local")):
+            w.gitq(B, "add", "-A")
+            w.gitq(B, "commit", "-q", "--allow-empty", "-m", "b-state")
+            w.gitq(B, "pull", "-q", "--rebase")
+            pickup(B, theirs, "open")
+            w.gitq(B, "add", item)
+            w.gitq(B, "commit", "-q", "-m", "other-writes-item")
+            w.gitq(B, "push", "-q", "origin", "main")
+            pickup(A, ours, "taken")
+            stop(A, SA).communicate(w.payload(SA, WORK).encode(), timeout=120)
+            want = f"updated: {theirs}" if keep == "origin" else f"updated: {ours}"
+            self.assertIn(want, w.git(ORIGIN, "show", f"main:{item}"), f"pickup item: the later write stands ({keep})")
+            self.assertEqual(even(A), "0\t0", f"pickup item: pushed, and the clone is even with origin ({keep})")
+            self.assertFalse(w.git(A, "ls-files", "-u"), f"pickup item: no conflict left in the clone ({keep})")
+
         # --- a log conflict that is not two appends is not unioned ---------------
         # One side deletes the log, the other appends: no line-wise answer, so
         # nothing is pushed and the clone is left as it was.

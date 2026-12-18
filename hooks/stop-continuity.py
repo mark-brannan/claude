@@ -1908,13 +1908,29 @@ def staged_markers():
 # machines appending to commits.jsonl), the merge keeps every line of both,
 # as git's own union driver does.
 UNION_SUFFIXES = (".jsonl",)
+# A pickup item is rewritten whole by its session's every Stop, and a /pickup
+# in another clone marks it taken: two clones can each commit it. Each write
+# is the whole record as of its `updated:` stamp, so the later one stands.
+# Left as a conflict, one such item stopped every push from the clone.
+PICKUP_ITEM = re.compile(r"(^|/)state/[^/]+/pickup/[^/]+\.md$")
+
+
+def updated_stamp(data):
+    """The `updated:` value in a pickup item's header, or ""."""
+    for ln in data.decode("utf-8", "replace").splitlines():
+        if ln == "---":
+            break
+        if ln.startswith("updated: "):
+            return ln[len("updated: "):].strip()
+    return ""
 
 
 def union_tree(tree, conflicts):
-    """tree, with each conflicted path merged as a union of its lines, built
-    in a temporary index; "" when any conflict is not an append-only log both
-    sides changed as a regular file. conflicts maps a path to its stages,
-    {"1"|"2"|"3": (mode, blob)}, as `merge-tree -z` lists them."""
+    """tree, with each conflicted path settled, built in a temporary index:
+    an append-only log as a union of its lines, a pickup item as the side
+    with the later `updated:` (origin's on a tie). "" when any conflict is
+    neither, or not a regular file both sides changed. conflicts maps a path
+    to its stages, {"1"|"2"|"3": (mode, blob)}, as `merge-tree -z` lists them."""
     if not conflicts:
         return ""
     with tempfile.TemporaryDirectory() as d:
@@ -1922,21 +1938,33 @@ def union_tree(tree, conflicts):
         if gitrun.run("read-tree", tree, env=env).returncode:
             return ""
         for path, stages in conflicts.items():
-            if (not path.endswith(UNION_SUFFIXES) or not {"2", "3"} <= stages.keys()
+            pickup = bool(PICKUP_ITEM.search(path))
+            if ((not path.endswith(UNION_SUFFIXES) and not pickup) or not {"2", "3"} <= stages.keys()
                     or any(mode != "100644" for mode, _ in stages.values())):
                 return ""
-            sides = []
+            data = {}
             for s in ("2", "1", "3"):  # ours, base, theirs; an add/add has no base
                 blob = gitrun.run("cat-file", "blob", stages[s][1], binary=True) if s in stages else None
                 if blob is not None and blob.returncode:
                     return ""
-                sides.append(os.path.join(d, s))
-                with open(sides[-1], "wb") as fh:
-                    fh.write(blob.stdout if blob else b"")
-            merged = gitrun.run("merge-file", "-p", "--union", *sides, binary=True)
-            if merged.returncode:
-                return ""
-            oid = gitrun.run("hash-object", "-w", "--stdin", input=merged.stdout, binary=True)
+                data[s] = blob.stdout if blob else b""
+            if pickup:
+                # Stage 2 is origin's tip (onto() passes it first).
+                ours, theirs = updated_stamp(data["2"]), updated_stamp(data["3"])
+                if not (ours and theirs):
+                    return ""
+                result = data["3"] if theirs > ours else data["2"]
+            else:
+                sides = []
+                for s in ("2", "1", "3"):
+                    sides.append(os.path.join(d, s))
+                    with open(sides[-1], "wb") as fh:
+                        fh.write(data[s])
+                merged = gitrun.run("merge-file", "-p", "--union", *sides, binary=True)
+                if merged.returncode:
+                    return ""
+                result = merged.stdout
+            oid = gitrun.run("hash-object", "-w", "--stdin", input=result, binary=True)
             if oid.returncode or gitrun.run("update-index", "--add", "--cacheinfo",
                                             f"100644,{oid.stdout.decode().strip()},{path}",
                                             env=env).returncode:
@@ -2033,7 +2061,7 @@ def push_state(SR, cloud, backoff=3):
             rc, tip = git("rev-parse", "-q", "--verify", "FETCH_HEAD^{commit}")
             new = onto(tip.strip()) if rc == 0 and tip.strip() else ""
             why = ("push refused" if new else
-                   "no commit to push: a conflict beyond two appends to a log, a failed signature, or git before 2.38")
+                   "no commit to push: a conflict beyond two appends to a log or two writes of a pickup item, a failed signature, or git before 2.38")
             # A conflict, or a push lost to a moved tip, is tried once more
             # on a fresh fetch.
             if new and (new == tip.strip() or git_bounded(120, "push", "-q", "origin", f"{new}:refs/heads/main") == 0):
