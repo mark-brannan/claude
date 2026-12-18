@@ -1923,11 +1923,12 @@ def pickup_fields(data):
 
 
 def pickup_side(base, origin, local):
-    """The one of origin's and local's bytes that stands, or None when either
-    has no `updated:`. The rule is the one a Stop applies in a single clone:
+    """The bytes that stand of origin's and local's, or None when either has
+    no `updated:`. The rule is the one a Stop applies in a single clone:
     a status change stands over a write that only carried the old status, and
-    a new prompt since then reopens the item unless it was handed off. base
-    is the version both started from, b"" when there was none."""
+    a new prompt since then reopens the item unless it was handed off. A
+    hand-off only the other side wrote moves under the header that stands.
+    base is the version both started from, b"" when there was none."""
     was, o, n = (pickup_fields(d) for d in (base, origin, local))
     if not (o.get("updated") and n.get("updated")):
         return None
@@ -1943,7 +1944,11 @@ def pickup_side(base, origin, local):
         if (later is not keep and later.get("status") == "open"
                 and later.get("prompt") != keep.get("prompt") and not handed_off):
             keep = later
-    return local if keep is n else origin
+    kept, other, lost = (local, origin, o) if keep is n else (origin, local, n)
+    if (keep["---"] in (was["---"], keep.get("prompt", ""))
+            and lost["---"] not in (was["---"], lost.get("prompt", ""))):
+        return kept.partition(b"\n---\n")[0] + b"\n---\n" + other.partition(b"\n---\n")[2]
+    return kept
 
 
 def union_tree(tree, conflicts):

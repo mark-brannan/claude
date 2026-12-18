@@ -1831,8 +1831,8 @@ exec {shutil.which("git")} "$@"
                                   f"prompt: {prompt}\n---\n{body or prompt}\n")
 
         # Each case starts from the side the one before it kept.
-        # (case, origin's write, the local write, which stands)
-        for case, theirs, ours, keep in (
+        # (case, origin's write, the local write, which stands, its body if from the other)
+        for case, theirs, ours, keep, *body in (
                 ("no base, both open: the later", (2, "open", "p1"), (1, "open", "p1"), "origin"),
                 ("both open: the later", (3, "open", "p1"), (4, "open", "p1"), "local"),
                 ("a take, then a stale open rewrite", (6, "open", "p1"), (5, "taken", "p1"), "local"),
@@ -1842,7 +1842,10 @@ exec {shutil.which("git")} "$@"
                 ("a release, its stamp the later", (14, "open", "p2"), (13, "taken", "p2"), "origin"),
                 ("a hand-off taken, then a new prompt", (15, "taken", "p2", "hand-off"), (16, "open", "p4"), "origin"),
                 ("done, then a stale taken rewrite", (18, "taken", "p2", "hand-off"), (17, "done", "p2"), "local"),
-                ("both changed a done item: taken over open", (20, "open", "p2"), (19, "taken", "p2"), "local")):
+                ("both changed a done item: taken over open", (20, "open", "p2"), (19, "taken", "p2"), "local"),
+                ("a release, which the next case starts from", (22, "open", "p2"), (21, "taken", "p2"), "origin"),
+                ("a take, the other side's hand-off kept", (23, "taken", "p2"), (24, "open", "p2", "new hand-off"),
+                 "origin", "new hand-off")):
             w.gitq(B, "add", "-A")
             w.gitq(B, "commit", "-q", "--allow-empty", "-m", "b-state")
             w.gitq(B, "pull", "-q", "--rebase")
@@ -1855,6 +1858,9 @@ exec {shutil.which("git")} "$@"
             want = theirs if keep == "origin" else ours
             self.assertIn(f"status: {want[1]}\nupdated: 2026-01-01T00:00:{want[0]:02}Z",
                           w.git(ORIGIN, "show", f"main:{item}"), f"pickup item: {case}: {keep} stands")
+            if body:
+                self.assertTrue(w.git(ORIGIN, "show", f"main:{item}").endswith(f"\n---\n{body[0]}"),
+                                f"pickup item: {case}: the body")
             self.assertEqual(even(A), "0\t0", f"pickup item: {case}: pushed, and the clone is even with origin")
             self.assertFalse(w.git(A, "ls-files", "-u"), f"pickup item: {case}: no conflict left in the clone")
 

@@ -275,8 +275,9 @@ both sides' appends to one `*.jsonl` log merge as a union of lines; a
 pickup item both sides wrote keeps one side by section 9's rule: a
 changed status over one only carried (both changed, or no common base:
 done over taken over open), a new prompt since then reopening it unless
-handed off, else the later `updated:`, origin's on a tie; any other
-conflict pushes nothing), then a fast-forward of the clone to what
+handed off, else the later `updated:`, origin's on a tie, and a hand-off
+only the other side wrote is kept as its body; any other conflict pushes
+nothing), then a fast-forward of the clone to what
 landed; each step gets its bound or what is left of the deadline,
 whichever is less. No pull, rebase or stash. In the cloud a failed push
 becomes a verdict reason; locally the commit is the promise.
