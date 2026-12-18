@@ -620,6 +620,43 @@ class ChildLeaseTest(unittest.TestCase):
         self.assertIsNone(self.on_origin(self.PARENT), "only a child's claim is a lease")
         self.assertEqual(1, self.wi("one", A, "renew", self.PARENT).returncode)
 
+    def test_07b_liveness_is_the_lease_never_the_registry(self):
+        # docs/distributed-grind.md §5. A batch parent (driver=) is leased too.
+        batch, plain = "1700000102077c62eb", "1700000103077c62eb"
+        self.wi("one", A, "create", "--id", batch, "--brief", LINK, "Batch")
+        self.wi("one", A, "log", batch, "driver=workflow")
+        self.wi("one", A, "create", "--id", plain, "--brief", LINK, "Plain")
+        for it in (batch, plain):
+            self.assertEqual(0, self.wi("one", A, "claim", it).returncode)
+        self.assertRegex(self.on_origin(batch), r"^077c62eb ", "the driver's claim is a lease")
+        # this machine's registry reads A dead: its process is gone
+        (self.T / "sessions" / "4242.json").write_text(json.dumps(
+            {"pid": 4242, "sessionId": A, "cwd": "/x", "procStart": "777", "status": "idle"}))
+        try:
+            fold = lambda it, **e: dict(l.split("=", 1) for l in self.wi("one", B, "fold", it, **e).stdout.splitlines())
+            self.assertEqual("yes", fold(plain)["holder_stale"], "the fixture reads A dead")
+            self.assertEqual("no", fold(batch)["holder_stale"], "a live lease holds, whatever the registry says")
+            self.assertEqual(1, self.wi("one", B, "claim", batch).returncode)
+            self.assertEqual("yes", fold(batch, WORK_ITEM_LEASE_SECS="0")["holder_stale"], "lapsed, it has let go")
+        finally:
+            (self.T / "sessions" / "4242.json").unlink()
+        shutil.copy(self.T / "items-one" / f"{batch}.md", self.T / "items-two")
+        self.assertEqual("free\n", self.wi("two", B, "lease", batch).stdout, "two's copy trails origin")
+        r = self.wi("two", B, "lease", "--fetch", batch)
+        self.assertRegex(r.stdout, r"^live 077c62eb ", "--fetch reads origin's tip: " + r.stderr)
+
+    def test_07c_a_batch_parent_with_no_lease_file_has_not_let_go(self):
+        # claimed before parents were leased: driver= but no LEASE, a minute-old log
+        item = "1700000104077c62eb"
+        self.wi("one", A, "create", "--id", item, "--brief", LINK, "Old batch")
+        self.wi("one", A, "log", item, "driver=workflow")
+        self.wi("one", A, "claim", item)
+        self.wi("one", A, "release", item)  # drops its lease; the claim below is by hand
+        self.wi("one", A, "log", item, "status=claimed")
+        self.assertIsNone(self.on_origin(item))
+        r = self.wi("one", B, "fold", item)
+        self.assertEqual("no", dict(l.split("=", 1) for l in r.stdout.splitlines())["holder_stale"], r.stdout)
+
     def test_08_unreachable_origin_fails_the_claim(self):
         subprocess.run(["git", "remote", "set-url", "origin", str(self.T / "gone.git")],
                        cwd=self.T / "two", check=True)

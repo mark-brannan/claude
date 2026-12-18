@@ -11,11 +11,12 @@
 #   work-item brief <id> [--points <n>] <text>|-   replace the brief, log `briefed`
 #   work-item log <id> <word>...                   append one log line
 #   work-item claim <id>                           take it: `status=claimed`; a
-#                                                  child's is a lease on origin too
+#                                                  grind item's is a lease on origin too
 #   work-item renew <id>                           renew this session's lease on a
-#                                                  child, once it is RENEW old
-#   work-item lease <id>                           a child's lease, local, no fetch:
-#                                                  `free` or `live|lapsed <sid8> <at> <age>m`
+#                                                  grind item, once it is RENEW old
+#   work-item lease [--fetch] <id>                 a grind item's lease, local (origin's
+#                                                  tip with --fetch): `free` or
+#                                                  `live|lapsed <sid8> <at> <age>m`
 #   work-item release <id>                         hand it back: `status=ready`
 #   work-item show <id>                            print the file
 #   work-item fold <id>                            print its folded state
@@ -46,7 +47,7 @@
 # `status=done` line with no `evidence=`; any `status=closed`, which only the
 # future whole-tree sweep writes (docs/work-item-lifecycle.md).
 #
-# Defaults (dotfiles#510): a flat folder;
+# Defaults (dotfiles#510): a flat folder; for an item with no lease (below),
 # a holder whose background job reads done has let go; one the registry here
 # knows is read by lib/state.py's liveness (dead or
 # parked has let go; live or waiting holds); any other holder (the log records
@@ -55,8 +56,9 @@
 # a write that cannot land, or is refused, exits non-zero (1 refused, 2 usage).
 # Writes are plain files in the state repo; the Stop hook commits and pushes.
 #
-# A grind child (an item with a parent) is the unit several machines take
-# from one queue (docs/distributed-grind.md §3), so its claim is also a
+# A grind item -- a child (an item with a parent), the unit several machines
+# take from one queue (docs/distributed-grind.md §3), or a batch parent (one
+# with a `driver=`), which its driver holds -- has a claim that is also a
 # lease on origin, lib/lease.py's, at state/global/grind/queue/<id>/LEASE,
 # held by the sid8 alone: one push built on origin's tip, so two machines
 # cannot both hold it. While the lease is live another session's claim is
@@ -66,9 +68,10 @@
 # holder's `renew`, and its own `log` lines once the lease is
 # limits.grind.renew_minutes old, renew it. `release`, and the holder's
 # `status=ready` or `status=done`, remove it. Origin that cannot be reached
-# fails a claim (2): a lease another machine cannot see is no lease. Until
-# liveness reads the lease alone, a holder this machine reads as gone (as
-# for the log, below) has let go of its lease too.
+# fails a claim (2): a lease another machine cannot see is no lease.
+# Liveness is the lease alone (§5): its holder holds while the lease is live
+# and is its, as this clone's copy of origin reads it, whatever the registry
+# here says; a lease that cannot be read keeps the hour's window.
 # Python 3 stdlib only.
 import os
 import re
@@ -89,7 +92,7 @@ except ImportError:
 STATUSES = ("open", "ready", "claimed", "blocked", "done", "closed")
 OWNERS = ("agent", "human-ruling", "human-click")
 POINTS = ("1", "2", "3", "5", "8", "13")
-FACTS = ("owner", "repo", "parent", "model", "effort", "home", "until")
+FACTS = ("owner", "repo", "parent", "model", "effort", "home", "until", "driver")
 # The pen transitions; every self-transition is allowed too.
 ALLOWED = {
     ("open", "ready"), ("ready", "claimed"), ("claimed", "blocked"),
@@ -207,8 +210,11 @@ def job_done(holder):
     return isinstance(st, dict) and st.get("state") == "done"
 
 
-def holder_gone(holder, last, cutoff):
-    """True when the holder has let go. The log records no machine, only the
+def holder_gone(holder, last, cutoff, leased=""):
+    """True when the holder has let go. leased, a grind item's id: the lease
+    alone says, and nothing this machine knows of the session
+    (lease_holds); one that cannot be read keeps the window below.
+    Otherwise the log records no machine, only the
     sid8, so "on this machine" is "the registry here has a session with that
     prefix": dead or parked is gone at once, live or waiting holds, whatever
     the age. A sid8 the registry does not know (another machine's, a running
@@ -216,6 +222,9 @@ def holder_gone(holder, last, cutoff):
     passes its last line. The log records no machine, so none gets a shorter
     window. Before either: a holder whose job reads done has let go, alive or
     not, seen or not (job_done)."""
+    if leased:
+        held = lease_holds(leased, holder)
+        return last < cutoff if held is None else not held
     if job_done(holder):
         return True
     if holder not in _VERDICT:
@@ -237,9 +246,25 @@ QUEUE = "state/global/grind/queue"  # the shared queue, relative to the state re
 LABEL = "work item"
 
 
-def is_child(f):
-    """A grind child: an item with a parent, whose claim is a lease on origin."""
-    return f.get("parent", "") not in ("", "-")
+def is_grind(f):
+    """A grind item, whose claim is a lease on origin: a child (a parent=
+    fact) or a batch parent (a driver= fact)."""
+    return any(f.get(k, "") not in ("", "-") for k in ("parent", "driver"))
+
+
+def lease_holds(item_id, holder):
+    """True when holder holds item_id's lease, live, as this clone's copy of
+    origin reads it (no fetch); None when there is no lease to read: no
+    state repo, lib or config, or no LEASE file at all (an item claimed
+    before it was leased), which has not lapsed."""
+    try:
+        lease = Lease(item_id)
+    except Exit:
+        return None
+    h = lease.read()
+    if h is None:
+        return None
+    return h.holder == holder and not lease.lib.lapsed(h, lease.secs)
 
 
 def minutes(key, env):
@@ -255,7 +280,7 @@ def minutes(key, env):
 
 
 class Lease:
-    """A child's lease on origin, at QUEUE/<id>/LEASE in the state repo."""
+    """A grind item's lease on origin, at QUEUE/<id>/LEASE in the state repo."""
 
     def __init__(self, item_id):
         try:
@@ -265,7 +290,7 @@ class Lease:
             die(f"lib/ not found for the lease ({e})")
         repo = state.state_repo()
         if not repo:
-            die("no state repo on lib/state.py's search path: a child's claim is a lease on origin")
+            die("no state repo on lib/state.py's search path: a grind item's claim is a lease on origin")
         self.lib, self.repo, self.path = lease, repo, f"{QUEUE}/{item_id}/LEASE"
         self.secs = minutes("lease_minutes", "WORK_ITEM_LEASE_SECS")
 
@@ -276,11 +301,17 @@ class Lease:
         except self.lib.Unreachable as e:
             raise Exit(2, f"the lease on origin ({self.path}): {e}")
 
-    def read(self):
-        return self.lib.read(self.repo, self.path)
+    def read(self, fetch=False):
+        """The lease, from this clone's copy, or with fetch from origin's tip."""
+        if not fetch:
+            return self.lib.read(self.repo, self.path)
+        try:
+            return self.lib.fresh(self.repo, self.path)
+        except self.lib.Unreachable as e:
+            raise Exit(2, f"the lease on origin ({self.path}): {e}")
 
     def take(self, sid):
-        return self(self.lib.take, sid, self.secs, renew=True, dead=lambda h: holder_gone(h, "", ""))
+        return self(self.lib.take, sid, self.secs, renew=True)
 
     def drop(self, sid, item_id):
         """Release sid's lease after the item let go here; a note, never a
@@ -314,9 +345,10 @@ def fold(path, cutoff=""):
     value of each log fact winning. The log is `<iso> <sid8> <words>`; a word
     `k=v` sets fact k, a line that omits a fact changes nothing. The holder is
     the session of the newest `status=claimed` line while the status is
-    claimed or blocked; it is stale when it has let go (holder_gone: the
-    process test for a session the registry knows, else its newest line on
-    the item being older than <cutoff>, ISO UTC strings sorting as times).
+    claimed or blocked; it is stale when it has let go (holder_gone: a grind
+    item's lease; else the process test for a session the registry knows,
+    else its newest line on the item being older than <cutoff>, ISO UTC
+    strings sorting as times).
     `cost` lines
     sum to cost_tokens and cost_usd; `briefed` lines count. points comes from
     the brief, not the log. Log lines fold in timestamp order, ties in file
@@ -372,8 +404,10 @@ def fold(path, cutoff=""):
                 fact[k] = v
         if f[2] == "cost":
             costs += 1
-    stale = "yes" if holder and cutoff and holder_gone(holder, seen.get(holder, ""), cutoff) else "no"
-    return [("id", path.name[:-3] if path.name.endswith(".md") else path.name),
+    item_id = path.name[:-3] if path.name.endswith(".md") else path.name
+    leased = item_id if is_grind(fact) else ""
+    stale = "yes" if holder and cutoff and holder_gone(holder, seen.get(holder, ""), cutoff, leased) else "no"
+    return [("id", item_id),
             ("title", title), ("status", status), ("holder", holder),
             ("held_since", since), ("holder_last", seen.get(holder, "") if holder else ""),
             ("holder_stale", stale), *fact.items(), ("points", points),
@@ -439,7 +473,7 @@ class Item:
 
     def move(self, sid, to, leased=False):
         """Check a status move against the transitions and the holder, under
-        the lock. leased: this session holds the child's lease on origin,
+        the lock. leased: this session holds the item's lease on origin,
         which outranks a holder this machine's log reads as live."""
         if to not in STATUSES:
             die(f"unknown status {to} (one of {' '.join(STATUSES)})")
@@ -753,6 +787,8 @@ def main(argv):
         head = Path(__file__).read_text().splitlines()[4:]
         sys.stderr.write("".join(l[4:] + "\n" for l in head[:head.index("#")]))
         return 2
+    fetch = cmd == "lease" and args[:1] == ["--fetch"]
+    args = args[1:] if fetch else args
     it = Item(args[0] if args else "").need()
     args = args[1:]
     if cmd == "show":
@@ -801,7 +837,7 @@ def main(argv):
             it.move(sid, to)
         it.append(sid, line)
         it.unlock()
-        if is_child(f) and f["holder"] == sid:
+        if is_grind(f) and f["holder"] == sid:
             try:  # no state repo or config: the line has landed
                 if to in ("ready", "done"):
                     Lease(it.id).drop(sid, it.id)
@@ -819,7 +855,7 @@ def main(argv):
             refuse(f"{it.id}: its home {f['home']} carries a live claim stamp "
                    f"from session {held}")
         lease = took = None
-        if is_child(f):
+        if is_grind(f):
             # the lease first, outside the write lock: it is a push to origin
             lease = Lease(it.id)
             o = lease.take(sid)
@@ -854,17 +890,17 @@ def main(argv):
         it.move(sid, "ready")
         it.append(sid, "status=ready")
         it.unlock()
-        if is_child(f):
+        if is_grind(f):
             try:
                 Lease(it.id).drop(sid, it.id)
             except Exit as e:  # the release has landed; the lease lapses on its own
                 sys.stderr.write(f"work-item: lease not dropped: {e}\n")
     elif cmd in ("renew", "lease"):
-        if not is_child(it.facts()):
-            refuse(f"{it.id} has no parent, so no lease: only a grind child's claim is one")
+        if not is_grind(it.facts()):
+            refuse(f"{it.id} has no parent= or driver=, so no lease: only a grind item's claim is one")
         lease = Lease(it.id)
         if cmd == "lease":
-            h = lease.read()
+            h = lease.read(fetch)
             print(f"{'lapsed' if h.age >= lease.secs else 'live'} {h.holder} {h.at} {h.age // 60}m"
                   if h else "free")
             return 0
