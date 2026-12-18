@@ -1820,7 +1820,7 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(read(A / "drafts" / "live.json"), "ours\n", "untracked, local: the local bytes are back")
         self.assertFalse((A / ".git" / "claude-pull-aside").exists(), "untracked, local: nothing left aside")
 
-        # --- a pickup item two clones both wrote: the later `updated:` stands ---
+        # --- a pickup item two clones both wrote: the higher status, then the later `updated:`, stands ---
         # A session's Stop rewrites its item whole while a /pickup elsewhere
         # marks it taken; left as a conflict, it stopped every push.
         item = "state/global/pickup/2026-01-01T00-00-cafef00d.md"

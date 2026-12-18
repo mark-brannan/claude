@@ -1912,7 +1912,7 @@ UNION_SUFFIXES = (".jsonl",)
 # in another clone marks it taken: two clones can each commit it. Left as a
 # conflict, one such item stopped every push from the clone. A take or a
 # close stands over an open write, however late: a Stop that never saw the
-# take must not undo it. Between writes of one rank the later `updated:` stands.
+PICKUP_RANK = {"open": 0, "taken": 1, "done": 2}
 PICKUP_ITEM = re.compile(r"(^|/)state/[^/]+/pickup/[^/]+\.md$")
 PICKUP_RANK = {"open": 0, "taken": 1, "handed-off": 1, "done": 2, "closed": 2}
 
@@ -1955,11 +1955,11 @@ def union_tree(tree, conflicts):
                 blob = gitrun.run("cat-file", "blob", stages[s][1], binary=True) if s in stages else None
                 if blob is not None and blob.returncode:
                     return ""
-                data[s] = blob.stdout if blob else b""
-            if pickup:
                 # Stage 2 is origin's tip (onto() passes it first).
-                ours, theirs = pickup_order(data["2"]), pickup_order(data["3"])
-                if not (ours[1] and theirs[1]):
+                origin, local = pickup_order(data["2"]), pickup_order(data["3"])
+                if not (origin[1] and local[1]):
+                    return ""
+                result = data["3"] if local > origin else data["2"]
                     return ""
                 result = data["3"] if theirs > ours else data["2"]
             else:

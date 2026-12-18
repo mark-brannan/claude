@@ -273,7 +273,7 @@ Two attempts, each a fetch of origin's `main` (60 s) then a push (120 s)
 of a commit built on that tip off the tree (`merge-tree --write-tree`;
 both sides' appends to one `*.jsonl` log merge as a union of lines; a
 pickup item both sides wrote keeps the side whose status ranks higher,
-taken or closed over open, then the later `updated:`; any other conflict
+taken or done over open, then the later `updated:`; any other conflict
 pushes nothing), then a fast-forward of the clone to what
 landed; each step gets its bound or what is left of the deadline,
 whichever is less. No pull, rebase or stash. In the cloud a failed push
