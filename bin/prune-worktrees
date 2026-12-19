@@ -13,7 +13,9 @@ A worktree is removed only when all of these hold:
   - `git status --porcelain` is empty (no edits, no untracked files);
   - its HEAD commit is on some remote ref, its branch's upstream is gone
     (PR merged and deleted), or every commit is patch-equivalent to the
-    default branch (squash-merged).
+    default branch (squash-merged). The default branch's patch-ids are
+    kept per repo in ~/.local/state/prune-worktrees/patch-ids/, since a
+    commit's never changes; a run computes only the new commits'.
 Removal is `git worktree remove` without --force, so git refuses anything
 dirty that slipped past. The branch is left alone: local branches are
 prune-branches's. Each removal prints its undo (`git worktree add`).
@@ -45,6 +47,7 @@ Exit 1 if a repo could not be read or a removal failed.
 import argparse
 import concurrent.futures
 import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -160,10 +163,38 @@ class Landed:
         self._base_ids = None
 
     def base_ids(self):
+        """Patch-ids of the default branch's last 120 days of commits. A
+        commit's patch-id never changes, so each is computed once and kept
+        in a per-repo cache; a run diffs only the commits new since the last.
+        (Uncached, one repo with large generated files took 45-110 s here.)"""
         if self._base_ids is None:
-            log = git(self.repo, "log", "-p", "--no-merges", "--since=120.days",
-                      self.base).stdout
-            self._base_ids = set(patch_ids(self.repo, log)[::2])  # <patch-id> <commit> pairs
+            r = git(self.repo, "rev-list", "--no-merges", "--since=120.days", self.base)
+            shas = r.stdout.split()
+            key = (git(self.repo, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
+                   + git(self.repo, "config", "--get-regexp", r"^diff\.").stdout)  # diff.* changes every patch-id
+            path = os.path.join(STATE, "patch-ids", hashlib.sha1(key.encode()).hexdigest() + ".json")
+            try:
+                with open(path) as f:
+                    cache = json.load(f)
+            except (OSError, ValueError):
+                cache = {}
+            new = [s for s in shas if s not in cache]
+            if new:
+                lp = gitrun.run("--no-optional-locks", "-C", self.repo, "log", "-p",
+                                "--no-walk=unsorted", "--stdin", input="\n".join(new) + "\n",
+                                env=GIT_ENV, errors="surrogateescape")
+                pairs = patch_ids(self.repo, lp.stdout)  # <patch-id> <commit> pairs
+                found = dict(zip(pairs[1::2], pairs[::2]))
+                # "": empty diff. A failed log is partial: keep only the ids it
+                # printed, so the rest retry next run.
+                cache.update({s: found.get(s, "") for s in new if s in found or not lp.returncode})
+            if not r.returncode and (new or len(cache) != len(shas)):
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp = f"{path}.{os.getpid()}.tmp"
+                with open(tmp, "w") as f:
+                    json.dump({s: cache[s] for s in shas if s in cache}, f)
+                os.replace(tmp, path)
+            self._base_ids = {cache[s] for s in shas if cache.get(s)}  # skips uncached (failed) shas
         return self._base_ids
 
     def reason(self, sha, branch):
