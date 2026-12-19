@@ -27,7 +27,7 @@ def check(cond, msg, out=""):
 S = tempfile.mkdtemp()
 HOME = os.path.join(S, "home")
 os.makedirs(HOME)
-ENV = dict(os.environ, HOME=HOME, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
+ENV = dict({k: v for k, v in os.environ.items() if k != "XDG_STATE_HOME"}, HOME=HOME, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
            GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
            GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
 
@@ -203,6 +203,24 @@ age(sq)
 rc, out = run("-v", "--no-plugins")
 check("would remove .claude/worktrees/squashed (squash-merged into origin/main)" in out,
       "squash-merged branch is a candidate", out)
+
+# --- the patch-id cache: a squash landed after a warm run is still seen ---
+cache = os.path.join(HOME, ".local", "state", "prune-worktrees", "patch-ids")
+check(os.path.isdir(cache) and os.listdir(cache), "patch-id cache written under HOME", cache)
+sq2 = os.path.join(W, "squashed2")
+git(R, "worktree", "add", "-q", "-b", "squashed2", sq2, "main")
+for d in (sq2, R):
+    for n in ("s3", "s4"):
+        with open(os.path.join(d, n), "w") as f:
+            f.write(n + "\n")
+        if d == sq2:
+            git(sq2, "add", n); git(sq2, "commit", "-q", "-m", n)
+git(R, "add", "s3", "s4"); git(R, "commit", "-q", "-m", "s3+s4 squashed (#2)")
+git(R, "push", "-q", "origin", "main")
+age(sq2)
+rc, out = run("-v", "--no-plugins")
+check("would remove .claude/worktrees/squashed2 (squash-merged into origin/main)" in out,
+      "squash landed after the cache was warm is a candidate", out)
 
 # --- two repos swept side by side: each prints whole, in repo order ------
 R2 = os.path.join(HOME, "zwork")
