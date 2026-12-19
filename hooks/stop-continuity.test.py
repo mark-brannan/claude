@@ -1820,6 +1820,50 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(read(A / "drafts" / "live.json"), "ours\n", "untracked, local: the local bytes are back")
         self.assertFalse((A / ".git" / "claude-pull-aside").exists(), "untracked, local: nothing left aside")
 
+        # --- a pickup item two clones both wrote: section 9's rule picks the side ---
+        # A session's Stop rewrites its item whole while a /pickup elsewhere
+        # marks it taken; left as a conflict, it stopped every push.
+        item = "state/global/pickup/2026-01-01T00-00-cafef00d.md"
+
+        def pickup(c, second, status, prompt, body=None):
+            (c / item).parent.mkdir(parents=True, exist_ok=True)
+            (c / item).write_text(f"status: {status}\nupdated: 2026-01-01T00:00:{second:02}Z\nsession: cafef00d\n"
+                                  f"prompt: {prompt}\n---\n{body or prompt}\n")
+
+        # Each case starts from the side the one before it kept.
+        # (case, origin's write, the local write, which stands, its body if from the other)
+        for case, theirs, ours, keep, *body in (
+                ("no base, both open: the later", (2, "open", "p1"), (1, "open", "p1"), "origin"),
+                ("both open: the later", (3, "open", "p1"), (4, "open", "p1"), "local"),
+                ("a take, then a stale open rewrite", (6, "open", "p1"), (5, "taken", "p1"), "local"),
+                ("a release of a taken item", (8, "taken", "p1"), (7, "open", "p1"), "local"),
+                ("a take, then a new prompt", (9, "taken", "p1"), (10, "open", "p2"), "local"),
+                ("a new prompt, then a take", (12, "taken", "p2"), (11, "open", "p3"), "origin"),
+                ("a release, its stamp the later", (14, "open", "p2"), (13, "taken", "p2"), "origin"),
+                ("a hand-off taken, then a new prompt", (15, "taken", "p2", "hand-off"), (16, "open", "p4"), "origin"),
+                ("done, then a stale taken rewrite", (18, "taken", "p2", "hand-off"), (17, "done", "p2"), "local"),
+                ("both changed a done item: taken over open", (20, "open", "p2"), (19, "taken", "p2"), "local"),
+                ("a release, which the next case starts from", (22, "open", "p2"), (21, "taken", "p2"), "origin"),
+                ("a take, the other side's hand-off kept", (23, "taken", "p2"), (24, "open", "p2", "new hand-off"),
+                 "origin", "new hand-off")):
+            w.gitq(B, "add", "-A")
+            w.gitq(B, "commit", "-q", "--allow-empty", "-m", "b-state")
+            w.gitq(B, "pull", "-q", "--rebase")
+            pickup(B, *theirs)
+            w.gitq(B, "add", item)
+            w.gitq(B, "commit", "-q", "-m", "other-writes-item")
+            w.gitq(B, "push", "-q", "origin", "main")
+            pickup(A, *ours)
+            stop(A, SA).communicate(w.payload(SA, WORK).encode(), timeout=120)
+            want = theirs if keep == "origin" else ours
+            self.assertIn(f"status: {want[1]}\nupdated: 2026-01-01T00:00:{want[0]:02}Z",
+                          w.git(ORIGIN, "show", f"main:{item}"), f"pickup item: {case}: {keep} stands")
+            if body:
+                self.assertTrue(w.git(ORIGIN, "show", f"main:{item}").endswith(f"\n---\n{body[0]}"),
+                                f"pickup item: {case}: the body")
+            self.assertEqual(even(A), "0\t0", f"pickup item: {case}: pushed, and the clone is even with origin")
+            self.assertFalse(w.git(A, "ls-files", "-u"), f"pickup item: {case}: no conflict left in the clone")
+
         # --- a log conflict that is not two appends is not unioned ---------------
         # One side deletes the log, the other appends: no line-wise answer, so
         # nothing is pushed and the clone is left as it was.
