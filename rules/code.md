@@ -119,10 +119,11 @@ only when it carries one of these four:
 3. a guard getting looser;
 4. a release.
 
-Its first line names which one, and why: `Legal: links a GPL library into
-our MIT package`. The why is what would happen, and to whom or what. "May
-have legal implications" is a hedge, not a why; a PR with no better why
-carries none of the four.
+Its body's first line names which one, and why: `Legal: links a GPL library
+into our MIT package`. The why is what would happen, and to whom or what.
+"May have legal implications" is a hedge, not a why: find out what would
+happen. Until you know, the PR is unfinished and stays yours; if it turns
+out to be nothing, it is none of the four.
 
 It is never sent to me for the files it touches, for being unfinished, or
 for an open ruling card I have already answered.
