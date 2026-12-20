@@ -1160,7 +1160,7 @@ class PrtTest(unittest.TestCase):
         self.assertIn(UNJUDGED, step()[1])
         # what the user ordered in so many words is their yes, and the merge says which words
         order = 'Guard: "let the fork check run without a label" 2026-12-20, the session on PR rules'
-        for bad in ("Guard: the user wants this 2026-12-20", 'Money: "spend twenty dollars a week" 2026-12-20',
+        for bad in (order.replace("Guard", "Rule"), "Guard: the user wants this 2026-12-20", 'Money: "spend twenty dollars a week" 2026-12-20',
                     'Guard: "let the fork check run"'):
             self.prt("verdict", f"{REPO}#9", f"{9:040d}", "ordered", bad, "--by", "agent-j", env=env, code=2)
         self.judge(9, "ordered", order, env=env)

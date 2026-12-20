@@ -90,11 +90,12 @@ with `~/.claude/bin/prt verdict <ref> <head sha> <verdict> --by <agent id>`:
   - `hold "<Label>: <why>"`: it carries one. The why is what would
     happen, and to whom or what; two kinds are both named, `Guard: …;
     Money: …`. The session makes it the first line of the PR's body.
-  - `ordered "<Rule|Guard>: \"<their words>\" <date, where or link>"`: the
-    user ordered this very loosening or rule change, and the PR does that and
-    no more: the order is the yes. The PR quotes the words and says where
-    they were said; the agent finds them there itself, and checks that they
-    cover the whole change. Not found, or anything beyond them: a `hold`.
+  - `ordered "Guard: \"<their words>\" <date, where or link>"`: the user
+    ordered this very loosening, and the PR does that and no more: the order
+    is the yes. The PR quotes the words and says where they were said; the
+    agent finds them there itself, and checks that they cover the whole
+    change. Not found, or anything beyond them: a `hold`. So is a change to
+    what a rule requires, even one the user dictated.
   - `unfinished "<what is left>"`: an agent can still do it, finding out
     what a suspected kind would do included. A hedge is this, never a hold.
   - `unmet "<the one thing to do> why you: <what an agent lacks> why this:

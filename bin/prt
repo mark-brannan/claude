@@ -100,8 +100,8 @@
 #                                what. A hedge ("may have legal
 #                                implications") is refused: until someone
 #                                knows, the PR is unfinished
-#         ordered "<Rule|Guard>: \"<their words>\" <date, where or link>"
-#                                the user's own order for that one change, found
+#         ordered "Guard: \"<their words>\" <date, where or link>"
+#                                the user's own order to loosen that guard, found
 #                                where the PR says it was given and covering all
 #                                of it: the order is the yes
 #         unfinished "<what>"    work an agent can still do, finding out what
@@ -243,8 +243,10 @@ OWNERS = {
 STALL_SECS = 24 * 3600
 # What an `unmet` line carries: a click-work card's proofs (card-write skill).
 CLICK = re.compile(r"(?P<do>\S.*?) (?P<proofs>why you: \S.* why this: .*https://\S+.* est: \d+ ?(?:min|h)\b.*)")
-# What an `ordered` line carries: which kind, the words in quotes, and where.
-ORDERED = re.compile(r"(Rule|Guard): [\"\u201c][^\"\u201d]{8,}[\"\u201d].*(\d{4}-\d\d-\d\d|https://\S+).*")
+# What an `ordered` line carries: the words in quotes, and where they were said.
+# A guard alone: a rule change comes back to the user even when they dictated it
+# (claude#668).
+ORDERED = re.compile(r"Guard: [\"\u201c][^\"\u201d]{8,}[\"\u201d].*(\d{4}-\d\d-\d\d|https://\S+).*")
 AWAITS = re.compile(r"(\d{4}-\d\d-\d\d): \S.*")
 # A word the store's fold reads as a fact. PR text in a log line never sets one.
 FACT = re.compile(r"(^|\s)(status|owner|repo|parent|model|effort|home|until|driver|evidence)=")
@@ -2174,8 +2176,8 @@ VERDICTS = {"clear": ("four", "clear"), "hold": ("four", "hold"), "ordered": ("f
             "visual-concern": ("visual", "concern"), "reviewed": ("review", "done")}
 # The shape a verdict's line takes, and what to do when it has not got it.
 SHAPES = {
-    "ordered": (ORDERED, 'the kind, the user\'s words and where they said them: Guard: "let a fork\'s PR run the '
-                         'linter" 2026-12-20, <link>. Not found there, or short of the whole change: log a hold'),
+    "ordered": (ORDERED, 'the user\'s words and where they said them: Guard: "let a fork\'s PR run the '
+                         'linter" 2026-12-20, <link>. Not found there, short of the whole change, or a rule change: log a hold'),
     "unmet": (CLICK, "<the one thing to do> why you: <what an agent lacks> why this: <link to the condition> "
                      "est: <n> min. An agent can do it: log unfinished; nobody can hurry it: log awaits"),
     "awaits": (AWAITS, "<YYYY-MM-DD to look again>: <the event>")}
