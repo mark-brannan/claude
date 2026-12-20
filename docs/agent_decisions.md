@@ -1499,3 +1499,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t132148z
 - a clear verdict names its files with --answers-for, logged as kind=judged with files=; --not-looser and kind=four are gone, and no stored item carried them Undo: rename in VERDICTS, ledger() and verdict() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t132154z
+- a concern about a PR's pictures takes a hold's shape, the rule's word and what would happen; one stored without is looked at again Undo: misshapen() and head_marks() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
