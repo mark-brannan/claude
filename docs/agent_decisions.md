@@ -1508,3 +1508,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t133416z
 - Cost and Legal lines sit under the first line, never as it a PR with neither a cost nor a legal side says nothing about them Undo: edit the bullet ([#675](https://github.com/mark-brannan/claude/pull/675))
+
+### 20261220t135602z
+- consent-and-agency and judgment-kept share one line, Agency the Privacy line says a real exposure never goes there Undo: edit the bullet ([#677](https://github.com/mark-brannan/claude/pull/677))
