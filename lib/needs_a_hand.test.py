@@ -160,6 +160,78 @@ class Jobs(Base):
         self.assertEqual(self.gather(), [])
 
 
+class Bridge(Base):
+    """The Joplin bridge's own staleness check, from its last-run.json."""
+    FILE = ".local/state/joplin-git-bridge/last-run.json"
+
+    def run_file(self, text):
+        p = self.home / self.FILE
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text if isinstance(text, str) else json.dumps(text))
+
+    def bridge(self, ran, codes=(0,)):
+        self.job("joplin-git-bridge")
+        self.run_file({"ran": int(ran), "workspaces": [{"root": "/w", "time": int(ran), "exit_code": c} for c in codes]})
+
+    def quiet(self):
+        return [t for s, t in self.texts(self.gather()) if s == "joplin bridge"]
+
+    def test_a_fresh_run_is_quiet(self):
+        self.bridge(NOW - 14 * 60)
+        self.assertEqual(self.quiet(), [])
+
+    def test_a_stale_run_prints_the_line(self):
+        self.bridge(NOW - 16 * 60)
+        self.assertEqual(self.quiet(), ["no finished run since 07:44 UTC 2027-01-15"])
+
+    def test_a_second_outage_is_a_new_item_and_one_outage_stays_one(self):
+        self.bridge(NOW - 3600)
+        first = self.gather()
+        again = self.gather(now=NOW + 600)  # the same outage, ten minutes on
+        self.assertEqual([i["id"] for i in again], [i["id"] for i in first])
+        self.bridge(NOW + 700)  # recovered
+        self.assertEqual(self.quiet(), [])
+        self.bridge(NOW + 7200)  # ran again, then went quiet a second time
+        second = [i for i in self.gather(now=NOW + 7200 + 4200) if i["source"] == "joplin bridge"]
+        self.assertEqual(len(second), 1)
+        self.assertNotIn(second[0]["id"], [i["id"] for i in first])
+
+    def test_a_job_failing_now_is_one_item_not_two(self):
+        for rec in ({"exit": 2}, {"exit": 1}, {"timed_out": True, "exit": None}):
+            self.bridge(NOW - 3600)
+            self.job("joplin-git-bridge", ended=NOW - 60, **rec)
+            got = [s for s, _ in self.texts(self.gather())]
+            self.assertEqual(got, ["job joplin-git-bridge"], rec)
+
+    def test_a_job_that_failed_long_ago_does_not_hide_a_quiet_bridge(self):
+        self.bridge(NOW - 3600)
+        self.job("joplin-git-bridge", ended=NOW - 3000, exit=1)
+        self.assertEqual(len(self.quiet()), 1)
+
+    def test_missing_file_waits_out_a_grace_then_shows(self):
+        self.job("joplin-git-bridge")
+        self.assertEqual(self.quiet(), [])
+        self.gather(now=NOW - 3600)
+        self.assertEqual(self.quiet(), ["no run recorded in ~/.local/state/joplin-git-bridge/last-run.json"])
+
+    def test_unreadable_file_is_an_item(self):
+        self.job("joplin-git-bridge")
+        for bad in ("not json", "[]", json.dumps({"ran": "yesterday"}), '{"ran": NaN}', '{"ran": -Infinity}', '{"ran": 1800000000000}', json.dumps({"workspaces": []})):
+            self.run_file(bad)
+            self.assertEqual(self.quiet(), ["~/.local/state/joplin-git-bridge/last-run.json is unreadable"], bad)
+
+    def test_joplin_closed_or_locked_stays_quiet(self):
+        self.bridge(NOW - 60, codes=(4, 5))  # API (Joplin not reachable), CONCURRENT (workspace locked)
+        self.assertEqual(self.quiet(), [])
+
+    def test_a_machine_that_does_not_run_the_bridge_says_nothing(self):
+        self.job("joplin-git-bridge", host="host=other")
+        self.run_file({"ran": int(NOW - DAY), "workspaces": []})
+        self.assertEqual(self.quiet(), [])
+        (self.home / self.FILE).unlink()
+        self.assertEqual(self.quiet(), [])
+
+
 class Store(Base):
     def test_first_seen_survives_a_number_change_and_the_item_drops_when_it_clears(self):
         self.job("clone-ff", exit=10)
