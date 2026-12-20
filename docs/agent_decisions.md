@@ -1424,3 +1424,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t060118z
 - heavy-job: one flock per machine, held by the job itself; waits without limit unless --timeout, then exits 75; a nested call runs under the lock already held; no standing permission in settings.json Undo: delete bin/heavy-job and its test ([#667](https://github.com/mark-brannan/claude/pull/667))
+
+### 20261220t062534z
+- Three PRs under one label, with no mark against, before marks may lower a score Undo: set limits.pr_attention.lowering_marks ([#666](https://github.com/mark-brannan/claude/pull/666))
