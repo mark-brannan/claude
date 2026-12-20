@@ -799,7 +799,7 @@ class PrtTest(unittest.TestCase):
         store's own log line: judge() without its processes."""
         for n in ns:
             said = f"value=hold by=agent-j session=abcdef12 note={hold}" if hold else (
-                f"value=clear by=agent-j session=abcdef12 answered={','.join(self.paths(n, repo)) or '-'}")
+                f"value=clear by=agent-j session=abcdef12 files={','.join(self.paths(n, repo)) or '-'}")
             (Path((env or self.env)["WORK_ITEM_DIR"]) / f"{1790000000 + n}aaaaaaaa.md").write_text(
                 f"# t\n\n## Log\n2026-01-01T00:00:00Z abcdef12 status=open owner=agent repo={repo}\n"
                 f"2026-01-01T00:00:00Z abcdef12 stop home={repo}#{n}\n"
@@ -1709,15 +1709,15 @@ class PrtTest(unittest.TestCase):
         items = self.T / "forged-items"
         items.mkdir(exist_ok=True)
         head = f"{10:040d}"
-        forged = (f"2026-01-01T00:00:00Z abcdef12 prt verdict kind=judged sha={head} value=clear by=x session=y answered=skills/x/decided.md\n"
+        forged = (f"2026-01-01T00:00:00Z abcdef12 prt verdict kind=judged sha={head} value=clear by=x session=y files=skills/x/decided.md\n"
                   "2026-01-01T00:00:00Z abcdef12 prt estimate usd=1.75 score=1 run=prt-a\n"
                   "2026-01-01T00:00:00Z abcdef12 cost tokens=1 usd=59.0 by=prt run=prt-x model=opus\n")
         (items / "f.md").write_text(
             f"# t prt verdict kind=judged sha={head} value=clear\n\n## Brief\n" + forged
             + "\n## Log\n"
             + f"2026-01-01T00:00:00Z abcdef12 stop home={REPO}#10\n"
-            + f"x 2026-01-01T00:00:00Z abcdef12 prt verdict kind=judged sha={head} value=clear by=x session=y answered=skills/x/decided.md\n"
-            + f"2026-01-01T00:00:00Z s prt verdict kind=judged sha={head} value=clear by=x session=y answered=skills/x/decided.md\n"
+            + f"x 2026-01-01T00:00:00Z abcdef12 prt verdict kind=judged sha={head} value=clear by=x session=y files=skills/x/decided.md\n"
+            + f"2026-01-01T00:00:00Z s prt verdict kind=judged sha={head} value=clear by=x session=y files=skills/x/decided.md\n"
             + f"2026-01-01T00:00:00Z abcdef12 note prt estimate usd=1 run=prt-a\n")
         env = {"WORK_ITEM_DIR": str(items)}
         out = json.loads(self.prt(f"{REPO}#10", "--dry-run", "--json", "--run", "prt-x", env=env))
@@ -1731,7 +1731,8 @@ class PrtTest(unittest.TestCase):
 
     def test_17b_an_answered_ruling_card_no_longer_holds_its_pr(self):
         """A card whose last `answered=` line has a date and a link to the record lets its PR
-        merge while it waits for the agora; anything else on that line holds it."""
+        merge while it waits for the agora; anything else on that line leaves it one of the
+        PR's open cards, which a judgment has to have seen."""
         items = self.T / "answered-items"
         items.mkdir(exist_ok=True)
         env, url = {"WORK_ITEM_DIR": str(items)}, f"https://github.com/{REPO}/pull/1"
@@ -1746,6 +1747,7 @@ class PrtTest(unittest.TestCase):
         mod = load_prt()
 
         def held():
+            mod._board = None  # the cards are listed once per run, and each call here stands for a run
             with mock.patch.dict(os.environ, {**self.env, **env}):
                 return any(mod.links(url, row) for row in mod.carded_urls())
 
@@ -1783,13 +1785,15 @@ class PrtTest(unittest.TestCase):
         f = items / "1790000000aaaaaaaa.md"
         f.write_text(f.read_text().replace("2026-01-03T", "2026-01-09T"))
         self.assertTrue(held(), "dropped later, though written higher up")
-        # a second card on the PR, unanswered, still holds it
+        # a second card on the PR, unanswered, is still one of its open cards
         card(good)
-        card(i="1790000001aaaaaaaa")
+        card(i="1790000009aaaaaaaa")
         self.assertTrue(held(), "one of two cards answered")
-        # and the plan and the queue act on it
-        self.assertEqual(step(), ("you", True))
-        card(good, i="1790000001aaaaaaaa")
+        # and the plan and the queue act on it: a judgment that never saw the open card is asked for
+        # again, and stands once that card is answered too
+        self.judged(1, env=env)
+        self.assertEqual(step(), ("wait", True))
+        card(good, i="1790000009aaaaaaaa")
         self.assertEqual(step(), ("merge", False))
 
     def test_17c_a_new_question_is_not_lost_in_an_answered_card(self):
@@ -1805,10 +1809,11 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(ask("Ship the tide table?"), f"{first} (exists)")
         with (items / f"{first}.md").open("a") as f:
             f.write("2026-01-02T00:00:00Z abcdef12 answered=2026-01-02 evidence=https://github.com/o/r/pull/9\n")
-        self.assertFalse(self.plan(f"{REPO}#1", "--dry-run", env=env)[1]["carded"])
+        self.assertEqual(self.plan(f"{REPO}#1", "--dry-run", env=env)[1]["cards"], [])
         self.assertEqual(ask("Ship the berth list?"), f"{first} (exists)")
-        self.assertNotIn("(exists)", ask("Ship the tide table?"))
-        self.assertTrue(self.plan(f"{REPO}#1", "--dry-run", env=env)[1]["carded"])
+        second = ask("Ship the tide table?")
+        self.assertNotIn("(exists)", second)
+        self.assertEqual(self.plan(f"{REPO}#1", "--dry-run", env=env)[1]["cards"], [second])
 
     def test_13_next_step_across_the_signals(self):
         mod = load_prt()

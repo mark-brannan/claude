@@ -1751,7 +1751,7 @@ def ledger(run):
             mine = marks.setdefault(ref, {})
             for e in entries:
                 m = re.fullmatch(r"prt verdict kind=(\S+) sha=([0-9a-f]{40}) value=(\S+)(?: by=\S+)?( session=\S+)?"
-                                 r"(?: cards=(\S+))?(?: answered=(\S+))?(?: note=(.*))?", e)
+                                 r"(?: cards=(\S+))?(?: files=(\S+))?(?: note=(.*))?", e)
                 # A judgment that names no session is nobody's. The other two kinds were logged without one.
                 if m and (m[4] or m[1] != "judged"):
                     mine[(m[1], m[2])] = (m[3], (m[7] or "").strip(), (m[5] or "").split(",") if m[5] else [],
@@ -2363,7 +2363,7 @@ def verdict(args):
     while k := next((i for i, a in enumerate(args) if a in given), 0):
         given[args[k]] += args[k + 1:k + 2]
         args = args[:k] + args[k + 2:]
-    by, answered = "".join(given["--by"][:1]), given["--answers-for"]
+    by, paths = "".join(given["--by"][:1]), given["--answers-for"]
     if not re.fullmatch(r"[\w.-]+", by):
         die("verdict needs --by <agent id>: the record says who looked")
     note = ""
@@ -2373,7 +2373,7 @@ def verdict(args):
             or (args[2] in LINED) != bool(note):
         die("verdict takes <o/r#n> <head sha, 40 hex> " + "|".join(
             v + (' "<one line>"' if v in LINED else "") for v in VERDICTS) + " --by <agent id>")
-    if answered and args[2] != "clear":
+    if paths and args[2] != "clear":
         die("--answers-for goes with clear: a file whose change waits for the user makes the hold")
     sessions = given["--session"][:1] or [s for s in (os.environ.get(k) for k in (
         "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID")) if s]
@@ -2394,7 +2394,7 @@ def verdict(args):
     cards = [r.split("\t")[0] for r in carded_urls() or [] if links(url, r)] if kind == "judged" else []
     work_item("log", i, "prt", "verdict", f"kind={kind}", f"sha={args[1]}", f"value={value}",
               f"by={by}", f"session={session_key(sessions[0])}", *([f"cards={','.join(cards)}"] if cards else []),
-              *([f"answered={','.join(quote(p, safe='/*') for p in answered)}"] if answered else []),
+              *([f"files={','.join(quote(p, safe='/*') for p in paths)}"] if paths else []),
               *([f"note={note}"] if note else []))
     print(f"{args[0]}: {args[2]} for {args[1][:7]}, logged on item {i}")
     return 0
