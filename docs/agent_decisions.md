@@ -1517,3 +1517,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t144754z
 - A curia turn is one typed prompt, shown on screen only; dialog answers and sub-agent hand-backs do not count Batch drivers keep their first context rung at 105k in a ladder of their own Undo: revert ([#679](https://github.com/mark-brannan/claude/pull/679))
+
+### 20261220t145110z
+- The GitHub API warning fires at 80% of an hourly budget used, or past 20% when the last 15 minutes' rate would empty it before the reset. Undo: the constants in lib/ghquota.py ([#680](https://github.com/mark-brannan/claude/pull/680))
