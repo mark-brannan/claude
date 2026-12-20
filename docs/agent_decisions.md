@@ -1436,3 +1436,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t062912z
 - a dependency bump is judged for the four kinds like any other PR Undo: skip it in judge_due() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t062917z
+- the agent that judges a PR for the four kinds runs on Opus Undo: a word in skills/prt/SKILL.md ([#669](https://github.com/mark-brannan/claude/pull/669))
