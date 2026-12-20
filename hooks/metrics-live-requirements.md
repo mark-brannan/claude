@@ -265,7 +265,8 @@ driver now" (the pickup skill says how); it has no repeat.
 **A context line is worth acting on when it fires.** The first rung sits well
 clear of where a session starts, so it speaks about the work and not the
 start. At a higher rung the agent asks the user, once, whether to hand off;
-the answer is the user's, and after it the repeat is silent.
+the answer is the user's, and after it the repeat is silent. A headless
+session (`claude -p`, the SDK) is never asked, so its repeat goes on.
 
 **A curia sitting shows its turn number on every turn.** A curia is expected
 to run long, so no context line reaches it. The screen says which turn it is
