@@ -668,7 +668,7 @@ type in are untouched.
 | Call | Runs as |
 |---|---|
 | `gh ...` in a session (hooks and headless runs too) | the App, through `bin/gh-agent` |
-| `gh api user`, `gh auth ...`, `gh pr merge` | you: who you are, your credentials, and a merge by hand, stay yours; an agent merges through `prt queue`, as the App |
+| `gh api user`, `gh auth ...`, `gh pr merge` | you: who you are, your credentials and a merge by hand; an agent merges through `prt queue`, as the App |
 | GitHub MCP server | the App, through `bin/github-mcp-headers` |
 | `git push` | you |
 | anything with `AGENT_BOT_OFF=1`, `GH_TOKEN` set, outside a session, or with no `~/.config/secrets/agent-bot.env` | you |
