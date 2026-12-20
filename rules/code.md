@@ -155,6 +155,9 @@ my yes to that wording, as the standing orders say. A yes I already gave
 is that yes: to the wording itself, or to a scoped change delivered
 exactly as agreed. With no drift, no failing check and no open review
 comment, it needs no second look from me.
+Without that yes it is Drifted where it departs from my wording, and
+Surprising where I gave none. Its first line opens with `Rule:`, then that
+word, what it changes, and for whom.
 
 "We can revert it" is never a reason to skip me. A revert returns files,
 not trust, time or opportunity. Holding a good change does harm too, so
