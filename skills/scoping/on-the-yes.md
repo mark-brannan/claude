@@ -34,16 +34,17 @@ the batch exactly as proposed, cards and the issues the proposal showed:
   beyond that;
 - a yes to the plan, or to everything, answers no agora card (owner
   `human-ruling`), whatever the screen said. A question the user answers
-  directly, in their own words or by its number on the screen, is recorded
-  where [Where a ruling lands](../agora/SKILL.md#where-a-ruling-lands) says and
-  used at once, but its card stays open to be confirmed:
+  directly, in their own words or by its number on the screen, is recorded as
+  tentative where
+  [Where a ruling lands](../agora/SKILL.md#where-a-ruling-lands) says and used
+  at once, but its card stays open to be confirmed:
   `~/.claude/bin/work-item log <id> answered=<YYYY-MM-DD> 'evidence=<link to the record>' 'plan=<link to the proposal>'`.
-  Only the next agora closes it. A card with any question still unanswered is
-  not marked. The session the user answered names, in the same reply, each
-  answer recorded, each card that comes back at the next agora to be
-  confirmed, and each question still open on the plan's agora cards, shown or
-  not; an agent filing for that session is given the user's reply and hands
-  back this list;
+  Only the next agora closes it. While any of the card's questions is
+  unanswered, log `answered=part` instead of the date. The session the user
+  answered names, in the same reply, each answer recorded, each card that
+  comes back at the next agora to be confirmed, and each question still open
+  on the plan's agora cards, shown or not; an agent filing for that session is
+  given the user's reply and hands back this list;
 - an item vetoed, or held on a new word (§4.5), is not filed, and the
   proposal says so.
 

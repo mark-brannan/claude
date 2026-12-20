@@ -87,8 +87,9 @@ user's words with no `=` in it; quoted as `/sweep` quotes it, here-doc and
 variable, so a `'` in the text is safe), and stop. No skill
 writes `closed`. The Stop hook commits the item files. A card owned
 `human-ruling` stays until the ruling has landed somewhere durable — the PR,
-the ADR, the doc it settles — then it is retired the same way. Say in one
-line what changed and stop.
+the ADR, the doc it settles — then it is retired the same way; one with an
+`answered=` date, or `part`, in its log waits for the agora to confirm it. Say
+in one line what changed and stop.
 
 If the walk stalls, write what you learned **into the card or issue**
 (a card: by

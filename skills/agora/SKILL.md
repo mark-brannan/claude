@@ -45,13 +45,13 @@ subagent, no brief read. Under it, once per sitting, one line says what
 `defer <why>` (see [What Other carries](#what-other-carries)).
 
 **Answers to confirm.** A docket card whose last `answered=` log line holds a
-date was answered along with a plan, in pencil. These come first, as one list:
-each with its question, the recorded answer, its date, and a link to the PR
-that carries it out or, with none yet, to the plan (`plan=`). The user
-confirms, changes or drops each one. Confirmed or changed, the card retires as
-a ruling does; a change is recorded first, and names what was done on the old
-answer. Dropped, record that too and log `answered=-`: the question is open
-again.
+date, or `part`, was answered along with a plan, in pencil. These come first,
+as one list: each with its question, the recorded answer, its date, and a link
+to the PR that carries it out or, with none yet, to the plan (`plan=`). The
+user confirms, changes or drops each one; that is recorded where the answer
+was, with what was done on an answer now changed. Confirmed or changed, the
+card retires as a ruling does, once the rest of a `part` card is asked too.
+Dropped, log `answered=-`: the question is open again.
 
 **Admission** (pencil, the agent's proposal in the one-entry-point
 curia's §6, "The agora petition"; not ruled). Each candidate passes one
