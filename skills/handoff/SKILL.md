@@ -28,7 +28,7 @@ Write the hand-off and start the session with one command:
 ~/.claude/bin/handoff-start --body - <<'EOF'
 <one sentence, imperative: the next session's first action>
 link: <the PR, issue, card or branch it acts on>
-model: <opus | sonnet | haiku>
+model: <fable | opus | sonnet | haiku>
 effort: <low | medium | high>
 title: <a few words a person would name the session by>
 EOF
