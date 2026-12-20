@@ -222,7 +222,7 @@ def bridge_items(home, now):
     except (OSError, ValueError):
         rec = None
     ran = rec.get("ran") if isinstance(rec, dict) else None
-    if isinstance(ran, bool) or not isinstance(ran, (int, float)):
+    if isinstance(ran, bool) or not isinstance(ran, (int, float)) or not 0 < ran < 1e11:
         return [item("jobs", src, f"{shown} is unreadable", key="badrun", scope=sc)]
     if now - ran > BRIDGE_QUIET:
         return [item("jobs", src, f"the Joplin bridge has gone quiet: no run since {time.strftime('%H:%M', time.gmtime(ran))}"
