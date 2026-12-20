@@ -1427,3 +1427,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t062534z
 - Three PRs under one label, with no mark against, before marks may lower a score Undo: set limits.pr_attention.lowering_marks ([#666](https://github.com/mark-brannan/claude/pull/666))
+
+### 20261220t062900z
+- the four kinds' labels are Money, Risk, Legal, People, What people meet, What it teaches, Reversal, Rule, Guard, Release Undo: edit LABELS in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
