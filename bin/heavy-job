@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+# heavy-job -- run one heavy local job at a time on this machine
+#
+#   heavy-job [--timeout SECONDS] COMMAND [ARG...]
+#
+# For a job that fills the cores for minutes: an OpenSCAD render, a slicer
+# run. Takes this machine's one heavy-job lock, then becomes COMMAND, so the
+# exit code, signals and output are the command's own. While another job holds
+# the lock it waits, naming the holder once on stderr; past --timeout it gives
+# up with exit 75 and COMMAND has not run.
+#
+# The lock (lib/lock.py, on ~/.local/state/heavy-job/lock) lives on a
+# descriptor COMMAND inherits, so the kernel drops it when the job ends
+# however it ends, killed included: there is no stale lock to clear. A
+# heavy-job inside a heavy-job runs at once, under the lock already held
+# ($HEAVY_JOB marks it).
+#
+#   heavy-job: waiting for openscad (pid 4242)
+import os
+import sys
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import lock  # noqa: E402
+
+BUSY = 75  # EX_TEMPFAIL
+
+
+def usage():
+    print("usage: heavy-job [--timeout SECONDS] COMMAND [ARG...]", file=sys.stderr)
+    return 2
+
+
+def take(timeout):
+    """Hold the machine's lock on an inheritable descriptor; False when it
+    stayed busy past timeout (None waits for as long as it takes)."""
+    state = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    path = os.path.join(state, "heavy-job", "lock")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    if not lock.acquire(fd, 0):
+        holder = os.pread(fd, 200, 0).decode("utf-8", "replace").strip()
+        print("heavy-job: waiting for %s" % (holder or "another job"), file=sys.stderr, flush=True)
+        if not lock.acquire(fd, timeout):
+            return False
+    os.set_inheritable(fd, True)
+    return fd
+
+
+def main(argv):
+    timeout = None
+    if argv[:1] == ["--timeout"]:
+        if len(argv) < 2 or not argv[1].isdigit():
+            return usage()
+        timeout, argv = int(argv[1]), argv[2:]
+    if not argv or argv[0].startswith("-"):
+        return usage()
+    if not os.environ.get("HEAVY_JOB"):
+        fd = take(timeout)
+        if fd is False:
+            print("heavy-job: still busy after %d s; %s not run" % (timeout, argv[0]), file=sys.stderr)
+            return BUSY
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, ("%s (pid %d)\n" % (os.path.basename(argv[0]), os.getpid())).encode(), 0)
+        os.environ["HEAVY_JOB"] = "1"
+    try:
+        os.execvp(argv[0], argv)
+    except OSError as e:
+        print("heavy-job: %s: %s" % (argv[0], e.strerror), file=sys.stderr)
+        return 127
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
