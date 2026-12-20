@@ -56,8 +56,10 @@ PR's `updatedAt`.
 | models, effort, order | rarely |
 
 A child checks itself when taken: if what it was graded against has
-moved, it goes back to the survey instead of running. The budget is no
-part of a plan: an order sets each plan's share when it takes the plan.
+moved, it goes back to the survey instead of running. A file changed only
+by merges from the child's own plan has not moved: the plan's order
+allowed for them. The budget is no part of a plan: an order sets each
+plan's share when it takes the plan.
 
 ## 3. The shared queue
 

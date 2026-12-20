@@ -15,6 +15,7 @@
 #   grind-watch ratio --used <percent> --resets-at <time> [--reset <time>]
 #   grind-watch preflight [--repo <owner/repo>]... [--pr <owner/repo#n>]...
 #   grind-watch graded [--child <id>] <source>...
+#   grind-watch recheck <child-id>
 #   grind-watch kept
 #
 # batch and driver run under the Monitor tool: one pass a minute
@@ -160,6 +161,25 @@
 # words on that child, `work-item log`; without, it prints them. A source it
 # cannot read is exit 1 and nothing is logged: a child with no record cannot
 # be rechecked when taken.
+#
+# recheck is that check, made when a child is taken, against each source's
+# newest graded= record on the child:
+#   clear                        none has moved (exit 0); `clear: already
+#                                started` when a start or claim follows the
+#                                record: a child resumed is not taken twice
+#   clear: <source> changed only by this plan's <owner/repo>#<n> ...
+#                                a file whose every change since its record is
+#                                the merge commit of a PR on the plan's own
+#                                log (exit 0): the plan's order allowed for it
+#   moved: <source> was <version>, now <version>
+#                                one line per source that moved (exit 1). A
+#                                card moves by a log line newer than its
+#                                record, the filing's and the take's own
+#                                lines left out (own_line); its text is not
+#                                printed, since this line is logged on the
+#                                parent, where a status= in it would be a fact
+#   unread: <what>               a source, or the record itself, cannot be
+#                                read, so nothing says it held still (exit 2)
 #
 # kept lists the plans built ahead and kept for an order (skills/grind §5): a
 # parent with a `kept=` line, none `taken=`, not done. One line each, oldest
@@ -855,6 +875,102 @@ def graded(sources, gh=gh_run, card=lambda item: ""):
     return words, missing
 
 
+# What a filing or a take writes on a card: facts about the plan, never about the work.
+FILING = {"graded", "parent", "model", "effort", "estimate", "scaled", "lane"}
+
+
+def is_start(facts):
+    """A worker's start on a card: worker-start's line or the claim."""
+    return facts.split()[:1] in (["dispatched"], ["status=claimed"])
+
+
+def own_line(facts, sid, filer, own):
+    """True for a log line the filing or the take wrote, which moves nothing: plan
+    facts, the opening and readying, and the filer's own brief (it adds the `After:`
+    ids once they exist). On the child itself (own) a start is the take's too; on
+    any other card it is someone else at work."""
+    if facts == "briefed":
+        return sid == filer
+    if own and is_start(facts):
+        return True
+    return all(w in ("status=open", "status=ready") or w.partition("=")[0] in FILING for w in facts.split())
+
+
+def card_log(item, items):
+    """A card's log as [(stamp, session, facts)], in time order."""
+    rows = [(line.split(" ", 2), facts) for line, facts in log_lines(os.path.join(items, item + ".md"))]
+    return sorted(((w[0], w[1], facts) for w, facts in rows), key=lambda r: r[0])
+
+
+def plan_prs(child, log_of):
+    """The PRs the child's plan has opened, off the `child=<n> ... pr=<ref>` lines of its parent's log."""
+    parents = [v for _, _, facts in log_of(child) for k, v in FACT.findall(facts) if k == "parent"]
+    rows = [dict(FACT.findall(facts)) for _, _, facts in log_of(parents[-1])] if parents else []
+    return list(dict.fromkeys(r["pr"] for r in rows if "child" in r and REF.fullmatch(r.get("pr", ""))))
+
+
+def plan_changes(source, was, prs, gh=gh_run):
+    """The plan's PRs that made every change to a file since `was`, or [] when
+    any change is someone else's or cannot be told: that is a move."""
+    m = FILE_SRC.fullmatch(source)
+    prs = [p for p in prs if m and p.rpartition("#")[0] == m[1]]
+    if not prs:
+        return []
+    code, out = gh(["api", f"repos/{m[1]}/commits?path={urllib.parse.quote(m[2])}&per_page=100", "--jq", ".[].sha"])
+    shas = out.split() if code == 0 else []
+    graded_at = next((i for i, sha in enumerate(shas) if sha[:12] == was), None)
+    if graded_at is None:
+        return []
+    merged = {}
+    for p in prs:
+        code, out = gh(["api", f"repos/{m[1]}/pulls/{p.rpartition('#')[2]}", "--jq",
+                        "select(.merged) | .merge_commit_sha"])
+        if code == 0 and SHA.fullmatch(out.strip()):
+            merged[out.strip()] = p
+    since = shas[:graded_at]
+    return [merged[sha] for sha in since] if all(sha in merged for sha in since) else []
+
+
+def recheck(child, log_of, gh=gh_run):
+    """(exit code, lines) for a child being taken; log_of reads a card's log as card_log does."""
+    records, started = {}, False
+    for _, sid, facts in log_of(child):
+        if facts.startswith("graded="):
+            started = False
+            for k, v in FACT.findall(facts):
+                if k == "graded":
+                    source, _, version = v.rpartition("@")
+                    records[source] = (version, sid)
+        elif is_start(facts):
+            started = True
+        elif facts.startswith("status=ready"):
+            started = False  # handed back: the next start is a new take
+    if not records:
+        return 2, [f"unread: {child} has no graded= line"]
+    if started:
+        return 0, ["clear: already started"]
+    moved, unread, ours = [], [], []
+    for source, (was, filer) in records.items():
+        if CARD.fullmatch(source):
+            log = log_of(source)
+            if not log or log[-1][0] < was:  # no card here, or a clone behind the one that graded it
+                unread.append(f"unread: {source}")
+                continue
+            now = max((t for t, sid, facts in log if t > was and not own_line(facts, sid, filer, source == child)),
+                      default=was)
+        else:
+            now = graded_version(source, gh)
+        if not now:
+            unread.append(f"unread: {source}")
+        elif now != was:
+            by = plan_changes(source, was, plan_prs(child, log_of), gh)
+            if by:
+                ours.append(f"clear: {source} changed only by this plan's {' '.join(by)}")
+            else:
+                moved.append(f"moved: {source} was {was}, now {now}")
+    return (1 if moved else 2 if unread else 0), moved + unread or ours or ["clear"]
+
+
 def number(text):
     m = re.match(r"\d+(?:\.\d+)?", text or "")
     return float(m.group()) if m else 0.0
@@ -1022,6 +1138,8 @@ def main(argv):
     g = sub.add_parser("graded")
     g.add_argument("--child")
     g.add_argument("sources", nargs="+")
+    c = sub.add_parser("recheck")
+    c.add_argument("child")
     sub.add_parser("kept")
     a = ap.parse_args(argv)
 
@@ -1042,6 +1160,12 @@ def main(argv):
             return r.returncode
         print(" ".join(words))
         return 0
+    if a.cmd == "recheck":
+        items = items_dir()
+        item_path(items, a.child)
+        code, lines = recheck(a.child, lambda item: card_log(item, items))
+        print("\n".join(lines))
+        return code
     if a.cmd == "kept":
         for line in kept_plans(items_dir(), time.time()):
             print(line)

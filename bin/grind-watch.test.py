@@ -31,6 +31,10 @@
 # each of the 2026-12-12 and 12-15 walls fails its line (quota, an unknown
 # signing key, no node where a repo needs it, a live claim). graded: each
 # source at its own version, and a source it cannot read logs nothing at all.
+# recheck: a child whose sources held still is clear, one whose source moved
+# names it, one that cannot be read is never clear; the filing's and the
+# take's own log lines move nothing, or every child would read as moved; a
+# merge from the child's own plan is no move, anyone else's change beside it is.
 # kept: a plan built and not yet taken or done, its children counted.
 # Temporary directories, a stub `gh` and a made-up registry: no network, no session.
 import contextlib
@@ -591,6 +595,19 @@ class ToolTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"abcdef01 graded={P2}@2026-12-04T12:00:00Z", (self.items / (P1 + ".md")).read_text())
 
+    def test_recheck_reads_back_what_graded_logged(self):
+        self.item(P1)
+        self.env["CLAUDE_CODE_SESSION_ID"] = "abcdef01-0000"
+        self.assertEqual(self.run_tool("graded", "--child", P1, P1).returncode, 0)
+        r = self.run_tool("recheck", P1)
+        self.assertEqual((r.returncode, r.stdout), (0, "clear\n"), r.stderr)
+        with open(self.items / (P1 + ".md"), "a", encoding="utf-8") as f:
+            f.write("2099-01-01T00:00:00Z b status=done evidence=o/r#9\n")
+        r = self.run_tool("recheck", P1)
+        self.assertEqual((r.returncode, r.stdout),
+                         (1, f"moved: {P1} was 2026-12-04T10:00:00Z, now 2099-01-01T00:00:00Z\n"), r.stderr)
+        self.assertEqual(self.run_tool("recheck", P3).returncode, 2)
+
     def test_spend_splits_the_window_by_session_from_the_transcripts(self):
         t = 1796378400  # 2026-12-04T10:00:00Z
         root = self.tmp / "home" / ".claude" / "projects" / "p"
@@ -756,6 +773,109 @@ class KeptTest(Base):
         now = gw.utc("2026-12-04T15:00:00Z")
         self.assertEqual(gw.kept_plans(str(self.items), now),
                          [f"{P1}  built 2026-12-04T09:00Z (6h)  children 3, 1 runnable  est $18.50  built $1.50  Batch"])
+
+
+class RecheckTest(Base):
+    AT = "2026-12-04T10:00:00Z"  # OPEN's stamp: the card as the filing graded it
+    SHA = "0123456789abcdef0123456789abcdef01234567"
+
+    def recheck(self, gh=lambda args: (1, "")):
+        return gw.recheck(P1, lambda item: gw.card_log(item, str(self.items)), gh)
+
+    def child(self, *lines, graded=f"graded={P1}@{AT}"):
+        self.item(P1, f"2026-12-04T10:00:01Z filer {graded}", *lines)
+
+    def test_a_pr_and_a_file_are_compared_at_the_version_graded(self):
+        answers = {"repos/o/r/issues/7": (0, self.AT + "\n"),
+                   "repos/o/r/commits?path=a.md&per_page=1": (0, self.SHA + "\n")}
+        gh = lambda args: answers.get(args[1], (1, ""))  # noqa: E731
+        self.child(graded=f"graded=o/r#7@{self.AT} graded=o/r:a.md@{self.SHA[:12]}")
+        self.assertEqual(self.recheck(gh), (0, ["clear"]))
+        answers["repos/o/r/issues/7"] = (0, "2026-12-05T08:00:00Z\n")
+        self.assertEqual(self.recheck(gh), (1, [f"moved: o/r#7 was {self.AT}, now 2026-12-05T08:00:00Z"]))
+        del answers["repos/o/r/commits?path=a.md&per_page=1"]
+        self.assertEqual(self.recheck(gh)[0], 1, "a move is a move whatever else is unread")
+        self.assertEqual(self.recheck(gh)[1][1], "unread: o/r:a.md")
+
+    def test_a_source_that_cannot_be_read_is_never_clear(self):
+        self.child(graded=f"graded=o/r#7@{self.AT}")
+        self.assertEqual(self.recheck(), (2, ["unread: o/r#7"]))
+        self.child(graded=f"graded={P2}@{self.AT}")
+        self.assertEqual(self.recheck(), (2, [f"unread: {P2}"]), "no such card here")
+        self.item(P2)
+        self.child(graded=f"graded={P2}@2026-12-04T11:00:00Z")
+        self.assertEqual(self.recheck(), (2, [f"unread: {P2}"]), "a clone behind the one that graded it")
+        self.item(P1)
+        self.assertEqual(self.recheck(), (2, [f"unread: {P1} has no graded= line"]))
+
+    def test_the_filings_and_the_takes_own_lines_are_no_move(self):
+        self.child("2026-12-04T10:00:02Z filer estimate=10.00usd scaled=4.30usd",
+                   "2026-12-04T10:00:03Z filer briefed",
+                   "2026-12-04T10:00:04Z filer lane=gated",
+                   f"2026-12-04T10:00:05Z filer parent={P3} model=sonnet effort=medium",
+                   "2026-12-06T09:00:00Z taker status=ready")
+        self.assertEqual(self.recheck(), (0, ["clear"]))
+
+    def test_any_other_line_on_a_card_is_a_move_and_is_named(self):
+        for line in ("briefed", "status=done evidence=o/r#9", "note=the user said no",
+                     "owner=human-ruling", "status=ready note=half done"):
+            with self.subTest(line=line):
+                self.child("2026-12-06T09:00:00Z taker status=ready", f"2026-12-06T10:00:00Z other {line}")
+                self.assertEqual(self.recheck(), (1, [f"moved: {P1} was {self.AT}, now 2026-12-06T10:00:00Z"]),
+                                 "the line's own text stays out: logged on the parent, status=done would be a fact")
+
+    def test_a_start_is_the_takes_on_the_child_and_a_move_on_another_card(self):
+        self.item(P2, "2026-12-06T10:00:00Z w1 dispatched")
+        self.child(graded=f"graded={P2}@{self.AT}")
+        self.assertEqual(self.recheck(), (1, [f"moved: {P2} was {self.AT}, now 2026-12-06T10:00:00Z"]))
+
+    def test_a_file_changed_only_by_the_plans_own_merges_is_clear(self):
+        one, two, other = "a" * 40, "b" * 40, "c" * 40
+        path = "repos/o/r/commits?path=a.md&per_page="
+        answers = {"repos/o/r/pulls/9": (0, one + "\n"), "repos/o/r/pulls/10": (0, two + "\n")}
+        gh = lambda args: answers.get(args[1], (1, ""))  # noqa: E731
+
+        def history(*shas):
+            answers[path + "1"] = (0, shas[0] + "\n")
+            answers[path + "100"] = (0, "\n".join(shas) + "\n")
+
+        def plan(*lines):
+            self.item(P3, *lines)
+            self.child(f"2026-12-04T10:00:05Z filer parent={P3}", graded=f"graded=o/r:a.md@{self.SHA[:12]}")
+
+        ours = ("2026-12-06T09:00:00Z w1 child=1 pr=o/r#9", "2026-12-06T09:30:00Z d child=1 outcome=merged pr=o/r#9 ok",
+                "2026-12-06T10:00:00Z w2 child=2 pr=o/r#10")
+        plan(*ours)
+        history(two, one, self.SHA)
+        self.assertEqual(self.recheck(gh), (0, ["clear: o/r:a.md changed only by this plan's o/r#10 o/r#9"]))
+        moved = (1, [f"moved: o/r:a.md was {self.SHA[:12]}, now {two[:12]}"])
+        history(two, other, one, self.SHA)
+        self.assertEqual(self.recheck(gh), moved, "someone else's change among the plan's")
+        history(two, one)
+        self.assertEqual(self.recheck(gh), moved, "the graded commit is not in the history read")
+        history(two, one, self.SHA)
+        answers["repos/o/r/pulls/9"] = (0, "")
+        self.assertEqual(self.recheck(gh), moved, "a PR of the plan's that has not merged")
+        answers["repos/o/r/pulls/9"] = (0, one + "\n")
+        plan("2026-12-06T09:00:00Z w1 child=1 pr=x/y#9", "2026-12-06T10:00:00Z w2 note=see pr=o/r#10")
+        self.assertEqual(self.recheck(gh), moved, "another repo's PR, and one no child opened")
+        plan()
+        self.assertEqual(self.recheck(gh), moved, "a plan that has opened nothing")
+
+    def test_a_child_already_started_is_resumed_until_it_is_handed_back(self):
+        start = ("2026-12-06T10:00:00Z w1 dispatched", "2026-12-06T10:00:01Z w1 status=claimed")
+        gone = f"graded=o/r#7@{self.AT}"
+        self.child(*start, graded=gone)
+        self.assertEqual(self.recheck(), (0, ["clear: already started"]))
+        self.child(*start, "2026-12-06T11:00:00Z w1 status=ready", graded=gone)
+        self.assertEqual(self.recheck(), (2, ["unread: o/r#7"]), "handed back, it is taken afresh")
+        self.child(*start, "2026-12-06T11:00:00Z w1 status=ready")
+        self.assertEqual(self.recheck(), (0, ["clear"]), "an earlier take's lines are still a take's")
+
+    def test_a_child_graded_again_is_held_to_the_newest_record(self):
+        self.child("2026-12-05T09:00:00Z other briefed",
+                   f"2026-12-05T09:00:01Z filer2 graded={P1}@2026-12-05T09:00:00Z")
+        self.assertEqual(self.recheck(), (0, ["clear"]))
 
 
 class PreflightTest(unittest.TestCase):
