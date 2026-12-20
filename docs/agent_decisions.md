@@ -1502,3 +1502,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t132154z
 - a concern about a PR's pictures takes a hold's shape, the rule's word and what would happen; one stored without is looked at again Undo: misshapen() and head_marks() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t132200z
+- correction: a fork's finished PR and a red mixed-loops check still go to the user, each under no word of the rule; the labels Risk and Rule on them are gone Undo: drop the fork line in holds(), and the mixed-loops line in owned_step(), in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
