@@ -180,7 +180,8 @@ criteria in `config.json`.
   hypothetical cases, and as another model would read it. And it is
   faithful to what I asked, in principle and by example, judged against
   my own words in the ledger or the session transcript. Wording that
-  still fully matches what I asked may merge then. Wording the agents
+  still fully matches what I asked is finished then, and the rule this
+  section opens with says whether it waits for my yes. Wording the agents
   changed comes to me as one finished, polished draft, never as threads:
   what changed and why, the risk, what may behave differently. Make the
   case or negotiate; it merges when we agree on its value and effect.
