@@ -222,9 +222,9 @@ for an open ruling card I have already answered.
   something to try, the live link or command; for a release, what ships;
   for rule text, the old and new wording. Nothing needed is one line and
   no more, but for the two lines below.
-- **What it costs, and its legal side, get a line each,** right under the
-  first line, on any PR that has either, whether it waits for me or merges
-  without me:
+- **What it costs, and what is legal about it, gets a line each,** right
+  under the first line, on any PR that has one, whether it waits for me or
+  merges without me:
   - `Cost: +$15 a week (estimated), -3 min of CI a push (measured)`. What
     merging it changes in money, tokens, CI or machine time, or my time, a
     saving included; each number says measured or estimated.
