@@ -5,6 +5,12 @@ is the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-20 — a merge from a grind child's own plan does not count as its
+  grading source moving, which narrows the 2026-12-17 line on pre-built
+  plans, because the plan's order already allowed for it and a series on
+  one file would otherwise land one child per batch
+  ([claude#664](https://github.com/mark-brannan/claude/pull/664),
+  [distributed grind](distributed-grind.md)).
 - 2026-12-20 — a finished PR merges by default, and reaches the maintainer
   only with a choice their words do not settle (money, risk, legal and
   people among them), a change to what a rule requires, a guard getting

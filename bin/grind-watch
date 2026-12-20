@@ -167,6 +167,10 @@
 #   clear                        none has moved (exit 0); `clear: already
 #                                started` when a start or claim follows the
 #                                record: a child resumed is not taken twice
+#   clear: <source> changed only by this plan's <owner/repo>#<n> ...
+#                                a file whose every change since its record is
+#                                the merge commit of a PR on the plan's own
+#                                log (exit 0): the plan's order allowed for it
 #   moved: <source> was <version>, now <version>
 #                                one line per source that moved (exit 1). A
 #                                card moves by a log line newer than its
@@ -898,6 +902,35 @@ def card_log(item, items):
     return sorted(((w[0], w[1], facts) for w, facts in rows), key=lambda r: r[0])
 
 
+def plan_prs(child, log_of):
+    """The PRs the child's plan has opened, off the `child=<n> ... pr=<ref>` lines of its parent's log."""
+    parents = [v for _, _, facts in log_of(child) for k, v in FACT.findall(facts) if k == "parent"]
+    rows = [dict(FACT.findall(facts)) for _, _, facts in log_of(parents[-1])] if parents else []
+    return list(dict.fromkeys(r["pr"] for r in rows if "child" in r and REF.fullmatch(r.get("pr", ""))))
+
+
+def plan_changes(source, was, prs, gh=gh_run):
+    """The plan's PRs that made every change to a file since `was`, or [] when
+    any change is someone else's or cannot be told: that is a move."""
+    m = FILE_SRC.fullmatch(source)
+    prs = [p for p in prs if m and p.rpartition("#")[0] == m[1]]
+    if not prs:
+        return []
+    code, out = gh(["api", f"repos/{m[1]}/commits?path={urllib.parse.quote(m[2])}&per_page=100", "--jq", ".[].sha"])
+    shas = out.split() if code == 0 else []
+    graded_at = next((i for i, sha in enumerate(shas) if sha[:12] == was), None)
+    if graded_at is None:
+        return []
+    merged = {}
+    for p in prs:
+        code, out = gh(["api", f"repos/{m[1]}/pulls/{p.rpartition('#')[2]}", "--jq",
+                        "select(.merged) | .merge_commit_sha"])
+        if code == 0 and SHA.fullmatch(out.strip()):
+            merged[out.strip()] = p
+    since = shas[:graded_at]
+    return [merged[sha] for sha in since] if all(sha in merged for sha in since) else []
+
+
 def recheck(child, log_of, gh=gh_run):
     """(exit code, lines) for a child being taken; log_of reads a card's log as card_log does."""
     records, started = {}, False
@@ -916,7 +949,7 @@ def recheck(child, log_of, gh=gh_run):
         return 2, [f"unread: {child} has no graded= line"]
     if started:
         return 0, ["clear: already started"]
-    moved, unread = [], []
+    moved, unread, ours = [], [], []
     for source, (was, filer) in records.items():
         if CARD.fullmatch(source):
             log = log_of(source)
@@ -930,8 +963,12 @@ def recheck(child, log_of, gh=gh_run):
         if not now:
             unread.append(f"unread: {source}")
         elif now != was:
-            moved.append(f"moved: {source} was {was}, now {now}")
-    return (1 if moved else 2 if unread else 0), moved + unread or ["clear"]
+            by = plan_changes(source, was, plan_prs(child, log_of), gh)
+            if by:
+                ours.append(f"clear: {source} changed only by this plan's {' '.join(by)}")
+            else:
+                moved.append(f"moved: {source} was {was}, now {now}")
+    return (1 if moved else 2 if unread else 0), moved + unread or ours or ["clear"]
 
 
 def number(text):

@@ -33,7 +33,8 @@
 # source at its own version, and a source it cannot read logs nothing at all.
 # recheck: a child whose sources held still is clear, one whose source moved
 # names it, one that cannot be read is never clear; the filing's and the
-# take's own log lines move nothing, or every child would read as moved.
+# take's own log lines move nothing, or every child would read as moved; a
+# merge from the child's own plan is no move, anyone else's change beside it is.
 # kept: a plan built and not yet taken or done, its children counted.
 # Temporary directories, a stub `gh` and a made-up registry: no network, no session.
 import contextlib
@@ -827,6 +828,39 @@ class RecheckTest(Base):
         self.item(P2, "2026-12-06T10:00:00Z w1 dispatched")
         self.child(graded=f"graded={P2}@{self.AT}")
         self.assertEqual(self.recheck(), (1, [f"moved: {P2} was {self.AT}, now 2026-12-06T10:00:00Z"]))
+
+    def test_a_file_changed_only_by_the_plans_own_merges_is_clear(self):
+        one, two, other = "a" * 40, "b" * 40, "c" * 40
+        path = "repos/o/r/commits?path=a.md&per_page="
+        answers = {"repos/o/r/pulls/9": (0, one + "\n"), "repos/o/r/pulls/10": (0, two + "\n")}
+        gh = lambda args: answers.get(args[1], (1, ""))  # noqa: E731
+
+        def history(*shas):
+            answers[path + "1"] = (0, shas[0] + "\n")
+            answers[path + "100"] = (0, "\n".join(shas) + "\n")
+
+        def plan(*lines):
+            self.item(P3, *lines)
+            self.child(f"2026-12-04T10:00:05Z filer parent={P3}", graded=f"graded=o/r:a.md@{self.SHA[:12]}")
+
+        ours = ("2026-12-06T09:00:00Z w1 child=1 pr=o/r#9", "2026-12-06T09:30:00Z d child=1 outcome=merged pr=o/r#9 ok",
+                "2026-12-06T10:00:00Z w2 child=2 pr=o/r#10")
+        plan(*ours)
+        history(two, one, self.SHA)
+        self.assertEqual(self.recheck(gh), (0, ["clear: o/r:a.md changed only by this plan's o/r#10 o/r#9"]))
+        moved = (1, [f"moved: o/r:a.md was {self.SHA[:12]}, now {two[:12]}"])
+        history(two, other, one, self.SHA)
+        self.assertEqual(self.recheck(gh), moved, "someone else's change among the plan's")
+        history(two, one)
+        self.assertEqual(self.recheck(gh), moved, "the graded commit is not in the history read")
+        history(two, one, self.SHA)
+        answers["repos/o/r/pulls/9"] = (0, "")
+        self.assertEqual(self.recheck(gh), moved, "a PR of the plan's that has not merged")
+        answers["repos/o/r/pulls/9"] = (0, one + "\n")
+        plan("2026-12-06T09:00:00Z w1 child=1 pr=x/y#9", "2026-12-06T10:00:00Z w2 note=see pr=o/r#10")
+        self.assertEqual(self.recheck(gh), moved, "another repo's PR, and one no child opened")
+        plan()
+        self.assertEqual(self.recheck(gh), moved, "a plan that has opened nothing")
 
     def test_a_child_already_started_is_resumed_until_it_is_handed_back(self):
         start = ("2026-12-06T10:00:00Z w1 dispatched", "2026-12-06T10:00:01Z w1 status=claimed")
