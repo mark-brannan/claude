@@ -1421,3 +1421,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t060112z
 - dispatch on a Mac: 2.0 GB available floor, kernel pressure level 2 (warning) ceiling, one-minute load at 3.0 per core in place of load5; the RAM-plus-swap floor is not asked there; Linux limits are untouched Undo: delete the key in limits.dispatch.mac; load5 then applies again ([#667](https://github.com/mark-brannan/claude/pull/667))
+
+### 20261220t060118z
+- heavy-job: one flock per machine, held by the job itself; waits without limit unless --timeout, then exits 75; a nested call runs under the lock already held; no standing permission in settings.json Undo: delete bin/heavy-job and its test ([#667](https://github.com/mark-brannan/claude/pull/667))
