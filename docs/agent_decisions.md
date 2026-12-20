@@ -1466,3 +1466,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t114552z
 - Kept the merge-queue sentence, the first-line paragraph and 'never sent to me for the files it touches' from the old text around the six Changed the first-line example from 'Legal: links a GPL library' to an Unknown example, since Legal is not one of the six Bolded the six labels; 'the four' reads 'the six' in two places ([#670](https://github.com/mark-brannan/claude/pull/670))
+
+### 20261220t115322z
+- A live metrics file one clone deleted stays deleted over the other's edit, for everything under metrics/live While a live metrics file is in conflict the state push merges with rename detection off, so a record renamed on one side and edited on the other refuses Undo: revert the PR ([#672](https://github.com/mark-brannan/claude/pull/672))
