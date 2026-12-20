@@ -36,18 +36,17 @@ before the first question, show the count on every question, and say once
 how many ruling items it left out as blocked or held. <!-- When
 worklist awake/asleep lands, filter to awake only. -->
 
-**Answers to confirm.** First of all, list the answers taken in pencil with a
-plan:
+**Answers to confirm.** First, the answers taken in pencil; no output, none:
 
 ```bash
 (cd "$(~/.claude/bin/work-item dir)" && ~/.claude/bin/work-item list | cut -f1 | sed 's/$/.md/' |
-  xargs grep -HE '^[^ ]+Z [0-9a-f]{8} (answered|built)=' | sort -sk1,1)
+  xargs grep -HE '^[^ ]+Z [0-9a-f]{8} (answered|built)=' | sort -sk1,1 |
+  awk '{ i = $1; sub(/:.*/, "", i) } $3 ~ /^built/ { b[i] = b[i] "\n" $0; next } { a[i] = $0 }
+    $3 == "answered=-" { delete a[i]; delete b[i] } END { for (i in a) print a[i] b[i] }')
 ```
 
-Each card whose last `answered=` line holds a date is shown here, even one
-blocked, held or another owner's, and nowhere else: it skips the docket and
-Admission, and never goes to `/sweep`, even when overtaken. One row per
-question:
+Each card printed skips the docket, Admission and `/sweep`, even if blocked,
+overtaken or another owner's. A row per answer, then ask what is open:
 
 ```
 A1. May the berth list hide boats under way? Your answer: yes, in pencil, 12-20.
@@ -55,11 +54,10 @@ A1. May the berth list hide boats under way? Your answer: yes, in pencil, 12-20.
 ```
 
 The links are its `built=` lines; with none, "No PR logged" and the plan, its
-`evidence=`. Confirmed or changed, it is a ruling, recorded and retired as
-below; a change names what was built on the old answer. Dropped, log
-`answered=- owner=human-ruling`: the question is open again. Skipped, it keeps
-its mark and comes back; on a card with several questions, log the line again
-with only the skipped ones in it.
+`evidence=`. Confirmed or changed, it is a ruling, recorded as below; a change
+names what was built on it. Dropped, it is open again; skipped, it comes back.
+The card retires once all its questions are settled; till then log its line
+again with what is left in pencil, or `answered=- owner=human-ruling`.
 
 **The opening list.** Before the first question, print the docket as a
 numbered list capped at 12, each line the card's own one-line question (the

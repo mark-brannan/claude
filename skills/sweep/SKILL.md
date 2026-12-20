@@ -28,8 +28,8 @@ holder, updated, repo, then the card line. Read one item whole with
 
 ## For each card, in order
 
-A card whose last `answered=` log line holds a date waits for the agora to
-confirm it: list it as that, offer no tick, and skip the steps below.
+A card whose last `answered=` log line is not `answered=-` waits for the agora
+to confirm it: list it as that, offer no tick, and skip the steps below.
 
 1. **Ruled elsewhere?** Look where the answer would have landed: the linked
    ADR, `docs/decisions.md`, a `requirements.md` Q-nn, the issue's comments,

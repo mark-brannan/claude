@@ -88,8 +88,8 @@ variable, so a `'` in the text is safe), and stop. No skill
 writes `closed`. The Stop hook commits the item files. A card owned
 `human-ruling` stays until the ruling has landed somewhere durable — the PR,
 the ADR, the doc it settles — then it is retired the same way; one whose last
-`answered=` log line holds a date waits for the agora. Say in one line what
-changed and stop.
+`answered=` log line is not `answered=-` waits for the agora. Say in one line
+what changed and stop.
 
 If the walk stalls, write what you learned **into the card or issue**
 (a card: by

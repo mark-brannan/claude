@@ -37,15 +37,16 @@ the batch exactly as proposed, cards and the issues the proposal showed:
   all the items resting on it. A direct answer to any agora question, listed
   or not, counts the same and wins over the pick. Each is used at once and
   logged on its card, which stays open:
-  `~/.claude/bin/work-item log <id> answered=<YYYY-MM-DD> 'evidence=<GitHub link to the proposal>' 'pencil: <the answer to each question>'`
-  (no `=` or `'` in the answer). Only the next agora records it as a ruling
-  and closes the card. A question answered neither way (not listed, no pick,
-  "not A1", an unattended run) stays open. A card with several questions is
-  logged only once all are answered; until then each counts as open. The items
-  resting on an open one are not filed, nor any an answer rules out. The same
-  reply names each pencil answer, that the next agora confirms it, each
-  question still open, and each item not filed; an agent filing for that
-  session is given the user's reply and hands this list back;
+  `~/.claude/bin/work-item log <id> answered=<YYYY-MM-DD> 'evidence=<GitHub link to the proposal>' "pencil: $answer"`
+  with `$answer` in the user's words, quoted as `/sweep` quotes a value. On a
+  card with several questions it names each one answered, with `answered=part`
+  while one is open; a later line repeats those still in pencil, each with its
+  date and link. Only the next agora records an answer as a ruling and closes
+  the card. A question answered neither way (not listed, no pick, "not A1", an
+  unattended run) stays open. Items resting on it are not filed, nor any an
+  answer rules out. The reply names each pencil answer, that the next agora
+  confirms it, each question still open, and each item not filed; an agent
+  filing for that session is given the user's reply and hands this back;
 - an item vetoed, or held on a new word (§4.5), is not filed, and the
   proposal says so.
 
