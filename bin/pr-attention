@@ -24,6 +24,7 @@
 # Exit 0 fine, 10 ran but some PRs have no score (each named, for the job
 # runner), 1 nothing could be scored, 2 usage. Python 3 stdlib only.
 import base64
+import functools
 import hashlib
 import importlib.machinery
 import importlib.util
@@ -205,8 +206,12 @@ class Words:
                 if isinstance(r, dict) and (r.get("ts") or "") >= since:
                     for w in str(r.get("target") or "").split():
                         self.wrote.setdefault((r.get("repo"), w), set()).add(r.get("session_id"))
-        self.up, self.left_out, self.down = pa.lessons(pa.marks(pa.rows_of()), pa.limits())
         self.logs = [p for d in ("log", "agora", "curia") for p in (self.root / d).glob("**/*.md")]
+
+    @functools.cached_property
+    def lessons(self):
+        """The owner's marks on earlier scores: the scorer's alone, read on first use."""
+        return pa.lessons(pa.marks(pa.rows_of()), pa.limits())
 
     @staticmethod
     def human(rows):
@@ -349,8 +354,10 @@ def marked(lessons):
     return {"type": "text", "text": f"# How the owner marked earlier scores, corrections first\n{lessons or '(none)'}"}
 
 
-def gather(want, words):
-    """Everything the scorer is handed, and the row's own facts."""
+def gather(want, words, pictured=PICTURES):
+    """What the record says of one PR, and the row's own facts. The scorer and
+    bin/pr-judge both read it, so nothing in it is a score, a mark or a prompt:
+    each adds its own, and neither sees the other's."""
     owner, name, n = prt.parse_ref(want)
     pr = graphql(DETAIL, o=owner, r=name, n=n)["repository"]["pullRequest"]
     repo, unread = f"{owner}/{name}", []
@@ -406,7 +413,7 @@ def gather(want, words):
             "none on this machine or in the archive" if words.sessions(pr) else "nothing says which session made it"))
     log = words.log_lines(pr, (pr["body"] or "") + "\n".join(talk))
     shots, images = pictures(pr, pr["body"] or "", paths), []
-    for s in [s for s in shots if not s.startswith("?")][:PICTURES]:
+    for s in [s for s in shots if not s.startswith("?")][:pictured]:
         got = pa.picture(s)
         if got:
             images.append((s, got))
@@ -429,7 +436,7 @@ def gather(want, words):
         ("Held back", "The description's first line, which says what its author thinks this needs." if row["claim"] else ""),
         (f"Files changed ({pr['files']['totalCount']})", "\n".join(paths)),
         ("Diff", cut("diff", diff or ""))))
-    content = [marked(words.up), {"type": "text", "text": text}]
+    content = [{"type": "text", "text": text}]
     for s, (kind, data) in images:
         content += [{"type": "text", "text": f"Picture: {' at '.join(s.split(':', 2)[:0:-1]) if ':' in s[:80] and '://' not in s else s}"},
                     {"type": "image", "source": {"type": "base64", "media_type": kind, "data": base64.b64encode(data).decode()}}]
@@ -439,22 +446,23 @@ def gather(want, words):
 
 
 # ------------------------------------------------------------------ the scorer
-def ask(want, content, system):
-    """(the reply as an object, its cost, seconds, model). RuntimeError says why not."""
-    cmd = ["claude", "-p", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", "", *MODEL,
-           "--max-budget-usd", str(pa.limits()["usd_per_pr"]), "--input-format", "stream-json", "--output-format", "stream-json",
+def ask(want, content, system, what="pr-attention", usd=None, means=("--tools", ""), cwd=None, seconds=240):
+    """(the reply as an object, its cost, seconds, model). RuntimeError says why not.
+    A fresh session with no tools, in an empty folder, unless means and cwd say otherwise."""
+    cmd = ["claude", "-p", "--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", *means, *MODEL,
+           "--max-budget-usd", str(usd or pa.limits()["usd_per_pr"]), "--input-format", "stream-json", "--output-format", "stream-json",
            "--verbose", "--system-prompt", system]
     t = time.time()
     with tempfile.TemporaryDirectory() as d:  # no repo, so no CLAUDE.md steers it
         p = subprocess.run(cmd, input=json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n",
-                           capture_output=True, text=True, cwd=d, timeout=240,
-                           env={**os.environ, "DISABLE_PROMPT_CACHING": "1"})  # one call, nothing to reread
+                           capture_output=True, text=True, cwd=cwd or d, timeout=seconds,
+                           env={**os.environ, **({} if cwd else {"DISABLE_PROMPT_CACHING": "1"})})  # one call, nothing to reread
     out = next((r for r in jsonl.rows(p.stdout.splitlines()) if isinstance(r, dict) and r.get("type") == "result"), {})
-    record = {**{k: out.get(k) for k in ("total_cost_usd", "usage", "duration_ms")}, "ts": when.stamp(), "what": "pr-attention",
+    record = {**{k: out.get(k) for k in ("total_cost_usd", "usage", "duration_ms")}, "ts": when.stamp(), "what": what,
               "repo": want.split("#")[0], "pr": int(want.split("#")[1]), "model": ",".join(out.get("modelUsage") or [MODEL[1]]),
               "outcome": out.get("subtype") or f"exit {p.returncode}"}
     if not os.environ.get("PR_ATTENTION_DIR"):
-        jsonl.append(f"{state.state_dir()}/metrics/headless-runs/pr-attention.jsonl", record)
+        jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{what}.jsonl", record)
     m = re.search(r"\{.*\}", out.get("result") or "", re.S)
     try:
         got = json.loads(m[0]) if m and not out.get("is_error") else None
@@ -462,7 +470,7 @@ def ask(want, content, system):
         got = None
     if not isinstance(got, dict):
         why = (p.stderr.strip() or str(out.get("result") or "") or f"exit {p.returncode}").splitlines()[-1][:200]
-        raise RuntimeError(f"the scorer gave no usable answer: {why}")
+        raise RuntimeError(f"no usable answer: {why}")
     return got, out.get("total_cost_usd") or 0.0, round(time.time() - t, 1), record["model"]
 
 
@@ -571,7 +579,8 @@ def score_one(want, words, prs, again=False):
         row = {**{k: v for k, v in old.items() if k not in ("ts", "outcome", "mark", "usd", "seconds")}, "head": row["head"],
                "carried": True}
     elif content:
-        row = {**judge(want, row, content, sources, words.down), "marks_left_out": words.left_out}
+        up, left_out, down = words.lessons
+        row = {**judge(want, row, [marked(up), *content], sources, down), "marks_left_out": left_out}
     pa.append({"kind_of_row": "score", **row, **({"again": True} if again else {})})
     record_outcome(pr)
     return row
@@ -630,7 +639,8 @@ def main(argv):
     wants = ["{}/{}#{}".format(*r) for r in refs if r]
     if cmd == "show":
         row, _, content, _ = gather(wants[0], words)
-        print("\n".join(c.get("text", "(picture)") for c in content or []) or json.dumps(row, indent=1))
+        up, _, _ = words.lessons
+        print("\n".join(c.get("text", "(picture)") for c in content and [marked(up), *content] or []) or json.dumps(row, indent=1))
         return 0
     prs = pa.load()
     if run:

@@ -178,7 +178,7 @@ class Audit(Store):
         given = self.marked(*[("needed", 10)] * 5)
         up, left_out, _ = pa.lessons(given, {**LIM, "examples_chars": 200})
         self.assertEqual((self.refs(up), left_out), (["o/a#5", "o/a#4"], 3))
-        words = mock.Mock(up=up, left_out=left_out, down={})
+        words = mock.Mock(lessons=(up, left_out, {}))
         facts = {"ref": "o/r#1", "head": "h1", "title": "t", "lines": [], "change": "c", "claim": None, "unread": []}
         with mock.patch.object(cli, "gather", lambda *a: (facts, pull(), ["x"], {})), \
                 mock.patch.object(cli, "judge", lambda want, row, *a: {**row, "attention": 70, "confidence": 80, "label": "rule", "why": "w"}):

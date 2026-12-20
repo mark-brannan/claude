@@ -62,7 +62,7 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
   row in the summary. Where a Decide thread is open too, one digest agent
   (§4), read-only, once per PR per run. No fix round is spent on a Decide
   or Reversed thread a fixer has reported.
-- **wait** with `own_review` or `judge` set: the fresh agent below, then
+- **wait** with `own_review` or `judge` set: the look below, then
   plan that PR again. On checks pending or the CI review's fixer:
   `pr-blockers --wait <ref>` in the background, as below. **park** and any
   other **wait**: nothing this round.
@@ -75,46 +75,34 @@ day go on the agents' queue, on a card that already links it or its own,
 with what it is stuck on (`queue`); a condition only the user can meet goes
 on their click work, one card (`click`). Never write one by hand.
 
-One fresh agent per case, never the PR's author or its fixer, recorded
-with `~/.claude/bin/prt verdict <ref> <head sha> <verdict> --by <agent id>`:
+Neither look below is ever the PR's author's:
+- **`judge`** (a finished head nobody has judged for the four kinds, or
+  whose changed pictures nobody has looked at; never a plain dependency
+  bump, which merges on green): `~/.claude/bin/pr-judge <ref>...`, in the
+  background, one call for all of them. The judge is a session of its own
+  on Opus: first with no tools, on the gathered record; then, where the
+  record is incomplete or it is in doubt, with read-only tools. It logs the
+  verdict on that head. Exit 1 names a PR that got none: run it once more,
+  then leave it; never log one for it. A verdict a session logs itself, with
+  `~/.claude/bin/prt verdict`, is refused where that session signed or
+  pushed the PR. What each one brings:
+  - `clear`: it merges. A file where a rule or a guard lives (`answer_for`)
+    has its own word in it, that neither got looser there; without it the
+    PR is judged again. An open Decide thread is then answered with its
+    default, or with the user's own words, and resolved.
+  - `hold "<Label>: <why>"`: the user's. The session makes it the first line
+    of the PR's body, and quotes their words there where they asked for it:
+    a looser guard or a changed rule waits for their yes all the same.
+  - `unfinished "<what is left>"`: a fixer's, then judged again.
+  - `unmet`: a condition only the user can meet. It becomes their click
+    card, and the PR is judged again once that is done.
+  - `awaits "<YYYY-MM-DD>: <event>"`: judged again from that date.
+  - `visual-clear`, `visual-concern "<line>"`: the look at the pictures.
 - **`own_review`** (CI's review never covered the head: its cap, a
-  follow-up skip, no verdict): it runs the critical-review skill on that
-  head, whose threads are the round's review; verdict `reviewed`.
-- **`judge`** (a finished head nobody has judged; never a dependency bump,
-  which merges on green): on Opus, it reads the
-  rule, the whole diff, the PR's description and threads, and the user's
-  own words on it: the issue, their comments, the repo's decisions file,
-  the ruling cards `judge` names. What `judge` says to look for is where
-  to look, never the answer. One verdict:
-  - `clear`: none of the four.
-  - `hold "<Label>: <why>"`: it carries one. The why is what would
-    happen, and to whom or what; two kinds are both named, `Guard: …;
-    Money: …`. The session makes it the first line of the PR's body.
-  - `ordered "Guard: \"<their words>\" <date, where or link>"`: the user
-    ordered this very loosening, and the PR does that and no more: the order
-    is the yes. The PR quotes the words and says where they were said; the
-    agent finds them there itself, and checks that they cover the whole
-    change. Not found, or anything beyond them: a `hold`. So is a change to
-    what a rule requires, even one the user dictated.
-  - `unfinished "<what is left>"`: an agent can still do it, finding out
-    what a suspected kind would do included. A hedge is this, never a hold.
-  - `unmet "<the one thing to do> why you: <what an agent lacks> why this:
-    <link to the condition> est: <n> min"`: a condition the user set that
-    only they can meet, such as flashing a board. It becomes their click
-    card; once that is done, the PR is judged again. Where a click card
-    already asks it, `unmet "<the thing> card:<id>"` names that one.
-  - `awaits "<YYYY-MM-DD>: <event>"`: a condition nobody can hurry, judged
-    again from that date.
-  An open Decide thread it settles too: one of the four stays open and
-  makes the `hold`; any other is answered with its default, or with the
-  user's own words, and resolved.
-- **No look at a rendered PR's pictures** (`judge` says so): the same
-  agent looks at the before and after: the golden-diff
-  comment and artifact, the body's pictures, or the preview its `## Try
-  it` names; `goldens-large` is one signal, and the kinds of concern that
-  need the user's look are where the visual-diff decisions are kept.
-  `visual-clear`, or `visual-concern "<line>"`, what people would meet,
-  with the picture's link.
+  follow-up skip, no verdict): a fresh agent, neither the author nor the
+  fixer, runs the critical-review skill on that head, whose threads are the
+  round's review, and logs `~/.claude/bin/prt verdict <ref> <head sha>
+  reviewed --by <agent id>`.
 
 What a repo keeps for the user past the four is in `config.json`'s
 `unattended_merge` block, under `repos`. `--allow <kind>` (rule, guard or
