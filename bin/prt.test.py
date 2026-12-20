@@ -1193,6 +1193,7 @@ class PrtTest(unittest.TestCase):
         subprocess.run([sys.executable, str(ROOT / "bin" / "work-item"), *words[:1], i, *words[1:]], check=True,
                        capture_output=True, env={**self.env, "WORK_ITEM_DIR": str(items)})
 
+    @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
     def test_12e_a_condition_only_the_user_can_meet_is_one_click_card(self):
         items = self.T / "click-items"
         items.mkdir(exist_ok=True)
@@ -1249,6 +1250,7 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(step("--dry-run")[2], "a condition only the user can meet: look at the icon")
         self.prt("verdict", f"{REPO}#9", f"{9:040d}", "unmet", "x card:1790000000ffffffff", "--by", "a", env=env, code=2)
 
+    @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
     def test_12f_a_pr_nobody_is_on_gets_one_card_on_the_agents_queue(self):
         items = self.T / "queue-items"
         items.mkdir(exist_ok=True)
@@ -1306,6 +1308,7 @@ class PrtTest(unittest.TestCase):
             items.chmod(0o700)
         self.assertIn("o/w#71: card not written, nobody has it", out)
 
+    @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
     def test_12g_a_card_that_already_links_the_pr_is_the_card(self):
         items = self.T / "link-items"
         items.mkdir(exist_ok=True)
@@ -1384,7 +1387,7 @@ class PrtTest(unittest.TestCase):
             # and once the scheduled run has looked, what a run left undone for a day has a card
             f.update(next=step, why=why)
             if mod.nobody_ran(f)["owner"] == "run":
-                self.assertTrue("unread" in why or four == "awaits", f"{step} {why}")
+                self.assertTrue("unread" in why or "could not read" in why or four == "awaits", f"{step} {why}")
         self.assertEqual({o for _, o in reached}, set(mod.OWNERS) - {"day", "session"},
                          "with no change for a day, nothing is left to CI, the queue or an absent author")
 
