@@ -150,6 +150,8 @@ def answer(a, S, print, leave, err):
             print("gh: Not Found (HTTP 404)", file=err)
             leave(1)
         emit('{"path": ".github/show-dont-tell.yml"}')
+    elif a[0] == "api" and "/timeline?" in a[1]:
+        emit(fixture("timeline-" + a[1].split("/")[-2] + ".json", "[]"))
     elif a[0] == "api" and a[1].endswith("/events"):
         emit(fixture("events-" + a[1].split("/")[-2] + ".json", "[]"))
     elif a[0] == "api" and "-X" in a:
@@ -179,7 +181,7 @@ if __name__ == "__main__":
 
 def node(n, paths=("bin/x",), labels=(), threads=(), body="", mergeable="MERGEABLE", ci="SUCCESS",
          lines=10, repo=REPO, auto=None, thread_total=None, draft=False, author=None, head=None,
-         reviews=(), label_total=None, review_total=None):
+         reviews=(), label_total=None, review_total=None, asked=()):
     """Build a GraphQL pull-request fixture with configurable triage signals.
     A thread is an author, or (author, first comment body)."""
     threads = [t if isinstance(t, tuple) else (t, "") for t in threads]
@@ -195,6 +197,7 @@ def node(n, paths=("bin/x",), labels=(), threads=(), body="", mergeable="MERGEAB
                               "nodes": [{"isResolved": False, "comments": {"nodes": [
                                   {"url": f"https://github.com/{repo}/pull/{n}#t", "body": b, "author": a}]}}
                                   for a, b in threads]},
+            "reviewRequests": {"nodes": [{"requestedReviewer": {"login": l}} for l in asked]},
             # a review is (state, author) on the head, or (state, author, the commit it reviewed)
             "latestOpinionatedReviews": {"totalCount": len(reviews) if review_total is None else review_total,
                                          "nodes": [{"state": r[0], "author": r[1], "commit": {
@@ -285,7 +288,8 @@ def rest_fixtures(stub, repo, nodes):
             "head": {"ref": n["headRefName"], "sha": sha, "repo": {"full_name": repo}},
             "auto_merge": auto and {"enabled_by": auto["enabledBy"]},
             "additions": n["additions"], "deletions": n["deletions"], "user": user(n["author"]),
-            "changed_files": n["files"]["totalCount"], "labels": n["labels"]["nodes"]})
+            "changed_files": n["files"]["totalCount"], "labels": n["labels"]["nodes"],
+            "requested_reviewers": [r["requestedReviewer"] for r in n["reviewRequests"]["nodes"]]})
         put(f"pulls-{name}-{k}-files", [{"filename": f["path"]} for f in n["files"]["nodes"]])
         put(f"pulls-{name}-{k}-reviews", [])
         threads = n["reviewThreads"]["nodes"]
@@ -319,6 +323,15 @@ def run_or_stub(cmd, *args, **kw):
         if kw.get("check") and code:
             raise subprocess.CalledProcessError(code, cmd, out, err)
         return subprocess.CompletedProcess(cmd, code, out, err)
+    if os.environ.get("STUB_AGENT") and cmd and str(cmd[0]).endswith("/gh-agent"):
+        # The agent App, as a function too: it logs what it was asked to do.
+        words = [str(x) for x in cmd[1:]]
+        if words == ["--login"]:
+            return subprocess.CompletedProcess(cmd, 0, "agent[bot]\n", "")
+        with open(Path(os.environ["PRT_STUB"]) / "agent-calls", "a") as f:
+            f.write(" ".join(words) + "\n")
+        bad = os.environ.get("STUB_AGENT_FAIL", "")
+        return subprocess.CompletedProcess(cmd, int(bool(bad)), "", bad)
     return RUN(cmd, *args, **kw)
 
 
@@ -1532,6 +1545,72 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(read(0)["ci"], "red")
         for what in ("/check-runs", "/actions/runs", "/status", "/compare/"):
             self.assertEqual(read(8, (what,))["ci"], "red", what)
+
+    @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
+    def test_22_requests_keep_the_owner_s_review_requests_true(self):
+        """The reviews page follows `next`: asked when it is the owner's turn,
+        withdrawn when it is not, never nagging and never undoing a person."""
+        agent, owner, head = {"login": "agent[bot]"}, {"login": "o"}, lambda n: f"{n:040d}"
+        def asked(who):
+            return {"event": "review_requested", "actor": who, "requested_reviewer": owner}
+        def reviewed(oid):
+            return {"event": "reviewed", "user": owner, "commit_id": oid}
+        removed = {"event": "review_request_removed", "actor": owner, "requested_reviewer": owner}
+        push, you = {"event": "committed"}, {"paths": ("hooks/a.sh",)}
+        cases = [  # PR, its timeline, what prt does
+            (node(201, **you), [], "POST"),
+            (node(202, **you, asked=("o",)), [asked(agent)], None),            # already asked
+            (node(203, asked=("o",)), [asked(agent)], "DELETE"),               # merge: not theirs
+            (node(204, asked=("o",)), [asked({"login": "me"})], None),         # a person asked
+            (node(205, mergeable="CONFLICTING", asked=("o",)), [asked(agent)], "DELETE"),  # fix
+            (node(206, ci="PENDING", asked=("o",)), [asked(agent)], None),     # wait keeps it
+            (node(207, ci="PENDING"), [], None),                               # wait never asks
+            (node(208, **you, author=OWNER), [], None),                        # their own PR
+            (node(209, **you), [push, asked(agent), reviewed(head(209))], None),   # answered this head
+            (node(210, **you), [asked(agent), reviewed(head(9)), push], "POST"),   # a new head since
+            (node(211, **you), [push, asked(agent), removed], None),           # took themselves off
+            (node(212, **you), [asked(agent), removed, push], "POST"),
+            (node(213, **you, label_total=9), [], None),                       # unread: no guess
+            (node(214, asked=("someone",)), [], None),                         # another reviewer's request
+        ]
+        stub = self.T / "stub"
+        (stub / "graphql-q.json").write_text(page([n for n, _, _ in cases]))
+        for n, timeline, _ in cases:
+            (stub / f"timeline-{n['number']}.json").write_text(json.dumps(timeline))
+        log, env = stub / "agent-calls", {"STUB_AGENT": "1"}
+        want = [f"api -X {verb} repos/o/q/pulls/{n['number']}/requested_reviewers -f reviewers[]=o --silent"
+                for n, _, verb in cases if verb]
+        before = len(self.writes())
+        out = self.prt("requests", "--repo", "o/q", "--dry-run", env=env)
+        self.assertFalse(log.exists(), "a dry run wrote")
+        self.assertIn("3 to ask, 2 to withdraw · dry run", out)
+        self.prt("requests", "--repo", "o/q", env=env)
+        self.assertEqual(log.read_text().splitlines(), want)
+        self.assertEqual(len(self.writes()), before, "a request went out as someone other than the App")
+        # One PR named is the whole job.
+        log.unlink()
+        self.prt("requests", "o/q#201", env=env)
+        self.assertEqual(len(log.read_text().splitlines()), 1)
+        # A refusal is said and fails the run; an unreadable timeline costs only its own PR.
+        out = self.prt("requests", "--repo", "o/q", env={**env, "STUB_AGENT_FAIL": "HTTP 403"}, code=1)
+        self.assertIn("FAILED: HTTP 403", out)
+        self.assertIn("5 failed", out)
+        (stub / "timeline-201.json").write_text("{")
+        log.unlink()
+        out = self.prt("requests", "--repo", "o/q", env=env, code=1)
+        self.assertIn("timeline unread", out)
+        self.assertEqual(len(log.read_text().splitlines()), 4)
+
+    def test_22b_requests_without_the_agent_app_refuse(self):
+        self.prt("requests", "--repo", "o/r", code=1)
+
+    def test_22c_requests_follow_the_criteria_they_do_not_hold(self):
+        """Loosen a criterion and the same PR stops being asked about: no change here."""
+        prt = load_prt()
+        prt.asked_by = lambda f: ("agent[bot]", False)
+        for step, was_asked, act in (("you", False, "ask"), ("merge", True, "withdraw"), ("merge", False, "")):
+            f = {"repo": "o/r", "number": 1, "author": "agent", "unread": [], "next": step, "why": "", "asked": was_asked}
+            self.assertEqual(prt.request_step(f)[0], act)
 
     def test_11_fixer_prompt_turns_a_bot_finding_on_a_governing_doc_into_a_decide(self):
         root = Path(__file__).resolve().parent.parent / "skills"

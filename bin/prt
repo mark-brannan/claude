@@ -53,6 +53,17 @@
 #       project-<name>, read the way worklist reads it.
 #   <ref>: owner/repo#n or a PR URL. Named PRs are the whole scope: every
 #       other PR is left out of the plan.
+#   prt requests [<scope>] [<ref>...] [--dry-run]
+#       keep the repo owner's GitHub review requests true, so
+#       github.com/pulls/reviews lists the PRs that are theirs: request
+#       their review, as the agent App, on each PR whose `next` is `you` or
+#       `park`, and withdraw a request the App made once `next` is `merge` or
+#       `fix`. A `wait` PR keeps what it has. It has no criteria of its own:
+#       what makes a PR theirs is next_step's and config.json's to say. It
+#       never asks again on a head the owner has reviewed or taken
+#       themselves off, never asks on their own PR (GitHub refuses), and
+#       leaves alone a PR it could not read and a request someone else made.
+#       Exit 1 when a request could not be made or withdrawn
 #   prt clean [<scope>] [--dry-run]       remove each prt-* worktree whose PR
 #                                         no live claim holds, then prune
 #   prt release <o/r#n> <sid>             drop the claim of an agent that
@@ -489,6 +500,7 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
         labels(first: 30) { totalCount nodes { name } }
         reviewThreads(first: 100) { totalCount nodes { isResolved
           comments(first: 1) { nodes { url body author { login __typename } } } } }
+        reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
         latestOpinionatedReviews(first: 20) { totalCount nodes { state commit { oid } author { login __typename } } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
@@ -573,6 +585,8 @@ def rest_pr(repo, number):
         # The CCR route is one plain array that ignores per_page (probed 2026-10-13), so
         # 100 or more may be a truncated list: that reads as unread and hands the PR off.
         "reviewThreads": {"totalCount": len(threads) + (len(threads) >= 100), "nodes": threads},
+        "reviewRequests": {"nodes": [{"requestedReviewer": {"login": u["login"]}}
+                                     for u in pr.get("requested_reviewers") or []]},
         "latestOpinionatedReviews": {"totalCount": len(latest), "nodes": [
             {"state": r["state"], "author": ghrest.actor(r["user"]), "commit": {"oid": r.get("commit_id")}}
             for r in latest.values()]},
@@ -722,6 +736,8 @@ def facts(repo, pr):
          and all(re.search(golden, p) for p in paths),
          "base_oid": pr.get("baseRefOid") or "", "approved_at": approved,
          "owner_yes": False, "yes_stale": "", "ci_form": False,
+         "asked": any(((n.get("requestedReviewer") or {}).get("login") or "").lower() == owner
+                      for n in (pr.get("reviewRequests") or {}).get("nodes") or []),
          "labels": sorted(labels), "behind": None, "draft": pr["isDraft"],
          "fork": pr["isCrossRepository"], "author": login, "bot_author": bot_author,
          "release": release,
@@ -1435,20 +1451,10 @@ def read_all(f, cards):
 NEXTS = ("merge", "fix", "wait", "you", "park")
 
 
-def plan(args):
-    o = parse_scope(args, ("cap", "json", "refs", "run", "budget", "allow"))
-    # Flags beat config, and config is read only without them; read before any gh call.
-    cap = limit("pr_cap") if o["cap"] is None else o["cap"]
-    budget = dollars("budget_usd", ", or pass --budget USD") if o["budget"] is None else o["budget"]
-    pr_budget = dollars("pr_budget_usd")
-    um = unattended_config()
-    label, repos = resolve_scope(o)
-    dry = o["dry"]
-    run = o["run"] or "prt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
-    named = {r.lower() for r in o["refs"]}
-    # Claim reads, pr-blockers and compares are each a network call per PR:
-    # read them side by side.
-    pool = ThreadPoolExecutor(8)
+def assess(repos, refs, run, um, pr_budget, pool, allow=()):
+    """(PRs, spent_usd): every open PR in the repos, or the named refs alone,
+    each with its `next` and `why`. Reads only."""
+    named = {r.lower() for r in refs}
     nodes = [(r, pr) for r in repos for pr in open_prs(r)
              if not named or f"{r}#{pr['number']}".lower() in named]
     prs = list(pool.map(lambda rp: facts_or_unread(*rp), nodes))
@@ -1461,14 +1467,31 @@ def plan(args):
         f.update(pr_spent_usd=round(pr_spent.get(f["ref"], 0.0), 2), pr_budget_usd=pr_budget,
                  last_push=last.get(f["ref"], False))
         f["marks"] = head_marks(f, marks)
-        f["next"], f["why"] = next_step(f, um, o["allow"])
+        f["next"], f["why"] = next_step(f, um, allow)
         f["est_usd"] = None
     # A PR about to be handed off, to the queue or to the user, has its CI
     # review read: a head the review never covered waits for the run's own.
     gated = [f for f in prs if f["gated"]]
     list(pool.map(read_review, gated))
     for f in gated:
-        f["next"], f["why"] = next_step(f, um, o["allow"])
+        f["next"], f["why"] = next_step(f, um, allow)
+    return prs, spent_usd
+
+
+def plan(args):
+    o = parse_scope(args, ("cap", "json", "refs", "run", "budget", "allow"))
+    # Flags beat config, and config is read only without them; read before any gh call.
+    cap = limit("pr_cap") if o["cap"] is None else o["cap"]
+    budget = dollars("budget_usd", ", or pass --budget USD") if o["budget"] is None else o["budget"]
+    pr_budget = dollars("pr_budget_usd")
+    um = unattended_config()
+    label, repos = resolve_scope(o)
+    dry = o["dry"]
+    run = o["run"] or "prt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    # Claim reads, pr-blockers and compares are each a network call per PR:
+    # read them side by side.
+    pool = ThreadPoolExecutor(8)
+    prs, spent_usd = assess(repos, o["refs"], run, um, pr_budget, pool, o["allow"])
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
         f["clone"] = str(clones[f["repo"]][0])
@@ -1620,6 +1643,85 @@ def render(out, work):
         for f in work:
             print(f"{f['ref']}: item {f['item']} ({f['item_was']}), estimate logged · sid {f['sid']}"
                   f" · model {f['model']} · push {f['push'] or 'yes'} · branch {f['head']} · start {f['start_sha']} · clone {f['clone']}")
+
+
+# ------------------------------------------------------------------ the owner's review requests
+THEIRS = ("you", "park")   # the owner's turn: ask for their review
+NOT_THEIRS = ("merge", "fix")  # an agent's or the queue's: withdraw the ask
+
+
+def as_agent(*args, check=True):
+    """gh as the agent App wherever prt runs: under cron a bare gh is the
+    owner, and their own request would read as theirs, not the App's."""
+    return sh([tool("bin/gh-agent"), *args], check=check)
+
+
+def asked_by(f):
+    """(who last asked for the owner's review, whether the owner has answered
+    this head), from the PR's timeline. Answered is a review of the head, or
+    the owner taking themselves off with no commit since."""
+    owner, asker, answered = f["repo"].split("/")[0].lower(), "", False
+    for e in rest_pages(f"repos/{f['repo']}/issues/{f['number']}/timeline"):
+        kind = e.get("event")
+        actor = ((e.get("actor") or e.get("user") or {}).get("login") or "").lower()
+        of_owner = ((e.get("requested_reviewer") or {}).get("login") or "").lower() == owner
+        if kind in ("committed", "head_ref_force_pushed"):
+            answered = False
+        elif kind == "reviewed" and actor == owner:
+            answered = e.get("commit_id") == f["head_oid"]
+        elif kind == "review_requested" and of_owner:
+            asker, answered = actor, False
+        elif kind == "review_request_removed" and of_owner and actor == owner:
+            answered = True
+    return asker, answered
+
+
+def request_step(f):
+    """(ask, withdraw or "", why) for one assessed PR."""
+    owner = f["repo"].split("/")[0].lower()
+    if f["unread"] or f["author"].lower() == owner:
+        return "", "unread" if f["unread"] else "the owner's own PR"
+    if f["next"] in THEIRS and not f["asked"]:
+        return ("", "already answered on this head") if asked_by(f)[1] else ("ask", f["why"])
+    if f["next"] in NOT_THEIRS and f["asked"]:
+        mine = asked_by(f)[0] in {a.lower() for a in agent_logins()}
+        return ("withdraw", f"next is {f['next']}") if mine else ("", "someone else asked")
+    return "", "already right"
+
+
+def request_step_or_failed(f):
+    try:
+        return request_step(f)
+    except (Exit, KeyError, TypeError, AttributeError, ValueError) as e:
+        return "failed", f"timeline unread: {e}"
+
+
+def requests(args):
+    o = parse_scope(args, ("refs",))
+    um, pr_budget = unattended_config(), dollars("pr_budget_usd")
+    if not agent_logins():
+        refuse("no agent App here: the owner's review is requested as the App or not at all")
+    label, repos = resolve_scope(o)
+    pool = ThreadPoolExecutor(8)
+    prs, _ = assess(repos, o["refs"], "", um, pr_budget, pool)
+    steps = list(zip(prs, pool.map(request_step_or_failed, prs)))
+    failed = sum(act == "failed" for _, (act, _) in steps)
+    for f, (act, why) in steps:
+        if not act:
+            continue
+        if act != "failed" and not o["dry"]:
+            p = as_agent("api", "-X", "POST" if act == "ask" else "DELETE",
+                         f"repos/{f['repo']}/pulls/{f['number']}/requested_reviewers",
+                         "-f", f"reviewers[]={f['repo'].split('/')[0]}", "--silent", check=False)
+            if p.returncode != 0:
+                failed += 1
+                why = "FAILED: " + ((p.stderr or p.stdout).strip().splitlines() or ["gh-agent failed"])[-1]
+        print(f"{act:8}  {f['ref']}  {why}")
+    acts = [act for _, (act, _) in steps]
+    print(f"prt requests · {label} · {len(prs)} open · {acts.count('ask')} to ask, "
+          f"{acts.count('withdraw')} to withdraw" + (f", {failed} failed" if failed else "")
+          + (" · dry run: nothing written" if o["dry"] else ""))
+    return 1 if failed else 0
 
 
 def clean(args):
@@ -1871,6 +1973,8 @@ def main(argv):
         return verdict(argv[1:])
     if cmd == "queue":
         return queue(argv[1:])
+    if cmd == "requests":
+        return requests(argv[1:])
     if cmd == "clean":
         return clean(argv[1:])
     if cmd == "release":

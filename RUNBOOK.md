@@ -696,13 +696,29 @@ Turn it off for one command: `AGENT_BOT_OFF=1 gh ...`. For a whole session:
 `export AGENT_BOT_OFF=1` in the shell that starts `claude`. The App's setup and
 undo: `gh-agent --agent-help`.
 
-## Find all PRs awaiting human review
+## Find the pull requests waiting on you
 
-https://github.com/pulls?q=is%3Apr+state%3Aopen+archived%3Afalse+sort%3Aupdated-desc+label%3Aawaiting-human+user%3Amark-brannan
+| View | What it lists |
+| --- | --- |
+| https://github.com/pulls/reviews | The ones that are your turn |
+| https://github.com/pulls?q=is%3Apr+is%3Aopen+archived%3Afalse+user%3Amark-brannan+sort%3Aupdated-desc | Every open one, in every repo you own |
 
-Across your own repos that use the `awaiting-human` label. Not all repos do.
-Without `user:mark-brannan`, the search spans every public repo on GitHub,
-not just yours.
+The first is kept true by `prt requests`, a scheduled job: it requests your
+review, as the agent App, on each pull request `prt` says is yours or has
+given up on, and withdraws the request when that changes. It has no rules of
+its own; what makes a pull request yours is decided where `prt` decides it.
+Your own pull requests never show there, since GitHub lets nobody review
+their own: they are under "Authored by me".
+
+Bring it up to date now, or see what it would change:
+
+```bash
+~/.claude/bin/prt requests             # every repo; add owner/repo#n for one
+~/.claude/bin/prt requests --dry-run
+```
+
+To take one off the list yourself, review it or remove yourself as reviewer:
+it stays off until a new commit lands and it is still your turn.
 
 ## Audit the `awaiting-human` label
 
