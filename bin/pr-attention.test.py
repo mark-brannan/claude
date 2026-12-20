@@ -267,6 +267,14 @@ class Scoring(Store):
         new, _ = self.todo(merged=[pull(state="MERGED", headRefOid="h2")])
         self.assertEqual(len(new), 1)
 
+    def test_a_pr_closed_on_a_later_head_stops_reading_as_open(self):
+        self.score("o/r#1", 10, typed=True)
+        gone = {"repository": {"pullRequest": pull(state="CLOSED", headRefOid="h9")}}
+        with mock.patch.object(cli, "graphql", lambda *a, **k: gone):
+            _, ends = self.todo()
+        cli.record_outcome(ends[0])
+        self.assertEqual(pa.state_of(pa.load()["o/r#1"]), "closed")
+
     def test_a_moved_head_with_the_same_change_keeps_its_score_and_mark(self):
         self.score("o/r#1", 33, change="c", typed=True, usd=0.1)
         pa.mark("o/r#1", "right")

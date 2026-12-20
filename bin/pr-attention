@@ -480,14 +480,14 @@ def todo(prs, words, lim, owner):
         if r not in here and not old["outcome"]:
             o, name, n = prt.parse_ref(r)
             pr = graphql(DETAIL, o=o, r=name, n=n)["repository"]["pullRequest"]
-            if pr["state"] != "OPEN" and pr["headRefOid"] == old["head"]:
-                ends.append(pr)
+            if pr["state"] != "OPEN":
+                ends.append({**pr, "headRefOid": old["head"]})
     return score, ends
 
 
-def record_outcome(pr, head=None):
+def record_outcome(pr):
     if pr["state"] != "OPEN":
-        pa.append({"kind_of_row": "outcome", "ref": ref(pr), "head": head or pr["headRefOid"], **outcome(pr)})
+        pa.append({"kind_of_row": "outcome", "ref": ref(pr), "head": pr["headRefOid"], **outcome(pr)})
 
 
 def score_one(want, words, prs, again=False):
