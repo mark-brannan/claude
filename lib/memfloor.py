@@ -33,6 +33,11 @@ critical (pressure_level_ceiling); and the load is the one-minute figure
 (load1_per_core_ceiling; unset, load5_per_core_ceiling stands), since a
 Mac here is short of CPU before it swaps. The RAM-plus-swap floor is not asked
 there: macOS grows its swap files on demand, so free swap says nothing.
+A launcher that asks with record=True (bin/dispatch-room, driver-start,
+worker-start) also has this Mac's reading written down, with what the test
+does not read (lib/memsample.py), so the limits can be set from it. The
+default writes nothing: hooks/dispatch-room-gate.py is a gate, and a gate
+reads only.
 
 What cannot be read refuses nothing: a test whose reading fails (no
 /proc/meminfo or no /proc/pressure; no load average, though
@@ -45,6 +50,7 @@ import re
 import sys
 
 import config
+import memsample
 from status import OK, WARN
 
 KB_PER_GB = 1024 * 1024
@@ -96,7 +102,7 @@ def gb(kb):
     return kb / KB_PER_GB
 
 
-def check(room=True):
+def check(room=True, record=False):
     """(why, line) from one reading: why a session launch is refused, or None
     when there is room or nothing could be read; line is what to print. Two
     tests, either refuses: available RAM plus free swap under memory.floor_gb
@@ -115,13 +121,13 @@ def check(room=True):
             return why, why
     if not room:
         return None, "room not asked: this start replaces a session"
-    room, line = dispatch_room()
+    room, line = dispatch_room(record=record)
     return (None, line) if room else (line + "; not starting",) * 2
 
 
-def refusal(room=True):
+def refusal(room=True, record=False):
     """check()'s why: the refusal, or None."""
-    return check(room)[0]
+    return check(room, record)[0]
 
 
 def row(proc=None, floor=None):
@@ -233,7 +239,7 @@ def mac_room(counters, loads, cores):
     return why, parts
 
 
-def dispatch_room(proc=None, cores=None):
+def dispatch_room(proc=None, cores=None, record=False):
     """(room, line): room is False when available RAM is under its floor, the
     memory pressure is at or over its ceiling, or the 5-minute load per core
     (one-minute on a Mac) is at or over its ceiling, else True; the line gives
@@ -242,7 +248,11 @@ def dispatch_room(proc=None, cores=None):
     cores = cores or os.cpu_count() or 1
     counters = mac_counters(proc)
     if counters is not None:
-        return _verdict(*mac_room(counters, loadavg(proc), cores))
+        loads = loadavg(proc)
+        why, parts = mac_room(counters, loads, cores)
+        if record and (proc or proc_dir()) == "/proc":  # this Mac's own reading, never a fixture's
+            memsample.record(counters, loads, cores, why)
+        return _verdict(why, parts)
     floor = _limit("mem_available_floor_gb")
     psi_ceiling = _limit("psi_full_avg60_ceiling")
     load_ceiling = _limit("load5_per_core_ceiling")
