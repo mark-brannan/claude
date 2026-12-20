@@ -94,10 +94,27 @@ def try_it_block(pr, head, checkout, install, serve):
 _HEADING = re.compile(r"^(#{1,6})\s*Try it\b.*$", re.M)
 
 
+_FOLD_END = re.compile(r"^\s*</details>\s*$", re.I)
+
+
+def fold_end(lines):
+    """The line of the body's last `</details>` that closes a fold, or None;
+    one inside a code fence is text."""
+    end, fence = None, False
+    for k, line in enumerate(lines):
+        if line.lstrip().startswith("```"):
+            fence = not fence
+        elif not fence and _FOLD_END.match(line):
+            end = k
+    return end
+
+
 def set_section(body, block):
-    """body with its Try it section replaced by block, or block added before
-    a trailing attribution line (one opening with the robot emoji) or at the
-    end. A section runs to the next heading of its level or higher, or to an
+    """body with its Try it section replaced by block, or block added: at the
+    end of the body's last `<details>`, where what agents need sits folded
+    (rules/code.md, "PR ownership"), else before a trailing attribution line
+    (one opening with the robot emoji) or at the end. A section runs to the
+    next heading of its level or higher, to the end of its fold, or to an
     attribution line; a fence inside it does not end it."""
     body = (body or "").replace("\r\n", "\n")
     m = _HEADING.search(body)
@@ -108,13 +125,17 @@ def set_section(body, block):
             if line.lstrip().startswith("```"):
                 fence = not fence
             h = re.match(r"^(#{1,6})\s", line)
-            if not fence and (line.startswith("\U0001f916") or (h and len(h.group(1)) <= level)):
+            if not fence and (line.startswith("\U0001f916") or _FOLD_END.match(line) or (h and len(h.group(1)) <= level)):
                 end = pos
                 break
             pos += len(line) + 1
         rest = body[end:] if end < len(body) else ""
         return body[:m.start()] + block + ("\n" + rest if rest else "")
     lines = body.rstrip("\n").split("\n")
+    end = fold_end(lines)
+    if end is not None:
+        return ("\n".join(lines[:end]).rstrip("\n") + "\n\n" + block + "\n"
+                + "\n".join(lines[end:]) + "\n")
     tail = []
     if lines and lines[-1].startswith("\U0001f916"):
         tail = [lines.pop()]

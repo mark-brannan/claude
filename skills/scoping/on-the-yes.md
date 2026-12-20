@@ -117,17 +117,18 @@ the rulings to date:
   the backtest runs read whole. Rival maxims pull against each other, so a
   run is expected to find something: a run with no findings is flagged in
   the walk as suspect.
-- **Who merges.** In the autonomous lane, where a PR's diff stays inside
-  this brief, the driver puts `merge` and `mixed-loops-ok` on
-  it once its last review round is clean, names the brief in the PR body, and
-  the queue lands it on main alone. Where the repo's own instructions forbid
-  naming cards, the PR body carries no reference and the brief is named on
-  the card's log only. A label attempt that is refused is retried once, with
-  the PR's clean review named, then the driver carries on and never hands the
-  label to the user. The user's gate is the batch after the fact, with a
-  revert as the undo. This replaces "only I merge"
-  (2026-10-01) for the autonomous lane. The gated lane keeps the user's
-  merge.
+- **Who merges.** `~/.claude/rules/code.md`, "PR ownership", says which PRs
+  wait for the user's yes, in either lane: a finished one merges by default.
+  In the autonomous lane, where a PR's diff stays inside this brief and it
+  carries none of the four kinds there, the driver puts `merge` and
+  `mixed-loops-ok` on it once its last review round is clean, names the
+  brief in the PR body, and the queue lands it on main alone. Where the
+  repo's own instructions forbid naming cards, the PR body carries no
+  reference and the brief is named on the card's log only. A label attempt
+  that is refused is retried once, with the PR's clean review named, then
+  the driver carries on and never hands the label to the user. The user's
+  gate is the batch after the fact, with a revert as the undo. The gated
+  lane keeps the user's merge, since they said so for those PRs.
 - **The walk.** What the driver hands back, kept under the batch parent:
   the driver writes it beside the proposal as `<date>-walk-<parent-id>.md`,
   the arete brief beside it as `<date>-arete-<parent-id>.md`, and logs the

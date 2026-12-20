@@ -150,8 +150,8 @@ which.
 **2. Read the PR's next step, never judge it.** An agent on `haiku` runs
 `~/.claude/bin/pr-blockers --wait --leave-easy <ref>`, then
 `~/.claude/bin/prt <ref> --dry-run --json`, and returns that PR's `next`,
-`why`, `push`, `model`, `own_review`, `head` and `head_oid`. `prt` counts
-the threads by tag and reads the criteria, so "clean" is its answer, the
+`why`, `push`, `model`, `own_review`, `judge`, `head` and `head_oid`. `prt`
+counts the threads by tag and reads the holds, so "clean" is its answer, the
 same for every plan:
 
 | `next` | the script |
@@ -160,12 +160,9 @@ same for every plan:
 | `fix` | one fresh fixer, below, one push at most, then step 2 again; rounds and their cap are on-the-yes's "Reviews" |
 | `wait`, `own_review` true | the driver's own review, below, then step 2 again |
 | `wait` on checks pending or the CI review's fixer | step 2 again, however long CI takes: `pr-blockers --wait` is the wait |
+| `wait`, `judge` not empty | `/prt` §2's fresh agent for that judgment, once per head, then step 2 again |
 | any other `wait` | the child ends `waiting`, the `why` kept whole: outside the batch, as `/prt` §2's Stop has it |
-| `you` for want of a verdict | `/prt` §2's fresh agent for that verdict, once per head, then step 2 again |
-| any other `you`, `park` | the child ends `left`, the `why` kept whole; a `fix_also` gets its fixer first |
-
-A `you` is for want of a verdict when its `why` says "no visual-clear
-verdict for this head" or "no CI verdict on this head".
+| `you`, `park` | the child ends `left`, the `why` kept whole |
 
 A GitHub rate limit, at any step, is a wait and never an outcome: the
 agent returns the reset time the error names, and the script runs the
@@ -199,8 +196,8 @@ records `~/.claude/bin/prt verdict <ref> <head sha> reviewed --by <agent id>`.
 
 **3. Merge is one command,** run by an agent on `haiku`:
 `~/.claude/bin/prt queue <ref> --merge`, with the take's `allow=` as `--allow` if
-it has one. It checks config.json's `unattended_merge` against the PR as
-it stands and queues it or refuses with the reasons. No agent runs
+it has one. It checks the PR as it stands against `rules/code.md`, "PR
+ownership", and queues it or refuses with the reasons. No agent runs
 `gh pr merge`. The step is skipped, and the child ends `left`, for a
 gated child and for a `note` that opens with "hold".
 

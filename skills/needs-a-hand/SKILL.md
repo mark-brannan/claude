@@ -64,7 +64,9 @@ overwrites no uncommitted work. For example:
   (`stash create` saves no untracked file, so a clone with one is not this case).
 
 Never: delete a branch, ref, stash or directory; force anything; touch a
-clone with hand edits; dismiss an alert; merge a PR. Anything past the
+clone with hand edits; dismiss an alert; merge a PR past
+`~/.claude/rules/code.md`, "PR ownership" (`~/.claude/bin/prt queue <ref>
+--merge` queues a finished one or says why not). Anything past the
 boundary is a card, however obvious the fix looks.
 
 Check a fix the way the list does: rerun `needs-a-hand` (no `--github`
