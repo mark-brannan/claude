@@ -657,7 +657,7 @@ class Test(unittest.TestCase):
         self.run_tool(view(), page(commit("a")), runs=runs, flags=["--ci-review"])
         asked = log.read_text()
         self.assertEqual(asked.count("ids[]="), 1, "the lint, the review job and another workflow's triage are not asked")
-        self.assertNotRegex(asked, r"checkSuites[^\n]*annotations")
+        self.assertNotRegex(asked, r"startedAt[^\n]*annotations")
         log.write_text("")
         self.run_tool(view(), page(commit("a")), runs=[], flags=["--ci-review"])
         self.assertNotIn("ids[]=", log.read_text(), "no triage run, no second read")
