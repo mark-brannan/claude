@@ -1430,3 +1430,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t062900z
 - the four kinds' labels are Money, Risk, Legal, People, What people meet, What it teaches, Reversal, Rule, Guard, Release Undo: edit LABELS in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t062906z
+- a fork's finished PR goes to the user as Risk, since CI's review never reads a fork Undo: drop the line in holds() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
