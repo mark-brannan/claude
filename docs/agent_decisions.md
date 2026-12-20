@@ -1469,3 +1469,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t115322z
 - A live metrics file one clone deleted stays deleted over the other's edit, for everything under metrics/live While a live metrics file is in conflict the state push merges with rename detection off, so a record renamed on one side and edited on the other refuses Undo: revert the PR ([#672](https://github.com/mark-brannan/claude/pull/672))
+
+### 20261220t115604z
+- A pick is not taken when the user leaves out the item that rests on it In grind's screen the agora list comes before the yes line, since the yes now takes it Undo: drop the clause, or move the list below the yes line ([#663](https://github.com/mark-brannan/claude/pull/663))
