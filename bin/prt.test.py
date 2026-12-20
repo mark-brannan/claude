@@ -1327,6 +1327,87 @@ class PrtTest(unittest.TestCase):
         f = out["repos"][0]["prs"][0]
         self.assertEqual((f["next"], f["rounds"], out["batch"]["spent_usd"]), ("merge", 1, 59.0))
 
+    def test_17b_an_answered_ruling_card_no_longer_holds_its_pr(self):
+        """A card whose last `answered=` line has a date and a link to the record lets its PR
+        merge while it waits for the agora; anything else on that line holds it."""
+        items = self.T / "answered-items"
+        items.mkdir(exist_ok=True)
+        env, url = {"WORK_ITEM_DIR": str(items)}, f"https://github.com/{REPO}/pull/1"
+        date, link = "answered=2026-01-02", "evidence=https://github.com/o/r/blob/main/docs/decisions.md"
+
+        def card(*words, i="1790000000aaaaaaaa", brief=""):
+            log = ("status=open owner=human-ruling", "status=ready", *words)
+            (items / f"{i}.md").write_text(
+                f"# A question\n\n## Brief\nMay it ship? See {url}\n{brief}\n## Log\n"
+                + "".join(f"2026-01-0{n + 1}T00:00:00Z abcdef12 {w}\n" for n, w in enumerate(log)))
+
+        mod = load_prt()
+
+        def held():
+            with mock.patch.dict(os.environ, {**self.env, **env}):
+                return any(mod.links(url, row) for row in mod.carded_urls())
+
+        def step():
+            f = self.plan(f"{REPO}#1", "--dry-run", env=env)[1]
+            return f["next"], "refused" in self.prt("queue", f"{REPO}#1", env=env)
+
+        good = f"{date} {link}"
+        for why, want, words in (
+                ("no answer", True, ()),
+                ("a date and a link", False, (good,)),
+                ("the plan beside them", False, (f"{good} plan=https://github.com/o/r/blob/main/p.md",)),
+                ("an unrelated later line", False, (good, "note seen")),
+                ("dropped", True, (f"answered=- {link}",)),
+                ("answered in part", True, (f"answered=part {link}",)),
+                ("no date", True, (f"answered= {link}",)),
+                ("a word for a date", True, (f"answered=yes {link}",)),
+                ("no such day", True, (f"answered=2026-02-30 {link}",)),
+                ("a date in another form", True, (f"answered=20260102 {link}",)),
+                ("no evidence", True, (date,)),
+                ("evidence that is no link", True, (f"{date} evidence=yes",)),
+                ("evidence on another line", True, (date, link)),
+                ("two answers on one line", True, (f"{good} answered=-",)),
+                ("answered, then dropped", True, (good, "answered=-")),
+                ("answered, then malformed", True, (good, f"answered=soon {link}")),
+                ("dropped, then answered", False, ("answered=-", good))):
+            with self.subTest(why):
+                card(*words)
+                self.assertEqual(held(), want)
+        # the line counts only as an entry of the card's own log
+        card(brief=f"2026-01-02T00:00:00Z abcdef12 {good}\n")
+        self.assertTrue(held(), "an answer written in the brief")
+        # a git merge can leave the log out of order in the file: the latest by time counts
+        card("answered=-", good)
+        f = items / "1790000000aaaaaaaa.md"
+        f.write_text(f.read_text().replace("2026-01-03T", "2026-01-09T"))
+        self.assertTrue(held(), "dropped later, though written higher up")
+        # a second card on the PR, unanswered, still holds it
+        card(good)
+        card(i="1790000001aaaaaaaa")
+        self.assertTrue(held(), "one of two cards answered")
+        # and the plan and the queue act on it
+        self.assertEqual(step(), ("you", True))
+        card(good, i="1790000001aaaaaaaa")
+        self.assertEqual(step(), ("merge", False))
+
+    def test_17c_a_new_question_is_not_lost_in_an_answered_card(self):
+        """`prt decide` finds the same question's card, answered or not; another question behind
+        the same link gets a card of its own once the first is answered."""
+        items = self.T / "asked-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        line = ("- **direction** · {} default: no · undo: a revert · risk: low · "
+                f"[the PR](https://github.com/{REPO}/pull/1)")
+        ask = lambda q: self.prt("decide", f"{REPO}#1", "-", stdin=line.format(q), env=env).strip()
+        first = ask("Ship the berth list?")
+        self.assertEqual(ask("Ship the tide table?"), f"{first} (exists)")
+        with (items / f"{first}.md").open("a") as f:
+            f.write("2026-01-02T00:00:00Z abcdef12 answered=2026-01-02 evidence=https://github.com/o/r/pull/9\n")
+        self.assertFalse(self.plan(f"{REPO}#1", "--dry-run", env=env)[1]["carded"])
+        self.assertEqual(ask("Ship the berth list?"), f"{first} (exists)")
+        self.assertNotIn("(exists)", ask("Ship the tide table?"))
+        self.assertTrue(self.plan(f"{REPO}#1", "--dry-run", env=env)[1]["carded"])
+
     def test_13_next_step_across_the_signals(self):
         mod = load_prt()
         um = CONFIG["unattended_merge"]
