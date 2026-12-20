@@ -1493,3 +1493,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t132136z
 - a choice a PR puts to the user that no ruling card asks (a mockup's pick) is judged unfinished, 'card the question': a fixer reports it, /prt cards it with prt decide, and the PR then merges while the card waits Undo: delete that sentence in lib/pr_judge.md ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t132142z
+- prt and prt queue take no --allow, and grind's take no allow=: nothing waives a hold for a whole run, since a yes given before a PR is read is not one given knowing its impact Undo: restore --allow in bin/prt and allow= in the grind skill from e45fbe2 ([#669](https://github.com/mark-brannan/claude/pull/669))
