@@ -1397,3 +1397,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t054536z
 - grind recheck: the admission agent runs it before a worker starts Undo: revert the PR ([#664](https://github.com/mark-brannan/claude/pull/664))
+
+### 20261220t054541z
+- grind recheck: a child already started and resumed is not rechecked Undo: revert the PR ([#664](https://github.com/mark-brannan/claude/pull/664))
