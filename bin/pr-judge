@@ -16,9 +16,7 @@
 # rule or a guard lives in (`answer_for`), the record was cut or could not be
 # read, the judge names a doubt, the answer has no usable shape, or pictures
 # need a look. Doubt never ends in `clear`; after the second pass it is
-# `unfinished`. A head that moved while it was read gets no verdict. A head is
-# judged once for what its description says; one that changes it after any
-# verdict but a clear is judged again, told what the last one found.
+# `unfinished`. A head that moved while it was read gets no verdict.
 #
 # The test is the rule's alone: the judge is handed the section as it reads
 # today, and lib/pr_judge.md points at it and restates none of it. Nothing is
@@ -241,7 +239,7 @@ def judge(ref, words, dry=False, full=False):
         return f"{ref}: no verdict: its head moved while it was judged {tail}", False
     for v in [] if dry else out:
         with contextlib.redirect_stdout(io.StringIO()):
-            prt.verdict([ref, f["head_oid"], *v, "--by", f"pr-judge-{step}", "--session", session, "--read", f["said"]])
+            prt.verdict([ref, f["head_oid"], *v, "--by", f"pr-judge-{step}", "--session", session])
     return f"{ref}: {' + '.join(' '.join(v) for v in out)} · {got.get('evidence') or ''} {tail}", True
 
 
