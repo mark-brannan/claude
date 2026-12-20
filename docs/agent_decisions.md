@@ -1454,3 +1454,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t091552z
 - a dependency bump that touches a guard or a rule, or has a ruling card, is judged Undo: judge_due() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t095442z
+- the judge is a headless session of its own, since an agent of a run shares the session that pushed the fix Undo: bin/pr-judge: start the judge as an agent of the run ([#669](https://github.com/mark-brannan/claude/pull/669))
