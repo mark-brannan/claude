@@ -32,6 +32,14 @@ the batch exactly as proposed, cards and the issues the proposal showed:
   file, and the user's yes covers that number (2026-10-22; before it,
   at most one a session, 2026-10-01); the issue guards hold the line
   beyond that;
+- a ruling card whose question the user answered, by their own words on it or
+  by a plain yes where the screen said the yes takes its pick: record the
+  answer where [Where a ruling lands](../agora/SKILL.md#where-a-ruling-lands)
+  says, name the card and the answer in the proposal file, and retire the
+  card per [the lifecycle](../card-write/lifecycle.md), `evidence=` the link
+  to the recorded answer. A question that was not on the screen, or that the
+  yes was not said to take, is unanswered: its card stays open, as does a
+  card whose own question is only partly answered;
 - an item vetoed, or held on a new word (§4.5), is not filed, and the
   proposal says so.
 
