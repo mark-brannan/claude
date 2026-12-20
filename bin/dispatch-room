@@ -27,7 +27,7 @@
 #
 #   room: 3.8 GB available (floor 2.0), memory pressure 2% full avg60 (ceiling 15%), load5 0.12 per core of 16 (ceiling 3.00)
 #   no room: memory pressure 31% full avg60, at or over the 15% ceiling; 2.9 GB available (floor 2.0), load5 1.90 per core of 16 (ceiling 3.00); not starting
-#   room: 4.3 GB available (floor 2.0), memory pressure normal (ceiling warning), load1 0.61 per core of 8 (ceiling 3.00)
+#   room: 4.3 GB available (floor 2.0), memory pressure normal (ceiling critical), load1 0.61 per core of 8 (ceiling 3.00)
 #   1.5 GB available + 1.0 GB swap, under the 3.0 GB floor; not starting
 import os
 import sys

@@ -33,6 +33,8 @@ critical (pressure_level_ceiling); and the load is the one-minute figure
 (load1_per_core_ceiling; unset, load5_per_core_ceiling stands), since a
 Mac here is short of CPU before it swaps. The RAM-plus-swap floor is not asked
 there: macOS grows its swap files on demand, so free swap says nothing.
+Each reading of this Mac's own counters is also written down, with what the
+test does not read (lib/memsample.py), so the limits can be set from it.
 
 What cannot be read refuses nothing: a test whose reading fails (no
 /proc/meminfo or no /proc/pressure; no load average, though
@@ -45,6 +47,7 @@ import re
 import sys
 
 import config
+import memsample
 from status import OK, WARN
 
 KB_PER_GB = 1024 * 1024
@@ -242,7 +245,11 @@ def dispatch_room(proc=None, cores=None):
     cores = cores or os.cpu_count() or 1
     counters = mac_counters(proc)
     if counters is not None:
-        return _verdict(*mac_room(counters, loadavg(proc), cores))
+        loads = loadavg(proc)
+        why, parts = mac_room(counters, loads, cores)
+        if (proc or proc_dir()) == "/proc":  # this Mac's own reading, never a fixture's
+            memsample.record(counters, loads, cores, why)
+        return _verdict(why, parts)
     floor = _limit("mem_available_floor_gb")
     psi_ceiling = _limit("psi_full_avg60_ceiling")
     load_ceiling = _limit("load5_per_core_ceiling")
