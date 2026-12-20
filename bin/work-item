@@ -73,6 +73,7 @@
 # and is its, as this clone's copy of origin reads it, whatever the registry
 # here says; a lease that cannot be read keeps the hour's window.
 # Python 3 stdlib only.
+import contextlib
 import os
 import re
 import subprocess
@@ -257,14 +258,86 @@ def lease_holds(item_id, holder):
     origin reads it (no fetch); None when there is no lease to read: no
     state repo, lib or config, or no LEASE file at all (an item claimed
     before it was leased), which has not lapsed."""
-    try:
-        lease = Lease(item_id)
-    except Exit:
-        return None
-    h = lease.read()
+    if _SNAP is not None:
+        snap = _SNAP.get()
+        if snap is None:
+            return None
+        lib, secs, leases = snap
+        h = leases.get(item_id)
+    else:
+        try:
+            lease = Lease(item_id)
+        except Exit:
+            return None
+        lib, secs, h = lease.lib, lease.secs, lease.read()
     if h is None:
         return None
-    return h.holder == holder and not lease.lib.lapsed(h, lease.secs)
+    return h.holder == holder and not lib.lapsed(h, secs)
+
+
+class LeaseSnapshot:
+    """Every LEASE under the queue, as this clone's copy of origin has them,
+    read with three git runs the first time one is asked for: what `list`
+    uses so a listing runs git once, not once or more per item. Held for one
+    listing only; a claim, renew, release or lease call reads on its own."""
+
+    def __init__(self):
+        self.snap = False  # not yet read
+
+    def get(self):
+        """(lease lib, lease seconds, {item id: Holding}), or None when there
+        is no lease to read (no state repo, lib or config)."""
+        if self.snap is False:
+            self.snap = self.read()
+        return self.snap
+
+    @staticmethod
+    def read():
+        try:
+            lease = Lease("-")
+        except Exit:
+            return None
+        lib, repo = lease.lib, str(lease.repo)
+        out = {}
+        tree = lib.gitrun.run("ls-tree", "-r", lib.tracking(repo), "--", QUEUE, cwd=repo)
+        blobs = {}  # oid -> item ids whose LEASE it is
+        for row in tree.stdout.splitlines() if tree.returncode == 0 else []:
+            meta, _, path = row.partition("\t")
+            parts, names = meta.split(), path.split("/")
+            if len(parts) == 3 and names[-1] == "LEASE" and len(names) == len(QUEUE.split("/")) + 2:
+                blobs.setdefault(parts[2], []).append(names[-2])
+        if blobs:
+            r = lib.gitrun.run("cat-file", "--batch", cwd=repo, binary=True,
+                               input="".join(f"{o}\n" for o in blobs).encode())
+            data, i = r.stdout, 0
+            for oid in blobs:
+                end = data.find(b"\n", i)
+                head = data[i:end].split() if end >= 0 else []
+                if end < 0:
+                    break
+                if len(head) != 3 or head[1] != b"blob":  # "<oid> missing": one line, no body
+                    i = end + 1
+                    continue
+                size = int(head[2])
+                h = lib.parse(data[end + 1:end + 1 + size].decode("utf-8", "replace"))
+                out.update(dict.fromkeys(blobs[oid], h))
+                i = end + 1 + size + 1
+        return lib, lease.secs, out
+
+
+_SNAP = None  # a LeaseSnapshot while a listing runs, else None
+
+
+@contextlib.contextmanager
+def listing():
+    """Within the block, lease checks read one snapshot; cleared on the way
+    out, so nothing after a listing (a claim, a renew) reads stale leases."""
+    global _SNAP
+    _SNAP = LeaseSnapshot()
+    try:
+        yield
+    finally:
+        _SNAP = None
 
 
 def minutes(key, env):
@@ -536,6 +609,12 @@ HOME = re.compile(r"([\w.-]+)/([\w.-]+)#(\d+)")
 
 def open_homed(home, every=False):
     """The folded items whose home is <home>: not done or closed, unless every."""
+    with listing():  # read whole, so the snapshot is gone before the caller acts
+        return list(_open_homed(home, every))
+
+
+def _open_homed(home, every):
+    """open_homed's loop, a generator."""
     d = items_dir()
     cutoff = iso(time.time() - stale_secs())
     for p in sorted(d.glob("*.md")) if d.is_dir() else []:
@@ -602,6 +681,11 @@ def list_items(args):
     on it would (Item.move)."""
     if args not in ([], ["--all"]):
         die("list takes only --all")
+    with listing():
+        _list_items(args)
+
+
+def _list_items(args):
     d = items_dir()
     cutoff = iso(time.time() - stale_secs())
     for p in sorted(d.glob("*.md")) if d.is_dir() else []:
