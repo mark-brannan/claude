@@ -26,8 +26,8 @@ yes turn. `/prt --dry-run` prints the plan and stops.
 
 **Args are the scope.** Named PRs (`owner/repo#n` or URLs) go to `prt`
 as they are, and only they are planned. Named repos are `--repo`, a
-project `--project <name>`. Pass the same scope to every `prt` call in
-the run.
+project `--project <name>`. The run's first plan and its last read the
+whole scope; a round between them names only the PRs that changed (§2).
 
 ## 2. A round
 
@@ -132,14 +132,19 @@ rest read `wait: budget`.
 
 **When a fixer reports,** log its spend (§5), then wait on that PR in the
 background with `~/.claude/bin/pr-blockers --wait <ref>`; never a sleep
-loop, never polling. When any wait ends, plan again with `--run <run id>`
-and act on the new `next`: a PR that came back clean is `merge` now; one
+loop, never polling. When any wait ends, plan that PR again, by name:
+`prt <ref> --run <run id>`, several in one call where several ended. A plan of
+every repo reads every open PR again and spends a good part of the hour's GitHub
+quota, which all sessions share, so never one per wait. Act
+on the new `next`: a PR that came back clean is `merge` now; one
 with new bot threads is `fix` again, on the `push` the plan gives it.
 
 **Stop** when the budget is spent, or every PR is in an end state:
 merged or queued, `you`, `park`, or `wait` on something outside the run
 (another session's claim, the merge label, auto-merge, a budget stop).
-A PR waiting on its checks or the CI fixer is still in the run. Then §6.
+A PR waiting on its checks or the CI fixer is still in the run. With no wait
+left, plan the whole scope once more, for what opened or moved meanwhile; a
+PR it gives work rejoins the rounds. Then §6.
 
 ## 3. The fixer
 

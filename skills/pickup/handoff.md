@@ -14,7 +14,7 @@ stdin:
 ```
 <one sentence, imperative — what the next session does first>
 link: <the branch, PR, issue or card it acts on>
-model: <opus | sonnet | haiku>
+model: <fable | opus | sonnet | haiku>
 effort: <low | medium | high>
 title: <a few words a person would name the session by>
 ```

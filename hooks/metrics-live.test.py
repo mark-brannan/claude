@@ -657,9 +657,12 @@ class MetricsLiveTest(unittest.TestCase):
         w.t("below the first model rung, nothing reaches the model", "", C(tp6, "inject"))
         w.turn(tp6, 152000)
         w.has("the first crossing at/above the stop line offers to stop", "a stopping point", C(tp6, "inject"))
+        w.turn(tp6, 210000)
+        w.has("the rung at the ask line asks for the user's word", "ask the user once", C(tp6, "inject"))
         w.turn(tp6, 260000)
         ctx6c = C(tp6, "inject")
-        w.has("a later crossing names the rung last offered", "last offered at 125k", ctx6c)
+        w.has("a later crossing names the rung last offered", "last offered at 200k", ctx6c)
+        w.hasnt("and does not ask again", "ask the user", ctx6c)
         w.hasnt("and does not repeat the stopping-point offer", "a stopping point", ctx6c)
         w.turn(tp6, 261000)
         w.t("and the next prompt over the same rung says nothing", "", C(tp6, "inject"))
@@ -667,7 +670,7 @@ class MetricsLiveTest(unittest.TestCase):
         tp6b = w.turn(S / "inject2.jsonl", 300000)
         ctx6d = C(tp6b, "inject2")
         w.t("one jump across three stop-eligible rungs still sends one line", 1,
-            sum(1 for ln in ctx6d.split("\n") if re.search("stopping point|last offered", ln)))
+            sum(1 for ln in ctx6d.split("\n") if re.search("stopping point|last offered|ask the user", ln)))
         return self.done(w)
 
     # --- 6b. model injection: sitting clock, mirrors section 6 --------------------
@@ -1383,7 +1386,8 @@ class MetricsLiveTest(unittest.TestCase):
         w.update(w.sitf, bed_at=PIN + 240, bed_asked_eve=utc(PIN, "%Y-%m-%d"))
         (cx / "LIVE").write_text(f"bed3 {iso()}\n")
         o = BP("bed3")
-        w.t("a bedtime warning is silent during a live curia", "", w.msg(o) + w.ctx(o))
+        w.t("a bedtime warning is silent during a live curia, which shows its turn alone", "🏛 turn 1",
+            w.msg(o) + w.ctx(o))
         (cx / "LIVE").unlink()
         w.has("and delivered once at the close", "4 min to [0-9][0-9]:[0-9][0-9]", w.msg(BP("bed3")))
         w.t("and not again", "", w.msg(BP("bed3")))
@@ -1418,12 +1422,29 @@ class MetricsLiveTest(unittest.TestCase):
             return w.hook(w.payload(tp, sid, repo, "Stop"), "stop", show=True)
 
         plain = "aaaaaaaa-plain"
-        w.has("a plain session past 105k is told a stopping point is due", "stopping point is due", w.ctx(tool(plain)))
+        w.has("a plain session past 150k is told a stopping point is due", "stopping point is due", w.ctx(tool(plain)))
         w.t("and its Stop is blocked after the crossing", "block", w.decision(stop(plain)))
+
+        mid = w.turn(S / "mid.jsonl", 110000)
+        top = w.turn(S / "top.jsonl", 205000)
+        w.t("a plain session at 110k is told nothing", "", w.ctx(tool("abababab-mid", mid)))
+        w.has("past 200k the agent is told to ask once about a hand-off", "ask the user once", w.ctx(tool(plain, top)))
+        w.t("and the repeat is silent after that", "", w.ctx(tool(plain, top)))
+
+        def headless(sid):
+            return w.ctx(w.hook(w.payload(top, sid, repo, "PostToolUse"), "posttooluse",
+                                env={**again, "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}))
+
+        w.hasnt("a headless session past 200k is not told to ask", "ask the user", headless("abababab-sdk"))
+        w.has("and its repeat goes on, since nobody answered", "stopping point is due", headless("abababab-sdk"))
+
+        early = "d6d6d6d6-driver"
+        claim("batch6.md", early)
+        w.has("a driver at 110k is still told to relay", "relay the driver now", w.ctx(tool(early, mid)))
 
         drv = "d0d0d0d0-driver"
         claim("batch.md", drv)
-        w.has("a driver past 105k is told to relay, nothing else", "relay the driver now", w.ctx(tool(drv)))
+        w.has("a driver past 150k is told to relay, nothing else", "relay the driver now", w.ctx(tool(drv)))
         w.t("nor its repeat", "", w.ctx(tool(drv)))
         w.t("the driver's crossings are still recorded", "100000\n150000",
             "\n".join(str(r["at"]) for r in w.rows(drv, "context")))
@@ -1473,10 +1494,20 @@ class MetricsLiveTest(unittest.TestCase):
         cx.mkdir(parents=True)
         (cx / "LIVE").write_text(f"{cur} {utc(time.time(), '%Y-%m-%dT%H:%M:%SZ')}\n")
         w.hook(w.payload(hi, cur, repo), "prompt")
-        w.t("a live curia crossing 105k is counted", "100000\n150000",
+        w.t("a live curia crossing 150k is counted", "100000\n150000",
             "\n".join(str(r["at"]) for r in w.rows(cur, "context")))
         w.t("but its Stop is not blocked", "", w.decision(stop(cur)))
-        w.t("a hushed curia prompt past 105k says nothing", "", w.ctx(w.hook(w.payload(hi, cur, repo), "prompt")))
+        w.t("a hushed curia prompt past 150k says nothing", "", w.ctx(w.hook(w.payload(hi, cur, repo), "prompt")))
+        w.has("a live curia prompt shows its turn number", "(?m)^🏛 turn 3$",
+              w.msg(w.hook(w.payload(hi, cur, repo), "prompt", show=True)))
+        hand_back = w.payload(hi, cur, repo, "UserPromptSubmit", "<task-notification>x</task-notification>")
+        w.hasnt("a hand-back is not a turn", "🏛", w.msg(w.hook(hand_back, "prompt", show=True)))
+        w.has("and the next prompt is the next number", "(?m)^🏛 turn 4$",
+              w.msg(w.hook(w.payload(hi, cur, repo), "prompt", show=True)))
+        w.has("the prompt that opens a curia is numbered before LIVE exists", "(?m)^🏛 turn 1$",
+              w.msg(w.hook(w.payload(lo, "c1c1c1c1-open", repo, "UserPromptSubmit", "/curia cx"), "prompt", show=True)))
+        w.hasnt("a plain session shows no turn line", "🏛",
+                w.msg(w.hook(w.payload(lo, "c2c2c2c2-plain", repo), "prompt", show=True)))
         (cx / "LIVE").unlink()
         w.has("and once the curia is gone the next prompt gets its line", "stopping point is due",
               w.ctx(w.hook(w.payload(hi, cur, repo), "prompt")))

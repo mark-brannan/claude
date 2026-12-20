@@ -67,8 +67,18 @@ elif a[:2] == ["api", "graphql"]:
         sys.stderr.write("gh: API rate limit exceeded for user ID 1 (HTTP 403)\n")
         sys.exit(1)
     q = next((x for x in a if x.startswith("query=")), "")
-    print(open(d + ("/threads.json" if "reviewThreads" in q else "/runs.json" if "annotations" in q
-                    else "/commits.json")).read())
+    if "checkSuites" in q or "annotations" in q:  # RUNS gives each run an id; NOTICES reads notices by it
+        reply = json.load(open(d + "/runs.json"))
+        suites = ((reply["data"]["repository"]["object"] or {}).get("checkSuites") or {}).get("nodes") or []
+        notes = {}
+        for i, r in enumerate(r for s in suites for r in s["checkRuns"]["nodes"]):
+            r["id"] = "run%d" % i
+            notes[r["id"]] = {"id": r["id"], "annotations": r.pop("annotations")}
+        if "checkSuites" not in q:
+            reply = {"data": {"nodes": [notes[x[6:]] for x in a if x.startswith("ids[]=")]}}
+        print(json.dumps(reply))
+        sys.exit(0)
+    print(open(d + ("/threads.json" if "reviewThreads" in q else "/commits.json")).read())
 elif a[:3] == ["api", "-i", "graphql"]:
     print("HTTP/2.0 403 Forbidden\nX-Ratelimit-Remaining: 0\nX-Ratelimit-Reset: 1791938505\n")
 else:
@@ -638,6 +648,19 @@ class Test(unittest.TestCase):
         log.write_text("")
         self.run_tool(view(), page(commit("a")), runs=[triage("default", "x")], flags=["--ci-review"])
         self.assertIn(f"tree={BASE}:.github/workflows", log.read_text())
+
+    def test_ci_review_reads_notices_of_the_triage_runs_alone(self):
+        """Nested under every run, the notices made one read cost 26 of the hourly points; by id it is 1."""
+        log = self.T / "gh.log"
+        log.write_text("")
+        runs = [triage("default", "x"), triage("skip", "x", workflow=".github/workflows/ci.yml")]
+        self.run_tool(view(), page(commit("a")), runs=runs, flags=["--ci-review"])
+        asked = log.read_text()
+        self.assertEqual(asked.count("ids[]="), 1, "the lint, the review job and another workflow's triage are not asked")
+        self.assertNotRegex(asked, r"startedAt[^\n]*annotations")
+        log.write_text("")
+        self.run_tool(view(), page(commit("a")), runs=[], flags=["--ci-review"])
+        self.assertNotIn("ids[]=", log.read_text(), "no triage run, no second read")
 
     def test_ci_review_fails_closed_when_two_workflows_claim_the_triage(self):
         other = ".github/workflows/copy.yml"

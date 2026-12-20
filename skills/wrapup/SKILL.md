@@ -128,7 +128,7 @@ hand-off per item, never two:
 ```
 <one sentence, imperative — the prompt's first action>
 link: <the branch, PR, issue or card the prompt names>
-model: <opus | sonnet | haiku>
+model: <fable | opus | sonnet | haiku>
 effort: <low | medium | high>
 title: <a few words a person would name the session by>
 ```
