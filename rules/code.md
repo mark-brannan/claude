@@ -112,8 +112,8 @@ by default, without me, through the merge queue, unless I have said
 otherwise for that PR or that repo. It reaches me, and waits for my yes,
 only when it carries one of these four:
 
-1. a choice my words do not settle, about what people meet, what it
-   teaches them, or something I have said;
+1. a choice my words do not settle, about what people meet or what it
+   teaches them, or one that goes against something I have said;
 2. a change to what a rule requires;
 3. a guard getting looser;
 4. a release.
