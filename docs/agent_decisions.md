@@ -1484,3 +1484,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t125203z
 - A card with several questions has one pencil line, answered=part until all are answered, naming each answer; this replaces 'marked only once all are answered' Undo: a line per question ([#663](https://github.com/mark-brannan/claude/pull/663))
+
+### 20261220t132109z
+- correction: a hold opens with the rule's own word for its condition (Serious, Hidden, Surprising, Drifted, Unknown, People), after Rule: where the rule has the line open with it; the ten earlier labels are refused Undo: edit WORDS and hold_of() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
