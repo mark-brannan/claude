@@ -1394,3 +1394,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t054324z
 - The filing names each ruling card it closes, with the answer, in the proposal file Undo: drop that clause from the bullet in skills/scoping/on-the-yes.md ([#663](https://github.com/mark-brannan/claude/pull/663))
+
+### 20261220t054536z
+- grind recheck: the admission agent runs it before a worker starts Undo: revert the PR ([#664](https://github.com/mark-brannan/claude/pull/664))
