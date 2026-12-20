@@ -1391,3 +1391,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t053740z
 - Only the steps for rewriting a card's text move to card-write's lifecycle.md; the retire steps stay in sweep Undo: none needed, a later PR can move them ([#662](https://github.com/mark-brannan/claude/pull/662))
+
+### 20261220t054324z
+- The filing names each ruling card it closes, with the answer, in the proposal file Undo: drop that clause from the bullet in skills/scoping/on-the-yes.md ([#663](https://github.com/mark-brannan/claude/pull/663))
