@@ -147,22 +147,29 @@ def note(r, given, lim):
 def lessons(given, lim):
     """(the marks every scorer is shown, {label: the marks shown for a PR scored
     under that label}): worked examples, each text within examples_chars."""
-    def told(rows):
-        out, room = [], lim["examples_chars"]
+    def told(rows, room=lim["examples_chars"]):
+        """(the text, the room left): rows are taken in order until one does not fit."""
+        out = []
         for r in rows:
             said = {"right": "right", "not-needed": "WRONG, it did not need me", "needed": "WRONG, it needed me",
                     "wrong-label": "it needed me, but the label was WRONG"}[r["mark"]]
             text = (f"- {r['ref']} \"{r['title']}\": scored {r['attention']}, {LABELS.get(r['label'])}: {r['why']}"
                     f"{' Asked: ' + r['question'] if r.get('question') else ''}\n  The owner: {said}.")
-            room -= len(text) + 1
-            if room < 0:
+            if room - len(text) - 1 < 0:
                 break
+            room -= len(text) + 1
             out.append(text)
-        return "\n".join(out)
+        return "\n".join(out), room
+
+    def both(lower):
+        # The raising marks come first and keep their room; the lowering rows take what is left.
+        text, room = told(up)
+        more, _ = told(lower, room)
+        return "\n".join(t for t in (text, more) if t)
 
     up = sorted((r for r in reversed(given) if raises(r, lim)), key=lambda r: r["mark"] == "right")
-    return told(up), {k: told([*reversed(v["rows"]), *up]) for k, v in lowering(given, lim).items()
-                      if v["rows"] and not v["more"] and not v["against"]}
+    return told(up)[0], {k: both(list(reversed(v["rows"]))) for k, v in lowering(given, lim).items()
+                         if v["rows"] and not v["more"] and not v["against"]}
 
 
 # ------------------------------------------------------------------ the audit
