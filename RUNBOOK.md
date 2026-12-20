@@ -40,7 +40,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Act on GitHub as the agent App](#act-on-github-as-the-agent-app)
 
 **PRs**
-- [Find all PRs awaiting human review](#find-all-prs-awaiting-human-review)
+- [Find the pull requests waiting on you](#find-the-pull-requests-waiting-on-you)
 - List the review threads and PRs that need you, across the vended repos: `~/.claude/bin/review-subset`
 - Count the week's fixer commits and signed rejections across the vended repos: `~/.claude/bin/fixer-audit` (`--write` files it under the state repo's `reports/`; `--json` for machines)
 - Count a run's human touches per merged PR, the agent's logged GitHub writes subtracted: `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]` (its header says what it cannot see)
@@ -703,12 +703,8 @@ undo: `gh-agent --agent-help`.
 | https://github.com/pulls/reviews | The ones that are your turn |
 | https://github.com/pulls?q=is%3Apr+is%3Aopen+archived%3Afalse+user%3Amark-brannan+sort%3Aupdated-desc | Every open one, in every repo you own |
 
-The first is kept true by `prt requests`, a scheduled job: it requests your
-review, as the agent App, on each pull request `prt` says is yours or has
-given up on, and withdraws the request when that changes. It has no rules of
-its own; what makes a pull request yours is decided where `prt` decides it.
-Your own pull requests never show there, since GitHub lets nobody review
-their own: they are under "Authored by me".
+`prt requests` keeps the first true. Your own pull requests never show there,
+since GitHub lets nobody review their own: they are under "Authored by me".
 
 Bring it up to date now, or see what it would change:
 
