@@ -1514,3 +1514,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t143817z
 - direction: any person taking the merge label off ends a logged yes, not only the repo's owner Undo: compare the login with the owner's in yes_taken_back() in bin/prt ([#678](https://github.com/mark-brannan/claude/pull/678))
+
+### 20261220t144754z
+- A curia turn is one typed prompt, shown on screen only; dialog answers and sub-agent hand-backs do not count Batch drivers keep their first context rung at 105k in a ladder of their own Undo: revert ([#679](https://github.com/mark-brannan/claude/pull/679))
