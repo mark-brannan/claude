@@ -28,6 +28,11 @@ holder, updated, repo, then the card line. Read one item whole with
 
 ## For each card, in order
 
+A card whose last `answered=` log line holds a date waits for the agora to
+confirm it: show it as that, and skip the steps below. Where that line is
+`answered=-`, the dropped answer is no proof for step 1; nor, on any card, is
+an answer to only some of its questions.
+
 1. **Ruled elsewhere?** Look where the answer would have landed: the linked
    ADR, `docs/decisions.md`, a `requirements.md` Q-nn, the issue's comments,
    the PR that implements the choice. A hit with a link is proof.
