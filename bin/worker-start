@@ -57,7 +57,7 @@ def require_memory():
     if memfloor is None:
         sys.stderr.write("worker-start: lib/memfloor.py not found; memory not checked\n")
         return
-    why = memfloor.refusal()
+    why = memfloor.refusal(record=True)
     if why:
         sys.stderr.write("worker-start: %s\n" % why)
         sys.exit(1)

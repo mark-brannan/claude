@@ -85,9 +85,9 @@
       "psi_full_avg60_ceiling": 15,
       "load5_per_core_ceiling": 3.0,
       "mac": {
-        "source": "lib/memfloor.py mac_room() reads these on a Mac, in place of the three limits above. All pencil, set 2026-12-19 on an 8-core, 16 GB Mac; no batch has run under them. mem_available_floor_gb is free RAM plus file cache, the Linux figure carried over. pressure_level_ceiling is the kernel's own level: 1 normal, 2 warning, 4 critical. load1_per_core_ceiling is the one-minute load at the Linux backstop's figure: that evening load1 reached 170 on 8 cores while load5 still read under 24, and minutes later load5 refused with load1 at 3.75, with no swap in use. Delete load1_per_core_ceiling and load5_per_core_ceiling applies again",
+        "source": "lib/memfloor.py mac_room() reads these on a Mac, in place of the three limits above. All pencil, set 2026-12-19 on an 8-core, 16 GB Mac; no batch has run under them. mem_available_floor_gb is free RAM plus file cache, the Linux figure carried over. pressure_level_ceiling is the kernel's own level: 1 normal, 2 warning, 4 critical; it was 2 until 2026-12-20, when in two hours 60 of 70 refusals were that level alone, with 2.0 to 3.2 GB available and nothing written to swap since boot, against a session of 0.14 to 0.27 GB. Every check now writes its reading to ~/.local/state/mem-sample/samples.jsonl (lib/memsample.py; bin/mem-sample prints them), which is what these three are next set from. load1_per_core_ceiling is the one-minute load at the Linux backstop's figure: that evening load1 reached 170 on 8 cores while load5 still read under 24, and minutes later load5 refused with load1 at 3.75, with no swap in use. Delete load1_per_core_ceiling and load5_per_core_ceiling applies again",
         "mem_available_floor_gb": 2.0,
-        "pressure_level_ceiling": 2,
+        "pressure_level_ceiling": 4,
         "load1_per_core_ceiling": 3.0
       },
       "reap_idle_after_min": 30
