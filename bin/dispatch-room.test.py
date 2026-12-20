@@ -4,7 +4,9 @@
 # What matters: available RAM under the floor, memory pressure (PSI full
 # avg60) at or over its ceiling, or the 5-minute load per core at or over its
 # ceiling, is no room (exit 1) with the numbers; under every limit is room
-# (exit 0); swap never counts as room; the 1-minute load is never read; what cannot be read, or
+# (exit 0); swap never counts as room; the 1-minute load is never read on
+# Linux; a Mac (a `sysctl` file in the faked /proc) is read from the kernel's
+# counters against limits.dispatch.mac, the 1-minute load included; what cannot be read, or
 # has no limit in config, refuses nothing and says so; the limits are read
 # from config.json's limits.dispatch; --wait asks again until there is room
 # and gives up at its timeout with the no-room line. $CLAUDE_PROC points at a
@@ -41,6 +43,19 @@ def fake_proc(root, avail_gb, load5, swapfree_gb=8, full60=1.0, load1=0.5):
         (root / "pressure" / "memory").write_text(
             "some avg10=9.00 avg60=%.2f avg300=3.02 total=91234567\n"
             "full avg10=7.00 avg60=%.2f avg300=1.10 total=41234567\n" % (full60 + 2, full60))
+    return str(root)
+
+
+def fake_mac(root, avail_gb, level=1, load1=4.9, load5=20.88):
+    """A Mac's counters as sysctl(8) prints them, avail_gb split over its three kinds of page."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    pages = round(avail_gb * 65536)  # 16 KiB pages in a GiB
+    (root / "sysctl").write_text(
+        "vm.pagesize: 16384\nvm.page_free_count: 9858\nvm.page_purgeable_count: 2480\n"
+        "vm.page_pageable_external_count: %d\nkern.memorystatus_vm_pressure_level: %d\n"
+        % (pages - 9858 - 2480, level))
+    (root / "loadavg").write_text("%.2f %.2f 50.14 1/1 1\n" % (load1, load5))
     return str(root)
 
 
@@ -115,6 +130,79 @@ class DispatchRoomTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CLAUDE_PROC": fake_proc(self.tmp.name, 1.0, 1.0, swapfree_gb=1.0)}), \
                 mock.patch.object(memfloor, "floor_gb", return_value=3.0):
             self.assertIn("under the 3.0 GB floor", memfloor.refusal(room=False))
+
+    def mac_limits(self, floor=2.0, level=2, load1=3.0, load5=3.0):
+        vals = {"mac.mem_available_floor_gb": floor, "mac.pressure_level_ceiling": level,
+                "mac.load1_per_core_ceiling": load1, "load5_per_core_ceiling": load5}
+        patch = mock.patch.object(memfloor, "_limit", side_effect=vals.get)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def mac(self, avail, **k):
+        return memfloor.dispatch_room(fake_mac(Path(self.tmp.name) / "mac", avail, **k), cores=8)
+
+    def test_a_mac_under_every_limit_is_room(self):
+        self.mac_limits()
+        self.assertEqual(self.mac(4.3),
+                         (True, "room: 4.3 GB available (floor 2.0), memory pressure normal (ceiling warning), "
+                                "load1 0.61 per core of 8 (ceiling 3.00)"))
+
+    def test_a_mac_low_on_memory_is_no_room(self):
+        self.mac_limits()
+        room, line = self.mac(1.2)
+        self.assertFalse(room)
+        self.assertIn("1.2 GB available, under the 2.0 GB floor", line)
+
+    def test_a_mac_under_memory_pressure_is_no_room(self):
+        self.mac_limits()
+        for level, name in ((2, "warning"), (4, "critical")):
+            room, line = self.mac(4.3, level=level)
+            self.assertFalse(room)
+            self.assertIn("memory pressure %s, at or over the warning ceiling" % name, line)
+
+    def test_a_mac_answers_by_the_load_now_both_ways(self):
+        self.mac_limits()
+        room, line = self.mac(4.3, load1=170.0, load5=23.0)
+        self.assertFalse(room)
+        self.assertIn("load1 21.25 per core of 8, at or over the 3.00 ceiling", line)
+        self.assertTrue(self.mac(4.3, load1=3.75, load5=60.0)[0])
+
+    def test_a_mac_with_no_load1_limit_falls_back_to_load5(self):
+        self.mac_limits(load1=None)
+        self.assertTrue(self.mac(4.3, load1=170.0, load5=23.0)[0])
+        self.assertFalse(self.mac(4.3, load1=3.75, load5=60.0)[0])
+
+    def test_what_a_mac_cannot_read_or_has_no_limit_for_refuses_nothing(self):
+        self.mac_limits(None, None, None, None)
+        self.assertTrue(self.mac(0.5, level=4, load1=170.0)[0])
+        empty = Path(self.tmp.name) / "no-counters"
+        empty.mkdir()
+        (empty / "sysctl").write_text("")
+        self.assertEqual(memfloor.dispatch_room(str(empty), cores=8),
+                         (True, "room: memory unread, memory pressure unread, load unread"))
+
+    def test_the_tool_refuses_on_a_mac_low_on_memory(self):
+        floor = config.get("limits.dispatch.mac.mem_available_floor_gb")
+        for avail, rc in ((floor + 2, 0), (floor - 0.5, 1)):
+            p = fake_mac(Path(self.tmp.name) / "mac", avail, load1=0.0)
+            r = subprocess.run([sys.executable, TOOL], capture_output=True, text=True,
+                               env=dict(os.environ, CLAUDE_PROC=p))
+            self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+
+    def test_the_mac_limits_are_in_config_json(self):
+        for key in ("mem_available_floor_gb", "pressure_level_ceiling", "load1_per_core_ceiling"):
+            self.assertIsInstance(memfloor._limit("mac." + key), float, key)
+
+    def test_only_a_mac_reads_the_kernel_counters(self):
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertIsNone(memfloor.mac_counters("/proc"))
+
+    @unittest.skipUnless(sys.platform == "darwin", "reads this Mac's own counters")
+    def test_this_mac_reads(self):
+        got = memfloor.mac_counters("/proc")
+        self.assertEqual(set(got), set(memfloor.MAC_PAGES) | {"vm.pagesize", memfloor.MAC_PRESSURE})
+        self.assertIn(got[memfloor.MAC_PRESSURE], memfloor.MAC_LEVELS)
+        self.assertNotIn("unread", memfloor.dispatch_room("/proc")[1])
 
     def test_the_default_wait_is_under_the_cache_life(self):
         loader = importlib.machinery.SourceFileLoader("dispatch_room", TOOL)

@@ -106,6 +106,7 @@
 # own worktree there, and `prt clean` removes it once nothing claims the PR.
 #
 # Never `gh pr merge`. Exit 1 refused, 2 usage. Python 3 stdlib only.
+import datetime
 import glob
 import importlib.machinery
 import importlib.util
@@ -487,12 +488,11 @@ def ensure_clone(repo):
 
 
 # ------------------------------------------------------------------ the facts
-QUERY = """query($owner: String!, $name: String!, $after: String) {
-  repository(owner: $owner, name: $name) {
-    pullRequests(states: OPEN, first: 50, after: $after) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number title url body isDraft isCrossRepository mergeable
+# GitHub prices a query by what it could return, not by what it does: the page
+# size times the 100 threads, against one hourly budget every agent session
+# shares. So a named PR is read by its number, never by listing its repo.
+PR_FIELDS = """
+        number title url body state isDraft isCrossRepository mergeable
         autoMergeRequest { enabledBy { login } }
         baseRefName baseRefOid headRefName headRefOid additions deletions
         author { login __typename }
@@ -502,8 +502,19 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
           comments(first: 1) { nodes { url body author { login __typename } } } } }
         reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
         latestOpinionatedReviews(first: 20) { totalCount nodes { state commit { oid } author { login __typename } } }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
+QUERY = """query($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(states: OPEN, first: 10, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes {""" + PR_FIELDS + """
       }
+    }
+  }
+}"""
+ONE_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {""" + PR_FIELDS + """
     }
   }
 }"""
@@ -594,33 +605,55 @@ def rest_pr(repo, number):
     }
 
 
-def rest_prs(repo):
+def rest_prs(repo, only=()):
     nums = [p["number"] for p in rest_pages(f"repos/{repo}/pulls?state=open")]
     with ThreadPoolExecutor(4) as pool:
-        return list(pool.map(lambda n: rest_pr(repo, n), nums))
+        return list(pool.map(lambda n: rest_pr(repo, n), [n for n in nums if not only or n in only]))
 
 
-def open_prs(repo):
-    """Every open PR as QUERY's nodes: GraphQL, else REST where GraphQL is refused."""
+def graphql_repo(query, repo, **variables):
+    """The reply's `repository`; None where GraphQL is refused, the cue for REST."""
     global _graphql_ok
     owner, name = repo.split("/", 1)
+    args = ["api", "graphql", "-f", f"query={query}", "-F", f"owner={owner}", "-F", f"name={name}"]
+    for k, v in variables.items():
+        args += ["-F", f"{k}={v}"]
+    p = sh(["gh", *args], check=False)
+    if p.returncode == 0:
+        return json.loads(p.stdout or "null")["data"]["repository"]
+    if ghrest.NO_GRAPHQL in p.stdout + p.stderr:
+        _graphql_ok = False
+        return None
+    try:  # a number that is no pull request: the repository answers, its pullRequest does not
+        reply = json.loads(p.stdout)
+        if reply["data"]["repository"] and all(e.get("type") == "NOT_FOUND" for e in reply["errors"]):
+            return reply["data"]["repository"]
+    except (ValueError, KeyError, TypeError):
+        pass
+    refuse(f"gh api graphql: {((p.stderr or p.stdout).strip().splitlines() or ['failed'])[-1]}")
+
+
+def open_prs(repo, only=()):
+    """The repo's open PRs as QUERY's nodes, or those numbered in `only`:
+    GraphQL, else REST where GraphQL is refused."""
     out, after = [], None
-    while _graphql_ok:
-        args = ["api", "graphql", "-f", f"query={QUERY}", "-F", f"owner={owner}", "-F", f"name={name}"]
-        if after:
-            args += ["-F", f"after={after}"]
-        p = sh(["gh", *args], check=False)
-        if p.returncode != 0:
-            if ghrest.NO_GRAPHQL not in p.stdout + p.stderr:
-                refuse(f"gh api graphql: {((p.stderr or p.stdout).strip().splitlines() or ['failed'])[-1]}")
-            _graphql_ok = False
+    for n in only if _graphql_ok else ():
+        got = graphql_repo(ONE_QUERY, repo, number=n)
+        if got is None:
             break
-        page = json.loads(p.stdout or "null")["data"]["repository"]["pullRequests"]
+        pr = got["pullRequest"]
+        if pr and pr["state"] == "OPEN":
+            out.append(pr)
+    while _graphql_ok and not only:
+        got = graphql_repo(QUERY, repo, **({"after": after} if after else {}))
+        if got is None:
+            break
+        page = got["pullRequests"]
         out += page["nodes"]
         if not page["pageInfo"]["hasNextPage"]:
-            return out
+            break
         after = page["pageInfo"]["endCursor"]
-    return rest_prs(repo)
+    return out if _graphql_ok else rest_prs(repo, only)
 
 
 def pencil_lines(body):
@@ -1344,12 +1377,17 @@ def ensure_item(f, repo):
 
 
 # A log entry as the store writes it (work-item fold): `<iso> <sid8> <words>`.
-LOG_ENTRY = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ [0-9a-f]{8} (\S.*)")
+LOG_ENTRY = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) [0-9a-f]{8} (\S.*)")
 
 
 def log_entries(text):
-    """The words of each log entry in an item's `## Log` section, in order.
-    Text from a PR (its title, a brief) is never one, whatever it says."""
+    """The words of each log entry in an item's `## Log` section, in order."""
+    return [words for _, words in stamped_entries(text)]
+
+
+def stamped_entries(text):
+    """(time, words) of each log entry in an item's `## Log` section, in file
+    order. Text from a PR (its title, a brief) is never one, whatever it says."""
     out, sec = [], ""
     for line in text.splitlines():
         if line.startswith("## "):
@@ -1357,7 +1395,7 @@ def log_entries(text):
         elif sec == "log":
             m = LOG_ENTRY.fullmatch(line.rstrip())
             if m:
-                out.append(m[1])
+                out.append((m[1], m[2]))
     return out
 
 
@@ -1423,12 +1461,37 @@ def head_marks(f, marks):
     return {k: v[0] for k, v in mine.items()}
 
 
+def answered(store, i):
+    """Whether the user has answered ruling card i, which stays open until an
+    agora confirms it: its latest log line with an `answered=`, by time as
+    `work-item fold` reads them, opens with a date and has a link to the
+    record. Any other shape, or a card that cannot be read, is no answer."""
+    try:
+        entries = stamped_entries((store / f"{i}.md").read_text())
+    except (OSError, UnicodeDecodeError):
+        return False
+    said = [(at, w.split()) for at, w in entries if re.search(r"(?:^|\s)answered=", w)]
+    if not said:
+        return False
+    first, *more = sorted(said, key=lambda e: e[0])[-1][1]
+    m = re.fullmatch(r"answered=(\d{4}-\d\d-\d\d)", first)
+    try:
+        datetime.date.fromisoformat(m[1] if m else "")
+    except ValueError:
+        return False
+    return (any(re.match(r"evidence=https?://[^/]", w) for w in more)
+            and not any(w.startswith("answered=") for w in more))
+
+
 def carded_urls():
-    """The Needs-decision cards' lines, for links() against a PR's URL; None
-    when the store is not there, since an empty listing would read as no cards."""
-    if not items_dir().is_dir():
+    """The lines of the Needs-decision cards the user has not answered, for
+    links() against a PR's URL; None when the store is not there, since an
+    empty listing would read as no cards."""
+    store = items_dir()
+    if not store.is_dir():
         return None
-    return [r for r in work_item("list").splitlines() if r.split("\t")[1:2] == ["human-ruling"]]
+    rows = [r.split("\t") for r in work_item("list").splitlines()]
+    return ["\t".join(c) for c in rows if c[1:2] == ["human-ruling"] and not answered(store, c[0])]
 
 
 def read_all(f, cards):
@@ -1454,9 +1517,12 @@ NEXTS = ("merge", "fix", "wait", "you", "park")
 def assess(repos, refs, run, um, pr_budget, pool, allow=()):
     """(PRs, spent_usd): every open PR in the repos, or the named refs alone,
     each with its `next` and `why`. Reads only."""
-    named = {r.lower() for r in refs}
-    nodes = [(r, pr) for r in repos for pr in open_prs(r)
-             if not named or f"{r}#{pr['number']}".lower() in named]
+    named = {}
+    for ref in refs:
+        repo, _, n = ref.lower().partition("#")
+        named.setdefault(repo, set()).add(int(n))
+    nodes = [(r, pr) for r in repos if not named or r.lower() in named
+             for pr in open_prs(r, sorted(named.get(r.lower(), ())))]
     prs = list(pool.map(lambda rp: facts_or_unread(*rp), nodes))
     cards = carded_urls()
     pr_blockers()  # load once, before the threads race on it
@@ -1859,7 +1925,8 @@ def decide(args):
     q = rest.split(" default:")[0].strip(" ·")
     for row in work_item("list").splitlines():
         c = row.split("\t")
-        if len(c) >= 7 and c[1] == "human-ruling" and links(url, c[6]) and (link or q in c[6]):
+        if len(c) >= 7 and c[1] == "human-ruling" and links(url, c[6]) and (
+                q in c[6] or link and not answered(items_dir(), c[0])):
             print(f"{c[0]} (exists)")
             return 0
     brief = (f"{q} ([{label}]({url})) default: {field['default']} undo: {field['undo']} "
@@ -1918,7 +1985,7 @@ def queue(args):
     owner, name, n = parse_ref(args[0])
     um = unattended_config()
     repo = f"{owner}/{name}"
-    pr = next((p for p in open_prs(repo) if p["number"] == n), None)
+    pr = next(iter(open_prs(repo, [n])), None)
     if not pr:
         refuse(f"{args[0]} is not an open pull request")
     f = read_review(read_all(facts_or_unread(repo, pr), carded_urls()))

@@ -19,13 +19,15 @@
 # machine's memory, read now, never a fixed count. The limits are
 # config.json's limits.dispatch: mem_available_floor_gb (available RAM, swap
 # not counted), psi_full_avg60_ceiling (the memory-stall share of the last
-# minute) and load5_per_core_ceiling (a CPU backstop). The reading is
-# lib/memfloor.py's; the test is its refusal(). What cannot be read (no
-# /proc/meminfo off Linux, no limit in config) refuses nothing and the line
+# minute) and load5_per_core_ceiling (a CPU backstop); on a Mac,
+# limits.dispatch.mac, with the kernel's pressure level and the one-minute
+# load. The reading is lib/memfloor.py's; the test is its refusal(). What
+# cannot be read (or has no limit in config) refuses nothing and the line
 # says so. $CLAUDE_PROC names a faked /proc, for tests.
 #
 #   room: 3.8 GB available (floor 2.0), memory pressure 2% full avg60 (ceiling 15%), load5 0.12 per core of 16 (ceiling 3.00)
 #   no room: memory pressure 31% full avg60, at or over the 15% ceiling; 2.9 GB available (floor 2.0), load5 1.90 per core of 16 (ceiling 3.00); not starting
+#   room: 4.3 GB available (floor 2.0), memory pressure normal (ceiling critical), load1 0.61 per core of 8 (ceiling 3.00)
 #   1.5 GB available + 1.0 GB swap, under the 3.0 GB floor; not starting
 import os
 import sys
@@ -64,7 +66,7 @@ def main(argv):
         return usage()
     deadline = time.monotonic() + (WAIT_S if timeout is None else timeout)
     while True:
-        why, line = memfloor.check()
+        why, line = memfloor.check(record=True)
         if not why or not wait or time.monotonic() + every > deadline:
             print(line)
             return 1 if why else 0
