@@ -18,6 +18,12 @@
 # need a look. Doubt never ends in `clear`; after the second pass it is
 # `unfinished`. A head that moved while it was read gets no verdict.
 #
+# The test is the rule's alone: the judge is handed the section as it reads
+# today, and lib/pr_judge.md points at it and restates none of it. Nothing is
+# held for what it is: a release and a dependency bump are read like any other
+# PR. A file a rule or a guard lives in gets its own answer, to the rule's
+# question: is a condition of it true of what the change to this file does.
+#
 # Shared with the scorer: what it reads, and the call that starts a session.
 # Not shared: its prompt, its marks and its answers. It audits this judge.
 #
@@ -102,14 +108,15 @@ def issues_named(pr, text):
 
 
 def handed(ref, f, words):
-    """(the record as the judge reads it, what of it could not be read, its head)."""
-    row, pr, content, _ = record.gather(ref, words, PICTURES)
-    if content is None:  # a release or a bump, which the scorer takes by rule
-        return None, [], row["head"]
+    """(the record as the judge reads it, what of it could not be read, its head).
+    The scorer scores a release and a bump by a rule of its own, unread; the
+    judge reads both. The scorer's gathering also holds back a first line it
+    knows as a claim: the judge gets that line back."""
+    row, pr, content, _ = record.gather(ref, words, PICTURES, False)
     text, first = content[0]["text"], row["claim"]
     due = [d for d in f.get("judge") or [] if "pictures" in d]
     more = "\n\n".join(f"# {h}\n{t or '(none)'}" for h, t in (
-        ("The description's first line", f"{first['label']}: {first['why']}" if first else ""),
+        *([("The description's first line", f"{first['label']}: {first['why']}")] if first else []),
         ("Cards the PR names (an agent writes a card; only an answer it quotes is the user's)",
          cards_named(text + " ".join(f.get("cards") or []))),
         ("Issues and PRs the description names", issues_named(pr, text)),
@@ -125,10 +132,12 @@ def head_now(ref):
 
 
 def prompt(full):
-    """lib/pr_judge.md, with the paragraph on what this judge can open."""
+    """lib/pr_judge.md, with the paragraph on what this judge can open and
+    the words `prt verdict` takes at the head of a hold's line."""
     text, without, tools = re.split(r"\n# With(?:out)? tools\n", prt.tool("lib/pr_judge.md").read_text())
     return text.replace("{{means}}", (tools if full else without).strip()).replace(
-        "{{state}}", state.state_dir_or_none() or "(no state folder here)")
+        "{{state}}", state.state_dir_or_none() or "(no state folder here)").replace(
+        "{{words}}", ", ".join(f"`{w}`" for w in prt.WORDS))
 
 
 def unpacked(repo, sha, into):
@@ -165,7 +174,7 @@ def settle(got, f, full):
     """(`prt verdict`'s words for an answer, "") or (None, why it decides nothing)."""
     word, line = got.get("verdict"), " ".join(str(got.get("line") or "").split())
     doubt = str(got.get("unsure") or "").strip()
-    said = {str(x.get("path")): x.get("loose") for x in got.get("files") or [] if isinstance(x, dict)}
+    said = {str(x.get("path")): x.get("waits") for x in got.get("files") or [] if isinstance(x, dict)}
     files = prt.answer_for(f)
     if word not in ("clear", "hold", "unfinished", "unmet", "awaits"):
         return None, f"no such verdict: {word}"
@@ -174,12 +183,26 @@ def settle(got, f, full):
     if word == "clear":
         if doubt:
             return ["unfinished", f"find out: {doubt}"], ""
-        loose = [p for p in files if said.get(p) is not False] + [p for p, x in said.items() if x and p not in files]
-        if loose:
-            return None, f"clear, but not for {' '.join(loose)}"
-        return ["clear", *(a for p in files for a in ("--not-looser", p))], ""
+        # Only a plain no for a file is an answer for it: a yes, a silence or anything else is not clear.
+        waits = [p for p in files if said.get(p) is not False] + [p for p, x in said.items() if x and p not in files]
+        if waits:
+            return None, f"clear, but not for {' '.join(waits)}"
+        return ["clear", *(a for p in files for a in ("--answers-for", p))], ""
     wrong = prt.misshapen(word, line)
     return (None, wrong) if wrong else ([word, line], "")
+
+
+def looked(got):
+    """(`prt verdict`'s words for the look at the pictures, "") or (None, why
+    it is no look); ([], "") where the judge reports none."""
+    look = got.get("pictures") if isinstance(got.get("pictures"), dict) else {}
+    if not isinstance(look.get("concern"), bool):
+        return [], ""
+    if not look["concern"]:
+        return ["visual-clear"], ""
+    line = " ".join(str(look.get("line") or "").split())
+    wrong = prt.misshapen("visual-concern", line)
+    return (None, wrong) if wrong else (["visual-concern", line], "")
 
 
 def judge(ref, words, dry=False, full=False):
@@ -187,11 +210,9 @@ def judge(ref, words, dry=False, full=False):
     f = plan(ref)
     if not (f.get("judge") or dry):
         return f"{ref}: nothing to judge: {f['next']}, {f['why']}", True
-    if not dry and f["marks"].get("four") == "clear" and all("Decide thread" in d for d in f["judge"]):
+    if not dry and f["marks"].get("judged") == "clear" and all("Decide thread" in d for d in f["judge"]):
         return f"{ref}: judged clear already: answer its Decide threads with their defaults", True
     content, unread, head = handed(ref, f, words)
-    if content is None:
-        return f"{ref}: a release or a dependency bump: judged by rule", True
     if {head, head_now(ref)} != {f["head_oid"]}:
         return f"{ref}: no verdict: its head moved while the record was read", False
     pictures = any("pictures" in d for d in f.get("judge") or [])
@@ -203,17 +224,17 @@ def judge(ref, words, dry=False, full=False):
         got, usd = ask(ref, content, step == "full", session, f)
         spent += usd
         said, no = settle(got, f, step == "full")
+        seen = []
+        if said and pictures and step == "full":
+            seen, no = looked(got)
+            said = said if seen is not None else None
         how.append(f"{step} pass" + (f" ({no})" if no else ""))
         if said:
             break
     tail = f"[{'; '.join(([f'straight to full: {why}'] if why else []) + how)}; ${spent:.2f}]"
     if not said:
         return f"{ref}: no verdict {tail}", False
-    out = [said]
-    look = got.get("pictures") if isinstance(got.get("pictures"), dict) else {}
-    if pictures and step == "full" and isinstance(look.get("concern"), bool):
-        out.append(["visual-concern", " ".join(str(look.get("line") or "the judge gave no line").split())]
-                   if look["concern"] else ["visual-clear"])
+    out = [said] + ([seen] if seen else [])
     if head_now(ref) != f["head_oid"]:
         return f"{ref}: no verdict: its head moved while it was judged {tail}", False
     for v in [] if dry else out:

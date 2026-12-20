@@ -3,11 +3,14 @@
 #
 # What matters: a dry run writes nothing and posts nothing; every PR gets
 # one next step (merge, fix, wait, you, park) from its signals; unattended()
-# merges a finished PR by default and holds one only for the four kinds, never
-# for a path, an unfinished state or an answered card; a PR nobody has judged
-# waits for that judgment, not for the user; a hold with no outcome in it is an
-# agent's work; what is unfinished holds whatever config or the user's yes
-# says; every next step has a named owner, and a PR nobody would see gets one
+# merges a finished PR by default and holds one only where an agent's judgment
+# found a condition of rules/code.md, "PR ownership", true of it, or the user
+# said so of the PR or the repo: never for a path, for being a release, a
+# rule's text or a guard, for an unfinished state or an answered card; a PR
+# nobody has judged waits for that judgment, not for the user; a hold opens
+# with a word the rule gives a condition, and one with no outcome in it is an
+# agent's work; no order given before a PR was read waives its hold; what is
+# unfinished holds whatever config or the user's yes says; every next step has a named owner, and a PR nobody would see gets one
 # card, never a second; a PR another session holds waits,
 # and so does one whose claim could not be read; the cap and the budget
 # hold, counting what a continued run already spent; rounds run out into
@@ -269,13 +272,13 @@ PRS = [
 ]
 # What each fixture PR's next step is under the default config.
 NEXT = {1: "wait", 2: "wait", 3: "wait", 4: "fix", 5: "wait", 6: "fix", 7: "wait", 8: "wait", 9: "wait",
-        10: "wait", 11: "fix", 12: "wait", 13: "you", 14: "merge", 15: "fix", 16: "wait", 17: "wait",
+        10: "wait", 11: "fix", 12: "wait", 13: "wait", 14: "merge", 15: "fix", 16: "wait", 17: "wait",
         18: "wait", 19: "wait"}
 FIXES = (f"{REPO}#6", f"{REPO}#11", f"{REPO}#15")
 CONFIG = {"limits": {"prt": {"pr_cap": 0, "budget_usd": 60, "pr_budget_usd": 5}},
           "unattended_merge": {"enabled": True, "visual": "agent-check", "visual_large": "agent-check"}}
-UNJUDGED = "no agent has judged it for the four kinds"
-CLEAR = ("merge", "finished, and it carries none of the four kinds")
+UNJUDGED = "no agent has judged whether it waits for the user"
+CLEAR = ("merge", "finished, and nothing in it waits for the user")
 
 
 def rest_fixtures(stub, repo, nodes):
@@ -480,13 +483,15 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(p[7]["why"], "auto-merge armed by me")
         self.assertIn("threads unread", p[8]["why"])
         self.assertEqual((p[1]["why"], p[1]["judge"]), (UNJUDGED, [UNJUDGED]))
-        # a path and a Decide thread say what to look for, and decide nothing
-        self.assertEqual(p[2]["why"], UNJUDGED + ": look for a looser guard in hooks/a.sh")
-        self.assertEqual(p[10]["why"], UNJUDGED + ": look for a changed rule in skills/x/decided.md")
+        # a path and a Decide thread say where to look, and decide nothing
+        for n, path in ((2, "hooks/a.sh"), (10, "skills/x/decided.md")):
+            self.assertTrue(p[n]["why"].startswith(UNJUDGED + ": look for "), p[n]["why"])
+            self.assertIn(path, p[n]["why"])
+            self.assertEqual(p[n]["answer_for"], [path])
         self.assertIn("1 Decide thread(s) open", p[18]["judge"][0])
         self.assertEqual(p[9]["desk"], [])
         self.assertEqual(p[12]["why"], "draft: its author has not finished it")
-        self.assertEqual(p[13]["why"], "Release: merging it publishes pr 13")
+        self.assertEqual((p[13]["why"], p[13]["judge"]), (UNJUDGED, [UNJUDGED]), "a release is judged like any other")
         self.assertEqual(p[19]["why"], "checks pending")
         self.assertIn("merge label", p[17]["why"])
         self.assertEqual((p[15]["why"], p[15]["model"]), ("fixup-hard: one retry on the stronger model", "opus"))
@@ -498,10 +503,10 @@ class PrtTest(unittest.TestCase):
         self.assertIsNone(p[1]["est_usd"])
         self.assertEqual(list((self.T / "items").iterdir()), [])
         self.assertEqual(self.writes(), [])
-        self.assertEqual(out["next"], {"merge": 1, "fix": 4, "wait": 13, "you": 1, "park": 0})
+        self.assertEqual(out["next"], {"merge": 1, "fix": 4, "wait": 14, "you": 0, "park": 0})
         self.assertEqual(out["batch"]["worked"], 4)
         text = self.prt("--repo", REPO, "--dry-run")
-        self.assertIn("next: merge 1 · fix 4 · wait 13 · you 1 · park 0", text)
+        self.assertIn("next: merge 1 · fix 4 · wait 14 · you 0 · park 0", text)
 
     def test_01a_behind_is_shown_never_an_action(self):
         """The fixup contract (pickup skill, section 6): the queue updates a merely-behind branch."""
@@ -782,21 +787,23 @@ class PrtTest(unittest.TestCase):
 
     def judge(self, n, *verdict, repo=REPO, env=None):
         """Log an agent's verdict on a fixture PR's head; by default `clear`, answering for each of its files."""
-        tight = [a for p in self.paths(n, repo) for a in ("--not-looser", p)]
-        return self.prt("verdict", f"{repo}#{n}", f"{n:040d}", *(verdict or ("clear", *tight)), "--by", "agent-j", env=env)
+        answered = [a for p in self.paths(n, repo) for a in ("--answers-for", p)]
+        return self.prt("verdict", f"{repo}#{n}", f"{n:040d}", *(verdict or ("clear", *answered)), "--by", "agent-j", env=env)
 
     @staticmethod
     def paths(n, repo=REPO):
         return next(([f["path"] for f in p["files"]["nodes"]] for p in PRS if p["number"] == n and repo == REPO), [])
 
-    def judged(self, *ns, repo=REPO, env=None):
-        """`clear` on those heads, written as the store's own log line: judge() without its processes."""
+    def judged(self, *ns, repo=REPO, env=None, hold=""):
+        """`clear` on those heads, or a hold with that line, written as the
+        store's own log line: judge() without its processes."""
         for n in ns:
+            said = f"value=hold by=agent-j session=abcdef12 note={hold}" if hold else (
+                f"value=clear by=agent-j session=abcdef12 answered={','.join(self.paths(n, repo)) or '-'}")
             (Path((env or self.env)["WORK_ITEM_DIR"]) / f"{1790000000 + n}aaaaaaaa.md").write_text(
                 f"# t\n\n## Log\n2026-01-01T00:00:00Z abcdef12 status=open owner=agent repo={repo}\n"
                 f"2026-01-01T00:00:00Z abcdef12 stop home={repo}#{n}\n"
-                f"2026-01-01T00:00:00Z abcdef12 prt verdict kind=four sha={n:040d} value=clear by=agent-j "
-                f"session=abcdef12 tight={','.join(self.paths(n, repo)) or '-'}\n")
+                f"2026-01-01T00:00:00Z abcdef12 prt verdict kind=judged sha={n:040d} {said}\n")
 
     def test_08_queue_prints_unless_merge_and_enforces_the_criteria(self):
         before = len(self.writes())
@@ -839,8 +846,8 @@ class PrtTest(unittest.TestCase):
         (self.T / "stub" / "events-9.json").unlink()
 
     def test_08a_the_merge_label_is_a_yes_only_from_the_owner(self):
-        """#17 is held as a changed rule: its merge label is a yes only if the owner put it on."""
-        self.judge(17, "hold", "rule: a worker may now push to main")
+        """#17 is held by its judgment: its merge label is a yes only if the owner put it on."""
+        self.judge(17, "hold", "drifted: a worker may now push to main")
         before = len(self.writes())
         events = self.T / "stub" / "events-17.json"
         for actor, ok in (({"login": "agent", "type": "Bot"}, False), ({"login": "me", "type": "User"}, False),
@@ -849,7 +856,7 @@ class PrtTest(unittest.TestCase):
             out = self.prt("queue", f"{REPO}#17")
             self.assertEqual("refused" not in out, ok, (actor, out))
             if not ok:
-                self.assertIn("Rule: a worker may now push to main", out)
+                self.assertIn("Drifted: a worker may now push to main", out)
                 self.assertIn(f"merge label put on by {actor['login']}, not the owner", out)
         # the last labeled event is the one that counts
         events.write_text(json.dumps([
@@ -1006,7 +1013,7 @@ class PrtTest(unittest.TestCase):
 
         def step(login):
             f = mod.facts("o/r", node(1, author={"login": login, "__typename": "Bot"}))
-            f["marks"] = {"four": "clear"}
+            f["marks"] = {"judged": "clear"}
             return mod.next_step(f, um)
 
         self.assertEqual(step("agent"), CLEAR)
@@ -1029,10 +1036,14 @@ class PrtTest(unittest.TestCase):
         mod.changed_since = lambda repo, a, b: (status[0], list(changed))
         mod.merge_labeller = lambda f: labeller
 
-        def no(cfg=None, said_yes=False, four="clear", note="", allow=(), **kw):
+        def no(cfg=None, said_yes=False, judged="clear", note="", **kw):
             f = mod.read_yes(mod.facts("o/r", node(1, **kw)))
-            f.update(marks={"four": four} if four else {}, notes={"four": note}, judged_files=mod.answer_for(f))
-            return mod.unattended(f, dict(um, **(cfg or {})), said_yes, allow)
+            f.update(marks={"judged": judged} if judged else {}, notes={"judged": note}, judged_files=mod.answer_for(f))
+            return mod.unattended(f, dict(um, **(cfg or {})), said_yes)
+
+        def yes(**kw):
+            f = mod.read_yes(mod.facts("o/r", node(1, **kw)))
+            return f["owner_yes"], f["yes_head"], f["yes_stale"]
 
         # finished and judged clear, with a word on each file a rule or a guard lives in, merges whatever it touches
         everything = ("CLAUDE.md", "rules/a.md", "hooks/a.sh", ".claude/settings.json", "bin/x")
@@ -1042,56 +1053,56 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(no({"enabled": False}), ["unattended merge is off in config"])
         self.assertEqual(no({"enabled": False}, said_yes=True), [])
         # a dependency bump merges on green, read by nobody, whatever it touches
-        bump = dict(four=None, author=DEPENDABOT, labels=("dependencies",))
+        bump = dict(judged=None, author=DEPENDABOT, labels=("dependencies",))
         self.assertEqual(no(**bump), [])
         self.assertTrue(no(ci="FAILURE", **bump))
         self.assertTrue(no(paths=("hooks/a.sh",), **bump), "one that touches a guard is judged")
-        self.assertTrue(no(four=None, author=CLAUDE, labels=("dependencies",)), "the label alone makes no bump")
+        self.assertTrue(no(judged=None, author=CLAUDE, labels=("dependencies",)), "the label alone makes no bump")
         f = mod.facts("o/r", node(1, author=DEPENDABOT, labels=("dependencies",)))
         f["cards"] = ["1790000000aaaaaaaa"]
         self.assertTrue(mod.unattended(f, um), "a ruling card on it is judged")
-        # nobody has judged it: the paths say what to look for
-        self.assertEqual(no(four=None), [UNJUDGED])
-        self.assertEqual(no(four=None, paths=("hooks/a.sh",)), [UNJUDGED + ": look for a looser guard in hooks/a.sh"])
-        self.assertEqual(no(four=None, said_yes=True, paths=everything), [], "the user's yes needs no judgment")
-        # a hold is its label and why; the owner's yes on the PR clears it
-        held = dict(four="hold", note="Guard: prt merges a hooks/ change with no one looking")
-        self.assertEqual(no(**held), ["Guard: prt merges a hooks/ change with no one looking"])
+        # nobody has judged it: the paths say where to look
+        self.assertEqual(no(judged=None), [UNJUDGED])
+        (due,) = no(judged=None, paths=("hooks/a.sh",))
+        self.assertTrue(due.startswith(UNJUDGED) and "hooks/a.sh" in due, due)
+        self.assertEqual(no(judged=None, said_yes=True, paths=everything), [], "the user's yes needs no judgment")
+        # a hold is the rule's word for the condition and why; the owner's yes on the PR clears it
+        held = dict(judged="hold", note="Hidden: prt merges a hooks/ change with no one looking")
+        self.assertEqual(no(**held), ["Hidden: prt merges a hooks/ change with no one looking"])
         self.assertEqual(no(said_yes=True, **held), [])
-        self.assertEqual(no(allow=("guard",), **held), [])
-        self.assertEqual(len(no(allow=("rule", "release"), **held)), 1)
-        both = dict(four="hold", note="Guard: x passes unasked; Money: each run costs $2")
-        self.assertEqual(len(no(allow=("guard",), **both)), 1, "a second kind is not opened by the first")
         self.assertEqual(no(reviews=(("APPROVED", OWNER),), **held), [])
-        unmet = dict(four="unmet", note="flash a board")
+        unmet = dict(judged="unmet", note="flash a board")
         self.assertEqual(no(**unmet), ["a condition only the user can meet: flash a board"])
         self.assertEqual(no(said_yes=True, **unmet), no(**unmet), "a yes to the PR does not meet the condition")
-        self.assertEqual(no(four="unfinished", note="find out"), ["unfinished: find out"])
+        self.assertEqual(no(judged="unfinished", note="find out"), ["unfinished: find out"])
         # a yes to an earlier head answers no judgment of this one: it never saw what came after
         old = ("APPROVED", OWNER, "a" * 40)
         self.assertEqual(len(no(reviews=(old,), **held)), 1)
-        self.assertIn("look for what is new since the user's yes to an earlier head", no(four=None, reviews=(old,))[0])
-        # a release is the fourth kind by itself, and takes the owner's current yes
+        self.assertIn("look for what is new since the user's yes to an earlier head", no(judged=None, reviews=(old,))[0])
+        # nothing waits for being a release: it is judged like any other, merges on a clear, and waits on a hold
         rel = {"author": ACTIONS, "labels": ("autorelease: pending",)}
-        self.assertEqual(no(**rel), ["Release: merging it publishes pr 1"])
-        self.assertEqual(no(said_yes=True, **rel), [])
-        self.assertEqual(no(allow=("release",), **rel), [])
-        self.assertEqual(no(reviews=(("APPROVED", OWNER),), **rel), [])
+        self.assertEqual(no(**rel), [])
+        self.assertEqual(no(judged=None, **rel), [UNJUDGED], "unjudged, it waits for the judgment, not for the user")
+        gap = "Serious: publishes 2.0 without the login fix its notes promise every user"
+        self.assertEqual(no(judged="hold", note=gap, **rel), [gap])
+        self.assertEqual(no(judged="hold", note=gap, said_yes=True, **rel), [])
+        # an approval of an earlier commit is still the owner's yes while nothing governing or guarding changed since
         changed[:] = ["bin/y", "README.md"]
-        self.assertEqual(no(reviews=(old,), **rel), [])
+        self.assertEqual(yes(reviews=(old,)), (True, False, ""))
+        self.assertEqual(yes(reviews=(("APPROVED", OWNER),)), (True, True, ""))
         changed[:] = ["bin/y", "hooks/q.sh"]
-        self.assertEqual(no(reviews=(old,), **rel),
-                         ["Release: merging it publishes pr 1 (approval predates a change to hooks/q.sh)"])
+        self.assertEqual(yes(reviews=(old,)), (False, False, "approval predates a change to hooks/q.sh"))
+        self.assertEqual(no(reviews=(old,), **held), [held["note"] + " (approval predates a change to hooks/q.sh)"])
         # only an approved commit on the head's history counts: identical or ahead
         changed[:] = []
         for st, ok in (("identical", True), ("ahead", True), ("diverged", False), ("behind", False)):
             status[0] = st
-            got = no(reviews=(old,), **rel)
-            self.assertEqual(got == [], ok, st)
+            got = yes(reviews=(old,))
+            self.assertEqual(got[0], ok, st)
             if not ok:
-                self.assertIn("approval is not on this branch's history", got[0])
+                self.assertIn("approval is not on this branch's history", got[2])
         mod.changed_since = lambda repo, a, b: None
-        self.assertIn("approval is not on this branch's history", no(reviews=(old,), **rel)[0])
+        self.assertIn("approval is not on this branch's history", yes(reviews=(old,))[2])
         for who in ({"login": "o", "__typename": "Bot"}, {"login": "o[bot]", "__typename": "Bot"},
                     HUMAN, {"login": "agent", "__typename": "User"}):
             self.assertEqual(len(no(reviews=(("APPROVED", who),), **held)), 1, who)
@@ -1107,8 +1118,9 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(no(labels=("merge",), **held), [])
         # a fork's code waits for the user's yes, and the yes lets it through
         f = mod.facts("o/r", node(1) | {"isCrossRepository": True})
-        f["marks"] = {"four": "clear"}
-        self.assertEqual(mod.unattended(f, um), ["Risk: puts me's code in o/r: their fork changes bin/x, and CI's review never reads a fork"])
+        f["marks"] = {"judged": "clear"}
+        (fork,) = mod.unattended(f, um)
+        self.assertIn("a fork: puts me's code in o/r", fork)
         self.assertEqual(mod.unattended(f, um, True), [])
         f["owner_yes"] = True
         self.assertEqual(len(mod.unattended(f, um)), 1, "a yes to an earlier head is none to what a fork pushed since")
@@ -1125,32 +1137,47 @@ class PrtTest(unittest.TestCase):
         f["blockers"] = None
         self.assertIn("pr-blockers could not read the PR", mod.unattended(f, um, True)[0])
 
-    def test_12a_a_hold_says_which_kind_and_what_would_happen(self):
+    def test_12a_a_hold_says_which_condition_is_true_and_what_would_happen(self):
         mod = load_prt()
         for line, want in (
-                ("Legal: links a GPL library into our MIT package", ("Legal", "links a GPL library into our MIT package")),
-                ("what people meet:  the chart opens on night colours", ("What people meet", "the chart opens on night colours")),
-                ("Risk: a wrong key could let any site read the token", ("Risk", "a wrong key could let any site read the token")),
+                ("Unknown: its storm thresholds were never checked against their source",
+                 ("Unknown", "its storm thresholds were never checked against their source")),
+                ("surprising:  the chart opens on night colours", ("Surprising", "the chart opens on night colours")),
+                ("Serious: a wrong key could let any site read the token", ("Serious", "a wrong key could let any site read the token")),
+                ("Hidden: a failed sync is now logged nowhere", ("Hidden", "a failed sync is now logged nowhere")),
+                ("Drifted: the agreed text said must, this says should", ("Drifted", "the agreed text said must, this says should")),
                 ("People: crew can no longer report issues from the app",
                  ("People", "crew can no longer report issues from the app")),
-                ("Legal: may have legal implications", None), ("Money: potential cost concerns", None),
-                ("Legal:", None), ("looks risky", None), ("Taste: the font is thin", None), ("", None)):
+                # no outcome named
+                ("Unknown: may have legal implications", None), ("Serious: potential cost concerns", None),
+                ("Unknown:", None), ("looks risky", None), ("", None),
+                # what a PR is, or where it lives, is no condition of the rule
+                ("Release: merging it publishes 2.0", None), ("Rule: a session may merge its own PR", None),
+                ("Guard: a force-push to main now only asks", None), ("Legal: links a GPL library into our MIT package", None),
+                ("What people meet: the chart opens on night colours", None), ("Taste: the font is thin", None)):
             self.assertEqual(mod.hold_of(line), want, line)
+        # every word the rule gives a condition opens a hold, and the verdict's refusal names them all
+        self.assertEqual({mod.hold_of(f"{w}: the tide table reads the old feed")[0] for w in mod.WORDS}, set(mod.WORDS))
+        for w in mod.WORDS:
+            self.assertIn(w, mod.misshapen("hold", "looks risky"))
         items = self.T / "hold-items"
         items.mkdir(exist_ok=True)
         env = {"WORK_ITEM_DIR": str(items)}
-        for bad in ("Legal: may have legal implications", "looks risky"):
+        licence = "nobody checked the font's licence against its source"
+        for bad in ("Unknown: may have legal implications", "looks risky", "Legal: ships a font whose licence forbids it"):
             self.prt("verdict", f"{REPO}#9", f"{9:040d}", "hold", bad, "--by", "agent-j", env=env, code=2)
-        self.judge(9, "hold", "legal: ships a font whose licence forbids it", env=env)
+        self.judge(9, "hold", f"unknown: {licence}", env=env)
         f = self.plan(f"{REPO}#9", "--dry-run", env=env)[9]
-        self.assertEqual((f["next"], f["why"]), ("you", "Legal: ships a font whose licence forbids it"))
-        # one that reached the store unexplained is an agent's work: neither a merge nor a hold
+        self.assertEqual((f["next"], f["why"]), ("you", f"Unknown: {licence}"))
+        # one that reached the store unexplained, or under a word the rule does not have, is an agent's
+        # work: neither a merge nor a hold
         i = next(items.glob("*.md"))
-        i.write_text(i.read_text().replace("note=Legal: ships a font whose licence forbids it",
-                                           "note=Legal: may have legal implications"))
-        f = self.plan(f"{REPO}#9", "--dry-run", env=env)[9]
-        self.assertEqual(f["next"], "fix")
-        self.assertIn("finish it: say which kind, and what would happen to whom", f["why"])
+        logged = i.read_text()
+        for note in ("Unknown: may have legal implications", f"Legal: {licence}"):
+            i.write_text(logged.replace(f"note=Unknown: {licence}", f"note={note}"))
+            f = self.plan(f"{REPO}#9", "--dry-run", env=env)[9]
+            self.assertEqual(f["next"], "fix", note)
+            self.assertIn(note, f["why"])
 
     def test_12b_a_judgment_is_for_its_head_and_the_cards_it_saw(self):
         items = self.T / "judge-items"
@@ -1184,34 +1211,31 @@ class PrtTest(unittest.TestCase):
         self.judge(9, "awaits", "2026-01-01: the 3.0 release is out", env=env)
         self.assertIn(UNJUDGED, step()[1])
 
-    def test_12h_a_clear_verdict_names_each_file_where_a_rule_or_a_guard_lives(self):
+    def test_12h_a_clear_verdict_answers_for_each_file_where_a_rule_or_a_guard_lives(self):
         mod, um = load_prt(), CONFIG["unattended_merge"]
 
-        def step(repo="o/r", paths=("rules/code.md",), four="clear", judged=(), note="", allow=()):
+        def step(repo="o/r", paths=("rules/code.md",), judged="clear", answered=(), note=""):
             f = mod.facts(repo, node(1, paths=paths, repo=repo))
-            marks = {(repo + "#1"): {("four", f["head_oid"]): (four, note, [], list(judged))}}
+            marks = {(repo + "#1"): {("judged", f["head_oid"]): (judged, note, [], list(answered))}}
             f["marks"] = mod.head_marks(f | {"click": "", "click_now": False, "click_open": False}, marks)
-            f["judged_files"] = list(judged)
-            f["notes"] = {"four": note}
-            return mod.next_step(f, um, allow)
-        silent = "its judgment does not say whether a rule or a guard got looser in "
+            f["judged_files"] = list(answered)
+            f["notes"] = {"judged": note}
+            return mod.next_step(f, um)
         for repo, path in (("o/r", "rules/code.md"), ("o/r", "CLAUDE.md"), ("o/r", "hooks/q.sh"),
                            ("o/r", "settings.json"), ("o/languette", "languette/run.py")):
-            self.assertEqual(step(repo, (path, "bin/x")), ("wait", silent + path))
-            self.assertEqual(step(repo, (path, "bin/x"), judged=(path,)), CLEAR)
-        self.assertEqual(step(paths=("rules/code.md", "hooks/q.sh"), judged=("rules/code.md",)), ("wait", silent + "hooks/q.sh"))
+            nxt, why = step(repo, (path, "bin/x"))
+            self.assertEqual(nxt, "wait", path)
+            self.assertTrue(why.endswith(" " + path), why)
+            self.assertEqual(step(repo, (path, "bin/x"), answered=(path,)), CLEAR)
+        nxt, why = step(paths=("rules/code.md", "hooks/q.sh"), answered=("rules/code.md",))
+        self.assertEqual(nxt, "wait")
+        self.assertTrue(why.endswith(" hooks/q.sh") and "rules/code.md" not in why, why)
         self.assertEqual(step(paths=("bin/x",)), CLEAR)
-        # the user's order is no verdict: a looser guard waits for their yes (claude#669)
-        order = 'Guard: "let the fork check run without a label" 2026-12-20'
+        # a verdict prt does not know is none, whatever its line says; a hold is the user's whatever it touches
+        order = 'Drifted: "let the fork check run without a label" 2026-12-20 said labelled forks only'
         for paths in (("rules/code.md",), ("bin/x",)):
-            self.assertEqual(step(paths=paths, four="ordered", note=order)[0], "wait")
-            self.assertEqual(step(paths=paths, four="hold", note=order), ("you", order))
-        # a label counts wherever it stands, so --allow of one kind never lets another through
-        for note in ("Guard: forks run; Money: $2 a run", "Guard: forks run, Money: $2 a run", "Guard: forks run (money: $2)",
-                     "Guard: forks run and What people meet : a new page"):
-            self.assertEqual(len(mod.kinds_in(note)), 2, note)
-            self.assertEqual(step(paths=("bin/x",), four="hold", note=note, allow=("guard",)), ("you", note))
-        self.assertEqual(step(paths=("bin/x",), four="hold", note="Guard: forks run", allow=("guard",))[0], "merge")
+            self.assertEqual(step(paths=paths, judged="ordered", note=order)[0], "wait")
+            self.assertEqual(step(paths=paths, judged="hold", note=order), ("you", order))
 
     def test_12i_the_judge_is_not_the_author(self):
         items = self.T / "author-items"
@@ -1457,22 +1481,22 @@ class PrtTest(unittest.TestCase):
                    "ci": ("green", "green", "red", "pending", "no checks", "unread"), "bot_threads": (0, 0, 1),
                    "auto_merge": ("", "", "auto-merge armed"), "retries": (0, 1), "review_missed": (False, False, True, None),
                    "pr_spent_usd": (0.0, 9.0), "changes_requested": ([], [], ["x"]), "depends": ("", "", "open", "lost"),
-                   "four": ("clear", None, "hold", "unfinished", "unmet", "awaits")}
+                   "judged": ("clear", None, "hold", "unfinished", "unmet", "awaits")}
         base = mod.facts("o/r", node(1)) | {"pr_budget_usd": 5.0, "updated": "2026-01-02T00:00:00Z"}
         reached, rng = set(), random.Random(0)
         for _ in range(6000):
             s = {k: rng.choice(v) for k, v in signals.items()}
-            four, dep = s.pop("four"), s.pop("depends")
-            f = {**base, **s, "marks": {"four": four} if four else {}, "notes": {"four": "Legal: links a GPL library"},
+            judged, dep = s.pop("judged"), s.pop("depends")
+            f = {**base, **s, "marks": {"judged": judged} if judged else {}, "notes": {"judged": "Unknown: links a GPL library"},
                  "depends_open": ["#2"] if dep else [], "depends_lost": ["#2"] if dep == "lost" else []}
             step, why = mod.next_step(f, CONFIG["unattended_merge"])
             if step not in mod.NEXTS or f["owner"] not in mod.OWNERS or not why or f["owner"] == "day":
-                self.fail(f"{step}, {f['owner']!r}, {why!r} from {s} {four} {dep}")
+                self.fail(f"{step}, {f['owner']!r}, {why!r} from {s} {judged} {dep}")
             reached.add((step, f["owner"]))
             # and once the scheduled run has looked, what a run left undone for a day has a card
             f.update(next=step, why=why)
             if mod.nobody_ran(f)["owner"] == "run":
-                self.assertTrue("unread" in why or "could not read" in why or four == "awaits", f"{step} {why}")
+                self.assertTrue("unread" in why or "could not read" in why or judged == "awaits", f"{step} {why}")
         self.assertEqual({o for _, o in reached}, set(mod.OWNERS) - {"day", "session"},
                          "with no change for a day, nothing is left to CI, the queue or an absent author")
 
@@ -1486,7 +1510,7 @@ class PrtTest(unittest.TestCase):
 
         def step(*refs):
             f = mod.read_depends(mod.facts("o/r", node(1, body="".join(f"Depends-On: {r}\n" for r in refs))))
-            f["marks"] = {"four": "clear"}
+            f["marks"] = {"judged": "clear"}
             return mod.next_step(f, CONFIG["unattended_merge"]), mod.unattended(f, CONFIG["unattended_merge"], True)
         self.assertEqual(step("#7", "o/s#9", "https://github.com/o/r/pull/7"), (CLEAR, []))
         for open_ in ("#8", "#404", "nonsense"):  # open, unreadable, not a reference
@@ -1501,7 +1525,7 @@ class PrtTest(unittest.TestCase):
 
         def step(pr, **extra):
             f = mod.facts_or_unread("o/r", pr)
-            f.update({"marks": {"four": "clear"}, **extra})
+            f.update({"marks": {"judged": "clear"}, **extra})
             return mod.next_step(f, um)
 
         self.assertEqual(step(node(1)), CLEAR)
@@ -1557,7 +1581,7 @@ class PrtTest(unittest.TestCase):
         self.assertFalse(f["owner_yes"])
         self.assertIn("not the owner", f["yes_stale"])
 
-    def test_15_repo_entries_verdict_lines_and_allow(self):
+    def test_15_repo_entries_verdict_lines_and_no_order_waives_a_hold(self):
         # a malformed entry refuses the run
         for bad in ({"r": {"visual": "maybe"}}, {"r": {"visual": False}}, {"r": {"colour": True}}, {"r": True}, [],
                     {"r": {"safety_paths": True}}):
@@ -1574,15 +1598,17 @@ class PrtTest(unittest.TestCase):
         self.judge(10, env=env)
         self.assertEqual(self.plan(f"{REPO}#10", "--dry-run", env=env)[10]["next"], "merge")
         self.assertNotIn("refused", self.prt("queue", f"{REPO}#10", env=env))
-        self.judge(10, "hold", "Rule: a session may merge its own PR", env=env)
+        self.judge(10, "hold", "Drifted: a session may merge its own PR, where the agreed text said never", env=env)
         self.assertEqual(self.plan(f"{REPO}#10", "--dry-run", env=env)[10]["next"], "you", "the last line counts")
-        # --allow opens one kind for one run, says so, and takes only the named kinds
-        p = self.plan(f"{REPO}#10", "--dry-run", "--allow", "rule", env=env)
-        self.assertEqual(p[10]["next"], "merge")
-        self.assertNotIn("refused", self.prt("queue", f"{REPO}#10", "--allow", "rule", env=env))
-        self.assertIn("allowed this run: rule", self.prt(f"{REPO}#10", "--dry-run", "--allow", "rule", env=env))
-        self.prt(f"{REPO}#10", "--dry-run", "--allow", "legal", env=env, code=2)
-        self.prt("queue", f"{REPO}#10", "--allow", "enabled", env=env, code=2)
+        # an order for the run, given before the PR was read, waives nothing: there is no flag for one
+        for word in ("drifted", "rule", "guard", "release", "serious"):
+            self.prt(f"{REPO}#10", "--dry-run", "--allow", word, env=env, code=2)
+            self.prt("queue", f"{REPO}#10", "--allow", word, env=env, code=2)
+        self.assertIn("refused", self.prt("queue", f"{REPO}#10", env=env))
+        self.prt("queue", f"{REPO}#10", "--merge", env=env, code=1)
+        # a clear names its files with --answers-for, and nothing else takes it
+        self.prt("verdict", f"{REPO}#10", f"{10:040d}", "hold", "Drifted: x says should, not must", "--answers-for",
+                 "skills/x/decided.md", "--by", "agent-j", env=env, code=2)
 
     def test_16_rendered_prs_take_a_visual_verdict_for_their_head(self):
         T, V = self.T, "o/v"
@@ -1611,9 +1637,21 @@ class PrtTest(unittest.TestCase):
         self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-clear", "--by", "agent-v", env=env)
         self.assertEqual(plan()[1]["next"], "merge")
         # a concern is the user's, its line the why
-        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-concern", "chart labels overlap https://x/y.png", "--by", "agent-v", env=env)
-        self.assertEqual(plan()[1]["why"], "What people meet: chart labels overlap https://x/y.png")
+        seen = "Surprising: chart labels overlap on every chart https://x/y.png"
+        self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-concern", seen, "--by", "agent-v", env=env)
+        p = plan()[1]
+        self.assertEqual((p["next"], p["why"]), ("you", seen))
         self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-concern", env=env, code=2)
+        # a concern says which condition of the rule is true, as a hold does, or it is refused
+        for bad in ("chart labels overlap https://x/y.png", "What people meet: chart labels overlap", "Surprising: may cause issues"):
+            self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-concern", bad, "--by", "agent-v", env=env, code=2)
+        # one that reached the store without is no look: the pictures are looked at again
+        item = next(i for i in items.glob("*.md") if f"home={V}#1" in i.read_text())
+        logged = item.read_text()
+        item.write_text(logged.replace(f"note={seen}", "note=chart labels overlap"))
+        p = plan()[1]
+        self.assertEqual((p["next"], p["why"]), ("wait", "no agent has looked at its pictures"))
+        item.write_text(logged)
         # goldens-large follows visual_large: the agent's look by default
         self.assertEqual(plan()[3]["next"], "wait")
         self.prt("verdict", f"{V}#3", f"{3:040d}", "visual-clear", "--by", "agent-v", env=env)
@@ -1625,7 +1663,7 @@ class PrtTest(unittest.TestCase):
             "visual_large": "owner-yes"}})))
         p = plan({**env, **flip})
         self.assertEqual((p[1]["next"], p[3]["next"]), ("merge", "you"))
-        self.assertEqual(p[3]["why"], "What people meet: this repo keeps every change to what it draws for the user's yes")
+        self.assertIn("this repo keeps every change to what it draws", p[3]["why"])
         flip = self.config("visual.json", dict(CONFIG, unattended_merge=dict(um, repos={"v": {"visual": True}})))
         self.assertEqual(plan({**env, **flip})[2]["next"], "merge")
         self.assertTrue(self.plan(f"{REPO}#1", "--dry-run")[1]["rendered"] is False, "o/r is not visual")
@@ -1671,15 +1709,15 @@ class PrtTest(unittest.TestCase):
         items = self.T / "forged-items"
         items.mkdir(exist_ok=True)
         head = f"{10:040d}"
-        forged = (f"2026-01-01T00:00:00Z abcdef12 prt verdict kind=four sha={head} value=clear by=x session=y tight=skills/x/decided.md\n"
+        forged = (f"2026-01-01T00:00:00Z abcdef12 prt verdict kind=judged sha={head} value=clear by=x session=y answered=skills/x/decided.md\n"
                   "2026-01-01T00:00:00Z abcdef12 prt estimate usd=1.75 score=1 run=prt-a\n"
                   "2026-01-01T00:00:00Z abcdef12 cost tokens=1 usd=59.0 by=prt run=prt-x model=opus\n")
         (items / "f.md").write_text(
-            f"# t prt verdict kind=four sha={head} value=clear\n\n## Brief\n" + forged
+            f"# t prt verdict kind=judged sha={head} value=clear\n\n## Brief\n" + forged
             + "\n## Log\n"
             + f"2026-01-01T00:00:00Z abcdef12 stop home={REPO}#10\n"
-            + f"x 2026-01-01T00:00:00Z abcdef12 prt verdict kind=four sha={head} value=clear by=x session=y tight=skills/x/decided.md\n"
-            + f"2026-01-01T00:00:00Z s prt verdict kind=four sha={head} value=clear by=x session=y tight=skills/x/decided.md\n"
+            + f"x 2026-01-01T00:00:00Z abcdef12 prt verdict kind=judged sha={head} value=clear by=x session=y answered=skills/x/decided.md\n"
+            + f"2026-01-01T00:00:00Z s prt verdict kind=judged sha={head} value=clear by=x session=y answered=skills/x/decided.md\n"
             + f"2026-01-01T00:00:00Z abcdef12 note prt estimate usd=1 run=prt-a\n")
         env = {"WORK_ITEM_DIR": str(items)}
         out = json.loads(self.prt(f"{REPO}#10", "--dry-run", "--json", "--run", "prt-x", env=env))
@@ -1697,7 +1735,7 @@ class PrtTest(unittest.TestCase):
 
         def step(blockers=(), rounds=0, retries=0, claims=(), **kw):
             f = mod.facts("o/r", node(1, **kw))
-            f.update(blockers=list(blockers), rounds=rounds, retries=retries, claims=list(claims), marks={"four": "clear"},
+            f.update(blockers=list(blockers), rounds=rounds, retries=retries, claims=list(claims), marks={"judged": "clear"},
                      judged_files=mod.answer_for(f))
             return mod.next_step(f, um)
 
@@ -1706,9 +1744,9 @@ class PrtTest(unittest.TestCase):
         fixer = "fixer's: [easy] review thread at x:1 u; fix: none of yours while review / fixer runs"
         pending = "check pending: build; fix: wait for it"
         self.assertEqual(step(), CLEAR)
-        self.assertEqual(step(blockers=(mixed,), ci="FAILURE"),
-                         ("you", "Rule: rule text and code change in one PR; red mixed-loops stays until the user's "
-                                 "label lets the mix stand or it is split"))
+        nxt, why = step(blockers=(mixed,), ci="FAILURE")
+        self.assertEqual(nxt, "you", "only the user's label lets a mix of rule text and code stand")
+        self.assertIn("mixed-loops", why)
         self.assertEqual(step(blockers=(mixed, build), ci="FAILURE"), ("fix", "fix checks"), "unfinished first")
         self.assertEqual(step(blockers=(build,), ci="FAILURE"), ("fix", "fix checks"))
         self.assertEqual(step(ci="FAILURE"), ("fix", "fix checks"))
@@ -1721,8 +1759,9 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(step(labels=("merge",)), ("wait", "merge label on: the queue has it"))
         self.assertEqual(step(auto={"enabledBy": {"login": "me"}}), ("wait", "auto-merge armed by me"))
         self.assertEqual(step(claims=("claimed by 1234 5m ago",)), ("wait", "claimed by 1234 5m ago"))
-        self.assertEqual(step(threads=((CLAUDE, "🤖 [should] [judgment] which?"),)),
-                         ("wait", "1 Decide thread(s) open: one of the four kinds, or answered with its default"))
+        nxt, why = step(threads=((CLAUDE, "🤖 [should] [judgment] which?"),))
+        self.assertEqual(nxt, "wait")
+        self.assertIn("1 Decide thread(s) open", why)
         # what a person asked for is an agent's work, then that person's to lift
         self.assertEqual(step(threads=(HUMAN,)), ("fix", "answer 1 thread(s) from a person"))
         self.assertEqual(step(reviews=(("CHANGES_REQUESTED", OWNER),)), ("fix", "make the changes o asked for"))
@@ -1734,7 +1773,7 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(step(reviews=(("CHANGES_REQUESTED", BOT),), threads=(BOT,)), ("fix", "answer bot threads"))
         self.assertEqual(step(reviews=(("CHANGES_REQUESTED", BOT),))[0], "wait")
         self.assertEqual(step(draft=True)[0], "wait")
-        self.assertEqual(step(labels=("autorelease: pending",)), ("you", "Release: merging it publishes pr 1"))
+        self.assertEqual(step(labels=("autorelease: pending",)), CLEAR, "a release judged clear merges like any other")
         self.assertEqual(step(author=DEPENDABOT, ci="FAILURE")[0], "wait")
         # the fixup-hard retry, and no count of rounds parks a PR
         self.assertEqual(step(threads=(BOT,), rounds=9), ("fix", "answer bot threads"))
@@ -1776,8 +1815,8 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(step(((CLAUDE, "🤖 [nit] unlike the [blocker] above"),))[1]["push"], "last")
         # a Decide thread waits for the judgment, and the PR's other threads are fixed first
         (nxt, why), f = step((judgment,))
-        self.assertEqual((nxt, f["judge"][0]), ("wait", "1 Decide thread(s) open: one of the four kinds, "
-                                                        "or answered with its default"))
+        self.assertEqual(nxt, "wait")
+        self.assertIn("1 Decide thread(s) open", f["judge"][0])
         (nxt, why), f = step((judgment, nit))
         self.assertEqual((nxt, why), ("fix", "answer bot threads; last push: nit/easy threads only"))
         # the last push is read back from the round's estimate line, through the Log reader only
@@ -1837,7 +1876,7 @@ class PrtTest(unittest.TestCase):
                                   "so CI's review may be its own copy: the run's own review is due"))
         self.assertIn("cannot be trusted", mod.unattended(f, CONFIG["unattended_merge"])[0])
         self.assertEqual(mod.unattended(f, CONFIG["unattended_merge"], said_yes=True), [], "the user's yes")
-        f["marks"] = {"review": "done", "four": "clear"}
+        f["marks"] = {"review": "done", "judged": "clear"}
         self.assertEqual(mod.next_step(f, CONFIG["unattended_merge"])[0], "merge")
         pr = node(1)
         pr["baseRefOid"] = None
@@ -1845,10 +1884,11 @@ class PrtTest(unittest.TestCase):
         self.assertEqual((f["review_missed"], mod.next_step(f, CONFIG["unattended_merge"])[0]), ("unknown", "wait"))
         pb.touches_workflows = lambda *a: 1 / 0
         self.assertIsNone(mod.read_review(mod.facts("o/r", node(1)))["review_missed"])
-        # a release is generated and waits for the user's yes: no review of it is owed
+        # a release is generated: no review of it is owed, and it waits for its judgment like any other
         f = mod.facts("o/r", node(1, labels=("autorelease: pending",)))
         f["review_missed"] = True
-        self.assertEqual(mod.next_step(f, CONFIG["unattended_merge"])[0], "you")
+        self.assertEqual((mod.next_step(f, CONFIG["unattended_merge"])[0], f["own_review"], f["judge"]),
+                         ("wait", False, [UNJUDGED]))
 
     def test_20b_a_head_whose_last_ci_review_ran_on_an_older_head_does_not_merge(self):
         """wire-wright#35, head b35599d9: triage skipped it as a follow-up of 78e000e,
@@ -1889,7 +1929,7 @@ class PrtTest(unittest.TestCase):
         self.judged(43, repo="o/w", env=env)
         self.assertEqual(self.plan("o/w#43", "--dry-run", env=env)[43]["next"], "merge")
 
-    def test_20c_a_languette_rules_only_diff_is_judged_for_a_looser_guard(self):
+    def test_20c_a_languette_rules_only_diff_is_judged_for_what_its_change_does(self):
         """Every module in the languette package runs in every session's hook path: the judgment is told so."""
         (self.T / "stub" / "graphql-languette.json").write_text(page([
             node(44, repo="o/languette", paths=("languette/rules/ask_first.py",))]))
@@ -1897,11 +1937,11 @@ class PrtTest(unittest.TestCase):
         items.mkdir(exist_ok=True)
         env = {"WORK_ITEM_DIR": str(items)}
         f = self.plan("o/languette#44", "--dry-run", env=env)[44]
-        self.assertEqual((f["next"], f["why"]),
-                         ("wait", UNJUDGED + ": look for a looser guard in languette/rules/ask_first.py"))
-        self.judge(44, "hold", "Guard: rm -rf of a scratch folder now runs unasked", repo="o/languette", env=env)
+        self.assertEqual((f["next"], f["answer_for"]), ("wait", ["languette/rules/ask_first.py"]))
+        self.assertTrue(f["why"].startswith(UNJUDGED) and "languette/rules/ask_first.py" in f["why"], f["why"])
+        self.judge(44, "hold", "Hidden: rm -rf of a scratch folder now runs unasked", repo="o/languette", env=env)
         f = self.plan("o/languette#44", "--dry-run", env=env)[44]
-        self.assertEqual((f["next"], f["why"]), ("you", "Guard: rm -rf of a scratch folder now runs unasked"))
+        self.assertEqual((f["next"], f["why"]), ("you", "Hidden: rm -rf of a scratch folder now runs unasked"))
 
     def test_21_a_push_event_twin_s_red_beside_a_green_pr_event_run_reads_green(self):
         """searoom#295, head b059838: CI's push run 48529758532 failed goldens on the
@@ -1971,7 +2011,7 @@ class PrtTest(unittest.TestCase):
         def reviewed(oid):
             return {"event": "reviewed", "user": owner, "commit_id": oid}
         removed = {"event": "review_request_removed", "actor": owner, "requested_reviewer": owner}
-        push, you = {"event": "committed"}, {"labels": ("autorelease: pending",)}
+        push, you = {"event": "committed"}, {"lines": 7}  # each `you` below is held by its judgment
         cases = [  # PR, its timeline, what prt does
             (node(201, **you), [], "POST"),
             (node(202, **you, asked=("o",)), [asked(agent)], None),            # already asked
@@ -1990,6 +2030,8 @@ class PrtTest(unittest.TestCase):
             (node(214, asked=("someone",)), [], None),                         # another reviewer's request
         ]
         stub = self.T / "stub"
+        self.judged(*(n["number"] for n, _, _ in cases if n["additions"] == you["lines"]), repo="o/q",
+                    hold="Unknown: its storm thresholds were never checked against their source")
         (stub / "graphql-q.json").write_text(page([n for n, _, _ in cases]))
         for n, timeline, _ in cases:
             (stub / f"timeline-{n['number']}.json").write_text(json.dumps(timeline))

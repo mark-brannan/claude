@@ -6,10 +6,11 @@
 #
 #   prt [<scope>] [<ref>...] [--run <id>] [--cap N] [--budget USD] [--dry-run] [--json]
 #       the plan. Each PR gets one `next`, from its signals alone:
-#         merge  finished, and an agent that did not write it found none of
-#                the four kinds that reach the user (rules/code.md, "PR
-#                ownership"; unattended() here, with config.json's
-#                unattended_merge for what a repo keeps to itself)
+#         merge  finished, and an agent that did not write it found nothing
+#                in it that waits for the user: no condition of
+#                rules/code.md, "PR ownership", is true of what it does
+#                (unattended() here, with config.json's unattended_merge
+#                for what a repo keeps to itself)
 #         fix    an agent can move it: a conflict, a red check, bot threads,
 #                a person's thread, changes a person asked for on this head,
 #                unsigned commits, what a judgment found unfinished, or a
@@ -35,13 +36,15 @@
 #                verdict) or whose review cannot be trusted (a fork, no
 #                base, a workflow edit): `own_review`, the run's own
 #                review of that head is due. A clean head nobody has judged
-#                for the four kinds waits too: `judge` says what the agent
+#                against that rule waits too: `judge` says what the agent
 #                that judges it looks for. So does a draft, a red branch a
 #                bot regenerates, and a condition of the user's not yet met
-#         you    finished, and it carries one of the four kinds: `why` is the
-#                kind's label and what would happen (`Legal: links a GPL
-#                library into our MIT package`). Never for the files it
-#                touches, for being unfinished, or for an answered card
+#         you    finished, and a condition of that rule is true of what it
+#                does: `why` is the rule's word for it and what would happen
+#                (`Unknown: its storm thresholds were never checked against
+#                their source`), or what the user said of that PR or repo.
+#                Never for the files it touches, for being unfinished, or
+#                for an answered card
 #         park   it still has work and its logged spend over all runs (the
 #                `cost` lines on its item, and the estimate of each round
 #                with no cost line) reached limits.prt.pr_budget_usd,
@@ -97,19 +100,20 @@
 #       alone, on the PR's item. --session <id> names the session that judged
 #       (default: this one); one that signed or pushed the PR is refused.
 #       bin/pr-judge judges and logs in one step:
-#         clear [--not-looser <path>]...
-#                                it carries none of the four kinds, and no rule
-#                                or guard in that file changed in the loose
-#                                direction. Every file the plan's `answer_for`
+#         clear [--answers-for <path>]...
+#                                no condition of the rule is true of what it
+#                                does, nor of what its change to that file
+#                                does. Every file the plan's `answer_for`
 #                                names needs its own (`*`: those past the
 #                                hundred GitHub lists), or it does not merge
-#         hold "<Label>: <why>"  it carries one: the label is one of LABELS,
-#                                the why is what would happen, and to whom or
-#                                what. A hedge ("may have legal
-#                                implications") is refused: until someone
-#                                knows, the PR is unfinished
+#         hold "<Word>: <why>"   one is true of it: the word is the rule's
+#                                own for that condition (WORDS), the why is
+#                                what would happen, and to whom or what. A
+#                                hedge ("may have legal implications") is
+#                                refused: until someone knows, the PR is
+#                                unfinished
 #         unfinished "<what>"    work an agent can still do, finding out what
-#                                a suspected kind would do included
+#                                a suspected condition would do included
 #         unmet "<the one thing to do> why you: <what an agent lacks>
 #                why this: <link to the condition> est: <n> min"
 #                                a condition the user set that only they can
@@ -118,14 +122,12 @@
 #         awaits "<YYYY-MM-DD>: <event>"
 #                                a condition nobody can hurry: judged again
 #                                from that date
-#         visual-clear, visual-concern "<line>"
-#                                a look at a rendered PR's pictures
+#         visual-clear, visual-concern "<Word>: <line>"
+#                                a look at a rendered PR's pictures. A concern
+#                                is a hold, and its line takes a hold's shape
 #         reviewed               the run's own critical review of a head CI's
 #                                review never covered
-#   --allow <kind> (repeatable; rule, guard, release), on the plan and on
-#       queue: that kind needs no yes in this run, only when the user's order
-#       for the run says so.
-#   prt queue <o/r#n> [--merge] [--said-yes] [--allow <kind>]...
+#   prt queue <o/r#n> [--merge] [--said-yes]
 #       print the PR's `label merge` line with what unattended() finds
 #       against it; put the merge label on, as the agent App, only with
 #       --merge, and only when it finds
@@ -222,19 +224,17 @@ def dollars(key, way_out=""):
     return float(v)
 
 
-# The unattended_merge block's keys and what each may hold: what a repo keeps
-# to itself past the four kinds. A rendered PR's pictures take an agent's look
+# The unattended_merge block's keys and what each may hold: what the user has
+# said of a repo, past the rule. A rendered PR's pictures take an agent's look
 # ("agent-check"), the repo owner's yes on the PR ("owner-yes", as read_yes
 # reads it), or neither (true).
 VISUAL = (True, "owner-yes", "agent-check")
 UNATTENDED_KEYS = {"enabled": "bool", "visual": VISUAL, "visual_large": VISUAL}
 
-# The labels of the four kinds that reach the user (rules/code.md, "PR
-# ownership"): the first kind's parts, then a rule, a guard, a release.
-LABELS = ("Money", "Risk", "Legal", "People", "What people meet", "What it teaches", "Reversal",
-          "Rule", "Guard", "Release")
-# The kinds --allow may open for one run.
-ALLOWABLE = ("rule", "guard", "release")
+# The word that opens a hold's line: the rule's own for each condition under
+# which a finished PR waits for the user (rules/code.md, "PR ownership"). The
+# rule says what each means; nothing here does.
+WORDS = ("Serious", "Hidden", "Surprising", "Drifted", "Unknown", "People")
 # "May have legal implications": a why that names no outcome.
 HEDGE = re.compile(r"\b(may|might|could|possibl[ey]|potential(ly)?)\b.{0,40}"
                    r"\b(implications?|concerns?|issues?|problems?|impacts?|consequences|ramifications)\b", re.I)
@@ -264,18 +264,12 @@ def plain(text):
 
 
 def hold_of(line):
-    """(label, why) of a hold's `<Label>: <why>`, or None where the label is
-    not one of LABELS or nothing says what would happen."""
-    label, _, why = (line or "").partition(":")
-    label = next((l for l in LABELS if l.lower() == label.strip().lower()), None)
+    """(word, why) of a hold's `<Word>: <why>`, or None where the word is not
+    one of WORDS or nothing says what would happen."""
+    word, _, why = (line or "").partition(":")
+    word = next((w for w in WORDS if w.lower() == word.strip().lower()), None)
     why = " ".join(why.split())
-    return (label, why) if label and why and not HEDGE.search(why) else None
-
-
-def kinds_in(hold):
-    """The lowered labels a hold names, wherever they stand in it: a PR that
-    carries two kinds says both, so --allow of one never passes the other."""
-    return {l.lower() for l in LABELS if re.search(rf"(?<!\w){l}\s*:", hold, re.I)}
+    return (word, why) if word and why and not HEDGE.search(why) else None
 
 
 def check_criteria(um, where, partial=False):
@@ -456,16 +450,12 @@ def all_repos(owner):
 
 def parse_scope(args, flags=()):
     o = {"repos": [], "project": "", "all": False, "owner": "", "cap": None, "dry": False,
-         "json": False, "refs": [], "run": "", "budget": None, "allow": []}
+         "json": False, "refs": [], "run": "", "budget": None}
     while args:
         a = args.pop(0)
         if "refs" in flags and ref_of(a):
             ow, name, n = ref_of(a)
             o["refs"].append(f"{ow}/{name}#{n}")
-        elif a == "--allow" and "allow" in flags and args:
-            if args[0] not in ALLOWABLE:
-                die(f"--allow {args[0]} is not one of " + ", ".join(ALLOWABLE))
-            o["allow"].append(args.pop(0))
         elif a == "--run" and "run" in flags and args:
             if not re.fullmatch(r"prt-[\w.-]+", args[0]):
                 die(f"--run {args[0]} is not a prt run id")
@@ -1058,8 +1048,8 @@ def read_review(f):
 def unreviewed(f):
     """Why this head has no review a hand-off may rest on, or '': CI's review
     never covered it, or cannot be trusted, and the run's own review has not
-    been recorded for it. A release PR is generated and waits for the user's
-    yes, so no review of it is owed."""
+    been recorded for it. A release PR is generated from commits already on
+    the base, so no review of it is owed: it is judged, like any other."""
     if f["release"]:
         return ""
     if f["review_missed"] is None:
@@ -1205,33 +1195,35 @@ def unfinished(f):
 
 def unmet(f):
     """The user's condition on this head that does not hold yet, or ''."""
-    note, four = f["notes"].get("four") or "?", f["marks"].get("four")
+    note, judged = f["notes"].get("judged") or "?", f["marks"].get("judged")
     if f["yes_head"]:
         return ""
-    if four == "awaits":
+    if judged == "awaits":
         return f"a condition the user set is not met: until {note}"
-    return f"a condition only the user can meet: {re.split(' why you: | card:', note)[0]}" if four == "unmet" else ""
+    return f"a condition only the user can meet: {re.split(' why you: | card:', note)[0]}" if judged == "unmet" else ""
 
 
-def holds(f, um, allow=()):
-    """Each reason a finished PR waits for the user's yes, as `<Label>: <why>`:
-    the kind an agent's judgment found, a release, a fork's code, and what a
-    repo's config keeps for them. Their yes on the PR clears them."""
+def holds(f, um):
+    """Each reason a finished PR waits for the user's yes. From the rule, as
+    `<Word>: <why>`: the condition an agent's judgment, or its look at the
+    pictures, found true of what the PR does. Past the rule: a fork's code,
+    and what the user said of the repo in config. Nothing is held for what it
+    is (a release, a rule's text, a guard) or for the files it touches. Their
+    yes on the PR clears every one."""
     c, out = criteria(um, f["repo"]), []
     if not c["enabled"]:
         out.append("unattended merge is off in config")
-    found = hold_of(f["notes"].get("four")) if f["marks"].get("four") == "hold" else None
-    if found and not kinds_in(": ".join(found)) <= set(allow) and not f["yes_head"]:
+    found = hold_of(f["notes"].get("judged")) if f["marks"].get("judged") == "hold" else None
+    if found and not f["yes_head"]:
         out.append(": ".join(found))
-    if f.get("rendered") and f["marks"].get("visual") == "concern" and not f["yes_head"]:
-        out.append("What people meet: " + (f["notes"].get("visual") or "?"))
-    if f["release"] and not f["owner_yes"] and "release" not in allow and not (found and found[0] == "Release"):
-        out.append(f"Release: merging it publishes {f['title'].split('release ')[-1]}")
+    seen = hold_of(f["notes"].get("visual")) if f.get("rendered") and f["marks"].get("visual") == "concern" else None
+    if seen and not f["yes_head"]:
+        out.append(": ".join(seen))
     if f["fork"] and not f["yes_head"]:  # a yes to older code never covers what a contributor pushed since
-        out.append(f"Risk: puts {f['author'] or 'an unknown author'}'s code in {f['repo']}: their fork changes "
+        out.append(f"a fork: puts {f['author'] or 'an unknown author'}'s code in {f['repo']}: their fork changes "
                    f"{f['touches'] or 'files nobody could list'}, and CI's review never reads a fork")
     if f.get("rendered") and not f["owner_yes"] and c[look_key(f)] == "owner-yes":
-        out.append("What people meet: this repo keeps every change to what it draws for the user's yes")
+        out.append("this repo keeps every change to what it draws for the user's yes")
     if out and f["yes_stale"]:
         out[-1] += f" ({f['yes_stale']})"
     return out
@@ -1242,37 +1234,39 @@ def look_key(f):
 
 
 def answer_for(f):
-    """The files a judgment answers for one by one: governing documents, hooks,
-    settings, permissions and a repo's own safety paths; `*` stands for the
-    files past the hundred GitHub lists."""
+    """The files a judgment answers for one by one, since a rule or a guard
+    lives there: governing documents, hooks, settings, permissions and a
+    repo's own safety paths; `*` stands for the files past the hundred GitHub
+    lists. The answer is the rule's: whether a condition of it is true of
+    what the change to that file does."""
     return sorted({*f["governing"], *f["safety"]}) + ["*"] * ("files unread" in f["desk"])
 
 
 def judge_due(f, um):
     """What an agent that did not write the PR still has to judge on this
-    head. Paths and ruling cards are in it as what to look for: neither
+    head. Paths and ruling cards are in it as where to look: neither
     decides anything here."""
     due = []
     if f["judgment_threads"]:
-        due.append(f"{f['judgment_threads']} Decide thread(s) open: one of the four kinds, or answered with its default")
+        due.append(f"{f['judgment_threads']} Decide thread(s) open: each is a hold, or answered with its default")
     if f["yes_head"]:
         return due
     new = [c for c in f["cards"] or [] if c not in f["judged_cards"]]
     bump = f["dependency"] and f["author"].removeprefix("app/").removesuffix("[bot]") in DEPENDENCY_BOTS
     if bump and not (new or f["governing"] or f["safety"]):
         return due + pictures_due(f, um)  # merges on green unread, as it always has
-    look = ([f"a changed rule in {' '.join(f['governing'])}"] if f["governing"] else []) \
-        + ([f"a looser guard in {' '.join(f['safety'])}"] if f["safety"] else []) \
+    look = ([f"what its change to governing text in {' '.join(f['governing'])} does"] if f["governing"] else []) \
+        + ([f"what its change to a guard in {' '.join(f['safety'])} does"] if f["safety"] else []) \
         + ([f"whether ruling card {' '.join(new)} is answered"] if new else []) \
         + (["what is new since the user's yes to an earlier head"] if f["approved_at"] else []) \
         + ([f"whether the user's condition holds now: their click card {f['click']} is "
             + ("still open" if f["click_open"] else "done")] if f["click"] else [])
-    judged = f["marks"].get("four")
+    judged = f["marks"].get("judged")
     if not judged or new:
         due.append(("a ruling card is newer than its judgment" if judged else
-                    "no agent has judged it for the four kinds") + (": look for " + "; ".join(look) if look else ""))
+                    "no agent has judged whether it waits for the user") + (": look for " + "; ".join(look) if look else ""))
     elif judged == "clear" and (silent := [p for p in answer_for(f) if p not in f["judged_files"]]):
-        due.append("its judgment does not say whether a rule or a guard got looser in " + " ".join(silent))
+        due.append("its judgment does not answer for " + " ".join(silent))
     return due + pictures_due(f, um)
 
 
@@ -1282,19 +1276,21 @@ def pictures_due(f, um):
             if f.get("rendered") and criteria(um, f["repo"])[look_key(f)] == "agent-check" and not looked else [])
 
 
-def unattended(f, um, said_yes=False, allow=()):
+def unattended(f, um, said_yes=False):
     """Every reason the PR may NOT merge with no one looking; empty means it
     may. The user's yes in the current turn (said_yes) waives all but an
-    unfinished PR."""
+    unfinished PR. No order given before the PR was read waives a hold: the
+    rule lets an earlier yes cover one only where it was given knowing what
+    the PR does, and that is the judgment's to weigh, PR by PR."""
     no = unfinished(f)
     if said_yes:
         return no
     if unreviewed(f):
         no.append(unreviewed(f) + ("" if f["review_missed"] is None else
                                    " and the run's own review has not run"))
-    if f["marks"].get("four") == "unfinished":
-        no.append(f"unfinished: {f['notes'].get('four') or '?'}")
-    return no + holds(f, um, allow) + judge_due(f, um)
+    if f["marks"].get("judged") == "unfinished":
+        no.append(f"unfinished: {f['notes'].get('judged') or '?'}")
+    return no + holds(f, um) + judge_due(f, um)
 
 
 def fix_work(f):
@@ -1307,7 +1303,7 @@ def fix_work(f):
             + ([f"answer {f['human_threads']} thread(s) from a person"] if f["human_threads"] else [])
             + (["make the changes " + ", ".join(f["asks_here"]) + " asked for"] if f["asks_here"] else [])
             + (["re-sign commits"] if any(l.startswith("unsigned commit") for l in lines) else [])
-            + (["finish it: " + (f["notes"].get("four") or "?")] if f["marks"].get("four") == "unfinished" else []))
+            + (["finish it: " + (f["notes"].get("judged") or "?")] if f["marks"].get("judged") == "unfinished" else []))
 
 
 def thread_work(f):
@@ -1331,14 +1327,14 @@ def push_mode(f):
 PUSH_WHY = {"last": "; last push: nit/easy threads only", "none": "; reply only, no push: the last push is made"}
 
 
-def next_step(f, um, allow=()):
+def next_step(f, um):
     """(next, why): merge, fix, wait, you or park, from the signals alone.
-    `you` is a finished PR that carries one of the four kinds; whatever is
-    unfinished is an agent's work or a wait. It also sets who has the PR
-    (OWNERS), the round's push mode, the fixer model's step up, and which
-    review or judgment is due."""
+    `you` is a finished PR that holds() finds a reason to keep for the user;
+    whatever is unfinished is an agent's work or a wait. It also sets who has
+    the PR (OWNERS), the round's push mode, the fixer model's step up, and
+    which review or judgment is due."""
     f.update(push="", gated=False, own_review=False, judge=[])
-    step, f["owner"], why = owned_step(f, um, allow)
+    step, f["owner"], why = owned_step(f, um)
     if f["owner"] == "day" and stalled(f):
         f["owner"] = "queue"
         why += f"; nothing has changed on it since {f['updated'][:10]}"
@@ -1365,7 +1361,7 @@ def stalled(f):
     return time.time() - calendar.timegm(at) > STALL_SECS
 
 
-def owned_step(f, um, allow):
+def owned_step(f, um):
     """(next, owner, why). Every return names its owner, a key of OWNERS."""
     if f["unread"]:
         return "wait", "run", ", ".join(f["unread"]) + " unread"
@@ -1413,10 +1409,10 @@ def owned_step(f, um, allow):
         return ("wait", "queue" if f["depends_lost"] else "parent",
                 f"depends on {', '.join(f['depends_open'])}, still open")
     if unmet(f):
-        return "wait", "click" if f["marks"]["four"] == "unmet" else "run", unmet(f)
+        return "wait", "click" if f["marks"]["judged"] == "unmet" else "run", unmet(f)
     guards = sorted({LABEL_GUARDS.match(l)[1] for l in lines if LABEL_GUARDS.match(l)})
     if guards:
-        return "you", "user", (f"Rule: rule text and code change in one PR; red {', '.join(guards)} stays until the "
+        return "you", "user", (f"rule text and code change in one PR; red {', '.join(guards)} stays until the "
                                "user's label lets the mix stand or it is split")
     owner = f["repo"].split("/")[0].lower()
     if any(a.lower() == owner for a in f["human_asks"]):
@@ -1435,20 +1431,20 @@ def owned_step(f, um, allow):
     if unreviewed(f):
         f["own_review"] = True
         return "wait", "run", unreviewed(f) + ": the run's own review is due"
-    held = holds(f, um, allow)
+    held = holds(f, um)
     if held:
         return "you", "user", "; ".join(held)
     f["judge"] = judge_due(f, um)
     f["answer_for"] = answer_for(f)
     if f["judge"]:
         return "wait", "run", "; ".join(f["judge"])
-    no = unattended(f, um, allow=allow)
+    no = unattended(f, um)
     if no:
         return "wait", "queue", "; ".join(no)
     return "merge", "run", "finished, and " + (
-        "it carries none of the four kinds" if f["marks"].get("four") == "clear"
+        "nothing in it waits for the user" if f["marks"].get("judged") == "clear"
         else "a dependency bump merges on green" if f["dependency"]
-        else "its kind is allowed this run or has the user's yes")
+        else "it has the user's yes")
 
 
 def score_cell(f):
@@ -1622,7 +1618,7 @@ def put_on_clicks(f):
     one, which replaces the card prt made for this PR's last condition. The
     PR's own item records which, so a card they finish asks for a fresh
     judgment instead of a second card."""
-    note = f["notes"]["four"]
+    note = f["notes"]["judged"]
     if f["click_open"] and f["click_now"]:
         f["card"] = f["click"]
         return f["click"], "kept"
@@ -1749,12 +1745,12 @@ def ledger(run):
             mine = marks.setdefault(ref, {})
             for e in entries:
                 m = re.fullmatch(r"prt verdict kind=(\S+) sha=([0-9a-f]{40}) value=(\S+)(?: by=\S+)?( session=\S+)?"
-                                 r"(?: cards=(\S+))?(?: tight=(\S+))?(?: note=(.*))?", e)
+                                 r"(?: cards=(\S+))?(?: answered=(\S+))?(?: note=(.*))?", e)
                 # A judgment that names no session is nobody's. The other two kinds were logged without one.
-                if m and (m[4] or m[1] != "four"):
+                if m and (m[4] or m[1] != "judged"):
                     mine[(m[1], m[2])] = (m[3], (m[7] or "").strip(), (m[5] or "").split(",") if m[5] else [],
                                           [unquote(p) for p in (m[6] or "").split(",") if p])
-                    if m[1] == "four" and ref in clicks:
+                    if m[1] == "judged" and ref in clicks:
                         clicks[ref] = (clicks[ref][0], False)
                 elif e.startswith("prt click card="):
                     clicks[ref] = (e.split("=", 1)[1].split()[0], True)
@@ -1773,20 +1769,25 @@ def head_marks(f, marks):
     """The verdicts logged for this PR's current head only, by kind; their
     lines go in f["notes"], the ruling cards the judgment had seen in
     f["judged_cards"], and the files it answered for in f["judged_files"]. A
-    hold that names no label, or no outcome, is not a hold: finding out what
-    would happen is an agent's work. A verdict prt does not know is none."""
+    hold that opens with none of the rule's words, or names no outcome, is
+    not a hold: finding out what would happen is an agent's work. A concern
+    about the pictures that does neither is no look at all: they are looked at
+    again. A verdict prt does not know is none."""
     mine = {k: v for (k, sha), v in marks.get(f["ref"], {}).items() if sha == f["head_oid"]}
     f["notes"] = {k: v[1] for k, v in mine.items()}
-    _, _, f["judged_cards"], f["judged_files"] = mine.get("four", ("", "", [], []))
+    _, _, f["judged_cards"], f["judged_files"] = mine.get("judged", ("", "", [], []))
     out = {k: v[0] for k, v in mine.items() if (k, v[0]) in VERDICTS.values()}
-    if out.get("four") == "hold" and not hold_of(f["notes"]["four"]):
-        out["four"] = "unfinished"
-        f["notes"]["four"] = f"say which kind, and what would happen to whom: {f['notes']['four'] or 'no reason given'}"
+    if out.get("judged") == "hold" and not hold_of(f["notes"]["judged"]):
+        out["judged"] = "unfinished"
+        f["notes"]["judged"] = ("say which condition of PR ownership is true of it, and what would happen to whom: "
+                                + (f["notes"]["judged"] or "no reason given"))
+    if out.get("visual") == "concern" and not hold_of(f["notes"]["visual"]):
+        del out["visual"]
     # What a judgment said of the user's condition lasts until their card is
     # done, or the date it named: then someone looks again.
-    if (out.get("four") == "unmet" and f["click_now"] and not f["click_open"]) \
-            or (out.get("four") == "awaits" and f["notes"]["four"][:10] <= time.strftime("%Y-%m-%d")):
-        del out["four"]
+    if (out.get("judged") == "unmet" and f["click_now"] and not f["click_open"]) \
+            or (out.get("judged") == "awaits" and f["notes"]["judged"][:10] <= time.strftime("%Y-%m-%d")):
+        del out["judged"]
     return out
 
 
@@ -1830,7 +1831,7 @@ def read_all(f, cards):
 NEXTS = ("merge", "fix", "wait", "you", "park")
 
 
-def assess(repos, refs, run, um, pr_budget, pool, allow=()):
+def assess(repos, refs, run, um, pr_budget, pool):
     """(PRs, spent_usd): every open PR in the repos, or the named refs alone,
     each with its `next` and `why`. Reads only."""
     named = {}
@@ -1849,19 +1850,19 @@ def assess(repos, refs, run, um, pr_budget, pool, allow=()):
         f.update(pr_spent_usd=round(pr_spent.get(f["ref"], 0.0), 2), pr_budget_usd=pr_budget,
                  last_push=last.get(f["ref"], False))
         f["marks"] = head_marks(read_cards(f, clicks), marks)
-        f["next"], f["why"] = next_step(f, um, allow)
+        f["next"], f["why"] = next_step(f, um)
         f["est_usd"] = None
     # A PR about to be handed off, to the queue or to the user, has its CI
     # review read: a head the review never covered waits for the run's own.
     gated = [f for f in prs if f["gated"]]
     list(pool.map(read_review, gated))
     for f in gated:
-        f["next"], f["why"] = next_step(f, um, allow)
+        f["next"], f["why"] = next_step(f, um)
     return prs, spent_usd
 
 
 def plan(args):
-    o = parse_scope(args, ("cap", "json", "refs", "run", "budget", "allow"))
+    o = parse_scope(args, ("cap", "json", "refs", "run", "budget"))
     # Flags beat config, and config is read only without them; read before any gh call.
     cap = limit("pr_cap") if o["cap"] is None else o["cap"]
     budget = dollars("budget_usd", ", or pass --budget USD") if o["budget"] is None else o["budget"]
@@ -1873,7 +1874,7 @@ def plan(args):
     # Claim reads, pr-blockers and compares are each a network call per PR:
     # read them side by side.
     pool = ThreadPoolExecutor(8)
-    prs, spent_usd = assess(repos, o["refs"], run, um, pr_budget, pool, o["allow"])
+    prs, spent_usd = assess(repos, o["refs"], run, um, pr_budget, pool)
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
         f["clone"] = str(clones[f["repo"]][0])
@@ -1914,7 +1915,7 @@ def plan(args):
         mine.sort(key=lambda f: (rank[f["next"]], f["number"]))
         groups.append({"repo": r, "clone": str(clones[r][0]),
                        "cloned": (Path(clones[r][0]) / ".git").is_dir(), "prs": mine})
-    out = {"scope": label, "run": run, "cap": cap, "dry_run": dry, "repos": groups, "allow": o["allow"],
+    out = {"scope": label, "run": run, "cap": cap, "dry_run": dry, "repos": groups,
            "next": {n: sum(f["next"] == n for f in prs) for n in NEXTS},
            "batch": {"worked": len(work), "est_usd": total, "source": source,
                      "budget_usd": budget, "spent_usd": spent_usd}}
@@ -1982,9 +1983,7 @@ def render(out, work):
     many = len(groups) > 1
     n_open = sum(len(g["prs"]) for g in groups)
     print(f"prt {out['run']} · {out['scope']} · {n_open} open"
-          + (f" in {len(groups)} repos" if many else "") + (f", cap {out['cap']}" if out["cap"] else ", no cap")
-          + (" · allowed this run: " + ", ".join(out["allow"]) if out["allow"] else "")
-          + (" · dry run: nothing written, nothing pushed" if out["dry_run"] else ""))
+          + (f" in {len(groups)} repos" if many else "") + (f", cap {out['cap']}" if out["cap"] else ", no cap")          + (" · dry run: nothing written, nothing pushed" if out["dry_run"] else ""))
     print()
 
     def pr(f):
@@ -2259,8 +2258,8 @@ def decide(args):
 
 # The verdicts that carry a line, and the (kind, value) each verdict logs.
 LINED = ("hold", "unfinished", "unmet", "awaits", "visual-concern")
-VERDICTS = {"clear": ("four", "clear"), "hold": ("four", "hold"),
-            "unfinished": ("four", "unfinished"), "unmet": ("four", "unmet"), "awaits": ("four", "awaits"),
+VERDICTS = {"clear": ("judged", "clear"), "hold": ("judged", "hold"),
+            "unfinished": ("judged", "unfinished"), "unmet": ("judged", "unmet"), "awaits": ("judged", "awaits"),
             "visual-clear": ("visual", "clear"),
             "visual-concern": ("visual", "concern"), "reviewed": ("review", "done")}
 # The shape a verdict's line takes, and what to do when it has not got it.
@@ -2316,9 +2315,10 @@ def wrote_it(repo, n, sessions):
 
 def misshapen(word, note):
     """What is wrong with a verdict's line, or ""."""
-    if word == "hold" and not hold_of(note):
-        return ('a hold is "<Label>: <why>", the label one of ' + ", ".join(LABELS) + ", the why what would "
-                "happen, and to whom or what. Not known yet: find out, or log unfinished")
+    if word in ("hold", "visual-concern") and not hold_of(note):
+        return ('a hold, or a concern about the pictures, is "<Word>: <why>": the word the rule gives the condition '
+                'that is true of the PR (rules/code.md, "PR ownership"), one of ' + ", ".join(WORDS) + "; the why what "
+                "would happen, and to whom or what. Not known yet: find out, or log unfinished")
     if word in SHAPES and not SHAPES[word][0].fullmatch(note) and not (word == "unmet" and card_named(note)):
         return f"{word} takes {SHAPES[word][1]}"
     return "" if bool(note) == (word in LINED) else f"{word} takes {'a' if word in LINED else 'no'} line"
@@ -2328,11 +2328,11 @@ def verdict(args):
     """prt verdict <o/r#n> <head sha> <verdict> ["<line>"] --by <agent id>:
     one line on the PR's item recording what an agent that did not write the
     PR found on that head. The gate reads it only while that sha is the head."""
-    given = {"--by": [], "--session": [], "--not-looser": []}
+    given = {"--by": [], "--session": [], "--answers-for": []}
     while k := next((i for i, a in enumerate(args) if a in given), 0):
         given[args[k]] += args[k + 1:k + 2]
         args = args[:k] + args[k + 2:]
-    by, tight = "".join(given["--by"][:1]), given["--not-looser"]
+    by, answered = "".join(given["--by"][:1]), given["--answers-for"]
     if not re.fullmatch(r"[\w.-]+", by):
         die("verdict needs --by <agent id>: the record says who looked")
     note = ""
@@ -2342,15 +2342,15 @@ def verdict(args):
             or (args[2] in LINED) != bool(note):
         die("verdict takes <o/r#n> <head sha, 40 hex> " + "|".join(
             v + (' "<one line>"' if v in LINED else "") for v in VERDICTS) + " --by <agent id>")
-    if tight and args[2] != "clear":
-        die("--not-looser goes with clear: a file where a rule or a guard got looser makes the hold")
+    if answered and args[2] != "clear":
+        die("--answers-for goes with clear: a file whose change waits for the user makes the hold")
     sessions = given["--session"][:1] or [s for s in (os.environ.get(k) for k in (
         "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID")) if s]
     if not sessions or not re.fullmatch(r"[\w-]{8,}", sessions[0]):
         die("no session named: a verdict says which session judged (--session <id>)")
     if wrong := misshapen(args[2], note):
         die(wrong)
-    if args[2] == "hold":
+    if args[2] in ("hold", "visual-concern"):
         note = ": ".join(hold_of(note))
     kind, value = VERDICTS[args[2]]
     owner, name, n = parse_ref(args[0])
@@ -2360,10 +2360,10 @@ def verdict(args):
     url = f"https://github.com/{owner}/{name}/pull/{n}"
     i, _ = ensure_item({"ref": args[0], "url": url}, f"{owner}/{name}")
     # The ruling cards it could see: one made later asks for a new judgment.
-    cards = [r.split("\t")[0] for r in carded_urls() or [] if links(url, r)] if kind == "four" else []
+    cards = [r.split("\t")[0] for r in carded_urls() or [] if links(url, r)] if kind == "judged" else []
     work_item("log", i, "prt", "verdict", f"kind={kind}", f"sha={args[1]}", f"value={value}",
               f"by={by}", f"session={session_key(sessions[0])}", *([f"cards={','.join(cards)}"] if cards else []),
-              *([f"tight={','.join(quote(p, safe='/*') for p in tight)}"] if tight else []),
+              *([f"answered={','.join(quote(p, safe='/*') for p in answered)}"] if answered else []),
               *([f"note={note}"] if note else []))
     print(f"{args[0]}: {args[2]} for {args[1][:7]}, logged on item {i}")
     return 0
@@ -2372,15 +2372,8 @@ def verdict(args):
 def queue(args):
     merge, said_yes = "--merge" in args, "--said-yes" in args
     args = [a for a in args if a not in ("--merge", "--said-yes")]
-    allow = []
-    while "--allow" in args:
-        k = args.index("--allow")
-        if k + 1 >= len(args) or args[k + 1] not in ALLOWABLE:
-            die("--allow takes one of " + ", ".join(ALLOWABLE))
-        allow.append(args[k + 1])
-        args = args[:k] + args[k + 2:]
     if len(args) != 1:
-        die("queue takes <o/r#n> [--merge] [--said-yes] [--allow <kind>]...")
+        die("queue takes <o/r#n> [--merge] [--said-yes]")
     owner, name, n = parse_ref(args[0])
     um = unattended_config()
     repo = f"{owner}/{name}"
@@ -2390,7 +2383,7 @@ def queue(args):
     f = read_review(read_all(facts_or_unread(repo, pr), carded_urls()))
     *_, marks, _, _, clicks = ledger("")
     f["marks"] = head_marks(read_cards(f, clicks), marks)
-    no = unattended(f, um, said_yes, allow)
+    no = unattended(f, um, said_yes)
     line = f"{pr['url']}  label merge"
     if not merge:
         print(line + ("  (would be refused: " + "; ".join(no) + ")" if no else ""))

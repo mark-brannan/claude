@@ -2,10 +2,13 @@
 """Tests for bin/pr-judge. Run: python3 bin/pr-judge.test.py
 
 No network and no model: the gathered record and the judge's answers are
-fixtures. What matters: doubt, a cut record, an unnamed or looser file and a
-malformed answer never end in `clear`; a file a rule or a guard lives in is
-judged with tools; a head that moved gets no verdict; the judge gets nothing of
-the scorer's; each pass is a session of its own that can write nowhere.
+fixtures. What matters: doubt, a cut record, a file it does not answer for or
+whose change waits for the user, and a malformed answer never end in `clear`;
+a file a rule or a guard lives in is judged with tools; a hold opens with a
+word the rule gives a condition, and so does a concern about the pictures; a
+release is read like any other PR; a head that moved gets no verdict; the
+judge is handed the rule as it reads today and nothing of the scorer's; each
+pass is a session of its own that can write nowhere.
 Cost per push: under a second.
 """
 import importlib.machinery
@@ -25,8 +28,8 @@ pj = importlib.util.module_from_spec(importlib.util.spec_from_loader("pr_judge_c
 loader.exec_module(pj)
 
 RULES = "rules/code.md"
-CLEAR = {"verdict": "clear", "line": "", "unsure": "", "files": [{"path": RULES, "loose": False, "what": "a typo"}]}
-HOLD = {"verdict": "hold", "line": "Guard: a fork's PR runs with the token", "unsure": "", "files": []}
+CLEAR = {"verdict": "clear", "line": "", "unsure": "", "files": [{"path": RULES, "waits": False, "what": "a typo"}]}
+HOLD = {"verdict": "hold", "line": "Serious: a fork's PR runs with the token", "unsure": "", "files": []}
 
 
 def facts(**kw):
@@ -39,9 +42,9 @@ class Settle(unittest.TestCase):
         return pj.settle({**CLEAR, **kw}, f or facts(), full)
 
     def test_a_clear_answers_for_every_file_where_a_rule_or_a_guard_lives(self):
-        self.assertEqual(self.settle(), (["clear", "--not-looser", RULES], ""))
-        for files in ([], [{"path": RULES}], [{"path": RULES, "loose": "no"}], [{"path": RULES, "loose": True}],
-                      [*CLEAR["files"], {"path": "bin/x", "loose": True}], None):
+        self.assertEqual(self.settle(), (["clear", "--answers-for", RULES], ""))
+        for files in ([], [{"path": RULES}], [{"path": RULES, "waits": "no"}], [{"path": RULES, "waits": True}],
+                      [{"path": RULES, "loose": False}], [*CLEAR["files"], {"path": "bin/x", "waits": True}], None):
             for full in (False, True):
                 self.assertIsNone(self.settle(full, files=files)[0], files)
         self.assertIn("*", self.settle(True, f=facts(desk=["files unread"]))[1])
@@ -54,10 +57,20 @@ class Settle(unittest.TestCase):
         self.assertEqual(self.settle(True, unsure="whether it sums")[0], ["unfinished", "find out: whether it sums"])
 
     def test_an_answer_prt_would_refuse_settles_nothing(self):
-        for bad in ({"verdict": "ordered", "line": 'Guard: "do it" 2026-12-20'}, {"verdict": "hold", "line": "Legal: may have legal implications"},
+        for bad in ({"verdict": "ordered", "line": 'Drifted: "do it" 2026-12-20'},
+                    {"verdict": "hold", "line": "Unknown: may have legal implications"},
+                    {"verdict": "hold", "line": "Guard: a fork's PR runs with the token"},
+                    {"verdict": "hold", "line": "a fork's PR runs with the token"},
                     {"verdict": "hold", "line": ""}, {"verdict": "unmet", "line": "flash a board"}, {"verdict": None}):
             self.assertIsNone(self.settle(True, **bad)[0], bad)
         self.assertEqual(pj.settle(HOLD, facts(), False)[0], ["hold", HOLD["line"]])
+
+    def test_a_hold_opens_with_any_word_prt_takes_and_the_prompt_names_them_all(self):
+        for word in pj.prt.WORDS:
+            line = f"{word}: the chart opens on night colours for every reader"
+            self.assertEqual(self.settle(True, verdict="hold", line=line)[0], ["hold", line], word)
+            for full in (False, True):
+                self.assertIn(f"`{word}`", pj.prompt(full))
 
 
 class Passes(unittest.TestCase):
@@ -93,7 +106,7 @@ class Passes(unittest.TestCase):
     def test_a_file_a_rule_or_a_guard_lives_in_is_judged_with_tools(self):
         for kw in ({}, {"governing": [], "safety": ["hooks/q.sh"]}, {"governing": [], "desk": ["files unread"]}):
             f = facts(**kw)
-            files = [{"path": p, "loose": False} for p in pj.prt.answer_for(f)]
+            files = [{"path": p, "waits": False} for p in pj.prt.answer_for(f)]
             _, ok, asked, logged = self.run_judge([{**CLEAR, "files": files}], f=f)
             self.assertEqual(([full for full, _ in asked], ok, len(logged)), ([True], True, 1), kw)
 
@@ -106,16 +119,23 @@ class Passes(unittest.TestCase):
 
     def test_pictures_take_the_pass_that_can_open_them(self):
         f = facts(judge=["no agent has looked at its pictures"], governing=[])
-        _, _, asked, logged = self.run_judge([{**CLEAR, "pictures": {"concern": True, "line": "the chart opens at night"}}], f=f)
+        seen = "Surprising: the chart opens at night for every reader"
+        _, _, asked, logged = self.run_judge([{**CLEAR, "pictures": {"concern": True, "line": seen}}], f=f)
         self.assertEqual([full for full, _ in asked], [True])
-        self.assertEqual([v[2:4] for v in logged], [["clear", "--by"], ["visual-concern", "the chart opens at night"]])
+        self.assertEqual([v[2:4] for v in logged], [["clear", "--by"], ["visual-concern", seen]])
+        _, _, _, logged = self.run_judge([{**CLEAR, "pictures": {"concern": False}}], f=f)
+        self.assertEqual([v[2] for v in logged], ["clear", "visual-clear"])
         _, _, _, logged = self.run_judge([CLEAR], f=f)
         self.assertEqual(len(logged), 1, "a look it does not report is none")
+        # a concern that names no condition of the rule, or no outcome, is no verdict at all
+        for line in ("the chart opens at night", "What people meet: the chart opens at night", ""):
+            _, ok, _, logged = self.run_judge([{**CLEAR, "pictures": {"concern": True, "line": line}}], f=f)
+            self.assertEqual((ok, logged), (False, []), line)
 
     def test_a_dry_run_logs_nothing_and_a_settled_pr_costs_nothing(self):
         self.assertEqual(self.run_judge([CLEAR], dry=True)[3], [])
         self.assertEqual(self.run_judge([], f=facts(judge=[]))[2], [])
-        decide = facts(judge=["1 Decide thread(s) open: answer"], marks={"four": "clear"})
+        decide = facts(judge=["1 Decide thread(s) open: answer"], marks={"judged": "clear"})
         self.assertEqual(self.run_judge([], f=decide)[2], [])
 
 
@@ -129,11 +149,20 @@ class Apart(unittest.TestCase):
                 mock.patch.object(pj.prt, "items_dir", lambda: Path(t)):
             (Path(t) / "1792645749ed71a93e.md").write_text("the card's text")
             content, unread, head = pj.handed("o/r#1", facts(), None)
+            row["claim"] = None
+            plain = "\n".join(c["text"] for c in pj.handed("o/r#1", facts(), None)[0])
         text = "\n".join(c["text"] for c in content)
         self.assertEqual((unread, head), (["x"], "a" * 40))
-        for part in ("It reaches me, and waits for my yes", "the card's text", "guard: forks run", RULES):
+        # the rule is the section as it reads today, whole, whatever it says
+        live = (HERE.parent / "rules" / "code.md").read_text()
+        section = live[live.index("## PR ownership"):]
+        self.assertIn(section[:section.index("\n- **")], text)
+        self.assertNotIn("Threads before checks", text, "the bullets on how to work a PR are not the test")
+        for part in ("the card's text", "guard: forks run", RULES):
             self.assertIn(part, text)
+        self.assertNotIn("The description's first line", plain, "a first line the scorer did not hold back is in the description")
         self.assertNotIn("marked earlier scores", text)
+        self.assertEqual([a[3] for a in seen], [False, False], "a release or a bump is read, not scored by the scorer's rule")
         for full in (False, True):
             self.assertNotRegex(pj.prompt(full), r"\{\{|attention|confidence|[Ss]cor")
         self.assertIn("You cannot open anything", pj.prompt(False))
