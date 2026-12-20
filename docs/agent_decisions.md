@@ -1478,3 +1478,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t122425z
 - the first-line word for the item 'It tells a story about people' is People Undo: delete the sentence in rules/code.md item 6 ([#670](https://github.com/mark-brannan/claude/pull/670))
+
+### 20261220t123155z
+- A card with several questions is marked in pencil only once all are answered The worker that opens the PR logs built= on the agora question's card Undo: mark each question on its own line, or drop the built= field ([#663](https://github.com/mark-brannan/claude/pull/663))
