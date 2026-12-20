@@ -35,8 +35,9 @@ the harness then refuses from the shared checkout, `cd` or not.
   child it starts only if the PR reached main, and otherwise ends
   `not started`.
 - **Admission, one at a time.** Before a child's worker starts, an agent
-  on `haiku` makes the stop check, then waits for room in one Bash call
-  at the tool's longest timeout, `~/.claude/bin/dispatch-room --wait`,
+  on `haiku` makes the stop check, then the recheck, then waits for room
+  in one Bash call at the tool's longest timeout,
+  `~/.claude/bin/dispatch-room --wait`,
   and again, after a stop check, when that ends with no room (exit 1).
   One call returns within the prompt cache's five minutes, so each loop
   turn reads its context warm.
@@ -56,6 +57,21 @@ the harness then refuses from the shared checkout, `cd` or not.
   child past step 0 runs to its end, its fix rounds and its merge
   included; the round cap bounds it, and so do the wrap check and the
   hard stop.
+- **The recheck** is the admission agent's, once per child, after its
+  first stop check: has anything the child was graded against moved
+  (docs/distributed-grind.md §2)?
+
+  ```sh
+  ~/.claude/bin/grind-watch recheck <id>
+  ```
+
+  `clear` (exit 0): go on. `moved:` (exit 1): the child ends `moved`, its
+  why the `moved:` lines whole. No worker starts and no PR opens; the
+  close hands the card back, and the next survey grades it afresh. An
+  earlier child's merge to a file this one was graded against is a move
+  like any other. `unread:` (exit 2): run it once more, past the reset
+  when GitHub's quota is spent; unread still, the child ends `left` with
+  that line, since nothing shows its source held still.
 - **The wrap check** is step 2's, made before a fixer, the driver's own
   review or a verdict agent starts:
 
@@ -72,10 +88,11 @@ the harness then refuses from the shared checkout, `cd` or not.
 - **The parent's log is the run's memory.** A worker logs
   `child=<n> pr=<ref>` as its PR opens, and the agent that ends a child
   logs `child=<n> outcome=<outcome> pr=<ref> <why>`, each with
-  `~/.claude/bin/work-item log <parent-id>`. A script a successor
-  writes, or one written again after a stall, starts from those lines: a
-  child with an outcome is finished, one with a PR and no outcome enters
-  at step 2, the rest start at step 1.
+  `~/.claude/bin/work-item log <parent-id>`; with no PR, `pr=` is
+  left out. A script a successor writes, or one written again after a
+  stall, starts from those lines: a child with an outcome is finished,
+  one with a PR and no outcome enters at step 2, the rest start at
+  step 1.
 - **The script ends with each child's outcome** and nothing else: the
   walk, the arete check and the maxims checks run after it returns.
 
@@ -291,9 +308,9 @@ it, and pushed `HEAD:main`, a refused push answered by merging
 
 - **A row for every child,** started or not: PR, outcome (`merged`,
   `queued`, `left`, `waiting`, `denied`, `report`, `no-repro`, `parked`,
-  `not started`) and the why, which for `left` and `waiting` is `prt`'s
-  line and for `not started` the stop. A `queued` PR's state is read
-  again first.
+  `moved`, `not started`) and the why, which for `left` and `waiting` is
+  `prt`'s line, for `moved` the source and for `not started` the stop. A
+  `queued` PR's state is read again first.
 - **`actual=` is measured, with its parts:** `cost_usd` of every session
   a `driver_session=` line on the parent names (the live metrics file
   counts the Workflow's agents; `/orchestrate` §5 has the read), and CI's
