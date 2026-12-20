@@ -1415,3 +1415,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t055652z
 - Rewriting a PR's labelled first line buys a new score, even with the same diff Undo: drop the claimed() check in todo ([#666](https://github.com/mark-brannan/claude/pull/666))
+
+### 20261220t055657z
+- A worry that merged outranks an unmet condition when one PR has both Undo: swap the two branches in audit() ([#666](https://github.com/mark-brannan/claude/pull/666))
