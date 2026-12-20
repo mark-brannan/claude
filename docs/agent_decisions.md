@@ -1460,3 +1460,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t095448z
 - the not-the-author check covers the judgment and the look at pictures; a run may still log its own critical review as done Undo: verdict() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t095509z
+- Only answers given along with a plan come back to the agora to be confirmed, not every answer given in a chat The mark is a log field, answered= with plan= beside it, not a new status The agora gains a paragraph of eight lines for the answers to confirm Undo: revert the paragraph in the agora skill and widen or drop the fields in on-the-yes.md ([#663](https://github.com/mark-brannan/claude/pull/663))
