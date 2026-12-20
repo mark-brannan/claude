@@ -33,15 +33,19 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 
 
 def limits(who):
-    """That identity's rate_limit resources, or None. The session's own choice of
-    identity is dropped from the environment so each is read as itself."""
-    env = {k: v for k, v in os.environ.items() if k not in ("CLAUDECODE", "GH_TOKEN", "GITHUB_TOKEN")}
+    """That identity's rate_limit resources, or None. The session's switch to the App is
+    dropped so each identity is read as itself; the user's own token stays, since under
+    cron it is the only login there is (cron-jobs sets it). A logged-out answer is None."""
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+    if who == "app" or env.get("GH_TOKEN", "").startswith("ghs_"):
+        env.pop("GH_TOKEN", None)
     exe = "gh" if who == "user" else os.path.join(HERE, "gh-agent")
     try:
         p = subprocess.run([exe, "api", "rate_limit"], env=env, capture_output=True, text=True, timeout=30)
-        return json.loads(p.stdout)["resources"] if p.returncode == 0 else None
+        got = json.loads(p.stdout)["resources"] if p.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError, KeyError):
         return None
+    return got if got and ghquota.signed_in(got) else None
 
 
 def main(argv=None):
