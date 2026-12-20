@@ -40,7 +40,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Act on GitHub as the agent App](#act-on-github-as-the-agent-app)
 
 **PRs**
-- [Find all PRs awaiting human review](#find-all-prs-awaiting-human-review)
+- [Find the pull requests waiting on you](#find-the-pull-requests-waiting-on-you)
 - List the review threads and PRs that need you, across the vended repos: `~/.claude/bin/review-subset`
 - Count the week's fixer commits and signed rejections across the vended repos: `~/.claude/bin/fixer-audit` (`--write` files it under the state repo's `reports/`; `--json` for machines)
 - Count a run's human touches per merged PR, the agent's logged GitHub writes subtracted: `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]` (its header says what it cannot see)
@@ -696,13 +696,25 @@ Turn it off for one command: `AGENT_BOT_OFF=1 gh ...`. For a whole session:
 `export AGENT_BOT_OFF=1` in the shell that starts `claude`. The App's setup and
 undo: `gh-agent --agent-help`.
 
-## Find all PRs awaiting human review
+## Find the pull requests waiting on you
 
-https://github.com/pulls?q=is%3Apr+state%3Aopen+archived%3Afalse+sort%3Aupdated-desc+label%3Aawaiting-human+user%3Amark-brannan
+| View | What it lists |
+| --- | --- |
+| https://github.com/pulls/reviews | The ones that are your turn |
+| https://github.com/pulls?q=is%3Apr+is%3Aopen+archived%3Afalse+user%3Amark-brannan+sort%3Aupdated-desc | Every open one, in every repo you own |
 
-Across your own repos that use the `awaiting-human` label. Not all repos do.
-Without `user:mark-brannan`, the search spans every public repo on GitHub,
-not just yours.
+`prt requests` keeps the first true. Your own pull requests never show there,
+since GitHub lets nobody review their own: they are under "Authored by me".
+
+Bring it up to date now, or see what it would change:
+
+```bash
+~/.claude/bin/prt requests             # every repo; add owner/repo#n for one
+~/.claude/bin/prt requests --dry-run
+```
+
+To take one off the list yourself, review it or remove yourself as reviewer:
+it stays off until a new commit lands and it is still your turn.
 
 ## Audit the `awaiting-human` label
 
