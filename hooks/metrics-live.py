@@ -1087,16 +1087,21 @@ class Hook:
         # event that crossed it (dotfiles#282). On can_inject, not is_prompt:
         # context climbs while the model works, and a rung crossed mid-turn is
         # the moment worth saying so.
-        # The driver scan runs only once the lowest rung of either ladder is
-        # behind, so a small session never pays for it.
-        low = min(k.driver_context_lines + k.model_context_lines, default=0)
-        lines = k.driver_context_lines if ctx >= low and self.driver else k.model_context_lines
-        r = rung_of(lines, k.model_context_step, ctx)
         if self.event in ("prompt", "userpromptsubmit"):
             # The hush is read again each prompt: a curia that closed or a
             # claim that ended gets its line on the next turn.
             self.m_ctx_hushed = 0
-        if r > max(self.m_ctx_at, self.m_ctx_hushed):
+        seen = max(self.m_ctx_at, self.m_ctx_hushed)
+        r = rung_of(k.model_context_lines, k.model_context_step, ctx)
+        rd = rung_of(k.driver_context_lines, k.model_context_step, ctx)
+        # The driver scan runs only when a rung of its ladder is newly behind,
+        # once per prompt: a plain session hushes that rung until its next prompt.
+        if rd > seen:
+            if self.driver:
+                r = rd
+            elif r <= seen:
+                self.m_ctx_hushed = rd
+        if r > seen:
             if self.hush and not self.driver:
                 self.m_ctx_hushed = r
                 return
@@ -1105,7 +1110,8 @@ class Hook:
                 # relay signal (pickup skill, "the driver relays").
                 self.model_lines.append(f"Context at {kfmt(ctx)}, past {kfmt(r)}: "
                                         "relay the driver now (pickup skill).")
-            elif self.m_ctx_at < k.model_context_ask_at <= r:
+            elif (self.m_ctx_at < k.model_context_ask_at <= r
+                  and not os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-")):
                 self.model_lines.append(f"Context at {kfmt(ctx)}, past {kfmt(r)}: ask the user once, with "
                                         "AskUserQuestion, whether to hand off; unless the answer is yes, carry on "
                                         "and do not ask again.")
