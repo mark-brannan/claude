@@ -98,9 +98,9 @@ tick `npm publish`: a new publisher allows only `npm stage publish`.
 `npm dist-tag` is needed only if the workflow runs that command. Then
 merge the release PR: 0.0.1 publishes from CI, and so does every later
 release. If it merged already and its publish failed, dispatch the publish
-workflow on the tag:
+workflow on the release's tag (`vX.Y.Z`, or `<name>-vX.Y.Z` for a component):
 
-    gh workflow run publish.yml -R <owner/repo> --ref vX.Y.Z
+    gh workflow run <workflow file> -R <owner/repo> --ref <tag>
 
 ## Assumption
 
