@@ -1475,3 +1475,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t115610z
 - answered= and its evidence= link must be on one log line, and the evidence an http link Undo: widen the pattern in answered() ([#673](https://github.com/mark-brannan/claude/pull/673))
+
+### 20261220t122425z
+- the first-line word for the item 'It tells a story about people' is People Undo: delete the sentence in rules/code.md item 6 ([#670](https://github.com/mark-brannan/claude/pull/670))
