@@ -1487,3 +1487,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t132109z
 - correction: a hold opens with the rule's own word for its condition (Serious, Hidden, Surprising, Drifted, Unknown, People), after Rule: where the rule has the line open with it; the ten earlier labels are refused Undo: edit WORDS and hold_of() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t132129z
+- nothing is held for being a release: it is judged like any other PR, and pr-judge reads it Undo: restore the release line in holds() in bin/prt and the by_rule read in handed() in bin/pr-judge ([#669](https://github.com/mark-brannan/claude/pull/669))
