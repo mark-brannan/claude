@@ -68,12 +68,12 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
   other **wait**: nothing this round.
 
 `who` is who has the PR; `bin/prt`'s `OWNERS` says each in a line. None is
-left where neither an agent nor the user sees it: `prt` puts a parked PR, a
-red branch its bot regenerates, one labelled `blocked`, and one nothing has
-changed for a day on the agents' queue, on the card it has or a new one,
-with what it is stuck on (`queue`); and a condition only the user can meet
-on their click work, one card (`click`). It writes them itself, here and in
-`prt requests`; never write a second by hand.
+left where neither an agent nor the user sees it. The scheduled `prt
+requests` is the one writer of those cards: a parked PR, a red branch its
+bot regenerates, one labelled `blocked`, and one nothing has changed for a
+day go on the agents' queue, on a card that already links it or its own,
+with what it is stuck on (`queue`); a condition only the user can meet goes
+on their click work, one card (`click`). Never write one by hand.
 
 One fresh agent per case, never the PR's author or its fixer, recorded
 with `~/.claude/bin/prt verdict <ref> <head sha> <verdict> --by <agent id>`:
@@ -101,7 +101,8 @@ with `~/.claude/bin/prt verdict <ref> <head sha> <verdict> --by <agent id>`:
   - `unmet "<the one thing to do> why you: <what an agent lacks> why this:
     <link to the condition> est: <n> min"`: a condition the user set that
     only they can meet, such as flashing a board. It becomes their click
-    card; once that is done, the PR is judged again.
+    card; once that is done, the PR is judged again. Where a click card
+    already asks it, `unmet "<the thing> card:<id>"` names that one.
   - `awaits "<YYYY-MM-DD>: <event>"`: a condition nobody can hurry, judged
     again from that date.
   An open Decide thread it settles too: one of the four stays open and
