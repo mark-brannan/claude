@@ -258,6 +258,12 @@ I'm fine, drop it.
   `apply-edits`; a hand-off is `pickup-list handoff <id>`; a wait on CI is
   `pr-blockers --wait <pr>`. A heredoc or sleep loop doing their job is a
   dialog I have to click.
+- **The work picks the model.** A sub-agent, a worker and a hand-off each
+  get the model their own piece of work needs, never the one this session
+  happens to run on. A mechanical fix (a red check, lint or type errors, a
+  conflict or rebase, a small review nit) goes to Sonnet; prose, governing
+  documents and nuanced design go to Opus or Fable. Rule wording is
+  precious: Opus or Fable writes it, and Fable reviews what Opus wrote.
 - **Compute runs in minutes, never hours, in CI or on my machine.** Before
   adding a test, a matrix leg or a workflow, state its cost per push and the
   account-wide concurrent-job cap it draws on; before a local run, its wall
