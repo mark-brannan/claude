@@ -45,6 +45,22 @@ class TryIt(unittest.TestCase):
         self.assertIn(LINE, out)
         self.assertTrue(out.rstrip().endswith("## Pencil: none"))
 
+    def test_the_block_stays_inside_the_fold(self):
+        fold = "<details>\n<summary>For agents</summary>\n\n## Pencil: none\n\n{}Head: abc\n\n</details>\n"
+        sign = "\n\U0001f916 Generated with Claude Code\n"
+        for body in ("Nothing needed.\n\n" + fold.format("") + sign,
+                     "Nothing needed.\n\n" + fold.format("") ,
+                     "Nothing.\n\n<details>\n<summary>a</summary>\n\nx\n\n</details>\n\n" + fold.format("") + sign,
+                     "Nothing.\n\n" + fold.format("```html\n</details>\n```\n\n") + sign,
+                     "Nothing.\n\n" + fold.format("") .replace("Head: abc", "## Try it\n\nold line") + sign):
+            out = try_it.set_section(body, block())
+            self.assertNotIn("old line", out)
+            self.assertEqual(out.count("</details>"), body.count("</details>"), out)
+            self.assertLess(out.index("For agents"), out.index(LINE))
+            self.assertLess(out.index(LINE), out.rindex("</details>"), out)
+            self.assertEqual(out.count("Generated with"), body.count("Generated with"))
+            self.assertEqual(try_it.set_section(out, block()), out)
+
     def test_idempotent(self):
         once = try_it.set_section("Summary.\n", block())
         self.assertEqual(try_it.set_section(once, block()), once)

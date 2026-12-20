@@ -1,0 +1,270 @@
+#!/usr/bin/env python3
+# pr-judge: an agent that did not write a PR says whether it may merge unseen.
+#
+#   pr-judge <o/r#n>... [--dry-run] [--full]
+#
+# For each PR `prt` finds finished and unjudged, one verdict on its head,
+# logged with `prt verdict` (rules/code.md, "PR ownership"). --dry-run judges
+# whatever state the PR is in, prints the verdict and logs nothing; --full
+# skips the first pass.
+#
+# Two passes, each a fresh headless session of its own, so the judge is never
+# the session that wrote the PR:
+#   1. no tools, on the record bin/pr-attention's script gathers
+#   2. read-only tools, the repo before and after, and the state folder
+# The second runs whenever the first may not decide: the PR touches a file a
+# rule or a guard lives in (`answer_for`), the record was cut or could not be
+# read, the judge names a doubt, the answer has no usable shape, or pictures
+# need a look. Doubt never ends in `clear`; after the second pass it is
+# `unfinished`. A head that moved while it was read gets no verdict.
+#
+# The test is the rule's alone: the judge is handed the section as it reads
+# today, and lib/pr_judge.md points at it and restates none of it. Nothing is
+# held for what it is: a release and a dependency bump are read like any other
+# PR. A file a rule or a guard lives in gets its own answer, to the rule's
+# question: is a condition of it true of what the change to this file does.
+#
+# Shared with the scorer: what it reads, and the call that starts a session.
+# Not shared: its prompt, its marks and its answers. It audits this judge.
+#
+# Cost is capped by config.json limits.pr_judge and logged in the state
+# folder's metrics/headless-runs/pr-judge.jsonl. Exit 1: a PR got no verdict.
+# Deps: gh (logged in), claude, and lib/ beside this tool or in ~/.claude.
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+
+
+def load_module(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
+    loader.exec_module(mod)
+    return mod
+
+
+record = load_module("pr_attention_cli", HERE / "pr-attention")  # its gathering and its headless call, nothing else
+prt = record.prt
+config, state, when = record.config, record.state, record.when
+
+CARD = re.compile(r"\b1[78]\d{8}[0-9a-f]{6,12}\b")
+ISSUE = re.compile(r"(?:https://github\.com/|\b)?(?:([\w.-]+)/)?([\w.-]+)?(?:#|/issues/)(\d+)\b")
+PICTURES = 16
+READS = ("Read", "Grep", "Glob", "Bash(gh pr view:*)", "Bash(gh pr diff:*)", "Bash(gh issue view:*)", "Bash(gh search:*)")
+
+
+def limits():
+    return config.get("limits.pr_judge", prt.places())
+
+
+def rule():
+    """The rule as it reads today: its section up to the bullets on how to work a PR."""
+    text = prt.tool("rules/code.md").read_text()
+    return text[text.index("## PR ownership"):].split("\n- **", 1)[0]
+
+
+def plan(ref):
+    """The PR's facts as `prt` reads them, its verdicts included."""
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        prt.main([ref, "--dry-run", "--json"])
+    return next(f for r in json.loads(out.getvalue())["repos"] for f in r["prs"] if f["ref"] == ref)
+
+
+def cards_named(text):
+    out = []
+    for i in list(dict.fromkeys(CARD.findall(text)))[:8]:
+        p = prt.items_dir() / f"{i}.md"
+        out.append(f"## {i}\n{p.read_text(errors='replace')[:4000] if p.is_file() else '(not in the store)'}")
+    return "\n\n".join(out)
+
+
+def issues_named(pr, text):
+    """The issues and PRs the description names that the record does not hold."""
+    home, me, out = pr["repository"]["nameWithOwner"], pr["number"], []
+    for o, r, n in dict.fromkeys(ISSUE.findall(pr["body"] or "")):
+        repo = f"{o or home.split('/')[0]}/{r or home.split('/')[1]}"
+        url = f"https://github.com/{repo}/issues/{n}"
+        if len(out) == 4 or (repo, int(n)) == (home, me) or url in text:
+            continue
+        i = json.loads(record.gh("api", f"repos/{repo}/issues/{n}") or "{}")
+        if i:
+            who = {"body": i.get("body"), "author": {"login": i["user"]["login"], "__typename": i["user"]["type"]}}
+            out.append(f"## {url} {i['title']}\n[{'OWNER' if record.by_owner(who, home.split('/')[0]) else 'agent or other'}]\n"
+                       + (i.get("body") or "")[:4000])
+    return "\n\n".join(out)
+
+
+def handed(ref, f, words):
+    """(the record as the judge reads it, what of it could not be read, its head).
+    The scorer scores a release and a bump by a rule of its own, unread; the
+    judge reads both. The scorer's gathering also holds back a first line it
+    knows as a claim: the judge gets that line back."""
+    row, pr, content, _ = record.gather(ref, words, PICTURES, False)
+    text, first = content[0]["text"], row["claim"]
+    due = [d for d in f.get("judge") or [] if "pictures" in d]
+    more = "\n\n".join(f"# {h}\n{t or '(none)'}" for h, t in (
+        *([("The description's first line", f"{first['label']}: {first['why']}")] if first else []),
+        ("Cards the PR names (an agent writes a card; only an answer it quotes is the user's)",
+         cards_named(text + " ".join(f.get("cards") or []))),
+        ("Issues and PRs the description names", issues_named(pr, text)),
+        ("Where to look", "\n".join(f.get("judge") or [])),
+        ("Files to answer for", "\n".join(prt.answer_for(f))),
+        ("Pictures", "Say what people would meet in the changed pictures." if due else "No look at them is asked for.")))
+    return [{"type": "text", "text": "# The rule\n" + rule()}, *content, {"type": "text", "text": more}], row["unread"], row["head"]
+
+
+def head_now(ref):
+    owner, name, n = prt.parse_ref(ref)
+    return prt.rest(f"repos/{owner}/{name}/pulls/{n}")["head"]["sha"]
+
+
+def prompt(full):
+    """lib/pr_judge.md, with the paragraph on what this judge can open and
+    the words `prt verdict` takes at the head of a hold's line."""
+    text, without, tools = re.split(r"\n# With(?:out)? tools\n", prt.tool("lib/pr_judge.md").read_text())
+    return text.replace("{{means}}", (tools if full else without).strip()).replace(
+        "{{state}}", state.state_dir_or_none() or "(no state folder here)").replace(
+        "{{words}}", ", ".join(f"`{w}`" for w in prt.WORDS))
+
+
+def unpacked(repo, sha, into):
+    """The repo at that commit, as files: no git, so nothing to write back."""
+    got = record.gh("api", f"repos/{repo}/tarball/{sha}", raw=True)
+    if got is None:
+        raise RuntimeError(f"{repo} at {sha[:7]} could not be read")
+    with tarfile.open(fileobj=io.BytesIO(got)) as t:
+        for m in t:  # plain files under one top folder: a link or a path that leaves it is not unpacked
+            _, _, path = m.name.partition("/")
+            if m.isfile() and path and ".." not in path.split("/"):
+                (into / path).parent.mkdir(parents=True, exist_ok=True)
+                (into / path).write_bytes(t.extractfile(m).read())
+
+
+def ask(ref, content, full, session, f):
+    """(answer, its cost) from a fresh session that can write nowhere."""
+    lim = limits()
+    means = ["--session-id", session]
+    if not full:
+        got, usd, _, _ = record.ask(ref, content, prompt(False), "pr-judge", lim["usd_first"], [*means, "--tools", ""])
+        return got, usd
+    with tempfile.TemporaryDirectory() as d:
+        for name, sha in (("head", f["head_oid"]), ("base", f["base_oid"])):
+            unpacked(f["repo"], sha, Path(d) / name)
+        root = state.state_dir_or_none()
+        got, usd, _, _ = record.ask(ref, content, prompt(True), "pr-judge", lim["usd_full"], [
+            *means, "--tools", "Read,Grep,Glob,Bash", "--allowedTools", *READS,
+            *(["--add-dir", root] if root else [])], d, lim["seconds_full"])
+        return got, usd
+
+
+def settle(got, f, full):
+    """(`prt verdict`'s words for an answer, "") or (None, why it decides nothing)."""
+    word, line = got.get("verdict"), " ".join(str(got.get("line") or "").split())
+    doubt = str(got.get("unsure") or "").strip()
+    said = {str(x.get("path")): x.get("waits") for x in got.get("files") or [] if isinstance(x, dict)}
+    files = prt.answer_for(f)
+    if word not in ("clear", "hold", "unfinished", "unmet", "awaits"):
+        return None, f"no such verdict: {word}"
+    if doubt and not full:
+        return None, f"unsure: {doubt}"
+    if word == "clear":
+        if doubt:
+            return ["unfinished", f"find out: {doubt}"], ""
+        # Only a plain no for a file is an answer for it: a yes, a silence or anything else is not clear.
+        waits = [p for p in files if said.get(p) is not False] + [p for p, x in said.items() if x and p not in files]
+        if waits:
+            return None, f"clear, but not for {' '.join(waits)}"
+        return ["clear", *(a for p in files for a in ("--answers-for", p))], ""
+    wrong = prt.misshapen(word, line)
+    return (None, wrong) if wrong else ([word, line], "")
+
+
+def looked(got):
+    """(`prt verdict`'s words for the look at the pictures, "") or (None, why
+    it is no look); ([], "") where the judge reports none."""
+    look = got.get("pictures") if isinstance(got.get("pictures"), dict) else {}
+    if not isinstance(look.get("concern"), bool):
+        return [], ""
+    if not look["concern"]:
+        return ["visual-clear"], ""
+    line = " ".join(str(look.get("line") or "").split())
+    wrong = prt.misshapen("visual-concern", line)
+    return (None, wrong) if wrong else (["visual-concern", line], "")
+
+
+def judge(ref, words, dry=False, full=False):
+    """Judge one PR and log it; the line to print, and whether it got a verdict."""
+    f = plan(ref)
+    if not (f.get("judge") or dry):
+        return f"{ref}: nothing to judge: {f['next']}, {f['why']}", True
+    if not dry and f["marks"].get("judged") == "clear" and all("Decide thread" in d for d in f["judge"]):
+        return f"{ref}: judged clear already: answer its Decide threads with their defaults", True
+    content, unread, head = handed(ref, f, words)
+    if {head, head_now(ref)} != {f["head_oid"]}:
+        return f"{ref}: no verdict: its head moved while the record was read", False
+    pictures = any("pictures" in d for d in f.get("judge") or [])
+    why = "asked for" if full else f"the record lacks {'; '.join(unread)}" if unread else \
+        "its pictures need a look" if pictures else "a rule or a guard may live in what it touches" if prt.answer_for(f) else ""
+    spent, how = 0.0, []
+    for step in (["full"] if why else ["first", "full"]):
+        session = str(uuid.uuid4())
+        got, usd = ask(ref, content, step == "full", session, f)
+        spent += usd
+        said, no = settle(got, f, step == "full")
+        seen = []
+        if said and pictures and step == "full":
+            seen, no = looked(got)
+            said = said if seen is not None else None
+        how.append(f"{step} pass" + (f" ({no})" if no else ""))
+        if said:
+            break
+    tail = f"[{'; '.join(([f'straight to full: {why}'] if why else []) + how)}; ${spent:.2f}]"
+    if not said:
+        return f"{ref}: no verdict {tail}", False
+    out = [said] + ([seen] if seen else [])
+    if head_now(ref) != f["head_oid"]:
+        return f"{ref}: no verdict: its head moved while it was judged {tail}", False
+    for v in [] if dry else out:
+        with contextlib.redirect_stdout(io.StringIO()):
+            prt.verdict([ref, f["head_oid"], *v, "--by", f"pr-judge-{step}", "--session", session])
+    return f"{ref}: {' + '.join(' '.join(v) for v in out)} · {got.get('evidence') or ''} {tail}", True
+
+
+def main(argv):
+    dry, full = "--dry-run" in argv, "--full" in argv
+    refs = [prt.ref_of(a) for a in argv if a not in ("--dry-run", "--full")]
+    if not refs or not all(refs):
+        print("\n".join(x[2:] for x in Path(__file__).read_text().splitlines()[1:9]), file=sys.stderr)
+        return 2
+    words = record.Words(when.stamp(time.time() - 45 * 86400))
+    missed = 0
+    for r in refs:
+        ref = "{}/{}#{}".format(*r)
+        try:
+            line, ok = judge(ref, words, dry, full)
+        except (RuntimeError, OSError, KeyError, TypeError, ValueError, StopIteration, tarfile.TarError,
+                subprocess.SubprocessError, prt.Exit) as e:
+            line, ok = f"{ref}: no verdict: {type(e).__name__}: {str(e)[:200]}", False
+        print(line, flush=True)
+        missed += not ok
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (RuntimeError, config.ConfigError, prt.Exit) as e:
+        sys.exit(f"pr-judge: {e}")

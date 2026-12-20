@@ -668,7 +668,7 @@ type in are untouched.
 | Call | Runs as |
 |---|---|
 | `gh ...` in a session (hooks and headless runs too) | the App, through `bin/gh-agent` |
-| `gh api user`, `gh auth ...`, `gh pr merge` | you: who you are, your credentials, and merging, stay yours |
+| `gh api user`, `gh auth ...`, `gh pr merge` | you: who you are, your credentials and a merge by hand; an agent merges through `prt queue`, as the App |
 | GitHub MCP server | the App, through `bin/github-mcp-headers` |
 | `git push` | you |
 | anything with `AGENT_BOT_OFF=1`, `GH_TOKEN` set, outside a session, or with no `~/.config/secrets/agent-bot.env` | you |
@@ -704,8 +704,10 @@ undo: `gh-agent --agent-help`.
 | https://github.com/pulls/reviews | The ones that are your turn |
 | https://github.com/pulls?q=is%3Apr+is%3Aopen+archived%3Afalse+user%3Amark-brannan+sort%3Aupdated-desc | Every open one, in every repo you own |
 
-`prt requests` keeps the first true. Your own pull requests never show there,
-since GitHub lets nobody review their own: they are under "Authored by me".
+`prt requests` keeps the first true. It also puts a pull request nobody is on
+onto the agents' queue, and the one thing only you can do onto your click work.
+Your own pull requests never show there, since GitHub lets nobody review their
+own: they are under "Authored by me".
 
 Bring it up to date now, or see what it would change:
 

@@ -97,14 +97,12 @@ filed to 250% of the budget by estimate (limits.grind.bench_pct), started to
   150% (limits.grind.fill_pct): estimates are guesses and past batches spent
   well under them; a bench plan starts when a started one ends or parks
 left out: 25 GREEN children past that, by value; all AMBER, RED, DEAD
-of the 110: 9 PRs will wait for your yes (safety paths), 4 are gated
+of the 110: 4 are gated; about 9 will wait for you under the rule (a guess)
 
-merge: a PR is queued when `prt queue --merge` finds nothing against it
-  (config.json unattended_merge, read now)
-  waits for your yes   safety paths; substantive governing changes
-  never by an agent    releases
-  an agent looks first rendered changes
-  per-repo entries     none: every repo merges under the lines above
+merge: a finished PR merges by default (rules/code.md, "PR ownership")
+  waits for your yes   one a condition there is true of, with which and why
+  an agent looks first every PR, against that rule; a rendered one's pictures
+  kept for you         signalk-noaa-space-weather: what it draws
 
 would add work, for this batch only, one word each:
   1. May agents close issues whose fix is on main? pick: yes · 12 children
@@ -114,7 +112,7 @@ confirms them
   A1. May the berth list hide boats under way? pick: yes · 3 children
 
 yes? One word takes all of it. Or name a plan to drop, a split, a model,
-a criterion to open for this batch, an answer above.
+an answer above.
 ```
 
 Every money figure, here and in the end, shows dollars and its percent of
@@ -137,14 +135,14 @@ walks: <link> · <link> · <link>
 
 merged by the batch, 35 (a revert is the undo): claude#601, portolani#90, ...
 
-yours, 15 open: 4 merge unread, 7 glance, 4 agent review
-| look         | PR            | what                              | diff     | why it waited                   |
-|--------------|---------------|-----------------------------------|----------|---------------------------------|
-| merge unread | nav-wright#77 | tide table reads the new feed     | +18 -6   | queue step denied to the agent  |
-| glance       | claude#603    | spend-gate reads the price table  | +22 -9   | safety path: hooks/             |
-| glance       | searoom#145   | berth list sorts by arrival       | +62 -14  | rendered: visual concern        |
-| agent review | symphony#212  | DC overview: split the house bank | +240 -96 | round cap spent, [should] open  |
-say yes to a row and it is queued; ask for a digest of any agent-review row
+yours, 2 · an agent's, 13 open, each with what would move it
+| whose | PR            | what                              | diff     | why                                        |
+|-------|---------------|-----------------------------------|----------|--------------------------------------------|
+| yours | claude#603    | spend-gate reads the price table  | +22 -9   | Serious: a run past $20 now only warns     |
+| yours | searoom#145   | berth list sorts by arrival       | +62 -14  | Surprising: the home berth drops off       |
+| agent | nav-wright#77 | tide table reads the new feed     | +18 -6   | queue step denied to the agent             |
+| agent | symphony#212  | DC overview: split the house bank | +240 -96 | round cap spent, [should] open             |
+say yes to a row of yours and it is queued
 
 not started, 13, each ready again: tooling 25 to 30 · build 14 to 20 (target)
 bench never started, 1 plan, still kept: backlog close-outs
@@ -392,8 +390,8 @@ finishes under its share leaves the rest to the others, and a bench plan
 takes what the plan it replaces left. The
 account is `/scoping` §4's "Plans shown together" with the share, the
 driver and the proposal's link beside each plan. The merge lines are
-config.json's `unattended_merge` as read now, its per-repo entries
-included, never a rule written for the night. Bring at most
+`~/.claude/rules/code.md`'s, "PR ownership", and config.json's per-repo
+entries as read now, never a rule written for the night. Bring at most
 `limits.grind.questions` AMBER questions, each with a pick; unanswered,
 their items stay out. One that a card owned `human-ruling` asks goes in the
 agora list instead.
@@ -438,9 +436,9 @@ words, and go on to §6 in the same turn. The yes covers the
 plans, the split, the models and the merge criteria as shown;
 under `--unattended` every pick stands as shown: AMBER items, and items
 resting on an agora question, stay out,
-no plan is taken with `allow=`, merges stay under `unattended_merge` as read
-now, and the user reads the log and the end (§2) after the fact; a criterion
-the user opens for the batch becomes `allow=` on each plan's take (§6.3),
+merges stay under the rule and `unattended_merge` as read now, and the
+user reads the log and the end (§2) after the fact. No order for a batch
+waives a hold: the rule says when an earlier yes covers one, PR by PR,
 and nothing an agent infers widens or narrows it.
 
 ## 6. On the yes
@@ -483,9 +481,9 @@ and nothing an agent infers widens or narrows it.
 3. **Take.** Each started plan, kept or new, is taken with one line on
    its parent: `~/.claude/bin/work-item log <parent-id> taken=<the grind
    log's path> share=<n>usd clock=<epoch seconds, or none>`, and
-   `allow=<criterion>` where the user opened one, and `status=ready` on
-   each of its children, so they are claimable only now. Those are the plan's
-   stops, and driver.md reads them there. A bench plan stays kept until
+   `status=ready` on each of its children, so they are
+   claimable only now. Those are the plan's stops, and driver.md reads
+   them there. A bench plan stays kept until
    §7 takes it.
 4. **Start.** `~/.claude/bin/driver-start --cwd <state repo checkout>
    --about "<plan>" <parent-id>`, one per started plan; a bench plan
@@ -583,14 +581,13 @@ row from the parent's `child=` lines, and says so.
   batch's part and the other sessions'. A kept plan's `built_usd=` is
   shown beside its row, outside the batch's dollars.
 - **Every PR the batch opened or worked,** from the walks. Merged ones in
-  one line. The open ones are the user's, sorted by what
-  `~/.claude/bin/prt <refs> --dry-run --json` gives each: `rating` low is
-  merge unread, medium is glance, high is agent review. A PR whose row
-  has `safety`, `governing` or `rendered` set is never merge unread, and
-  one with an open thread, a red check or a spent round cap is agent
-  review. Each row carries `prt`'s `why`, or the child's own.
+  one line. Of the open ones, `~/.claude/bin/prt <refs> --dry-run --json`
+  says whose each is: `you` is the user's, its `why` which condition of
+  the rule is true of it and what would happen; anything else is an
+  agent's still, and its row says what
+  would move it. No unfinished PR is put to the user.
 - **Children not started,** by plan, with the stop that left them, and
   the bench plans never started, which stay kept for a later order.
 
-A yes to a row is `/prt` §6's "When the user answers"; a digest of an
-agent-review row is `/prt` §4. End with what remains, in one line.
+A yes to a row is `/prt` §6's "When the user answers". End with what
+remains, in one line.

@@ -292,9 +292,12 @@ paraphrase it into a second version that can drift from this one.
 6. **Finish is `pr-blockers` printing nothing for the PR.** Run it again
    after the last push, once the review bots have had their pass: a bot
    thread lands minutes after the push that caused it. The report opens
-   with what it prints, conversations first. The session never merges the
-   PR.
-   One exception: a driver session whose parent card's log carries
+   with what it prints, conversations first. Who merges it is
+   `~/.claude/rules/code.md`, "PR ownership": a finished PR merges by
+   default, once an agent that did not write it has judged it, the
+   `judge` case of `/prt` §2. `~/.claude/bin/prt queue <ref> --merge`
+   queues it, or says what is in the way; the session merges no other way.
+   One addition: a driver session whose parent card's log carries
    `lane=autonomous` adds `merge` and `mixed-loops-ok`
    itself, where the diff stays inside the parent's driver brief, once
    the final reviews are clean, and names that brief by the parent's id
@@ -307,7 +310,7 @@ paraphrase it into a second version that can drift from this one.
    names such a head, with the reason the review skipped it. A diff outside
    the brief gets none of the three and waits
    for the user. A gated child, or a parent logging `lane=gated`, keeps
-   the user's merge, and every other session keeps the rule above.
+   the user's merge, since they said so for that PR.
 
    After **one honest attempt**, or about **$1 of spend**, stop instead:
    label the PR `fixup-hard`, leave exactly one comment saying what was
