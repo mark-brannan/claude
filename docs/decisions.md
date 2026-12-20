@@ -10,7 +10,8 @@ maintainer's words.
   requires, a guard getting looser, or a release; every PR from now on is
   scored as it goes, with a confidence, on whether it needed their
   attention, and the scores are audited; a repo with a merge rule of its
-  own keeps it (space-weather's, 2026-12-11), because PRs waited on the
+  own keeps it (space-weather's,
+  [claude#585](https://github.com/mark-brannan/claude/pull/585)), because PRs waited on the
   maintainer for the files they touched, and a default to merge is safe
   only while its misses are seen
   ([PR ownership](../rules/code.md#pr-ownership),

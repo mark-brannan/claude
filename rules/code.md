@@ -57,7 +57,8 @@ project-specific facts belong in that project's own CLAUDE.md.
   early as the work is worth looking at — local checks need not have
   finished. Never wait to be asked, never leave a pushed branch without a
   PR. Draft or ready, reviewer or none, is yours to judge; `pr-blockers`
-  printing nothing is what says it is finished. A branch opened this
+  printing nothing, with every condition I set on it met, is what says it
+  is finished. A branch opened this
   way ends only one way: merged via PR, never folded back to main and
   deleted.
 
@@ -161,8 +162,9 @@ for an open ruling card I have already answered.
   something to try, the live link or command; for a release, what ships;
   for rule text, the old and new wording. Nothing needed is one line and
   no more.
-- **What agents and bots need sits folded below,** in `<details>`, each
-  heading on its own line: Try it, the `## Pencil:` list, goldens, pins,
+- **What agents and bots need sits folded below,** in `<details>`, a blank
+  line after `</summary>` so the headings render, each on its own line: Try
+  it, the `## Pencil:` list, goldens, pins,
   measurements, and a `Head: <sha>` line naming the last push, so a head
   that moves after hand-over shows on the PR page (dotfiles#286).
 - **The PR title is `area: summary`** ("skills: pickup reads the card
