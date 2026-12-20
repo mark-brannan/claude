@@ -313,8 +313,11 @@ class LeaseSnapshot:
             for oid in blobs:
                 end = data.find(b"\n", i)
                 head = data[i:end].split() if end >= 0 else []
-                if len(head) != 3 or head[1] != b"blob":
+                if end < 0:
                     break
+                if len(head) != 3 or head[1] != b"blob":  # "<oid> missing": one line, no body
+                    i = end + 1
+                    continue
                 size = int(head[2])
                 h = lib.parse(data[end + 1:end + 1 + size].decode("utf-8", "replace"))
                 out.update(dict.fromkeys(blobs[oid], h))
