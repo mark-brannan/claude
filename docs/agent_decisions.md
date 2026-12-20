@@ -1448,3 +1448,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t085333z
 - correction: a dependency bump merges on green unjudged, as before; the earlier line that it is judged no longer holds Undo: drop the early return for a dependency in judge_due() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t091312z
+- A plan's agora questions are numbered A1, A2, and in the grind screen they come after the yes line. The earlier entry for this PR, naming closed cards in the proposal file, is void: that clause is gone Undo: drop the letter, or move the list above the yes line ([#663](https://github.com/mark-brannan/claude/pull/663))
