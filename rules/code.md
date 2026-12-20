@@ -166,8 +166,8 @@ A mockup and its question are separate: the mockup can merge, only the
 choice needs me.
 
 A PR that waits says in its body's first line which of these is true, and
-why: `Unknown: its storm thresholds were written from memory, never checked
-against their source`.
+why: `Unknown: its storm thresholds were never checked against their
+source, so a gale alert could reach the boat late or not at all`.
 The why is what would happen, and to whom or what. "May have legal
 implications" is a hedge, not a why: find out what would happen. Until you
 know, the PR is unfinished and stays yours; if it turns out to be nothing,
