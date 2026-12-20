@@ -54,7 +54,11 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
 ```
 
 - **merge**: `~/.claude/bin/prt queue <ref> --merge`. It checks the PR
-  again and puts the `merge` label on as the agent App. Never `gh pr merge`.
+  again and puts the `merge` label on as the agent App, for the change the PR
+  is now. A run takes that label off when the change is another one nobody
+  has judged, and before it sends a fixer out, even for a flaky check or a
+  nit; once the PR is finished again it reads `merge`, and is queued again.
+  A label anyone else put on stays. Never `gh pr merge`.
 - **fix**: one fixer (§3) per PR, in the background, as many at once as
   `~/.claude/bin/dispatch-room` allows; ask it before each start, and on
   no room the next waits for one to end.
@@ -89,7 +93,9 @@ Neither look below is ever the PR's author's:
   that head, or none where the head moved meanwhile. Exit 1 names a PR that got none: run it once more,
   then leave it; never log one for it. A verdict a session logs itself, with
   `~/.claude/bin/prt verdict`, is refused where that session signed or
-  pushed the PR. What each one brings:
+  pushed the PR. Every verdict but `clear` is for the description it read:
+  change what that says and the head is judged again. On an unchanged one a
+  `clear` over it is refused. What each one brings:
   - `clear`: it merges. A file where a rule or a guard lives (`answer_for`)
     has its own answer in it, that no condition of the rule is true of what
     its change does; without it the PR is judged again. An open Decide
@@ -290,7 +296,9 @@ rendered, so its visuals never make it a row here.
 
 **When the user answers** in the session: a yes to a "Yours" row runs `prt
 queue <ref> --merge --said-yes`, passed only on the user's word in the
-current turn, naming that PR. An answer to a question goes to a fixer for
+current turn, naming that PR. The yes is logged, and holds while the PR is
+the same change, or until a person takes the `merge` label off: short of
+that, never ask for it twice. An answer to a question goes to a fixer for
 that PR as its instruction; the PR rejoins the rounds.
 
 ## Never
