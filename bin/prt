@@ -1679,8 +1679,11 @@ def asked_by(f):
 def request_step(f):
     """(ask, withdraw or "", why) for one assessed PR."""
     owner = f["repo"].split("/")[0].lower()
-    if f["unread"] or f["author"].lower() == owner:
-        return "", "unread" if f["unread"] else "the owner's own PR"
+    if f["author"].lower() == owner:
+        return "", "the owner's own PR"
+    # A spent API quota reaches next_step as a blocker line, and so as `you`.
+    if f["unread"] or f["blockers"] is None or any("cannot read the PR" in l for l in f["blockers"]):
+        return "", "unread"
     if f["next"] in THEIRS and not f["asked"]:
         return ("", "already answered on this head") if asked_by(f)[1] else ("ask", f["why"])
     if f["next"] in NOT_THEIRS and f["asked"]:

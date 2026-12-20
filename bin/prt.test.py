@@ -1609,8 +1609,11 @@ class PrtTest(unittest.TestCase):
         prt = load_prt()
         prt.asked_by = lambda f: ("agent[bot]", False)
         for step, was_asked, act in (("you", False, "ask"), ("merge", True, "withdraw"), ("merge", False, "")):
-            f = {"repo": "o/r", "number": 1, "author": "agent", "unread": [], "next": step, "why": "", "asked": was_asked}
+            f = {"repo": "o/r", "number": 1, "author": "agent", "unread": [], "blockers": [],
+                 "next": step, "why": "", "asked": was_asked}
             self.assertEqual(prt.request_step(f)[0], act)
+            for unread in (None, ["GitHub API rate limit exceeded; pr-blockers cannot read the PR until 05:22Z"]):
+                self.assertEqual(prt.request_step({**f, "blockers": unread})[0], "")
 
     def test_11_fixer_prompt_turns_a_bot_finding_on_a_governing_doc_into_a_decide(self):
         root = Path(__file__).resolve().parent.parent / "skills"
