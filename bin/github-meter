@@ -37,8 +37,9 @@ def limits(who):
     dropped so each identity is read as itself; the user's own token stays, since under
     cron it is the only login there is (cron-jobs sets it). A logged-out answer is None."""
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
-    if who == "app" or env.get("GH_TOKEN", "").startswith("ghs_"):
-        env.pop("GH_TOKEN", None)
+    for var in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if who == "app" or env.get(var, "").startswith("ghs_"):
+            env.pop(var, None)
     exe = "gh" if who == "user" else os.path.join(HERE, "gh-agent")
     try:
         p = subprocess.run([exe, "api", "rate_limit"], env=env, capture_output=True, text=True, timeout=30)
