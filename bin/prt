@@ -1441,7 +1441,8 @@ def ledger(run):
                 if m:
                     mine[(m[1], m[2])] = (m[3], (m[5] or "").strip(), (m[4] or "").split(",") if m[4] else [])
                 elif e.startswith("prt estimate "):
-                    for k in [k for k, v in mine.items() if v[0] == "unfinished"]:
+                    for k in [k for k, v in mine.items() if v[0] == "unfinished"
+                              or (v[0] == "hold" and not hold_of(v[1]))]:
                         del mine[k]
         for e in entries:
             m = re.fullmatch(r"cost (?=.*\bby=prt\b)(?=.*\brun=(\S+)).*\busd=([0-9.]+).*", e)
