@@ -141,14 +141,17 @@ def note(r, given, lim):
     got, name = lowering(given, lim)[r["label"]], LABELS.get(r["label"])
     return (f"Lowers nothing yet: another mark under {name} says one did need you." if got["against"] else
             f"Lowers nothing yet: it takes {got['more']} more like it under {name}." if got["more"] else
+            "Lowers nothing now: the marks that say a PR needed you fill the room." if r["label"] not in lessons(given, lim)[2] else
             f"In use: {name} scores can now be lowered by marks like it.")
 
 
 def lessons(given, lim):
-    """(the marks every scorer is shown, {label: the marks shown for a PR scored
-    under that label}): worked examples, each text within examples_chars."""
-    def told(rows):
-        out, room = [], lim["examples_chars"]
+    """(the marks every scorer is shown, how many of those did not fit, {label:
+    the marks shown for a PR scored under that label}): worked examples, newest
+    first within examples_chars. Those that lower a score take only the room
+    left by those that raise one."""
+    def told(rows, room):
+        out = []
         for r in rows:
             said = {"right": "right", "not-needed": "WRONG, it did not need me", "needed": "WRONG, it needed me",
                     "wrong-label": "it needed me, but the label was WRONG"}[r["mark"]]
@@ -158,11 +161,14 @@ def lessons(given, lim):
             if room < 0:
                 break
             out.append(text)
-        return "\n".join(out)
+        return out
 
     up = sorted((r for r in reversed(given) if raises(r, lim)), key=lambda r: r["mark"] == "right")
-    return told(up), {k: told([*reversed(v["rows"]), *up]) for k, v in lowering(given, lim).items()
-                      if v["rows"] and not v["more"] and not v["against"]}
+    shown = told(up, lim["examples_chars"])
+    room = lim["examples_chars"] - sum(len(t) + 1 for t in shown)
+    down = {k: told(reversed(v["rows"]), room) for k, v in lowering(given, lim).items()
+            if v["rows"] and not v["more"] and not v["against"]}
+    return "\n".join(shown), len(up) - len(shown), {k: "\n".join([*shown, *rows]) for k, rows in down.items() if rows}
 
 
 # ------------------------------------------------------------------ the audit
@@ -361,6 +367,8 @@ def card(g, pics, lim, given):
     if pr.get("unlowered"):
         u = pr["unlowered"]
         b.append(f'<div class="claim">Your marks were counted here. Without them: <b>{u["attention"]}, {LABELS[u["label"]]}:</b> {esc(u["why"])}</div>')
+    if pr.get("marks_left_out"):
+        b.append(f'<div class="m warn">{pr["marks_left_out"]} of your older marks did not fit, and were not shown to the scorer.</div>')
     if pr.get("worry"):
         b.append(f'<div class="cond">Left unexplained: “{esc(pr["worry"])}”</div>')
     if rest:
@@ -420,18 +428,19 @@ def page(store=None, lim=None, now=None):
     def rate(n, right):
         return f"{round(100 * right / n)}%" if n >= lim["min_marks"] else "–"
 
-    def waits(got):
+    def waits(k):
+        got = low[k]
         n = len({r["ref"] for r in got["rows"]})
         return "–" if not n else f"{n}, " + ("held by a mark against" if got["against"] else
-                                            f"{got['more']} more to lower a score" if got["more"] else "in use")
+                                            f"{got['more']} more to lower a score" if got["more"] else "in use" if k in usable else "no room left")
 
-    low = lowering(given, lim)
+    low, usable = lowering(given, lim), lessons(given, lim)[2]
     out.append(f"<h2>How often is it right?</h2><p class='m sub'>A rate needs {lim['min_marks']} marks. Yours lean to the mismatches "
                "above; the spot check is the fair sample: ")
     spot = [r["mark"] == "right" for r in given if r.get("shown") == "sample"]
     out.append(f"{len(spot)} marked, {sum(spot)} right.</p>")
     out.append("<table><tr><th>Its label</th><th>You marked</th><th>Right</th><th>Did not need me</th></tr>" + ("".join(
-        f"<tr><td>{LABELS.get(k, k)}</td><td>{n}</td><td>{rate(n, r)}</td><td>{waits(low[k])}</td></tr>" for k, n, r in label_rate(given))
+        f"<tr><td>{LABELS.get(k, k)}</td><td>{n}</td><td>{rate(n, r)}</td><td>{waits(k)}</td></tr>" for k, n, r in label_rate(given))
         or "<tr><td colspan=4>Nothing marked yet</td></tr>") + "</table>")
     out.append("<table><tr><th>Its confidence</th><th>You marked</th><th>Right about needing you</th><th>It claimed</th></tr>" + "".join(
         f"<tr><td>{b}</td><td>{n}</td><td>{rate(n, r)}</td><td>{'–' if c is None else f'{c}%'}</td></tr>"

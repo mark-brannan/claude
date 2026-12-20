@@ -154,7 +154,7 @@ class Audit(Store):
     def test_rows_from_before_labels_break_nothing(self):
         pa.append({"kind_of_row": "score", "ref": "o/r#1", "head": "h1", "title": "T", "attention": 9, "confidence": 9, "kind": 0})
         pa.append({"kind_of_row": "mark", "ref": "o/r#1", "head": "h1", "mark": "wrong", "attention": 9, "confidence": 9})
-        self.assertEqual((pa.load(), pa.lessons(pa.marks(pa.rows_of()), LIM)), ({}, ("", {})))
+        self.assertEqual((pa.load(), pa.lessons(pa.marks(pa.rows_of()), LIM)), ({}, ("", 0, {})))
         self.assertIn("Nothing marked yet", pa.page())
 
     def marked(self, *words):
@@ -171,17 +171,44 @@ class Audit(Store):
 
     def test_a_raising_mark_teaches_at_once_corrections_first_within_the_room(self):
         given = self.marked(("right", 80), ("needed", 10), ("wrong-label", 70), ("right", 10), ("clear", 10))
-        up, down = pa.lessons(given, LIM)
-        self.assertEqual((self.refs(up), down), (["o/a#3", "o/a#2", "o/a#1"], {}))
-        self.assertEqual(self.refs(pa.lessons(given, {**LIM, "examples_chars": 150})[0]), ["o/a#3"])
+        up, left_out, down = pa.lessons(given, LIM)
+        self.assertEqual((self.refs(up), left_out, down), (["o/a#3", "o/a#2", "o/a#1"], 0, {}))
+
+    def test_raising_marks_past_their_room_keep_the_newest_and_the_row_says_so(self):
+        given = self.marked(*[("needed", 10)] * 5)
+        up, left_out, _ = pa.lessons(given, {**LIM, "examples_chars": 200})
+        self.assertEqual((self.refs(up), left_out), (["o/a#5", "o/a#4"], 3))
+        words = mock.Mock(up=up, left_out=left_out, down={})
+        facts = {"ref": "o/r#1", "head": "h1", "title": "t", "lines": [], "change": "c", "claim": None, "unread": []}
+        with mock.patch.object(cli, "gather", lambda *a: (facts, pull(), ["x"], {})), \
+                mock.patch.object(cli, "judge", lambda want, row, *a: {**row, "attention": 70, "confidence": 80, "label": "rule", "why": "w"}):
+            cli.score_one("o/r#1", words, {})
+        self.assertIn("3 of your older marks did not fit", pa.page())
+
+    def test_lowering_marks_never_crowd_out_a_raising_one(self):
+        for n, (word, attention, label) in enumerate((("needed", 10, "legal"), ("wrong-label", 70, "money"), ("right", 80, "rule"),
+                                                      *[("not-needed", 80, "guard")] * 40), 1):
+            with mock.patch.object(pa.when, "stamp", lambda t=None, n=n: f"2099-01-01T00:00:{n:02}Z"):
+                self.score(f"o/a#{n}", attention, label=label)
+                pa.mark(f"o/a#{n}", word)
+        lim = {**LIM, "examples_chars": 1000}
+        text = pa.lessons(pa.marks(pa.rows_of()), lim)[2]["guard"]
+        refs = self.refs(text)
+        self.assertEqual(set(refs[:3]), {"o/a#1", "o/a#2", "o/a#3"})
+        self.assertEqual(refs[3], "o/a#43")  # then the newest that lower, in what is left
+        self.assertTrue(3 < len(refs) < 43 and len(text) <= 1000)
+        # With no room left there is no second look, and the page does not claim one.
+        given = pa.marks(pa.rows_of())
+        self.assertEqual(pa.lessons(given, {**LIM, "examples_chars": 300})[2], {})
+        self.assertIn("fill the room", pa.note(given[-1], given, {**LIM, "examples_chars": 300}))
 
     def test_lowering_marks_wait_for_enough_that_agree(self):
         given = self.marked(("not-needed", 80), ("not-needed", 80), ("right", 10))
-        self.assertEqual(pa.lessons(given, LIM), ("", {}))
+        self.assertEqual(pa.lessons(given, LIM), ("", 0, {}))
         self.assertIn("1 more", pa.note(given[0], given, LIM))
         self.assertIn("2, 1 more to lower a score", pa.page(lim=LIM))
         given = self.marked(*[("not-needed", 80)] * 3)
-        up, down = pa.lessons(given, LIM)
+        up, _, down = pa.lessons(given, LIM)
         self.assertEqual((up, list(down), self.refs(down["guard"])), ("", ["guard"], ["o/a#3", "o/a#2", "o/a#1"]))
 
     def test_three_marks_on_one_pr_are_one(self):
@@ -189,19 +216,19 @@ class Audit(Store):
             with mock.patch.object(pa.when, "stamp", lambda t=None, n=n: f"2099-01-0{n}T00:00:00Z"):
                 self.score("o/a#1", 80, label="guard")
                 pa.mark("o/a#1", "not-needed")
-        self.assertEqual(pa.lessons(pa.marks(pa.rows_of()), LIM)[1], {})
+        self.assertEqual(pa.lessons(pa.marks(pa.rows_of()), LIM)[2], {})
 
     def test_one_mark_against_holds_the_lowering_ones(self):
         for against in (("needed", 10), ("right", 80), ("wrong-label", 80)):
             given = self.marked(*[("not-needed", 80)] * 3, against)
-            self.assertEqual(pa.lessons(given, LIM)[1], {}, against)
+            self.assertEqual(pa.lessons(given, LIM)[2], {}, against)
             self.assertIn("did need you", pa.note(given[0], given, LIM))
 
     def test_needed_me_on_a_lowered_score_stops_the_lowering(self):
         self.marked(*[("not-needed", 80)] * 3)
         self.score("o/a#9", 15, unlowered={"attention": 80, "label": "guard", "why": "w"})
         pa.mark("o/a#9", "needed")
-        self.assertEqual(pa.lessons(pa.marks(pa.rows_of()), LIM)[1], {})
+        self.assertEqual(pa.lessons(pa.marks(pa.rows_of()), LIM)[2], {})
 
     def test_a_merge_the_marks_lowered_is_shown(self):
         was = {"attention": 80, "label": "guard", "why": "a check is skipped"}

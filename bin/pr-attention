@@ -205,7 +205,7 @@ class Words:
                 if isinstance(r, dict) and (r.get("ts") or "") >= since:
                     for w in str(r.get("target") or "").split():
                         self.wrote.setdefault((r.get("repo"), w), set()).add(r.get("session_id"))
-        self.up, self.down = pa.lessons(pa.marks(pa.rows_of()), pa.limits())
+        self.up, self.left_out, self.down = pa.lessons(pa.marks(pa.rows_of()), pa.limits())
         self.logs = [p for d in ("log", "agora", "curia") for p in (self.root / d).glob("**/*.md")]
 
     @staticmethod
@@ -571,7 +571,7 @@ def score_one(want, words, prs, again=False):
         row = {**{k: v for k, v in old.items() if k not in ("ts", "outcome", "mark", "usd", "seconds")}, "head": row["head"],
                "carried": True}
     elif content:
-        row = judge(want, row, content, sources, words.down)
+        row = {**judge(want, row, content, sources, words.down), "marks_left_out": words.left_out}
     pa.append({"kind_of_row": "score", **row, **({"again": True} if again else {})})
     record_outcome(pr)
     return row
