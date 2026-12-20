@@ -548,6 +548,7 @@ def score_one(want, words, prs, again=False):
     if content and old and old["head"] != row["head"] and row["change"] and old.get("change") == row["change"] \
             and claimed(old.get("claim")) == claimed(row["claim"]):
         # The same change on a moved head (a base merged in): the score stands, and is not paid for twice.
+        # Its scored_at comes along, so the mark made on that score still stands: load() lets a stored one win.
         row = {**{k: v for k, v in old.items() if k not in ("ts", "outcome", "mark", "usd", "seconds")}, "head": row["head"],
                "carried": True}
     elif content:

@@ -78,14 +78,14 @@ def marks(rows):
         if r.get("kind_of_row") == "mark":
             last.pop((r["ref"], r.get("scored_at")), None)
             last[r["ref"], r.get("scored_at")] = r
-    return [r for r in last.values() if r["mark"] != "clear"]
+    return [r for r in last.values() if r["mark"] != "clear" and r.get("scored_at")]
 
 
 def load(store=None):
     """{ref: its newest score, with "outcome" and "mark" joined on}."""
     rows, prs = rows_of(store), {}
     for r in rows:
-        if r.get("kind_of_row") == "score":
+        if r.get("kind_of_row") == "score" and "label" in r:  # a row from before labels is scored again
             prs[r["ref"]] = {"scored_at": r["ts"], **r, "outcome": None, "mark": None}
     for r in rows:
         pr = prs.get(r["ref"])

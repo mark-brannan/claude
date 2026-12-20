@@ -151,6 +151,12 @@ class Audit(Store):
         self.assertIn("<td>Legal</td><td>2</td><td>0%</td>", page)
         self.assertIn("<td>Guard</td><td>1</td><td>–</td>", page)  # too few marks for a rate
 
+    def test_rows_from_before_labels_break_nothing(self):
+        pa.append({"kind_of_row": "score", "ref": "o/r#1", "head": "h1", "title": "T", "attention": 9, "confidence": 9, "kind": 0})
+        pa.append({"kind_of_row": "mark", "ref": "o/r#1", "head": "h1", "mark": "wrong", "attention": 9, "confidence": 9})
+        self.assertEqual((pa.load(), pa.examples(None, 999)), ({}, ""))
+        self.assertIn("Nothing marked yet", pa.page())
+
     def test_marks_become_examples_corrections_first_within_the_room(self):
         for n, word in ((1, "not-needed"), (2, "right"), (3, "needed"), (4, "clear")):
             with mock.patch.object(pa.when, "stamp", lambda t=None, n=n: f"2099-01-0{n}T00:00:00Z"):
