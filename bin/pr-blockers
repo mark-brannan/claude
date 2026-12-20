@@ -249,10 +249,14 @@ def conversations(threads, decision, head=None, fixer=None):
     return out
 
 
+# GitHub prices a query by what it could return, so the notices, which only the
+# triage runs' verdicts need, are read by id in NOTICES: nested in RUNS they
+# made it 26 points a read; apart, the two cost 1 each.
 RUNS = """query($o:String!,$r:String!,$oid:GitObjectID!,$tree:String!){repository(owner:$o,name:$r){
 callers:object(expression:$tree){... on Tree{entries{path object{... on Blob{text}}}}}
 object(oid:$oid){... on Commit{checkSuites(first:50){pageInfo{hasNextPage} nodes{app{slug} workflowRun{file{path}} checkRuns(first:50){pageInfo{hasNextPage}
-nodes{name status conclusion startedAt annotations(last:20){nodes{message}}}}}}}}}}"""
+nodes{id name status conclusion startedAt}}}}}}}}"""
+NOTICES = "query($ids:[ID!]!){nodes(ids:$ids){... on CheckRun{id annotations(last:20){nodes{message}}}}}"
 # A workflow file on the base branch that calls the shared review; only its runs can carry a verdict.
 CALLER = re.compile(r"^[\s-]*uses:\s*['\"]?mark-brannan/\.github/\.github/workflows/claude-review\.yml@", re.M)
 # claude-review.yml's tier step; an outcome word it never writes is no verdict.
@@ -271,7 +275,8 @@ def rest_run(c):
 
 
 def head_runs(owner, repo, sha, base):
-    """(the base commit's review callers, by path; the head's check runs, each with its app, workflow and notices).
+    """(the base commit's review callers, by path; the head's check runs, each with its app and workflow,
+    and a triage run with its notices).
     The base is read by oid, never by branch name, which a tag of the same name shadows."""
     try:
         reply = json.loads(gh("api", "graphql", "-f", f"query={RUNS}", "-f", f"o={owner}", "-f", f"r={repo}",
@@ -283,10 +288,17 @@ def head_runs(owner, repo, sha, base):
         if (connection.get("pageInfo") or {}).get("hasNextPage") or any(
                 (s["checkRuns"].get("pageInfo") or {}).get("hasNextPage") for s in suites):
             raise NoGraphQL()  # a full connection may hide the triage run; the REST route pages everything
-        return callers, [{**r, "app": (s.get("app") or {}).get("slug"),
-                          "workflow": ((s.get("workflowRun") or {}).get("file") or {}).get("path"),
-                          "notices": [a["message"] for a in r["annotations"]["nodes"]]}
-                         for s in suites for r in s["checkRuns"]["nodes"]]
+        runs = [{**r, "app": (s.get("app") or {}).get("slug"), "notices": [],
+                 "workflow": ((s.get("workflowRun") or {}).get("file") or {}).get("path")}
+                for s in suites for r in s["checkRuns"]["nodes"]]
+        triage = {r["id"]: r for r in runs if is_triage(r, callers)}
+        if triage:
+            reply = json.loads(gh("api", "graphql", "-f", f"query={NOTICES}",
+                                  *[x for i in list(triage)[:100] for x in ("-f", f"ids[]={i}")]))
+            for n in reply["data"]["nodes"]:
+                if n:  # a run GitHub no longer has keeps no notice, and so no verdict
+                    triage[n["id"]]["notices"] = [a["message"] for a in n["annotations"]["nodes"]]
+        return callers, runs
     except NoGraphQL:
         return rest_head_runs(f"repos/{owner}/{repo}", sha, base)
 
