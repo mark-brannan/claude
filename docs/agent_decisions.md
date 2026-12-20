@@ -1379,3 +1379,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261218t212015z
 - prune-worktrees patch-id cache kept under the existing prune-worktrees state dir, keyed by a hash of the git common dir Undo: revert the PR; the cache dir can then be deleted by hand ([#655](https://github.com/mark-brannan/claude/pull/655))
+
+### 20261220t052434z
+- The PR attention scorer runs Opus at medium effort, not Sonnet: steadier on two copies of one change, about 0.07 dollars a PR against 0.04 Undo: the MODEL line in bin/pr-attention ([#659](https://github.com/mark-brannan/claude/pull/659))
