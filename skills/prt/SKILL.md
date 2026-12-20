@@ -54,9 +54,11 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
 ```
 
 - **merge**: `~/.claude/bin/prt queue <ref> --merge`. It checks the PR
-  again and puts the `merge` label on as the agent App, for that head: a run
-  takes it off once other changes are on the branch that nobody judged, and
-  leaves a label anyone else put on. Never `gh pr merge`.
+  again and puts the `merge` label on as the agent App, for the change the PR
+  is now. A run takes that label off when the change is another one nobody
+  has judged, and before it sends a fixer out, even for a flaky check or a
+  nit; once the PR is finished again it reads `merge`, and is queued again.
+  A label anyone else put on stays. Never `gh pr merge`.
 - **fix**: one fixer (§3) per PR, in the background, as many at once as
   `~/.claude/bin/dispatch-room` allows; ask it before each start, and on
   no room the next waits for one to end.
@@ -294,8 +296,9 @@ rendered, so its visuals never make it a row here.
 
 **When the user answers** in the session: a yes to a "Yours" row runs `prt
 queue <ref> --merge --said-yes`, passed only on the user's word in the
-current turn, naming that PR. An answer to a question goes to a fixer for
-that PR as its instruction; the PR rejoins the rounds.
+current turn, naming that PR. The yes is logged, and holds while the PR is
+the same change: never ask for it twice. An answer to a question goes to a
+fixer for that PR as its instruction; the PR rejoins the rounds.
 
 ## Never
 

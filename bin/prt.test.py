@@ -161,8 +161,9 @@ def answer(a, S, print, leave, err):
                           '{"number": %s, "title": "pr %s"}' % (ident, ident) if kind == "pulls" and ident
                           and ident.isdigit() and not tail else "[]"))
     elif a[0] == "api" and "/compare/" in a[1]:
-        base = a[1].split("/compare/")[1].split("...")[0]
-        emit(fixture("compare-" + base + ".json",
+        pair = a[1].split("/compare/")[1]
+        base = pair.split("...")[0]
+        emit(fixture("compare-" + pair + ".json", "") or fixture("compare-" + base + ".json",
                      '{"behind_by": %s, "files": []}' % os.environ.get("PRT_FAKE_BEHIND", "0")))
     elif a[0] == "api" and "/contents/" in a[1]:  # a visual repo has .github/show-dont-tell.yml
         repo = a[1].split("/")[2]
@@ -799,6 +800,17 @@ class PrtTest(unittest.TestCase):
                 self.assertEqual(self.prt("decide", f"{REPO}#{n}", "-", stdin=line, env=env).strip(), f"{made[n]} (exists)")
                 self.assertIn(made[n], self.plan(f"{REPO}#{n}", "--dry-run", env=env)[n]["cards"])
 
+        # a question that links the PR is not the one behind a picture, on either side
+        asked = {}
+        for q, link in (("Dark or light?", "[see](https://x/y/night.png)"), ("Ship it now?", f"[the PR](https://github.com/{REPO}/pull/16)"),
+                        ("Bigger type?", "[see](https://x/y/type.png)"),
+                        ("Whose words?", f"[thread](https://github.com/{REPO}/pull/16#discussion_r3)")):
+            line = f"- **direction** · {q} default: A · undo: a revert · risk: low · {link}\n"
+            asked[q] = self.prt("decide", f"{REPO}#16", "-", stdin=line, env=env).strip()
+            self.assertNotIn("exists", asked[q], q)
+            self.assertEqual(self.prt("decide", f"{REPO}#16", "-", stdin=line, env=env).strip(), f"{asked[q]} (exists)")
+        self.assertEqual(set(self.plan(f"{REPO}#16", "--dry-run", env=env)[16]["cards"]), set(asked.values()))
+
     def judge(self, n, *verdict, repo=REPO, env=None):
         """Log an agent's verdict on a fixture PR's head; by default `clear`, answering for each of its files."""
         answered = [a for p in self.paths(n, repo) for a in ("--answers-for", p)]
@@ -883,86 +895,145 @@ class PrtTest(unittest.TestCase):
 
     @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
     def test_08d_a_label_prt_queued_merges_no_other_change(self):
-        """The merge label `prt queue` puts on is for the head it checked: on another change, unjudged, the PR is
-        judged and the label comes off. A label anyone else put on, and a base merged in by GitHub, change nothing."""
-        W, stub, items = "o/w", self.T / "stub", self.T / "label-items"
-        items.mkdir(exist_ok=True)
-        env, log, moved = {"WORK_ITEM_DIR": str(items), "STUB_AGENT": "1"}, stub / "agent-calls", "e" * 40
-        files = [stub / x for x in ("events-41.json", f"rest-commits-w-{moved}.json", "compare-main.json")]
-        self.addCleanup(lambda: [p.unlink(missing_ok=True) for p in (*files, log)])
-        events, commit, compare = files
-
-        def pr(head=f"{41:040d}", labels=("merge",), **kw):
-            (stub / "graphql-w.json").write_text(page([node(41, repo=W, labels=labels, **kw) | {"headRefOid": head}]))
-
-        def labelled(i, login="agent[bot]", kind="Bot"):
-            events.write_text(json.dumps([{"event": "labeled", "label": {"name": "merge"}, "id": i,
-                                           "actor": {"login": login, "type": kind}}]))
-
-        def made(by, parents, base="behind"):
-            """The new head's commit, as GitHub tells it, and whether its second parent is on the base."""
-            commit.write_text(json.dumps({"committer": {"login": by}, "parents": [{"sha": p} for p in parents],
-                                          "commit": {"verification": {"verified": True}}}))
-            compare.write_text(json.dumps({"status": base, "behind_by": 0, "files": []}))
+        """The merge label `prt queue` puts on is for the change it checked: once the PR's own patch is another one,
+        unjudged, the PR is judged and the label comes off. A base merged in, whoever merged it, and a label anyone
+        else put on, change nothing; a patch nobody could read leaves the label and says so."""
+        W, stub, env, log = self.queue_repo("w", 41)
+        pr, patch, labelled = stub.pr, stub.patch, stub.labelled
+        moved, queued = "e" * 40, f"{41:040d}"
 
         def step(*args):
             log.unlink(missing_ok=True)
-            f = self.plan(f"{W}#41", *args, env=env)[41]
+            f = self.plan(W, *args, env=env)[41]
             if f["sid"]:
-                self.prt("release", f"{W}#41", f["sid"], env=env)
+                self.prt("release", W, f["sid"], env=env)
             return f["next"], bool(log.exists() and "DELETE repos/o/w/issues/41/labels/merge" in log.read_text())
-        on, queued = "merge label on: the queue has it", f"{41:040d}"
+
+        def why():
+            return self.plan(W, "--dry-run", env=env)[41]["why"]
+        on = "merge label on: the queue has it"
         pr(labels=())
-        self.judged(41, repo=W, env=env)
+        self.judged(41, repo="o/w", env=env)
         labelled(900)
-        self.prt("queue", f"{W}#41", "--merge", env=env)
+        self.prt("queue", W, "--merge", env=env)
         pr()
-        self.assertEqual(step(), ("wait", False))
-        self.assertEqual(self.plan(f"{W}#41", "--dry-run", env=env)[41]["why"], on)
-        # the queue brings the branch up to date: the same change
+        self.assertEqual((step(), why()), (("wait", False), on))
+        # the base merged in moves the lines the same patch sits on
         pr(head=moved)
-        made("web-flow", [queued, "c" * 40])
-        self.assertEqual(step(), ("wait", False))
-        self.assertEqual(self.plan(f"{W}#41", "--dry-run", env=env)[41]["why"], on)
-        # a push, a merge made by hand, and a merge of something that is not the base are each another change
-        for by, parents, base in (("someone", [queued], "behind"), ("someone", [queued, "c" * 40], "behind"),
-                                  ("web-flow", [queued, "c" * 40], "diverged"), ("web-flow", ["d" * 40], "behind")):
-            made(by, parents, base)
-            f = self.plan(f"{W}#41", "--dry-run", env=env)[41]
-            self.assertEqual((f["next"], bool(f["judge"])), ("wait", True), (by, parents, base))
-            log.unlink(missing_ok=True)
-            self.plan(f"{W}#41", "--dry-run", env=env)
-            self.assertFalse(log.exists(), "a dry run wrote")
-            self.assertEqual(step(), ("wait", True), (by, parents, base))
+        patch(queued, "new", line=1)
+        patch(moved, "new", line=40)
+        self.assertEqual((step(), why()), (("wait", False), on))
+        # a push, or a conflict resolved another way, whoever made the commit: the patch is another one
+        patch(moved, "resolved")
+        f = self.plan(W, "--dry-run", env=env)[41]
+        self.assertEqual((f["next"], bool(f["judge"])), ("wait", True))
+        log.unlink(missing_ok=True)
+        why()
+        self.assertFalse(log.exists(), "a dry run wrote")
+        self.assertEqual(step(), ("wait", True))
         # checks still running: it is off before they turn green
         pr(head=moved, ci="PENDING")
         self.assertEqual(step(), ("wait", True))
         # the scheduled run takes it off too
         pr(head=moved)
         log.unlink(missing_ok=True)
-        self.assertIn("taken off", self.prt("requests", f"{W}#41", env=env))
+        self.assertIn("taken off", self.prt("requests", W, env=env))
         self.assertIn("labels/merge", log.read_text())
+        # a read that failed says nothing of the change: the label stays, and the run says so
+        patch(moved, None)
+        self.assertEqual(step(), ("wait", False))
+        self.assertIn("unread", why())
+        log.unlink(missing_ok=True)
+        self.assertIn("unread", self.prt("requests", W, env=env, code=1))
+        self.assertFalse(log.exists())
+        patch(moved, "resolved")
         # a fixer's push would be one more change: the label is off before the fixer goes out, or none goes
         pr(mergeable="CONFLICTING")
         self.assertEqual(step(), ("fix", True))
-        out = self.plan(f"{W}#41", env={**env, "STUB_AGENT_FAIL": "HTTP 403"})[41]
+        out = self.plan(W, env={**env, "STUB_AGENT_FAIL": "HTTP 403"})[41]
         self.assertEqual((out["next"], out["sid"]), ("wait", None))
         # put on by the owner, or by a driver with the same App: their standing choice, whatever was pushed
         pr(head=moved)
         for who in (("o", "User"), ("agent[bot]", "Bot")):
             labelled(901, *who)
-            self.assertEqual(step(), ("wait", False), who)
-            self.assertEqual(self.plan(f"{W}#41", "--dry-run", env=env)[41]["why"], on, who)
+            self.assertEqual((step(), why()), (("wait", False), on), who)
         # and queueing a PR that has the driver's label leaves it the driver's
         pr()
+        items = Path(env["WORK_ITEM_DIR"])
         before = [p.read_text() for p in items.glob("*.md")]
-        self.prt("queue", f"{W}#41", "--merge", env=env)
+        self.prt("queue", W, "--merge", env=env)
         self.assertEqual([p.read_text() for p in items.glob("*.md")], before)
-        # judged free to merge, the new head keeps prt's label
+        # judged free to merge, the new change keeps prt's label
         labelled(900)
         pr(head=moved)
-        self.prt("verdict", f"{W}#41", moved, "clear", "--answers-for", "bin/x", "--by", "agent-j", env=env)
+        self.prt("verdict", W, moved, "clear", "--answers-for", "bin/x", "--by", "agent-j", env=env)
         self.assertEqual(step(), ("wait", False))
+
+    def queue_repo(self, name, n):
+        """(ref, the stub's setters, env, the agent App's log) for a repo of its own with one PR, n."""
+        stub, items = self.T / "stub", self.T / f"{name}-items"
+        items.mkdir(exist_ok=True)
+        log, wrote, repo = stub / "agent-calls", [stub / "agent-calls", stub / f"events-{n}.json"], f"o/{name}"
+        self.addCleanup(lambda: [p.unlink(missing_ok=True) for p in wrote])
+
+        def pr(head=f"{n:040d}", labels=("merge",), **kw):
+            (stub / f"graphql-{name}.json").write_text(page([node(n, repo=repo, labels=labels, **kw) | {"headRefOid": head}]))
+
+        def patch(sha, added, line=1):
+            """The PR's own patch at that commit, as the compare API gives it; None is a read that failed."""
+            p = stub / f"compare-main...{sha}.json"
+            wrote.append(p)
+            p.write_text("not json" if added is None else json.dumps({"status": "diverged", "behind_by": 0, "files": [
+                {"filename": "bin/x", "status": "modified", "sha": f"{line:040d}",
+                 "patch": f"@@ -{line},2 +{line},2 @@ def x\n a\n-old\n+{added}"}]}))
+
+        def labelled(i, login="agent[bot]", kind="Bot"):
+            wrote[1].write_text(json.dumps([{"event": "labeled", "label": {"name": "merge"}, "id": i,
+                                             "actor": {"login": login, "type": kind}}]))
+        return (f"{repo}#{n}", types.SimpleNamespace(pr=pr, patch=patch, labelled=labelled),
+                {"WORK_ITEM_DIR": str(items), "STUB_AGENT": "1"}, log)
+
+    @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
+    def test_08e_the_user_s_yes_lasts_as_long_as_the_change_it_was_given_for(self):
+        """A yes passed with --said-yes is not asked for again after a flaky check, a nit or a base merged in; a
+        changed change is judged again."""
+        W, stub, env, log = self.queue_repo("y", 42)
+        moved, queued, hold = "e" * 40, f"{42:040d}", "Serious: a force-push to main now only asks"
+        stub.pr(labels=())
+        self.judged(42, repo="o/y", env=env, hold=hold)
+        self.assertEqual(self.plan(W, "--dry-run", env=env)[42]["next"], "you")
+        stub.labelled(900)
+        self.prt("queue", W, "--merge", "--said-yes", env=env)
+
+        def step(off=False, **kw):
+            stub.pr(**kw)
+            f = self.plan(W, *([] if off else ["--dry-run"]), env=env)[42]
+            if f["sid"]:
+                self.prt("release", W, f["sid"], env=env)
+            return f["next"]
+        # a check flakes, then a nit comes: the label is off while a fixer is out, the yes is not
+        for work in ({"ci": "FAILURE"}, {"threads": ((BOT, "🤖 [nit] a comma"),)}):
+            self.assertEqual(step(off=True, **work), "fix", work)
+            self.assertIn("DELETE repos/o/y/issues/42/labels/merge", log.read_text())
+            self.assertEqual(step(labels=()), "merge", work)
+            self.assertNotIn("refused", self.prt("queue", W, env=env))
+        # the base merged in, the same patch: still the change the user said yes to
+        stub.patch(queued, "new")
+        stub.patch(moved, "new", line=9)
+        self.assertEqual(step(labels=(), head=moved), "merge")
+        # in a repo whose merges wait for the user too: their yes is what it waits for
+        shut = self.config("shut.json", dict(CONFIG, unattended_merge=dict(CONFIG["unattended_merge"], repos={"y": {"enabled": False}})))
+        self.assertEqual(self.plan(W, "--dry-run", env={**env, **shut})[42]["next"], "merge")
+        # nobody could read whether it is: not queued, and not asked again
+        stub.patch(moved, None)
+        self.assertEqual(step(labels=(), head=moved), "wait")
+        self.assertIn("unread", self.prt("queue", W, env=env))
+        # another patch: the yes never saw it
+        stub.patch(moved, "more")
+        stub.pr(labels=(), head=moved)
+        f = self.plan(W, "--dry-run", env=env)[42]
+        self.assertEqual((f["next"], bool(f["judge"])), ("wait", True))
+        self.prt("queue", W, "--merge", env=env, code=1)
 
     def test_08b_queue_names_what_pr_blockers_finds(self):
         stub = self.T / "stub" / "commits-pr-9.json"
@@ -1260,6 +1331,12 @@ class PrtTest(unittest.TestCase):
                 ("Hidden: a crew could have agents close issues nobody read", ("Hidden", "a crew could have agents close issues nobody read")),
                 ("Unknown: nobody can say how many boats still read the old feed",
                  ("Unknown", "nobody can say how many boats still read the old feed")),
+                ("Serious: a stale heading may cause issues and the autopilot turns to port into the rocks",
+                 ("Serious", "a stale heading may cause issues and the autopilot turns to port into the rocks")),
+                ("Hidden: the sync drops a day of logs, which could cause problems",
+                 ("Hidden", "the sync drops a day of logs, which could cause problems")),
+                ("Serious: potential issues: the anchor alarm never sounds", ("Serious", "potential issues: the anchor alarm never sounds")),
+                ("Serious: it may cause issues, and could raise concerns for users", None),
                 ("Serious: could cause issues", None), ("Serious: the new parser could cause unexpected issues in production", None),
                 ("Unknown: this might possibly have some legal and cost implications.", None),
                 ("Hidden: there may be privacy concerns", None), ("Hidden: may potentially lead to serious problems", None),
@@ -1396,8 +1473,9 @@ class PrtTest(unittest.TestCase):
         # the hold's line written as the first line, as the hand-over does, is no new description
         describe(old)
         say("hold", hold)
-        describe(old.replace("Nothing needed.", hold))
-        self.assertEqual(step(), ("you", ""))
+        for written in (old.replace("Nothing needed.", hold), hold + "\n\n" + old):
+            describe(written)
+            self.assertEqual(step(), ("you", ""), written)
         describe("Nothing needed, after all.\n\nIt adds a tide table.")
         self.assertEqual(step()[0], "wait")
         # no clear over a verdict on an unchanged record, and one once it changed
@@ -2334,6 +2412,36 @@ class PrtTest(unittest.TestCase):
         out = self.prt("requests", "--repo", "o/q", env=env, code=1)
         self.assertIn("timeline unread", out)
         self.assertEqual(len(log.read_text().splitlines()), 5)
+
+    @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
+    def test_22d_a_request_stays_until_the_next_judgment(self):
+        """An edit to a held PR's description has it judged again; until then the owner's request stands."""
+        stub, items = self.T / "stub", self.T / "edited-items"
+        items.mkdir(exist_ok=True)
+        rest, log = stub / "rest-pulls-e-43.json", stub / "agent-calls"
+        self.addCleanup(lambda: [p.unlink(missing_ok=True) for p in (rest, log, stub / "timeline-43.json")])
+        env = {"WORK_ITEM_DIR": str(items), "STUB_AGENT": "1"}
+        (stub / "timeline-43.json").write_text(json.dumps([{"event": "review_requested", "actor": {"login": "agent[bot]"},
+                                                            "requested_reviewer": {"login": "o"}}]))
+
+        def describe(body, updated="2999-01-01T00:00:00Z"):
+            (stub / "graphql-e.json").write_text(page([node(43, repo="o/e", body=body, asked=("o",)) | {"updatedAt": updated}]))
+            rest.write_text(json.dumps({"number": 43, "title": "pr 43", "head": {"ref": "b43"}, "body": body}))
+
+        def withdrawn():
+            log.unlink(missing_ok=True)
+            self.prt("requests", "o/e#43", env=env)
+            return log.exists() and "requested_reviewers" in log.read_text()
+        describe("It adds a tide table.")
+        self.prt("verdict", "o/e#43", f"{43:040d}", "hold", "Drifted: x says should, not must", "--by", "a", env=env)
+        self.assertFalse(withdrawn())
+        for updated in ("2999-01-01T00:00:00Z", "2026-01-01T00:00:00Z"):  # just now, and with no run for a day since
+            describe("It adds a tide table. The user said yes to should.", updated)
+            f = self.plan("o/e#43", "--dry-run", env=env)[43]
+            self.assertEqual((f["next"], bool(f["judge"])), ("wait", True))
+            self.assertFalse(withdrawn(), updated)
+        self.prt("verdict", "o/e#43", f"{43:040d}", "clear", "--answers-for", "bin/x", "--by", "a", env=env)
+        self.assertTrue(withdrawn())
 
     def test_22b_requests_without_the_agent_app_refuse(self):
         self.prt("requests", "--repo", "o/r", code=1)

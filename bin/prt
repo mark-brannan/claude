@@ -31,8 +31,9 @@
 #                `yes`; a new [blocker] or [should] makes it `yes` again
 #         wait   nothing to do this round: checks pending, the CI review's
 #                fixer running, the merge label on (one `prt queue` put on
-#                for another change than the PR has now counts as off, and
-#                a run or `prt requests` takes it off; any other is left),
+#                for another change than the PR has now, which nobody has
+#                judged, counts as off, and a run or `prt requests` takes it
+#                off; any other is left),
 #                auto-merge armed, a live
 #                claim, over the cap, past the budget, or a head the CI
 #                review never covered (its cap, a follow-up skip, no
@@ -137,7 +138,10 @@
 #       print the PR's `label merge` line with what unattended() finds
 #       against it; put the merge label on, as the agent App, only with
 #       --merge, and only when it finds
-#       nothing. The label is for that head: its item's log says which. --said-yes is the user's yes to this PR in the current turn:
+#       nothing. The label is for the change on that head: the PR's own patch,
+#       whatever is merged into it. Its item's log says which, and keeps a
+#       --said-yes the same way: not asked again while the change is the same.
+#       --said-yes is the user's yes to this PR in the current turn:
 #       it waives the judgment and the holds, never an unfinished PR.
 #
 # The lock is per PR. Before anything else is written for a worked PR, prt
@@ -243,19 +247,25 @@ UNATTENDED_KEYS = {"enabled": "bool", "visual": VISUAL, "visual_large": VISUAL}
 # which a finished PR waits for the user (rules/code.md, "PR ownership"). The
 # rule says what each means; nothing here does.
 WORDS = ("Serious", "Hidden", "Surprising", "Drifted", "Unknown", "People")
-# "May have legal implications": a why that names no outcome. It is the whole
-# phrase, a doubt, then having or causing, then the vague noun with nothing said
-# of it: "an agent may close issues the user opened" names what would happen.
-_VAGUE = (r"(?:implications?|concerns?|issues?|problems?|impacts?|consequences|ramifications)\b"
-          r"(?=\s*(?:$|[^\w\s]|(?:for|with|in|on|to|if|when|and|or|later)\b))")
+# "May have legal implications": a clause that names no outcome. It is all
+# doubt: a short subject, may or could, having or causing, a vague noun, and at
+# most where. A why is refused when every clause of it is one.
+_W = r"(?:(?!(?:and|or|so|but|which|that|because|then)\b)[\w'’/-]+\s+)"
+_NOUN = r"(?:implications?|concerns?|issues?|problems?|impacts?|consequences|ramifications)"
 HEDGE = re.compile(
-    r"\b(?:may|might|could|possibly|potentially)\s+(?:(?:\w+ly|also|still|then)\s+)?(?:"
-    r"(?:have|has|having|caus(?:e|es|ing)|pos(?:e|es|ing)|carry|bring|introduce|present|lead\s+to|result\s+in)"
-    r"\s+(?:(?!to\b)[\w-]+\s+){0,4}"
-    r"|(?:raise|create)\s+(?:(?!to\b)[\w-]+\s+){0,4}(?!issues?\b)"  # an issue raised or created is a GitHub one
-    r"|be\s+(?:(?!to\b|\w+ing\b)[\w-]+\s+){0,4})" + _VAGUE
-    + r"|\b(?:may|might|could)\s+(?:\w+ly\s+)?impact\b"
-    r"|\b(?:possible|potential)\s+(?:(?!to\b)[\w-]+\s+){0,2}" + _VAGUE, re.I)
+    rf"(?:(?:and|or|so|but|which|that)\s+)?{_W}{{0,6}}(?:"
+    rf"(?:may|might|could|possibly|potentially)\s+(?:\w+ly\s+|also\s+)?(?:"
+    rf"(?:have|has|having|be|caus(?:e|es|ing)|pos(?:e|es|ing)|carry|bring|introduce|present|lead\s+to|result\s+in)\s+(?:[\w-]+\s+){{0,5}}{_NOUN}"
+    rf"|(?:raise|create)\s+(?:[\w-]+\s+){{0,5}}(?!issue){_NOUN}"  # an issue raised or created is a GitHub one
+    rf"|impact(?:\s+[\w-]+){{0,4}})"
+    rf"|(?:possible|potential)\s+(?:[\w-]+\s+){{0,2}}{_NOUN})"
+    r"(?:\s+(?:for|with|in|on|to|later)\b(?:\s+(?!and\b)[\w-]+){0,4})?", re.I)
+_CLAUSE = re.compile(r"[,;:.!]+(?:\s+|$)|\s+[—–-]\s+|\s+(?=(?:and|so|which|but)\s+(?:may|might|could|possibly|potentially)\b)")
+
+
+def names_no_outcome(why):
+    return all(HEDGE.fullmatch(c.strip()) for c in _CLAUSE.split(why) if c.strip())
+
 
 # Who has a PR, for every `next` next_step() can return: no open PR ends where
 # neither an agent nor the user sees it. `day` is the one owner that runs out.
@@ -294,27 +304,26 @@ def hold_of(line):
         ahead, word, why = "Rule: ", *(m.groups() if m else ("", ""))
     word = next((w for w in WORDS if w.lower() == word.strip().lower()), None)
     why = " ".join(why.split())
-    return (ahead + word, why) if word and why and not HEDGE.search(why) else None
-
-
-HOLD_LINE = "0" * 12
+    return (ahead + word, why) if word and why and not names_no_outcome(why) else None
 
 
 def description_key(body):
-    """What a judgment read of a description, as 24 hex: all but its first
-    line, then that line. Spacing and the `Head:` line are no part of it, and a
-    first line that is a hold's own reads as HOLD_LINE: the session that hands
-    the PR over writes it there from the verdict."""
+    """What a judgment read of a description, as 24 hex: the whole of it, then
+    all but its first line. Spacing and the `Head:` line are no part of it, nor
+    is a first line that is a hold's own: the two halves are the same then."""
     lines = [" ".join(l.split()) for l in (body or "").splitlines()]
-    first, *more = [l for l in lines if l and not re.fullmatch(r"Head: [0-9a-f]{7,40}", l)] or [""]
-    digest = lambda text: hashlib.sha256(text.encode()).hexdigest()[:12]
-    return digest("\n".join(more)) + (HOLD_LINE if hold_of(first) else digest(first))
+    lines = [l for l in lines if l and not re.fullmatch(r"Head: [0-9a-f]{7,40}", l)]
+    rest = lines[1:]
+    return "".join(hashlib.sha256("\n".join(part).encode()).hexdigest()[:12]
+                   for part in (rest if lines and hold_of(lines[0]) else lines, rest))
 
 
 def redescribed(then, now):
-    """The description says something else than when it was judged. A verdict
-    that did not record what it read stands."""
-    return bool(then) and (then[:12] != now[:12] or (now[12:] != HOLD_LINE and then[12:] != now[12:]))
+    """The description says something else than when it was judged. A hold's
+    line written above its first line, or in its place, as the hand-over does,
+    changes nothing; a verdict that did not record what it read stands."""
+    whole, rest = now[:12], now[12:]
+    return bool(then) and whole != then[:12] and not (whole == rest == then[12:])
 
 
 def check_criteria(um, where, partial=False):
@@ -838,8 +847,8 @@ ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False
                   # What its description says, as a verdict records it, and by kind the verdicts an older one got.
                   "said": "", "superseded": {},
                   # The merge label's event, and where `prt queue` put it on: for which head, and
-                  # whether the PR's own change has moved since.
-                  "label_event": "", "queued_head": "", "label_moved": False}
+                  # whether the PR's own change is another one now; whether the user's yes was to this change.
+                  "label_event": "", "queued_head": "", "label_moved": False, "said_yes": False}
 
 
 def facts(repo, pr):
@@ -1144,39 +1153,48 @@ def merge_labeller(f):
     return (last[0], last[1]) if len(last) == 3 else ("", "")
 
 
+def own_patch(repo, base, sha):
+    """The PR's own patch at that commit, from where it left its base, without
+    the line numbers: a base merged in leaves it as it was."""
+    files = rest(f"repos/{repo}/compare/{base}...{sha}")["files"]
+    if len(files) >= 300:  # a list GitHub may have cut short: no other commit's is known to match it
+        return sha
+    return [(x["filename"], x.get("previous_filename"), x["status"],
+             [l for l in x["patch"].splitlines() if not l.startswith("@@")] if x.get("patch") else x["sha"]) for x in files]
+
+
 def same_change(f, sha):
-    """The head is that commit with nothing but its base merged in by GitHub
-    since, as the merge queue and the update button do: the PR's own change is
-    the one that was there. A merge made by hand can hold a conflict's
-    resolution, so it is a new change; so is anything that cannot be read."""
-    at = f["head_oid"]
-    for _ in range(20):
-        if at == sha:
-            return True
-        try:
-            c = rest(f"repos/{f['repo']}/commits/{at}")
-            mine, base = (p["sha"] for p in c["parents"])
-            if (c["committer"] or {}).get("login") != "web-flow" or not c["commit"]["verification"]["verified"]:
-                return False
-            at_base = rest(f"repos/{f['repo']}/compare/{f['base']}...{base}")["status"]
-        except (Exit, KeyError, TypeError, ValueError):
-            return False
-        if at_base not in ("identical", "behind"):
-            return False
-        at = mine
-    return False
+    """Whether the PR is the change it was at that commit, whatever was merged
+    into it or rebased since; None where it could not be read."""
+    if sha == f["head_oid"]:
+        return True
+    try:
+        return own_patch(f["repo"], f["base"], sha) == own_patch(f["repo"], f["base"], f["head_oid"])
+    except Exit as e:
+        return False if "HTTP 404" in str(e) else None  # a commit GitHub no longer has
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def read_queued(f, queued):
-    """Whether the merge label on the PR is one `prt queue` put on, and for a
-    change the PR no longer has. Only the label's own event says whose it is:
-    one prt did not log (the owner's, or a driver's in the autonomous lane) is
-    its owner's standing choice, and prt leaves it."""
-    mine = queued.get(f["ref"], {}) if "merge" in f["labels"] else {}
-    if mine and not f["label_event"]:
-        merge_labeller(f)
-    f["queued_head"] = mine.get(f["label_event"], "")
-    f["label_moved"] = bool(f["queued_head"]) and not same_change(f, f["queued_head"])
+    """What `prt queue` logged for the PR, where it is for the change the PR
+    has now. The user's yes is then their yes to this head. A merge label is
+    prt's only where the label's own event says so: one prt did not log (the
+    owner's, or a driver's in the autonomous lane) is a standing choice, and
+    prt leaves it. What could not be read makes the PR unread: nothing is
+    queued, asked or taken off on it."""
+    mine = queued.get(f["ref"], {})
+    ours, unread = "", False
+    if "merge" in f["labels"] and set(mine) - {"yes"}:
+        if not f["label_event"]:
+            merge_labeller(f)
+        ours, unread = mine.get(f["label_event"], ""), not f["label_event"]
+    still = {sha: same_change(f, sha) for sha in {ours, mine.get("yes", "")} - {""}}
+    f["queued_head"], f["label_moved"] = ours, still.get(ours) is False
+    if still.get(mine.get("yes")):
+        f["said_yes"] = f["owner_yes"] = f["yes_head"] = True
+    if unread or None in still.values():
+        f["unread"] = [*f["unread"], "whether this is still the change that was queued"]
     return f
 
 
@@ -1300,7 +1318,7 @@ def holds(f, um):
     is (a release, a rule's text, a guard) or for the files it touches. Their
     yes on the PR clears every one."""
     c, out = criteria(um, f["repo"]), []
-    if not c["enabled"]:
+    if not c["enabled"] and not f["said_yes"]:
         out.append("unattended merge is off in config")
     found = hold_of(f["notes"].get("judged")) if f["marks"].get("judged") == "hold" else None
     if found and not f["yes_head"]:
@@ -1390,7 +1408,7 @@ def unattended(f, um, said_yes=False):
     if unreviewed(f):
         no.append(unreviewed(f) + ("" if f["review_missed"] is None else
                                    " and the run's own review has not run"))
-    if f["marks"].get("judged") == "unfinished":
+    if f["marks"].get("judged") == "unfinished" and not f["said_yes"]:
         no.append(f"unfinished: {f['notes'].get('judged') or '?'}")
     return no + holds(f, um) + judge_due(f, um)
 
@@ -1405,7 +1423,8 @@ def fix_work(f):
             + ([f"answer {f['human_threads']} thread(s) from a person"] if f["human_threads"] else [])
             + (["make the changes " + ", ".join(f["asks_here"]) + " asked for"] if f["asks_here"] else [])
             + (["re-sign commits"] if any(l.startswith("unsigned commit") for l in lines) else [])
-            + (["finish it: " + (f["notes"].get("judged") or "?")] if f["marks"].get("judged") == "unfinished" else []))
+            + (["finish it: " + (f["notes"].get("judged") or "?")]
+               if f["marks"].get("judged") == "unfinished" and not f["said_yes"] else []))
 
 
 def thread_work(f):
@@ -1830,8 +1849,9 @@ def ledger(run):
     retry=fixup-hard), and the dollars run has logged as spent; then its
     verdicts, its spend over all runs, and whether its latest round was
     marked push=last or push=none, the last push made; its last click card
-    with whether that came of its last judgment; and the head `prt queue` put
-    each merge label on for, by the label's event."""
+    with whether that came of its last judgment; and what `prt queue` logged:
+    the head each merge label was put on for, by the label's event, and the
+    head of the user's last yes, as `yes`."""
     rounds, retries, spent_usd, marks, pr_spent, last, clicks, queued = {}, {}, 0.0, {}, {}, {}, {}, {}
     for p in glob.glob(str(items_dir() / "*.md")):
         try:
@@ -1864,6 +1884,8 @@ def ledger(run):
                     clicks[ref] = (e.split("=", 1)[1].split()[0], True)
                 elif m := re.fullmatch(r"prt queued sha=([0-9a-f]{40}) label=(\d+)", e):
                     queued.setdefault(ref, {})[m[2]] = m[1]
+                elif m := re.fullmatch(r"prt said-yes sha=([0-9a-f]{40})", e):
+                    queued.setdefault(ref, {})["yes"] = m[1]
                 elif e.startswith("prt estimate "):
                     for k in [k for k, v in mine.items() if v[0] == "unfinished"
                               or (v[0] == "hold" and not hold_of(v[1]))]:
@@ -2086,6 +2108,9 @@ def unqueue(prs, um, fixing=False):
     what failed) as lines."""
     did, failed = [], []
     for f in prs:
+        if f["unread"] and "merge" in f["labels"]:
+            failed.append(f"{f['ref']}: merge label left as it is: {', '.join(f['unread'])} unread")
+            continue
         if not f["queued_head"] or not (outlived(f, um) or (fixing and worked(f) and f["push"] != "none")):
             continue
         p = as_agent("api", "-X", "DELETE", f"repos/{f['repo']}/issues/{f['number']}/labels/merge", "--silent", check=False)
@@ -2189,6 +2214,8 @@ def theirs(f):
     None where a wait says nothing about whose turn comes next."""
     if f["next"] != "wait":
         return f["next"] == "you"
+    if f["judge"] and any(was.startswith(("hold ", "concern ")) for was in f["superseded"].values()):
+        return None  # held until its description changed: theirs until someone has judged it again
     return False if f.get("owner") in ("queue", "click") or f.get("draft") or f.get("own_review") or f.get("judge") else None
 
 
@@ -2408,15 +2435,16 @@ def decide(args):
             refuse(f"the Decide line has no {k}:")
         field[k] = v[1]
     q = rest.split(" default:")[0].strip(" ·")
+    beside = f", [PR]({pr_url})"
     for row in work_item("list").splitlines():
         c = row.split("\t")
-        if len(c) >= 7 and c[1] == "human-ruling" and links(url, c[6]) and links(pr_url, c[6]) and (
+        # The question's own link has to be the same one: every card links its PR beside it.
+        if len(c) >= 7 and c[1] == "human-ruling" and links(pr_url, c[6]) and f"({url})" in c[6].replace(beside, "") and (
                 q in c[6] or link and not answered(items_dir(), c[0])):
             print(f"{c[0]} (exists)")
             return 0
     # The card is found by the PR's own link: a line that links a picture or an issue gets it too.
-    its = "" if links(pr_url, f"{q} {url}") else f", [PR]({pr_url})"
-    brief = (f"{q} ([{label}]({url}){its}) default: {field['default']} undo: {field['undo']} "
+    brief = (f"{q} ([{label}]({url}){'' if links(pr_url, f'{q} {url}') else beside}) default: {field['default']} undo: {field['undo']} "
              f"until: {args[0]} merges risk: {field['risk']} judgment: {kind}\n")
     i = new_id()
     work_item("create", "--id", i, "--owner", "human-ruling", "--repo", f"{owner}/{name}",
@@ -2538,7 +2566,8 @@ def verdict(args):
     had = ledger("")[3].get(f"{owner}/{name}#{n}", {}).get((kind, args[1])) if value == "clear" else None
     if had and had[0] in ("hold", "unfinished", "concern") and not redescribed(had[4], now) and not set(cards) - set(had[2]):
         refuse(f"this head was judged {had[0]} already ({had[1]}) and nothing it was judged on has changed: the PR is "
-               "judged again once its description answers that, a new ruling card names it, or a fixer's round has worked it")
+               "judged again once its description answers that or a new ruling card names it"
+               + (", or a fixer's round has worked it" if had[0] == "unfinished" else ""))
     i, _ = ensure_item({"ref": args[0], "url": url}, f"{owner}/{name}")
     work_item("log", i, "prt", "verdict", f"kind={kind}", f"sha={args[1]}", f"value={value}",
               f"by={by}", f"session={session_key(sessions[0])}", *([f"cards={','.join(cards)}"] if cards else []),
@@ -2562,7 +2591,7 @@ def queue(args):
         refuse(f"{args[0]} is not an open pull request")
     f = read_review(read_all(facts_or_unread(repo, pr), carded_urls()))
     *_, marks, _, _, clicks, queued = ledger("")
-    f["marks"] = head_marks(read_cards(f, clicks), marks)
+    f["marks"] = head_marks(read_cards(read_queued(f, queued), clicks), marks)
     no = unattended(f, um, said_yes)
     line = f"{pr['url']}  label merge"
     if not merge:
@@ -2570,6 +2599,8 @@ def queue(args):
         return 0
     if no:
         refuse("not queued: " + "; ".join(no))
+    if said_yes:  # to this change: a flaky check or a nit later does not ask them again
+        work_item("log", ensure_item(f, repo)[0], "prt", "said-yes", f"sha={f['head_oid']}")
     # The merge label, put on as the agent App: Mergify's auto-merge conditions
     # take the label from whoever puts it on, so the event names the agent and
     # never reads as the user's touch. An `@mergifyio queue` comment would have
