@@ -1409,3 +1409,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t054555z
 - grind recheck: a moved card is named by stamp, not by the log line's text Undo: revert the PR ([#664](https://github.com/mark-brannan/claude/pull/664))
+
+### 20261220t055646z
+- A score whose only fault is its label counts as right in the confidence table and wrong in the label table Undo: count only right marks in hit_rate ([#666](https://github.com/mark-brannan/claude/pull/666))
