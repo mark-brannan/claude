@@ -140,7 +140,8 @@ PR waits for me if any of these is true:
    names who, how they might read it, and what I've already said. It never
    answers this by softening: blandness that blurs a truth or an injustice
    is a harm too, so it brings the truest, strongest version. If it can't
-   name who would be hurt and how, this one doesn't apply.
+   name who would be hurt and how, this one doesn't apply. Its first-line
+   word is `People`.
 
 Otherwise it merges without me. My earlier yes covers 1, 2, 3, 5 and 6 only
 if I gave it knowing this impact; the PR quotes my words and what I'd been
@@ -158,8 +159,9 @@ overall character comes to me first.
 A mockup and its question are separate: the mockup can merge, only the
 choice needs me.
 
-Its body's first line names which one, and why: `Unknown: its storm
-thresholds were written from memory, never checked against their source`.
+A PR that waits says in its body's first line which of these is true, and
+why: `Unknown: its storm thresholds were written from memory, never checked
+against their source`.
 The why is what would happen, and to whom or what. "May have legal
 implications" is a hedge, not a why: find out what would happen. Until you
 know, the PR is unfinished and stays yours; if it turns out to be nothing,
