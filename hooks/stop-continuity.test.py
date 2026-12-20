@@ -2409,6 +2409,98 @@ finally:
             os.killpg(child, 0)
         self.assertFalse(lock.exists(), "and the lock is released")
 
+    def test_a_live_metrics_file_one_clone_deleted(self):
+        # A session's live metrics file, deleted in one clone and edited or
+        # renamed in the other, stopped every push. It stays deleted; what
+        # else is in the same push lands, and a conflict on a record still
+        # stops it. bin/state-push drives the hook's own push, and says.
+        w = self.world("live-files")
+        live, card = "state/global/metrics/live/", "state/global/items/x.md"
+        a1, b1, b2, log = live + "aa/a1.nag.json", live + "bb/b1.nag.json", live + "bb/b2.nag.json", "state/global/commits.jsonl"
+        nag = "".join(f'"k{i}": {i},\n' for i in range(20))  # alike, so git sees a rename
+
+        def put(c, files):
+            for path, text in files.items():
+                if text is None:
+                    (c / path).unlink()
+                else:
+                    (c / path).parent.mkdir(parents=True, exist_ok=True)
+                    (c / path).write_text(text)
+            w.gitq(c, "add", "-A")
+            w.gitq(c, "commit", "-m", "change")
+
+        def push(c):
+            p = subprocess.run([sys.executable, str(HOOKS.parent / "bin" / "state-push")], text=True,
+                               capture_output=True, env=w.env(CLAUDE_STATE_REPO=c), timeout=120)
+            return p.returncode, p.stdout + p.stderr
+
+        def case(name, theirs, ours, want):
+            """Origin's side and the local side of one push, then what origin
+            holds of want's paths; want None when the push must refuse."""
+            origin, A = w.make_state(name)
+            put(A, {a1: nag, card: "brief\n1\n2\n3\n", log: '{"n":"seed"}\n'})
+            w.gitq(A, "push", "origin", "main")
+            B = w.S / f"{name}-b"
+            sh("git", "clone", "-q", "-b", "main", str(origin), str(B), env=w.base)
+            for c in (A, B):
+                w.git(c, "config", "user.name", "t")
+                w.git(c, "config", "user.email", "t@example.invalid")
+            put(A, {**theirs, "state/global/items/theirs.md": "theirs\n"})
+            w.gitq(A, "push", "origin", "main")
+            put(B, {**ours, "state/global/items/ours.md": "ours\n"})
+            tip, head = w.git(origin, "rev-parse", "main"), w.git(B, "rev-parse", "HEAD")
+            rc, out = push(B)
+
+            def holds(path):
+                p = subprocess.run(["git", "-C", str(origin), "show", f"main:{path}"], env=w.base,
+                                   capture_output=True, text=True)
+                return None if p.returncode else p.stdout
+            if want is None:
+                self.assertEqual(rc, 1, f"{name}: refused: {out}")
+                self.assertIn("not pushed (no commit to push: a conflict", out, f"{name}: and said")
+                self.assertEqual(w.git(origin, "rev-parse", "main"), tip, f"{name}: origin did not move")
+                self.assertEqual(w.git(B, "rev-parse", "HEAD"), head, f"{name}: nor did the clone")
+                self.assertEqual(w.git(B, "status", "--porcelain"), "", f"{name}: whose tree is clean")
+                return
+            self.assertEqual(rc, 0, f"{name}: pushed: {out}")
+            want = {card: "brief\n1\n2\n3\n", **want, "state/global/items/theirs.md": "theirs\n",
+                    "state/global/items/ours.md": "ours\n"}
+            self.assertEqual({p: holds(p) for p in want}, want, f"{name}: what origin holds")
+            self.assertEqual(w.git(B, "rev-parse", "HEAD"), w.git(origin, "rev-parse", "main"), f"{name}: B is even")
+            # The other clone syncs next: the deletion holds there too.
+            put(A, {"state/global/items/later.md": "later\n"})
+            rc, out = push(A)
+            self.assertEqual(rc, 0, f"{name}: the next sync: {out}")
+            self.assertEqual({p: holds(p) for p in want}, want, f"{name}: unchanged by the next sync")
+            self.assertEqual((A / a1).exists(), want.get(a1) is not None, f"{name}: and A's tree agrees")
+
+        edit = nag.replace('"k1": 1', '"k1": 9')
+        cases = {
+            "deleted-there-edited-here": ({a1: None}, {a1: edit}, {a1: None}),
+            "edited-there-deleted-here": ({a1: edit}, {a1: None}, {a1: None}),
+            # b1 is another session's new file, which git pairs with a1.
+            "deleted-there-renamed-here": ({a1: None}, {a1: None, b1: nag}, {a1: None, b1: nag}),
+            "renamed-there-deleted-here": ({a1: None, b1: nag}, {a1: None}, {a1: None, b1: nag}),
+            "renamed-there-edited-here": ({a1: None, b1: edit}, {a1: edit.replace("19", "99")}, {a1: None}),
+            "renamed-both-ways": ({a1: None, b1: nag}, {a1: None, b2: edit}, {a1: None, b1: nag, b2: edit}),
+            "with-log-appends": ({a1: None, log: '{"n":"seed"}\n{"n":"a"}\n'},
+                                 {a1: edit, log: '{"n":"seed"}\n{"n":"b"}\n'},
+                                 {a1: None, log: '{"n":"seed"}\n{"n":"a"}\n{"n":"b"}\n'}),
+            "record-deleted-on-purpose": ({a1: None, card: None}, {a1: edit}, {a1: None, card: None}),
+            # A record's conflict refuses, alone or beside a live file's.
+            "record-edited": ({card: None}, {card: "brief\n1\n2\n3\n4\n"}, None),
+            "record-and-live": ({a1: None, card: None}, {a1: edit, card: "brief\n1\n2\n3\n4\n"}, None),
+            # Without renames this one merges clean: the first merge must refuse it.
+            "record-renamed-and-live": ({a1: None, card: None},
+                                        {a1: edit, card: None, "state/global/items/y.md": "brief\n1\n2\n3\n"}, None),
+            "live-edited-both": ({a1: edit}, {a1: nag.replace('"k1": 1', '"k1": 8')}, None),
+        }
+        with concurrent.futures.ThreadPoolExecutor(4) as ex:
+            futures = {name: ex.submit(case, name, *sides) for name, sides in cases.items()}
+        for name, fut in futures.items():
+            with self.subTest(case=name):
+                fut.result()
+
     def test_sections(self):
         with concurrent.futures.ThreadPoolExecutor(len(self.SECTIONS)) as ex:
             futures = {name: ex.submit(getattr(self, name)) for name in self.SECTIONS}
