@@ -1382,3 +1382,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t052434z
 - The PR attention scorer runs Opus at medium effort, not Sonnet: steadier on two copies of one change, about 0.07 dollars a PR against 0.04 Undo: the MODEL line in bin/pr-attention ([#659](https://github.com/mark-brannan/claude/pull/659))
+
+### 20261220t052449z
+- PR attention bands: 60 and over reads as needing the owner, under 40 as not, confidence under 65 as unsure Undo: limits.pr_attention in config.json ([#659](https://github.com/mark-brannan/claude/pull/659))
