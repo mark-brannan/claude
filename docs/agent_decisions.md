@@ -1388,3 +1388,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t052704z
 - prt requests asks for the owner's review on parked PRs too, since agents have stopped on them Undo: drop park from THEIRS in bin/prt ([#658](https://github.com/mark-brannan/claude/pull/658))
+
+### 20261220t053740z
+- Only the steps for rewriting a card's text move to card-write's lifecycle.md; the retire steps stay in sweep Undo: none needed, a later PR can move them ([#662](https://github.com/mark-brannan/claude/pull/662))
