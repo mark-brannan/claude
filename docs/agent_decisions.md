@@ -1496,3 +1496,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t132142z
 - prt and prt queue take no --allow, and grind's take no allow=: nothing waives a hold for a whole run, since a yes given before a PR is read is not one given knowing its impact Undo: restore --allow in bin/prt and allow= in the grind skill from e45fbe2 ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t132148z
+- a clear verdict names its files with --answers-for, logged as kind=judged with files=; --not-looser and kind=four are gone, and no stored item carried them Undo: rename in VERDICTS, ledger() and verdict() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
