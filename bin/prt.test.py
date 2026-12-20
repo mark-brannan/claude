@@ -1148,6 +1148,12 @@ class PrtTest(unittest.TestCase):
                 ("Drifted: the agreed text said must, this says should", ("Drifted", "the agreed text said must, this says should")),
                 ("People: crew can no longer report issues from the app",
                  ("People", "crew can no longer report issues from the app")),
+                # a change to governing text: the rule has the line open with `Rule:`, then the word
+                ("Rule: Drifted: the agreed text said must, this says should",
+                 ("Rule: Drifted", "the agreed text said must, this says should")),
+                ("rule: surprising, a session may now merge its own PR",
+                 ("Rule: Surprising", "a session may now merge its own PR")),
+                ("Rule: Drifted", None), ("Rule: Drifted: may have legal implications", None),
                 # no outcome named
                 ("Unknown: may have legal implications", None), ("Serious: potential cost concerns", None),
                 ("Unknown:", None), ("looks risky", None), ("", None),
@@ -1236,6 +1242,8 @@ class PrtTest(unittest.TestCase):
         for paths in (("rules/code.md",), ("bin/x",)):
             self.assertEqual(step(paths=paths, judged="ordered", note=order)[0], "wait")
             self.assertEqual(step(paths=paths, judged="hold", note=order), ("you", order))
+            self.assertEqual(step(paths=paths, judged="hold", note="Rule: " + order), ("you", "Rule: " + order))
+            self.assertEqual(step(paths=paths, judged="hold", note="Rule: a session may merge its own PR")[0], "fix")
 
     def test_12i_the_judge_is_not_the_author(self):
         items = self.T / "author-items"

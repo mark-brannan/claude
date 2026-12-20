@@ -69,6 +69,7 @@ class Settle(unittest.TestCase):
         for word in pj.prt.WORDS:
             line = f"{word}: the chart opens on night colours for every reader"
             self.assertEqual(self.settle(True, verdict="hold", line=line)[0], ["hold", line], word)
+            self.assertEqual(self.settle(True, verdict="hold", line="Rule: " + line)[0], ["hold", "Rule: " + line], word)
             for full in (False, True):
                 self.assertIn(f"`{word}`", pj.prompt(full))
 

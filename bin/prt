@@ -266,11 +266,18 @@ def plain(text):
 
 def hold_of(line):
     """(word, why) of a hold's `<Word>: <why>`, or None where the word is not
-    one of WORDS or nothing says what would happen."""
+    one of WORDS or nothing says what would happen. Where the rule has the
+    line open with `Rule:` before the word (a change to governing text), the
+    word comes back as `Rule: <Word>`; `Rule:` with no such word after it is
+    no hold."""
     word, _, why = (line or "").partition(":")
+    ahead = ""
+    if word.strip().lower() == "rule":
+        m = re.match(r"\s*(\w+)\s*[:,]?(.*)", why, re.S)
+        ahead, word, why = "Rule: ", *(m.groups() if m else ("", ""))
     word = next((w for w in WORDS if w.lower() == word.strip().lower()), None)
     why = " ".join(why.split())
-    return (word, why) if word and why and not HEDGE.search(why) else None
+    return (ahead + word, why) if word and why and not HEDGE.search(why) else None
 
 
 def check_criteria(um, where, partial=False):
@@ -2348,8 +2355,9 @@ def misshapen(word, note):
     """What is wrong with a verdict's line, or ""."""
     if word in ("hold", "visual-concern") and not hold_of(note):
         return ('a hold, or a concern about the pictures, is "<Word>: <why>": the word the rule gives the condition '
-                'that is true of the PR (rules/code.md, "PR ownership"), one of ' + ", ".join(WORDS) + "; the why what "
-                "would happen, and to whom or what. Not known yet: find out, or log unfinished")
+                'that is true of the PR (rules/code.md, "PR ownership"), one of ' + ", ".join(WORDS) + ", after "
+                '"Rule:" where the rule has the line open with it; the why what would happen, and to whom or what. '
+                "Not known yet: find out, or log unfinished")
     if word in SHAPES and not SHAPES[word][0].fullmatch(note) and not (word == "unmet" and card_named(note)):
         return f"{word} takes {SHAPES[word][1]}"
     return "" if bool(note) == (word in LINED) else f"{word} takes {'a' if word in LINED else 'no'} line"
