@@ -57,7 +57,7 @@
       "renew_minutes": 5
     },
     "pr_attention": {
-      "source": "bin/pr-attention's caps and the audit page's bands; all pencil. usd_per_run stops a pass, not a score. high and low are the scores read as needing the owner and not; low_confidence and unread_cap are confidences. min_marks is how many of the owner's marks a hit rate needs; examples_chars is the room their marks get in each scorer's record, corrections first. cutoff is where a score would start to hold a PR: null, and nothing reads it but the page, until the owner sets one",
+      "source": "bin/pr-attention's caps and the audit page's bands; all pencil. usd_per_run stops a pass, not a score. high and low are the scores read as needing the owner and not; low_confidence and unread_cap are confidences. min_marks is how many of the owner's marks a hit rate needs; examples_chars is the room their marks get in each scorer's record, corrections first. lowering_marks is how many PRs under one label must be marked as not needing the owner, with no mark against, before the scorer sees those marks. cutoff is where a score would start to hold a PR: null, and nothing reads it but the page, until the owner sets one",
       "cutoff": null,
       "usd_per_pr": 1,
       "usd_per_run": 15,
@@ -70,7 +70,8 @@
       "unread_cap": 50,
       "sample": 5,
       "min_marks": 10,
-      "examples_chars": 6000
+      "examples_chars": 6000,
+      "lowering_marks": 3
     },
     "dispatch": {
       "source": "lib/memfloor.py dispatch_room() and bin/reap-idle-sessions read these. Pencil, set 2026-12-16 from ~/.local/state/mem-sample/samples.jsonl (3,531 one-minute samples, 12-14 to 12-16): 1-minute load tracked memory pressure (r 0.95 with PSI full avg60), so the gate reads the pressure itself; full avg60 at 15% would have shut 45 of 105 drain minutes on 12-15 where load1 at 0.75/core shut 74. load5 at 3.0/core is a CPU backstop only (estimated load5 over 3.0/core in 13 of those 105 minutes)",

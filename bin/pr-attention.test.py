@@ -30,7 +30,7 @@ import board_page as bp  # noqa: E402
 import when  # noqa: E402
 
 LIM = {"cutoff": None, "usd_per_pr": 1, "usd_per_run": 5, "at_once": 1, "look_back_days": 14, "page_days": 14,
-       "high": 60, "low": 40, "low_confidence": 65, "unread_cap": 50, "sample": 2, "min_marks": 2, "examples_chars": 6000}
+       "high": 60, "low": 40, "low_confidence": 65, "unread_cap": 50, "sample": 2, "min_marks": 2, "examples_chars": 6000, "lowering_marks": 3}
 OWNER = {"login": "o", "__typename": "User"}
 AGENT = {"login": "o-agent", "__typename": "Bot"}
 
@@ -146,7 +146,7 @@ class Audit(Store):
             pa.mark(f"o/a#{n}", word)
         got = pa.marks(pa.rows_of())
         self.assertEqual(pa.hit_rate(got)[1::2], [("50–64", 1, 1, 55), ("80–100", 2, 1, 87)])
-        self.assertEqual(pa.label_rate(got), [("Legal", 2, 0), ("Guard", 1, 1)])
+        self.assertEqual(pa.label_rate(got), [("legal", 2, 0), ("guard", 1, 1)])
         page = pa.page()
         self.assertIn("<td>Legal</td><td>2</td><td>0%</td>", page)
         self.assertIn("<td>Guard</td><td>1</td><td>–</td>", page)  # too few marks for a rate
@@ -154,18 +154,61 @@ class Audit(Store):
     def test_rows_from_before_labels_break_nothing(self):
         pa.append({"kind_of_row": "score", "ref": "o/r#1", "head": "h1", "title": "T", "attention": 9, "confidence": 9, "kind": 0})
         pa.append({"kind_of_row": "mark", "ref": "o/r#1", "head": "h1", "mark": "wrong", "attention": 9, "confidence": 9})
-        self.assertEqual((pa.load(), pa.examples(None, 999)), ({}, ""))
+        self.assertEqual((pa.load(), pa.lessons(pa.marks(pa.rows_of()), LIM)), ({}, ("", {})))
         self.assertIn("Nothing marked yet", pa.page())
 
-    def test_marks_become_examples_corrections_first_within_the_room(self):
-        for n, word in ((1, "not-needed"), (2, "right"), (3, "needed"), (4, "clear")):
+    def marked(self, *words):
+        """The standing marks after marking one guard PR with each (word, attention)."""
+        for n, (word, attention) in enumerate(words, 1):
             with mock.patch.object(pa.when, "stamp", lambda t=None, n=n: f"2099-01-0{n}T00:00:00Z"):
-                self.score(f"o/a#{n}", 50)
+                self.score(f"o/a#{n}", attention, label="guard")
                 pa.mark(f"o/a#{n}", word)
-        refs = [x.split()[1] for x in pa.examples(None, 9999).splitlines() if x.startswith("- ")]
-        self.assertEqual(refs, ["o/a#3", "o/a#1", "o/a#2"])
-        self.assertEqual(pa.examples(None, 150).count("- o/"), 1)
-        self.assertEqual(pa.examples(None, 10), "")
+        return pa.marks(pa.rows_of())
+
+    @staticmethod
+    def refs(text):
+        return [x.split()[1] for x in text.splitlines() if x.startswith("- ")]
+
+    def test_a_raising_mark_teaches_at_once_corrections_first_within_the_room(self):
+        given = self.marked(("right", 80), ("needed", 10), ("wrong-label", 70), ("right", 10), ("clear", 10))
+        up, down = pa.lessons(given, LIM)
+        self.assertEqual((self.refs(up), down), (["o/a#3", "o/a#2", "o/a#1"], {}))
+        self.assertEqual(self.refs(pa.lessons(given, {**LIM, "examples_chars": 150})[0]), ["o/a#3"])
+
+    def test_lowering_marks_wait_for_enough_that_agree(self):
+        given = self.marked(("not-needed", 80), ("not-needed", 80), ("right", 10))
+        self.assertEqual(pa.lessons(given, LIM), ("", {}))
+        self.assertIn("1 more", pa.note(given[0], given, LIM))
+        self.assertIn("2, 1 more to lower a score", pa.page(lim=LIM))
+        given = self.marked(*[("not-needed", 80)] * 3)
+        up, down = pa.lessons(given, LIM)
+        self.assertEqual((up, list(down), self.refs(down["guard"])), ("", ["guard"], ["o/a#3", "o/a#2", "o/a#1"]))
+
+    def test_three_marks_on_one_pr_are_one(self):
+        for n in (1, 2, 3):
+            with mock.patch.object(pa.when, "stamp", lambda t=None, n=n: f"2099-01-0{n}T00:00:00Z"):
+                self.score("o/a#1", 80, label="guard")
+                pa.mark("o/a#1", "not-needed")
+        self.assertEqual(pa.lessons(pa.marks(pa.rows_of()), LIM)[1], {})
+
+    def test_one_mark_against_holds_the_lowering_ones(self):
+        for against in (("needed", 10), ("right", 80), ("wrong-label", 80)):
+            given = self.marked(*[("not-needed", 80)] * 3, against)
+            self.assertEqual(pa.lessons(given, LIM)[1], {}, against)
+            self.assertIn("did need you", pa.note(given[0], given, LIM))
+
+    def test_needed_me_on_a_lowered_score_stops_the_lowering(self):
+        self.marked(*[("not-needed", 80)] * 3)
+        self.score("o/a#9", 15, unlowered={"attention": 80, "label": "guard", "why": "w"})
+        pa.mark("o/a#9", "needed")
+        self.assertEqual(pa.lessons(pa.marks(pa.rows_of()), LIM)[1], {})
+
+    def test_a_merge_the_marks_lowered_is_shown(self):
+        was = {"attention": 80, "label": "guard", "why": "a check is skipped"}
+        self.score("o/a#1", 15, merged=True, by="m", unlowered=was)
+        self.score("o/a#2", 15, merged=True, by="m", unlowered={**was, "attention": 50})
+        self.assertEqual(self.sections(), {"lowered": [["o/a#1"]], "sample": [["o/a#2"]]})
+        self.assertIn("Without them: <b>80, Guard:</b>", pa.page())
 
     def test_pr_text_cannot_write_markup_into_the_page(self):
         self.score("o/a#1", 80, question="<script>x</script>", merged=True)
@@ -244,6 +287,32 @@ class Scoring(Store):
             return ({"hedge": hedge, "because": "no event"} if system == cli.HEDGE else {**self.ANSWER, **answer}), 0.1, 1.0, "m"
         with mock.patch.object(cli, "ask", ask):
             return cli.judge("o/r#1", {"unread": list(unread), "claim": claim}, [], self.SOURCES)
+
+    def lowered(self, first, second, down):
+        asked = []
+
+        def ask(want, content, system):
+            asked.append(content[0]["text"])
+            got = [first, second][len(asked) - 1]
+            if isinstance(got, Exception):
+                raise got
+            return {**self.ANSWER, **got}, 0.1, 1.0, "m"
+        with mock.patch.object(cli, "ask", ask):
+            row = cli.judge("o/r#1", {"unread": [], "claim": None}, [cli.marked("UP"), {"type": "text", "text": "x"}], self.SOURCES, down)
+        return row, ["DOWN" in a for a in asked]
+
+    def test_lowering_marks_reach_only_a_second_look_at_a_pr_under_their_label(self):
+        high = {"attention": 77, "label": "guard", "worry": "may have licensing implications"}
+        row, seen = self.lowered(high, {"attention": 22}, {"guard": "DOWN"})
+        self.assertEqual((row["attention"], row["unlowered"]["attention"], row["usd"], seen), (22, 77, 0.2, [False, True]))
+        self.assertEqual(row["worry"], high["worry"])  # marks lower the score, not what was found
+        for first, down in ((high, {"rule": "DOWN"}), ({"attention": 12, "label": "guard"}, {"guard": "DOWN"}), (high, {})):
+            row, seen = self.lowered(first, None, down)
+            self.assertEqual((row["attention"], "unlowered" in row, seen), (first["attention"], False, [False]))
+
+    def test_a_failed_second_look_leaves_the_score_unlowered(self):
+        row, _ = self.lowered({"attention": 77, "label": "guard"}, RuntimeError("busy"), {"guard": "DOWN"})
+        self.assertEqual((row["attention"], "unlowered" in row), (77, False))
 
     def test_a_worry_is_kept_only_where_the_description_says_it(self):
         self.assertEqual(self.judge(worry="may have licensing implications")["worry"], "may have licensing implications")
@@ -389,11 +458,17 @@ class Served(Store):
         c = http.client.HTTPConnection("localhost", self.port, timeout=5)
         c.request("POST", "/attention/mark", json.dumps(body),
                   {"Content-Type": kind, "Origin": origin or f"http://localhost:{self.port}"})
-        return c.getresponse().status
+        r = c.getresponse()
+        self.said = r.read().decode()
+        return r.status
 
     def test_one_click_is_stored(self):
         self.assertEqual(self.post({"ref": "o/r#1", "scored_at": self.at, "mark": "right"}), 200)
         self.assertEqual(pa.load()["o/r#1"]["mark"]["mark"], "right")
+
+    def test_a_lowering_click_answers_how_many_more_it_takes(self):
+        self.post({"ref": "o/r#1", "scored_at": self.at, "mark": "not-needed"})
+        self.assertIn("2 more", self.said)
 
     def test_another_site_cannot_mark(self):
         good = {"ref": "o/r#1", "scored_at": self.at, "mark": "right"}

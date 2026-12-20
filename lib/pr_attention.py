@@ -112,23 +112,57 @@ def mark(ref, word, scored_at=None, store=None):
     if shown == "marked":  # a changed mind keeps where the score was first judged
         shown = pr["mark"].get("shown") if pr["mark"] else None
     return append({"kind_of_row": "mark", "ref": ref, "mark": word, "shown": shown, **{k: pr.get(k) for k in (
-        "scored_at", "head", "title", "label", "why", "question", "attention", "confidence")}}, store)
+        "scored_at", "head", "title", "label", "why", "question", "attention", "confidence", "unlowered")}}, store)
 
 
-def examples(store, room):
-    """The owner's marks as worked examples for the scorer, corrections first
-    and newest first, as many as fit in room characters."""
-    out = []
-    for r in sorted(reversed(marks(rows_of(store))), key=lambda r: r["mark"] == "right"):
-        said = {"right": "right", "not-needed": "WRONG, it did not need me", "needed": "WRONG, it needed me",
-                "wrong-label": "the label was WRONG"}.get(r["mark"], r["mark"])
-        text = (f"- {r['ref']} \"{r['title']}\": scored {r['attention']}, {LABELS.get(r['label'])}: {r['why']}"
-                f"{' Asked: ' + r['question'] if r.get('question') else ''}\n  The owner: {said}.")
-        room -= len(text) + 1
-        if room < 0:
-            break
-        out.append(text)
-    return "\n".join(out)
+def lowering(given, lim):
+    """{label: its marks that would lower a score, how many more agreeing PRs
+    they need before the scorer sees them, and whether a mark speaks against}.
+    Merging is the default, so a click that makes the scorer quieter waits."""
+    out = {}
+    for label in {r["label"] for r in given}:
+        rows = [r for r in given if r["label"] == label and r["mark"] == "not-needed"]
+        out[label] = {"rows": rows, "more": max(0, lim["lowering_marks"] - len({r["ref"] for r in rows})),
+                      # On a score the marks lowered, it speaks against the label they lowered it from.
+                      "against": any(label in (r["label"], (r.get("unlowered") or {}).get("label")) and raises(r, lim) for r in given)}
+    return out
+
+
+def raises(r, lim):
+    """A mark that says a PR did need the owner. A right on a low score says
+    neither: it counts in the hit rate and teaches nothing."""
+    return r["mark"] in ("needed", "wrong-label") or r["mark"] == "right" and r["attention"] >= lim["high"]
+
+
+def note(r, given, lim):
+    """What became of a mark that would lower scores, for its row; "" for any other."""
+    if not r or r["mark"] != "not-needed":
+        return ""
+    got, name = lowering(given, lim)[r["label"]], LABELS.get(r["label"])
+    return (f"Lowers nothing yet: another mark under {name} says one did need you." if got["against"] else
+            f"Lowers nothing yet: it takes {got['more']} more like it under {name}." if got["more"] else
+            f"In use: {name} scores can now be lowered by marks like it.")
+
+
+def lessons(given, lim):
+    """(the marks every scorer is shown, {label: the marks shown for a PR scored
+    under that label}): worked examples, each text within examples_chars."""
+    def told(rows):
+        out, room = [], lim["examples_chars"]
+        for r in rows:
+            said = {"right": "right", "not-needed": "WRONG, it did not need me", "needed": "WRONG, it needed me",
+                    "wrong-label": "it needed me, but the label was WRONG"}[r["mark"]]
+            text = (f"- {r['ref']} \"{r['title']}\": scored {r['attention']}, {LABELS.get(r['label'])}: {r['why']}"
+                    f"{' Asked: ' + r['question'] if r.get('question') else ''}\n  The owner: {said}.")
+            room -= len(text) + 1
+            if room < 0:
+                break
+            out.append(text)
+        return "\n".join(out)
+
+    up = sorted((r for r in reversed(given) if raises(r, lim)), key=lambda r: r["mark"] == "right")
+    return told(up), {k: told([*reversed(v["rows"]), *up]) for k, v in lowering(given, lim).items()
+                      if v["rows"] and not v["more"] and not v["against"]}
 
 
 # ------------------------------------------------------------------ the audit
@@ -165,7 +199,7 @@ def audit(prs, lim, now=None):
     now = now or time.time()
     fresh = [p for p in prs.values()
              if now - when.epoch((p["outcome"] or p)["ts"]) < lim["page_days"] * 86400 or state_of(p) == "open"]
-    out = collections.OrderedDict((k, []) for k in ("broken", "missed", "worried", "hedged", "overheld", "unsure", "waiting", "sample",
+    out = collections.OrderedDict((k, []) for k in ("broken", "missed", "lowered", "worried", "hedged", "overheld", "unsure", "waiting", "sample",
                                                    "marked", "rest"))
     calm = []
     for g in grouped(p for p in fresh if state_of(p) != "closed"):
@@ -177,6 +211,8 @@ def audit(prs, lim, now=None):
             out["broken"].append(g)
         elif any(p["attention"] >= lim["high"] for p in merged):
             out["missed"].append(g)
+        elif any((p.get("unlowered") or {}).get("attention", 0) >= lim["high"] for p in merged):
+            out["lowered"].append(g)
         elif any(hedged(p) or p.get("worry") for p in merged):
             out["worried"].append(g)
         elif unmet(top):
@@ -217,7 +253,7 @@ def hit_rate(got):
 def label_rate(got):
     """[(label, marked, right)] for the labels marked so far, most marked first."""
     n = collections.Counter(r["label"] for r in got)
-    return [(LABELS.get(k, k), c, sum(r["label"] == k and r["mark"] == "right" for r in got)) for k, c in n.most_common()]
+    return [(k, c, sum(r["label"] == k and r["mark"] == "right" for r in got)) for k, c in n.most_common()]
 
 
 # ------------------------------------------------------------------ pictures
@@ -254,6 +290,7 @@ def picture(src):
 SECTIONS = {
     "broken": ("Merged before your condition was met", "You set it in your own comment; nothing on the PR shows it done."),
     "missed": ("Merged, but scored as needing you", "Should these have come to you first?"),
+    "lowered": ("Merged after your marks lowered it", "Without them it scored as needing you. Should it have come to you?"),
     "worried": ("Merged with a worry nobody explained", "It should have stayed with the agent until it knew what would happen, and to whom."),
     "hedged": ("Reached you on a hedge", "It says it needs you, and never says what would happen, or to whom. The agent was not finished."),
     "overheld": ("Waiting, but scored as not needing you", "Could these have merged without you?"),
@@ -288,9 +325,9 @@ document.addEventListener("click",async e=>{const b=e.target.closest("button[dat
  const c=b.closest(".card"),w=b.classList.contains("on")?"clear":b.dataset.w;
  let r;try{r=await fetch("/attention/mark",{method:"POST",headers:{"Content-Type":"application/json"},
   body:JSON.stringify({ref:c.dataset.ref,scored_at:c.dataset.at,mark:w})})}catch(_){}
- const note=c.querySelector(".err");
- if(!r||!r.ok){note.textContent="Not saved: "+(r?await r.text():"the board page server is not answering");return}
- note.textContent="";for(const x of c.querySelectorAll("button"))x.classList.toggle("on",x===b&&w!=="clear")});
+ const err=c.querySelector(".err"),said=r?await r.text():"the board page server is not answering";
+ if(!r||!r.ok){err.textContent="Not saved: "+said;return}
+ err.textContent="";c.querySelector(".note").textContent=said;for(const x of c.querySelectorAll("button"))x.classList.toggle("on",x===b&&w!=="clear")});
 """
 esc = html.escape
 
@@ -310,7 +347,7 @@ def outcome_text(pr):
         "from your login, by you or an agent using it" if by == mine else f"by {by}, with no yes of yours")
 
 
-def card(g, pics, lim):
+def card(g, pics, lim, given):
     pr, rest = g[0], g[1:]
     marked = next((p["mark"]["mark"] for p in g if p["mark"]), "")
     b = [f'<p class="lab"><b>{LABELS[pr["label"]]}:</b> {esc(pr["why"])}</p>',
@@ -321,6 +358,9 @@ def card(g, pics, lim):
         b.insert(1, f'<div class="claim">The PR says: <b>{LABELS[claim["label"]]}:</b> {esc(claim["why"])}<br><span class="warn">'
                     + {"hedge": "A hedge", "wrong-label": "The scorer does not agree"}.get(claim["verdict"], "Not checked")
                     + (f': {esc(claim["because"])}' if claim.get("because") else "") + "</span></div>")
+    if pr.get("unlowered"):
+        u = pr["unlowered"]
+        b.append(f'<div class="claim">Your marks were counted here. Without them: <b>{u["attention"]}, {LABELS[u["label"]]}:</b> {esc(u["why"])}</div>')
     if pr.get("worry"):
         b.append(f'<div class="cond">Left unexplained: “{esc(pr["worry"])}”</div>')
     if rest:
@@ -340,6 +380,7 @@ def card(g, pics, lim):
     b.append(f'<div class="m">{" · ".join(f for f in facts if f)}</div>')
     if pr.get("unread"):
         b.append(f'<div class="m warn">Not read: {esc("; ".join(pr["unread"]))}</div>')
+    b.append(f'<div class="m note">{esc(note(next((p["mark"] for p in g if p["mark"]), None), given, lim))}</div>')
     # Only what could be wrong with this score: a high one cannot have missed that it needed the owner.
     words = [w for w, show in (("right", True), ("not-needed", pr["attention"] >= lim["low"]),
                                ("needed", pr["attention"] < lim["high"]), ("wrong-label", pr["label"] != "none"))
@@ -362,29 +403,36 @@ def page(store=None, lim=None, now=None):
     last = max((p["ts"] for p in prs.values()), default="")
     out = [f"<h1>Did these pull requests need you?</h1><p class=m>{len(prs)} scored"
            + (f", the last {esc(last[:16].replace('T', ' '))} UTC" if last else "; no scores yet") + ". Each number runs 0 to 100. "
-           "Your marks teach later scores, corrections first; they change no score already given. "
+           "Your marks teach later scores and change none already given. Needed me and Wrong label count at once; "
+           f"Did not need me waits for {lim['lowering_marks']} that agree under one label, with none against. "
            + ("No cutoff is set: no score holds or merges anything." if lim["cutoff"] is None else f"Cutoff {lim['cutoff']}.")
            + "</p>"]
+    given = marks(rows_of(d)) if d else []
     for k, (title, sub) in SECTIONS.items():
         gs = got[k]
         if not gs:
             continue
-        cards = "".join(card(g, pics, lim) for g in gs)
+        cards = "".join(card(g, pics, lim, given) for g in gs)
         n = f'<span class="n">· {len(gs)}</span>'
         out.append(f"<details><summary>{title} {n}</summary>{cards}</details>" if k in FOLDED else
                    f'<h2>{title} {n}</h2><p class="m sub">{sub}</p>{cards}')
-    given = marks(rows_of(d)) if d else []
 
     def rate(n, right):
         return f"{round(100 * right / n)}%" if n >= lim["min_marks"] else "–"
 
+    def waits(got):
+        n = len({r["ref"] for r in got["rows"]})
+        return "–" if not n else f"{n}, " + ("held by a mark against" if got["against"] else
+                                            f"{got['more']} more to lower a score" if got["more"] else "in use")
+
+    low = lowering(given, lim)
     out.append(f"<h2>How often is it right?</h2><p class='m sub'>A rate needs {lim['min_marks']} marks. Yours lean to the mismatches "
                "above; the spot check is the fair sample: ")
     spot = [r["mark"] == "right" for r in given if r.get("shown") == "sample"]
     out.append(f"{len(spot)} marked, {sum(spot)} right.</p>")
-    out.append("<table><tr><th>Its label</th><th>You marked</th><th>Right</th></tr>" + ("".join(
-        f"<tr><td>{b}</td><td>{n}</td><td>{rate(n, r)}</td></tr>" for b, n, r in label_rate(given))
-        or "<tr><td colspan=3>Nothing marked yet</td></tr>") + "</table>")
+    out.append("<table><tr><th>Its label</th><th>You marked</th><th>Right</th><th>Did not need me</th></tr>" + ("".join(
+        f"<tr><td>{LABELS.get(k, k)}</td><td>{n}</td><td>{rate(n, r)}</td><td>{waits(low[k])}</td></tr>" for k, n, r in label_rate(given))
+        or "<tr><td colspan=4>Nothing marked yet</td></tr>") + "</table>")
     out.append("<table><tr><th>Its confidence</th><th>You marked</th><th>Right about needing you</th><th>It claimed</th></tr>" + "".join(
         f"<tr><td>{b}</td><td>{n}</td><td>{rate(n, r)}</td><td>{'–' if c is None else f'{c}%'}</td></tr>"
         for b, n, r, c in hit_rate(given)) + "</table>")

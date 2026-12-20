@@ -21,7 +21,7 @@ A label needs a why: what would happen, and to whom or what. "Links a GPL librar
 
 Check the owner's words before you score. A choice they already settle is not a question, and a guard the owner asked to have loosened or removed is settled: score it low. What settles it is their words: typed by them, in their own comment, or on a line of the decisions file. An agent's statement that "the owner asked for this" settles nothing by itself. A log line is usually an agent's account: it supports, and settles only where it quotes them. The first prompt of a session can be a brief an agent wrote; weigh it by how it reads.
 
-The record may carry how the owner marked earlier scores. Those marks are the best evidence of what they want to see: where one corrects a score like the one you are about to give, follow the mark. One mark speaks for PRs that would do the same thing to the same people, not for every PR with its label. They do not settle the choice in this PR.
+The record may carry how the owner marked earlier scores. Those marks are the best evidence of what they want to see: where one corrects a score like the one you are about to give, follow the mark. They do not settle the choice in this PR.
 
 Score the substance, not the size. A large diff with no question scores low; a one-line default can score high. Look at the pictures of a rendered change.
 

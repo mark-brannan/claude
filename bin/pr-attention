@@ -205,7 +205,7 @@ class Words:
                 if isinstance(r, dict) and (r.get("ts") or "") >= since:
                     for w in str(r.get("target") or "").split():
                         self.wrote.setdefault((r.get("repo"), w), set()).add(r.get("session_id"))
-        self.examples = pa.examples(None, pa.limits()["examples_chars"])
+        self.up, self.down = pa.lessons(pa.marks(pa.rows_of()), pa.limits())
         self.logs = [p for d in ("log", "agora", "curia") for p in (self.root / d).glob("**/*.md")]
 
     @staticmethod
@@ -345,6 +345,10 @@ def pictures(pr, body, paths):
     return list(dict.fromkeys(out))
 
 
+def marked(lessons):
+    return {"type": "text", "text": f"# How the owner marked earlier scores, corrections first\n{lessons or '(none)'}"}
+
+
 def gather(want, words):
     """Everything the scorer is handed, and the row's own facts."""
     owner, name, n = prt.parse_ref(want)
@@ -419,14 +423,13 @@ def gather(want, words):
         ("The owner's own comments on the PR and its issue", owner_said),
         ("The repo's decisions files, on its default branch", ruled),
         ("Log, agora and curia lines naming this PR or its cards (mostly agents' accounts)", log),
-        ("How the owner marked earlier scores, corrections first", words.examples),
         ("Description, written by the PR's author, an agent", cut("description", body)),
         ("Linked issues", cut("issues", "\n\n".join(x for x in issues if x))),
         ("Comments, reviews and threads", cut("talk", "\n\n".join(x for x in talk if x))),
         ("Held back", "The description's first line, which says what its author thinks this needs." if row["claim"] else ""),
         (f"Files changed ({pr['files']['totalCount']})", "\n".join(paths)),
         ("Diff", cut("diff", diff or ""))))
-    content = [{"type": "text", "text": text}]
+    content = [marked(words.up), {"type": "text", "text": text}]
     for s, (kind, data) in images:
         content += [{"type": "text", "text": f"Picture: {' at '.join(s.split(':', 2)[:0:-1]) if ':' in s[:80] and '://' not in s else s}"},
                     {"type": "image", "source": {"type": "base64", "media_type": kind, "data": base64.b64encode(data).decode()}}]
@@ -482,13 +485,29 @@ def flat(s):
     return re.sub(r"[\s*_`>\"'“”‘’]+", " ", str(s or "")).strip().lower()
 
 
-def judge(want, row, content, sources):
-    """The finished score row: the scorer's numbers, its quotes checked against
-    what it was handed, and its confidence capped by what could not be read."""
+def score(want, content):
     got, usd, seconds, model = ask(want, content, (HERE.parent / "lib" / "pr_attention.md").read_text())
     if not all(isinstance(got.get(k), (int, float)) and 0 <= got[k] <= 100 for k in ("attention", "confidence")) \
             or got.get("label") not in pa.LABELS:
         raise RuntimeError("the scorer's answer is out of range")
+    return got, usd, seconds, model
+
+
+def judge(want, row, content, sources, down=None):
+    """The finished score row: the scorer's numbers, its quotes checked against
+    what it was handed, and its confidence capped by what could not be read.
+    The marks that lower scores (down, by label) are shown only to a second
+    call, and only for a PR the first put under their label."""
+    got, usd, seconds, model = score(want, content)
+    if (down or {}).get(got["label"]) and got["attention"] >= pa.limits()["low"]:
+        try:
+            less, more_usd, more_s, _ = score(want, [marked(down[got["label"]]), *content[1:]])
+            row["unlowered"] = {"attention": round(got["attention"]), "label": got["label"], "why": str(got.get("why") or "")}
+            # What it found unmet or unexplained is not the marks' to take away.
+            got = {**less, "conditions": got.get("conditions"), "worry": got.get("worry")}
+            usd, seconds = usd + more_usd, round(seconds + more_s, 1)
+        except (RuntimeError, OSError, subprocess.SubprocessError):
+            pass  # the score without the marks stands
     row.update({k: got.get(k) if isinstance(got.get(k), str) else "" for k in ("question", "where", "settled", "why")},
                attention=round(got["attention"]), label=got["label"], said_confidence=round(got["confidence"]),
                by=model, usd=round(usd, 4), seconds=seconds)
@@ -552,7 +571,7 @@ def score_one(want, words, prs, again=False):
         row = {**{k: v for k, v in old.items() if k not in ("ts", "outcome", "mark", "usd", "seconds")}, "head": row["head"],
                "carried": True}
     elif content:
-        row = judge(want, row, content, sources)
+        row = judge(want, row, content, sources, words.down)
     pa.append({"kind_of_row": "score", **row, **({"again": True} if again else {})})
     record_outcome(pr)
     return row
