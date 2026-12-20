@@ -221,7 +221,21 @@ for an open ruling card I have already answered.
   two options, pictures side by side; for a yes or no, the one result; for
   something to try, the live link or command; for a release, what ships;
   for rule text, the old and new wording. Nothing needed is one line and
-  no more.
+  no more, but for the two lines below.
+- **What it costs, and what is legal about it, gets a line each,** right
+  under the first line, on any PR that has one, whether it waits for me or
+  merges without me:
+  - `Cost: +$15 a week (estimated), -3 min of CI a push (measured)`. What
+    merging it changes in money, tokens, CI or machine time, or my time, a
+    saving included; each number says measured or estimated.
+  - `Legal: bundles a font under the OFL; its licence file now ships with
+    it`. A licence, a contract, a regulation, or a claim someone could hold
+    us to, and what is true of it once this merges. "May have legal
+    implications" is as much a hedge here as in a first line.
+
+  Neither line is a reason to wait: the six alone decide that. A PR with
+  neither says nothing about them, and the first line is never one of the
+  two.
 - **What agents and bots need sits folded below,** in `<details>`, a blank
   line after `</summary>` so the headings render, each on its own line: Try
   it, the `## Pencil:` list, goldens, pins, measurements, and a
