@@ -150,8 +150,11 @@ shown. Nothing covers drift but a new yes.
 
 A substantive change to governing text is not a seventh. That it is
 substantive tells you its potential for high impact and for surprise, so
-it helps decide whether one of the six fits. One that fits merges on my
-yes to that wording, as the standing orders say.
+it helps decide whether one of the six fits. Either way it merges only on
+my yes to that wording, as the standing orders say. A yes I already gave
+is that yes: to the wording itself, or to a scoped change delivered
+exactly as agreed. With no drift, no failing check and no open review
+comment, it needs no second look from me.
 
 "We can revert it" is never a reason to skip me. A revert returns files,
 not trust, time or opportunity. Holding a good change does harm too, so

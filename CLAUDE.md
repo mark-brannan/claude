@@ -505,8 +505,9 @@ guess here — undoing a public push means a force-push rewrite, real
 disruption, not an edit. When unsure whether something rises to this
 level, that is the signal to find out: reverify, check your assumptions,
 investigate, get a second opinion. Keep it out of public files while you
-do, and bring it to me once it holds up. A false alarm is not the safe
-side: each one teaches me to ignore the next.
+do, and bring it to me once it holds up, or once you have checked all you
+can and it still can't be settled either way. A false alarm is not the
+safe side: each one teaches me to ignore the next.
 
 **The working age key pair has one job: sops encryption of the secrets
 files.** Its public half encrypts nothing else; its private half stays
