@@ -10,7 +10,7 @@
   endings below are the lifecycle doc's reading, still pencil.
 - **An answered ruling moves, it is not deleted.** `/agora` records the answer
   at once and retires the card as above; where `/sweep` finds one answered
-  elsewhere it records the answer where
+  elsewhere, not in pencil, it records the answer where
   [Where a ruling lands](../agora/SKILL.md#where-a-ruling-lands) says
   (private by default; a pointer line when the ruling landed as an ADR or a
   Q-nn) and retires it the same way.

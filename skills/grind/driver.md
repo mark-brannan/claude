@@ -112,7 +112,9 @@ keep the diff to your own change; a later conflict is merged in>
 
 Do the work and open the PR to the PR-ownership rules in
 ~/.claude/rules/code.md, then `~/.claude/bin/work-item log <parent-id>
-child=<n> pr=<owner/repo>#<pr>`. Bring it to green with
+child=<n> pr=<owner/repo>#<pr>`, and, where your card names an agora
+question's card, `~/.claude/bin/work-item log <that card>
+'built=<PR link>'`. Bring it to green with
 `~/.claude/bin/pr-blockers --wait <owner/repo>#<pr>`, the ref in that
 form, in the foreground at the Bash tool's longest timeout, and again
 while it exits 4 (timed out, checks

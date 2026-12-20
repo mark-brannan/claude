@@ -104,8 +104,12 @@ merge: a finished PR merges by default (rules/code.md, "PR ownership")
   an agent looks first every PR, for the four; a rendered one's pictures
   kept for you         signalk-noaa-space-weather: what it draws
 
-would add work, one word each:
+would add work, for this batch only, one word each:
   1. May agents close issues whose fix is on main? pick: yes · 12 children
+
+agora questions: a plain yes takes these picks in pencil; the next agora
+confirms them
+  A1. May the berth list hide boats under way? pick: yes · 3 children
 
 yes? One word takes all of it. Or name a plan to drop, a split, a model,
 a kind to let through for this batch, an answer above.
@@ -389,7 +393,8 @@ driver and the proposal's link beside each plan. The merge lines are
 `~/.claude/rules/code.md`'s, "PR ownership", and config.json's per-repo
 entries as read now, never a rule written for the night. Bring at most
 `limits.grind.questions` AMBER questions, each with a pick; unanswered,
-their items stay out.
+their items stay out. One that a card owned `human-ruling` asks goes in the
+agora list instead.
 
 **The whole backlog.** `/grind all` surveys as §4 has it and cuts plans
 as above, then prices them here from the survey's sizes in worker
@@ -429,7 +434,8 @@ Show the §2 proposal and stop, as `/scoping` §5 stops. Under
 and the log, with `yes=unattended` and the order in place of the user's
 words, and go on to §6 in the same turn. The yes covers the
 plans, the split, the models and the merge criteria as shown;
-under `--unattended` every pick stands as shown: AMBER items stay out,
+under `--unattended` every pick stands as shown: AMBER items, and items
+resting on an agora question, stay out,
 no plan is taken with `allow=`, merges stay under the rule and
 `unattended_merge` as read now, and the user reads the log and the end
 (§2) after the fact; a kind the user lets through for the batch becomes
