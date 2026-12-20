@@ -91,11 +91,10 @@ the ADR, the doc it settles — then it is retired the same way. Say in one
 line what changed and stop.
 
 If the walk stalls, write what you learned **into the card or issue**
-(a card: first `work-item fold <id>`; a `holder=` that is set with
-`holder_stale=no` means another live session has it, so say who and leave it
-alone, since `brief` does not check. Otherwise `work-item show <id>`, copy the
-text under `## Brief` minus the `points:` line, add the lines, send it back
-with `work-item brief <id> -`)
+(a card: by
+[Rewriting a card's brief](../card-write/lifecycle.md#rewriting-a-cards-brief);
+the change is the lines you add; if another live session has it, say who and
+leave it alone)
 before ending — the step that failed, what the UI actually showed, what
 would unblock it. A loop that has been half-walked twice with nothing
 recorded is worse than one nobody touched.

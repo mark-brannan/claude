@@ -85,13 +85,11 @@ the user says they have it.
   `docs/decisions.md` only when that section admits it. Then retire the
   item.
 - **Deferred:** write or rewrite `until:` per the rule above, in the brief
-  (readers take `until:` from the brief's text). `brief` does not check the
-  holder, so first read `work-item fold <id>`: a `holder=` that is set with
-  `holder_stale=no` means a live session has the card; say who holds it and
-  since when, leave the card, move on. Otherwise print it with `work-item
-  show <id>`, copy the text under `## Brief` (minus the `points:` line),
-  change or add the `until:` field, and send it back with `work-item brief
-  <id> -` on stdin. The card is not shown again before then.
+  (readers take `until:` from the brief's text), by
+  [Rewriting a card's brief](../card-write/lifecycle.md#rewriting-a-cards-brief);
+  the change is the `until:` field, changed or added. A held card: say who
+  holds it and since when, leave the card, move on. The card is not shown
+  again before then.
 - **Dig:** hold the conversation for that one card, then apply whichever of
   Retired / Answered / Deferred it settles on.
 
