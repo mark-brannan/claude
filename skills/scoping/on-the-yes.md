@@ -32,28 +32,29 @@ the batch exactly as proposed, cards and the issues the proposal showed:
   file, and the user's yes covers that number (2026-10-22; before it,
   at most one a session, 2026-10-01); the issue guards hold the line
   beyond that;
-- a plain yes to the plan answers, in pencil, each agora question (one a card
-  owned `human-ruling` asks) that the screen listed with its pick, unless the
-  user leaves out the item resting on it. A direct answer, in the user's own
-  words or by its number, does the same and wins over the pick. Each is
-  recorded as tentative, as the pick taken or the user's own words, where
-  [Where a ruling lands](../agora/SKILL.md#where-a-ruling-lands) says and used
-  at once, but its card stays open to be confirmed:
-  `~/.claude/bin/work-item log <id> answered=<YYYY-MM-DD> 'evidence=<link to the record>' 'plan=<link to the proposal>'`.
-  Only the next agora closes it. A plain yes does not answer a question the
-  screen did not list, or listed without a pick, and an unattended run answers
-  none: those stay open, and no item resting on one is filed. While any of the
-  card's questions is unanswered, log `answered=part` instead of the date. The
-  session the user answered names, in the same reply, each answer taken in
-  pencil, that the next agora confirms it, and each question still open on the
-  plan's agora cards, shown or not; an agent filing for that session is given
-  the user's reply and hands back this list;
+- a plain yes takes, in pencil, the pick of each agora question the screen
+  listed (one a card owned `human-ruling` asks), unless the user leaves out
+  all the items resting on it. A direct answer to any agora question, listed
+  or not, counts the same and wins over the pick. Each is used at once and
+  logged on its card, which stays open:
+  `~/.claude/bin/work-item log <id> answered=<YYYY-MM-DD> 'evidence=<GitHub link to the proposal>' 'pencil: <the answer to each question>'`
+  (no `=` or `'` in the answer). Only the next agora records it as a ruling
+  and closes the card. A question answered neither way (not listed, no pick,
+  "not A1", an unattended run) stays open. A card with several questions is
+  logged only once all are answered; until then each counts as open. The items
+  resting on an open one are not filed, nor any an answer rules out. The same
+  reply names each pencil answer, that the next agora confirms it, each
+  question still open, and each item not filed; an agent filing for that
+  session is given the user's reply and hands this list back;
 - an item vetoed, or held on a new word (§4.5), is not filed, and the
   proposal says so.
 
 The parent is the batch, not a session's work: the driver below claims it
 and no child's session marks it done. An item that rests on pencil says which, in
-the record's words, on its card. Record what was filed in the proposal file
+the record's words, on its card. One resting on an agora question also names
+that question's card, where the worker that opens its PR logs it:
+`~/.claude/bin/work-item log <question's card> 'built=<PR link>'`.
+Record what was filed in the proposal file
 (the parent and each child by its printed id), then:
 
 ```bash

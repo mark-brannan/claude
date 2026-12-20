@@ -36,6 +36,31 @@ before the first question, show the count on every question, and say once
 how many ruling items it left out as blocked or held. <!-- When
 worklist awake/asleep lands, filter to awake only. -->
 
+**Answers to confirm.** First of all, list the answers taken in pencil with a
+plan:
+
+```bash
+(cd "$(~/.claude/bin/work-item dir)" && ~/.claude/bin/work-item list | cut -f1 | sed 's/$/.md/' |
+  xargs grep -HE '^[^ ]+Z [0-9a-f]{8} (answered|built)=' | sort -sk1,1)
+```
+
+Each card whose last `answered=` line holds a date is shown here, even one
+blocked, held or another owner's, and nowhere else: it skips the docket and
+Admission, and never goes to `/sweep`, even when overtaken. One row per
+question:
+
+```
+A1. May the berth list hide boats under way? Your answer: yes, in pencil, 12-20.
+    Built in: <PR link>. confirm / change / drop
+```
+
+The links are its `built=` lines; with none, "No PR logged" and the plan, its
+`evidence=`. Confirmed or changed, it is a ruling, recorded and retired as
+below; a change names what was built on the old answer. Dropped, log
+`answered=- owner=human-ruling`: the question is open again. Skipped, it keeps
+its mark and comes back; on a card with several questions, log the line again
+with only the skipped ones in it.
+
 **The opening list.** Before the first question, print the docket as a
 numbered list capped at 12, each line the card's own one-line question (the
 card line, last column) so the user can think before the first ruling. If
@@ -43,15 +68,6 @@ the docket is longer, end with "+N more". It is a preview: no dialog, no
 subagent, no brief read. Under it, once per sitting, one line says what
 **Other** takes on any dialog: `confer <your opening words>` and
 `defer <why>` (see [What Other carries](#what-other-carries)).
-
-**Answers to confirm.** A docket card whose last `answered=` log line holds a
-date, or `part`, was answered along with a plan, in pencil. These come first,
-as one list: each with its question, the recorded answer, its date, and a link
-to the PR that carries it out or, with none yet, to the plan (`plan=`). The
-user confirms, changes or drops each one; that is recorded where the answer
-was, with what was done on an answer now changed. Confirmed or changed, the
-card retires as a ruling does, once the rest of a `part` card is asked too.
-Dropped, log `answered=-`: the question is open again.
 
 **Admission** (pencil, the agent's proposal in the one-entry-point
 curia's §6, "The agora petition"; not ruled). Each candidate passes one

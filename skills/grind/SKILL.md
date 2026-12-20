@@ -106,7 +106,7 @@ merge: a PR is queued when `prt queue --merge` finds nothing against it
   an agent looks first rendered changes
   per-repo entries     none: every repo merges under the lines above
 
-would add work, one word each:
+would add work, for this batch only, one word each:
   1. May agents close issues whose fix is on main? pick: yes · 12 children
 
 agora questions: a plain yes takes these picks in pencil; the next agora
@@ -395,7 +395,8 @@ driver and the proposal's link beside each plan. The merge lines are
 config.json's `unattended_merge` as read now, its per-repo entries
 included, never a rule written for the night. Bring at most
 `limits.grind.questions` AMBER questions, each with a pick; unanswered,
-their items stay out.
+their items stay out. One that a card owned `human-ruling` asks goes in the
+agora list instead.
 
 **The whole backlog.** `/grind all` surveys as §4 has it and cuts plans
 as above, then prices them here from the survey's sizes in worker
