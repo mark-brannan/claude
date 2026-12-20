@@ -5,7 +5,7 @@
 #   mem-sample --refused   only the checks that said no room
 #
 # One line is written each time a session asks whether there is room
-# (lib/memfloor.py's dispatch_room(), by way of lib/memsample.py); this
+# through a launcher (dispatch-room, driver-start, worker-start); this
 # prints them, and takes no sample itself: `dispatch-room` does. Reads only.
 # Sizes are GB. Exit 0, also when there is nothing yet.
 #
@@ -45,10 +45,12 @@ def main(argv):
     ap.add_argument("--refused", action="store_true", help="only checks that said no room")
     args = ap.parse_args(argv)
     p = memsample.path()
-    try:
-        rows = [r for r in jsonl.read(p) if isinstance(r, dict)] if p else []
-    except OSError:
-        rows = []
+    rows = []
+    for f in (p + ".1", p) if p else ():  # the set-aside copy first: oldest first
+        try:
+            rows += [r for r in jsonl.read(f) if isinstance(r, dict)]
+        except OSError:
+            pass
     if args.refused:
         rows = [r for r in rows if not r.get("room")]
     if not rows:

@@ -1,6 +1,7 @@
 """One line per room check on a Mac, so its limits are set from readings and
 a refusal can be judged afterwards. lib/memfloor.py's dispatch_room() calls
-record() with what it read and what it said; the line adds what the check
+record() with what it read and what it said, when a launcher asks it to
+(never the PreToolUse gate, which writes nothing); the line adds what the check
 does not read: compressed memory, swap in use and the largest apps by
 memory, so "who was holding it" has an answer. bin/mem-sample prints them.
 

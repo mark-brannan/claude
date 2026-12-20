@@ -90,12 +90,14 @@ class MemSampleTest(unittest.TestCase):
         fixture.mkdir()
         (fixture / "sysctl").write_text("".join("%s: %d\n" % kv for kv in COUNTERS.items()))
         (fixture / "loadavg").write_text("0.10 0.10 0.10 1/100 1\n")
-        memfloor.dispatch_room(str(fixture), cores=8)
+        memfloor.dispatch_room(str(fixture), cores=8, record=True)
         self.assertFalse(os.path.exists(self.path))
         with mock.patch.object(memfloor, "mac_counters", return_value=dict(COUNTERS)), \
                 mock.patch.object(memfloor, "proc_dir", return_value="/proc"), \
                 mock.patch.object(memfloor, "loadavg", return_value=(0.1, 0.1, 0.1)):
-            room, _ = memfloor.dispatch_room(cores=8)
+            memfloor.dispatch_room(cores=8)
+            self.assertFalse(os.path.exists(self.path), "the default, the gate's, writes nothing")
+            room, _ = memfloor.dispatch_room(cores=8, record=True)
         (row,) = self.rows()
         self.assertEqual(row["room"], room)
 

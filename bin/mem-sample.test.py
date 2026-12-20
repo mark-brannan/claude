@@ -49,6 +49,18 @@ class MemSampleToolTest(unittest.TestCase):
         self.assertEqual(len(out), 2)
         self.assertIn("  no  ", out[1])
 
+    def test_the_set_aside_copy_is_read_first(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "samples.jsonl"
+            Path(str(path) + ".1").write_text(json.dumps(ROWS[0]) + "\n")
+            path.write_text(json.dumps(ROWS[1]) + "\n")
+            r = subprocess.run([sys.executable, TOOL, "--refused"], capture_output=True, text=True,
+                               env=dict(os.environ, CLAUDE_MEM_SAMPLES=str(path)))
+            out = subprocess.run([sys.executable, TOOL], capture_output=True, text=True,
+                                 env=dict(os.environ, CLAUDE_MEM_SAMPLES=str(path))).stdout.splitlines()
+        self.assertIn("10:14:02", r.stdout)
+        self.assertEqual([ln[6:14] for ln in out[1:]], ["10:14:02", "12:41:30"])
+
     def test_nothing_yet(self):
         self.assertIn("no samples yet", self.run_tool()[0])
         self.assertIn("no samples yet", self.run_tool("--refused", text=json.dumps(ROWS[1]) + "\n")[0])

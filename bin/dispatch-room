@@ -66,7 +66,7 @@ def main(argv):
         return usage()
     deadline = time.monotonic() + (WAIT_S if timeout is None else timeout)
     while True:
-        why, line = memfloor.check()
+        why, line = memfloor.check(record=True)
         if not why or not wait or time.monotonic() + every > deadline:
             print(line)
             return 1 if why else 0
