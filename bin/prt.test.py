@@ -7,7 +7,8 @@
 # for a path, an unfinished state or an answered card; a PR nobody has judged
 # waits for that judgment, not for the user; a hold with no outcome in it is an
 # agent's work; what is unfinished holds whatever config or the user's yes
-# says; a PR another session holds waits,
+# says; every next step has a named owner, and a PR nobody would see gets one
+# card, never a second; a PR another session holds waits,
 # and so does one whose claim could not be read; the cap and the budget
 # hold, counting what a continued run already spent; rounds run out into
 # park, and so does a fixup-hard retry that gave up; missing or malformed
@@ -27,6 +28,7 @@
 # starts (claim-stamp, work-item, gh-agent, git) are still real processes and
 # find the stub on PATH. PRT_TEST_SPAWN=1 runs every prt as the program
 # instead, and test_00 holds the two ways to the same answer on every run.
+import ast
 import importlib.machinery
 import importlib.util
 import contextlib
@@ -34,6 +36,7 @@ import importlib.util
 import io
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -255,7 +258,7 @@ PRS = [
 ]
 # What each fixture PR's next step is under the default config.
 NEXT = {1: "wait", 2: "wait", 3: "wait", 4: "fix", 5: "wait", 6: "fix", 7: "wait", 8: "wait", 9: "wait",
-        10: "wait", 11: "fix", 12: "wait", 13: "you", 14: "wait", 15: "fix", 16: "wait", 17: "wait",
+        10: "wait", 11: "fix", 12: "wait", 13: "you", 14: "merge", 15: "fix", 16: "wait", 17: "wait",
         18: "wait", 19: "wait"}
 FIXES = (f"{REPO}#6", f"{REPO}#11", f"{REPO}#15")
 CONFIG = {"limits": {"prt": {"pr_cap": 0, "budget_usd": 60, "pr_budget_usd": 5}},
@@ -455,7 +458,7 @@ class PrtTest(unittest.TestCase):
         out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json"))
         p = {f["number"]: f for g in out["repos"] for f in g["prs"]}
         self.assertEqual({n: f["next"] for n, f in p.items()}, NEXT)
-        self.assertEqual(p[3]["why"], "labelled blocked")
+        self.assertTrue(p[3]["why"].startswith("labelled blocked"))
         self.assertEqual(p[4]["why"], "answer 1 thread(s) from a person")
         self.assertIn("claimed by 99999999", p[5]["why"])
         self.assertEqual(p[7]["why"], "auto-merge armed by me")
@@ -479,7 +482,7 @@ class PrtTest(unittest.TestCase):
         self.assertIsNone(p[1]["est_usd"])
         self.assertEqual(list((self.T / "items").iterdir()), [])
         self.assertEqual(self.writes(), [])
-        self.assertEqual(out["next"], {"merge": 0, "fix": 4, "wait": 14, "you": 1, "park": 0})
+        self.assertEqual(out["next"], {"merge": 1, "fix": 4, "wait": 13, "you": 1, "park": 0})
         self.assertEqual(out["batch"]["worked"], 4)
         text = self.prt("--repo", REPO, "--dry-run")
         self.assertIn("next: merge 0 · fix 4 · wait 14 · you 1 · park 0", text)
@@ -628,7 +631,7 @@ class PrtTest(unittest.TestCase):
         (items / "eleven.md").write_text(stop.format(f"{REPO}#11") + est.format("a") + cost.format(4.9, "a"))
         (items / "fifteen.md").write_text(stop.format(f"{REPO}#15") + est.format("a").strip() + " retry=fixup-hard\n")
         p = self.plan(*FIXES, "--dry-run", env={"WORK_ITEM_DIR": str(items)})
-        self.assertEqual((p[6]["next"], p[6]["why"]), ("park", "spent $5.50 of $5.00 over 2 rounds"))
+        self.assertEqual((p[6]["next"], p[6]["why"]), ("park", "spent $5.50 of $5.00 over 2 rounds; left: answer bot threads"))
         self.assertEqual((p[11]["next"], p[11]["rounds"], p[11]["pr_spent_usd"]), ("fix", 1, 4.9))
         self.assertEqual(p[15]["next"], "park")
         self.assertIn("retry on the stronger model gave up too", p[15]["why"])
@@ -636,7 +639,7 @@ class PrtTest(unittest.TestCase):
         (items / "six.md").write_text(stop.format(f"{REPO}#6") + est.format("a") * 2 + est.format("b"))
         (items / "eleven.md").write_text(stop.format(f"{REPO}#11") + est.format("a") * 2 + cost.format(1.0, "a"))
         p = self.plan(*FIXES, "--dry-run", env={"WORK_ITEM_DIR": str(items)})
-        self.assertEqual((p[6]["next"], p[6]["why"]), ("park", "spent $5.25 of $5.00 over 3 rounds"))
+        self.assertEqual((p[6]["next"], p[6]["why"]), ("park", "spent $5.25 of $5.00 over 3 rounds; left: answer bot threads"))
         self.assertEqual((p[11]["next"], p[11]["pr_spent_usd"]), ("fix", 2.75))
 
     def test_03_a_claim_read_that_says_nothing_waits(self):
@@ -992,6 +995,10 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(no(author=DEPENDABOT, labels=("dependencies",)), [])
         self.assertEqual(no({"enabled": False}), ["unattended merge is off in config"])
         self.assertEqual(no({"enabled": False}, said_yes=True), [])
+        # a dependency bump merges on green, read by nobody, whatever it touches
+        bump = dict(four=None, author=DEPENDABOT, labels=("dependencies",), paths=("hooks/a.sh",))
+        self.assertEqual(no(**bump), [])
+        self.assertTrue(no(ci="FAILURE", **bump))
         # nobody has judged it: the paths say what to look for
         self.assertEqual(no(four=None), [UNJUDGED])
         self.assertEqual(no(four=None, paths=("hooks/a.sh",)), [UNJUDGED + ": look for a looser guard in hooks/a.sh"])
@@ -1006,7 +1013,7 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(len(no(allow=("guard",), **both)), 1, "a second kind is not opened by the first")
         self.assertEqual(no(reviews=(("APPROVED", OWNER),), **held), [])
         unmet = dict(four="unmet", note="flash a board")
-        self.assertEqual(no(**unmet), ["a condition the user set is not met: flash a board"])
+        self.assertEqual(no(**unmet), ["a condition only the user can meet: flash a board"])
         self.assertEqual(no(said_yes=True, **unmet), no(**unmet), "a yes to the PR does not meet the condition")
         self.assertEqual(no(four="unfinished", note="find out"), ["unfinished: find out"])
         # a yes to an earlier head answers no judgment of this one: it never saw what came after
@@ -1050,7 +1057,7 @@ class PrtTest(unittest.TestCase):
         # a fork's code waits for the user's yes, and the yes lets it through
         f = mod.facts("o/r", node(1) | {"isCrossRepository": True})
         f["marks"] = {"four": "clear"}
-        self.assertEqual(mod.unattended(f, um), ["Risk: merges code from me's fork, which CI's review never reads"])
+        self.assertEqual(mod.unattended(f, um), ["Risk: puts me's code in o/r: their fork changes bin/x, and CI's review never reads a fork"])
         self.assertEqual(mod.unattended(f, um, True), [])
         # unfinished, whatever config or the user's yes says
         for kw in ({"draft": True}, {"labels": ("blocked",)}, {"ci": "FAILURE"}, {"ci": "PENDING"},
@@ -1116,12 +1123,162 @@ class PrtTest(unittest.TestCase):
         self.prt("release", f"{REPO}#9", sid, env=env)
         self.assertEqual(step()[0], "wait")
         self.assertIn(UNJUDGED, step()[1])
-        # a condition of the user's is nobody's to merge past, and not a question for them, on a release too
-        self.judge(9, "unmet", "flash a board before merging", env=env)
-        self.assertEqual(step(), ("wait", "a condition the user set is not met: flash a board before merging"))
-        self.judge(13, "unmet", "flash a board before merging", env=env)
+        # what the user ordered in so many words is their yes, and the merge says which words
+        order = 'Guard: "let the fork check run without a label" 2026-12-20, the session on PR rules'
+        for bad in ("Guard: the user wants this 2026-12-20", 'Money: "spend twenty dollars a week" 2026-12-20',
+                    'Guard: "let the fork check run"'):
+            self.prt("verdict", f"{REPO}#9", f"{9:040d}", "ordered", bad, "--by", "agent-j", env=env, code=2)
+        self.judge(9, "ordered", order, env=env)
+        self.assertEqual(step(), ("merge", f"finished, and the user ordered it: {order}"))
+        # a condition nobody can hurry waits until its date, then is judged again
+        self.judge(9, "awaits", "2999-01-01: the 3.0 release is out", env=env)
+        self.assertEqual(step(), ("wait", "a condition the user set is not met: until 2999-01-01: the 3.0 release is out"))
+        self.judge(9, "awaits", "2026-01-01: the 3.0 release is out", env=env)
+        self.assertIn(UNJUDGED, step()[1])
+
+    UNMET = ("flash a board before merging why you: the board is on your desk "
+             "why this: https://github.com/o/r/pull/9#issuecomment-1 est: 15 min")
+
+    def cards(self, items, owner):
+        """The live cards of that owner in a store, as the board lists them."""
+        out = subprocess.run([sys.executable, str(ROOT / "bin" / "work-item"), "list"], capture_output=True, text=True,
+                             env={**self.env, "WORK_ITEM_DIR": str(items)}, check=True).stdout
+        return [r.split("\t") for r in out.splitlines() if r.split("\t")[1] == owner]
+
+    def log(self, items, i, *words):
+        subprocess.run([sys.executable, str(ROOT / "bin" / "work-item"), *words[:1], i, *words[1:]], check=True,
+                       capture_output=True, env={**self.env, "WORK_ITEM_DIR": str(items)})
+
+    def test_12e_a_condition_only_the_user_can_meet_is_one_click_card(self):
+        items = self.T / "click-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        why = "a condition only the user can meet: flash a board before merging"
+
+        def step(*args):
+            f = self.plan(f"{REPO}#9", *args, env=env)[9]
+            return f["next"], f["owner"], f["why"]
+        self.prt("verdict", f"{REPO}#9", f"{9:040d}", "unmet", "flash a board", "--by", "agent-j", env=env, code=2)
+        # on a release too: its own hold does not hide the condition
+        for n in (13, 9):
+            self.judge(n, "unmet", self.UNMET, env=env)
         f = self.plan(f"{REPO}#13", "--dry-run", env=env)[13]
-        self.assertEqual((f["next"], f["why"]), step())
+        self.assertEqual((f["next"], f["why"]), ("wait", why))
+        self.assertEqual(step("--dry-run"), ("wait", "click", why))
+        self.assertEqual(self.cards(items, "human-click"), [], "a dry run writes no card")
+        for _ in range(2):
+            self.assertEqual(step(), ("wait", "click", why))
+        self.prt("requests", f"{REPO}#9", env={**env, "STUB_AGENT": "1"})
+        cards = self.cards(items, "human-click")
+        self.assertEqual(len(cards), 1, "one card, whoever runs and however often")
+        self.assertEqual(cards[0][2], "ready")
+        for part in ("flash a board before merging", f"https://github.com/{REPO}/pull/9", "why you:", "est: 15 min"):
+            self.assertIn(part, cards[0][6])
+        # done: the PR is judged again, with no second card; still not met makes a new one
+        self.log(items, cards[0][0], "claim")
+        self.log(items, cards[0][0], "log", "status=done", "evidence=flashed")
+        got = step()
+        self.assertEqual(got[:2], ("wait", "run"))
+        self.assertIn(f"their click card {cards[0][0]} is done", got[2])
+        self.assertEqual(self.cards(items, "human-click"), [])
+        self.judge(9, "unmet", self.UNMET, env=env)
+        step()
+        self.assertEqual(len(self.cards(items, "human-click")), 1)
+
+    def test_12f_a_pr_nobody_is_on_gets_one_card_on_the_agents_queue(self):
+        items = self.T / "queue-items"
+        items.mkdir(exist_ok=True)
+        old, new = "2026-01-02T00:00:00Z", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        (self.T / "stub" / "graphql-w.json").write_text(page([
+            node(71, repo="o/w", labels=("fixup-hard",), threads=(BOT,)),
+            node(72, repo="o/w", labels=("dependencies",), author=DEPENDABOT, mergeable="CONFLICTING"),
+            node(73, repo="o/w", draft=True) | {"updatedAt": old},
+            node(74, repo="o/w", draft=True) | {"updatedAt": new},
+            node(75, repo="o/w", labels=("merge",)) | {"updatedAt": old},
+            node(76, repo="o/w", ci="PENDING") | {"updatedAt": old}]))
+        # the first has a card already, with a brief a session wrote and a round that was its retry
+        mine = items / "1790000001aaaaaaaa.md"
+        mine.write_text("# one\n\n## Brief\nhttps://github.com/o/w/pull/71 half done\n\n## Log\n"
+                        "2026-01-01T00:00:00Z abcdef12 status=open owner=agent home=o/w#71\n"
+                        "2026-01-01T00:00:00Z abcdef12 prt estimate usd=1 run=prt-a retry=fixup-hard\n")
+        env = {"WORK_ITEM_DIR": str(items), "STUB_AGENT": "1"}
+        want = {71: ("park", "queue"), 72: ("wait", "queue"), 73: ("wait", "queue"), 74: ("wait", "day"),
+                75: ("wait", "queue"), 76: ("wait", "queue")}
+        p = self.plan("--repo", "o/w", "--dry-run", env=env)
+        self.assertEqual({n: (f["next"], f["owner"]) for n, f in p.items()}, want)
+        self.assertEqual(len(list(items.glob("*.md"))), 1, "a dry run writes nothing")
+        # a scheduled run writes them too, with no session of its own
+        rc, out, err = run_prt(["requests", "--repo", "o/w"],
+                               {k: v for k, v in {**self.env, **env}.items() if k != "CLAUDE_CODE_SESSION_ID"})
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(out.count("on the agents' queue"), 5)
+        text = {f.name: f.read_text() for f in items.glob("*.md")}
+        cards = self.cards(items, "agent")
+        self.assertEqual(sorted(c[2] for c in cards), ["ready"] * 5)
+        self.assertIn("half done", mine.read_text(), "a session's brief is not prt's to rewrite")
+        self.assertIn("why=fixup-hard: the retry on the stronger model gave up too; left: answer bot threads",
+                      mine.read_text())
+        self.assertTrue(any("nothing has changed on it since 2026-01-02" in c[6] for c in cards))
+        # a second run, by either, writes nothing more
+        self.assertNotIn("on the agents' queue", self.prt("--repo", "o/w", env=env))
+        self.assertEqual({f.name: f.read_text() for f in items.glob("*.md")}, text)
+        # a card a session calls done while the PR is still stuck comes back
+        self.log(items, mine.stem, "claim")
+        self.log(items, mine.stem, "log", "status=done", "evidence=x")
+        self.assertIn("on the agents' queue", self.prt("requests", "o/w#71", env=env))
+        self.assertEqual(len(self.cards(items, "agent")), 5)
+        # a store that takes no write fails the run and names the PR nobody has
+        items.chmod(0o500)
+        mine.write_text(mine.read_text().replace("status=ready", "status=open"))
+        mine.chmod(0o400)
+        try:
+            out = self.prt("requests", "o/w#71", env=env, code=1)
+        finally:
+            mine.chmod(0o600)
+            items.chmod(0o700)
+        self.assertIn("o/w#71: card not written, nobody has it", out)
+
+    def test_12d_every_next_has_a_named_owner(self):
+        """No state may end where neither an agent nor the user sees the PR:
+        each return of owned_step names an owner, literally; each owner is one
+        of OWNERS; and no mix of signals reaches a state with none."""
+        mod = load_prt()
+        tree = ast.parse(PRT.read_text())
+        fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "owned_step")
+        seen = set()
+        for r in (n for n in ast.walk(fn) if isinstance(n, ast.Return)):
+            self.assertIsInstance(r.value, ast.Tuple, f"line {r.lineno}: not (next, owner, why)")
+            self.assertEqual(len(r.value.elts), 3, f"line {r.lineno}")
+            step, owner = r.value.elts[:2]
+            self.assertIn(step.value, mod.NEXTS, f"line {r.lineno}")
+            for o in ([owner.body, owner.orelse] if isinstance(owner, ast.IfExp) else [owner]):
+                self.assertIn(o.value, mod.OWNERS, f"line {r.lineno}")
+                seen.add(o.value)
+                self.assertEqual(step.value == "you", o.value == "user", f"line {r.lineno}: you, and only you, is the user's")
+                if step.value == "park":
+                    self.assertEqual(o.value, "queue", f"line {r.lineno}: a parked PR goes on the agents' queue")
+        self.assertEqual(seen, set(mod.OWNERS), "an owner nothing names")
+        self.assertIn("fixer, reviewer or judge", mod.OWNERS["run"])
+        # 6,000 mixes of the signals next_step reads, the same ones every run
+        signals = {"draft": (False,) * 7 + (True,), "fork": (False, False, True), "bot_author": (False, False, True),
+                   "labels": ([], [], ["merge"], ["blocked"], ["fixup-hard"]),
+                   "ci": ("green", "green", "red", "pending", "no checks", "unread"), "bot_threads": (0, 0, 1),
+                   "auto_merge": ("", "", "auto-merge armed"), "retries": (0, 1), "review_missed": (False, False, True, None),
+                   "pr_spent_usd": (0.0, 9.0), "changes_requested": ([], [], ["x"]), "depends": ("", "", "open", "lost"),
+                   "four": ("clear", None, "hold", "ordered", "unfinished", "unmet", "awaits")}
+        base = mod.facts("o/r", node(1)) | {"pr_budget_usd": 5.0, "updated": "2026-01-02T00:00:00Z"}
+        reached, rng = set(), random.Random(0)
+        for _ in range(6000):
+            s = {k: rng.choice(v) for k, v in signals.items()}
+            four, dep = s.pop("four"), s.pop("depends")
+            f = {**base, **s, "marks": {"four": four} if four else {}, "notes": {"four": "Legal: links a GPL library"},
+                 "depends_open": ["#2"] if dep else [], "depends_lost": ["#2"] if dep == "lost" else []}
+            step, why = mod.next_step(f, CONFIG["unattended_merge"])
+            if step not in mod.NEXTS or f["owner"] not in mod.OWNERS or not why or f["owner"] == "day":
+                self.fail(f"{step}, {f['owner']!r}, {why!r} from {s} {four} {dep}")
+            reached.add((step, f["owner"]))
+        self.assertEqual({o for _, o in reached}, set(mod.OWNERS) - {"day", "session"},
+                         "with no change for a day, nothing is left to CI, the queue or an absent author")
 
     def test_12c_a_pr_waits_for_the_ones_it_depends_on(self):
         mod = load_prt()
@@ -1400,7 +1557,7 @@ class PrtTest(unittest.TestCase):
             return mod.next_step(f, um), f
 
         # the PR's budget reached parks, whatever the rounds
-        self.assertEqual(step((blocker,), rounds=4, spent=5.0)[0], ("park", "spent $5.00 of $5.00 over 4 rounds"))
+        self.assertEqual(step((blocker,), rounds=4, spent=5.0)[0], ("park", "spent $5.00 of $5.00 over 4 rounds; left: answer bot threads"))
         # a blocker open at round 5 under budget is still fix, on the stronger model from the third round
         (nxt, _), f = step((blocker,), rounds=5, spent=4.0)
         self.assertEqual((nxt, f["model"], f["push"]), ("fix", "opus", "yes"))

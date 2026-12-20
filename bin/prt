@@ -46,7 +46,14 @@
 #                `cost` lines on its item, and the estimate of each round
 #                with no cost line) reached limits.prt.pr_budget_usd,
 #                or a fixup-hard retry gave up too
-#       Without --dry-run it claims each `fix` PR, then finds or creates its
+#       Whatever `next` says, the PR has an owner (OWNERS), shown as `who`:
+#       a /prt run, the user, their click work, the agents' queue, a live
+#       session, the PR it depends on, or CI and the queue for a day. One
+#       nobody would otherwise see (parked, a red branch its bot regenerates,
+#       labelled blocked, or a day with no change) goes on the agents' queue,
+#       on the card it has or a new one, saying what it is stuck on. A
+#       condition only the user can meet is one click-work card of theirs.
+#       Without --dry-run it writes those cards, then claims each `fix` PR, then finds or creates its
 #       work item and logs the round's estimate on it. --run <id> continues a
 #       run for a later round. A round claims `fix` PRs only while the run's
 #       logged spend plus their estimates fit the budget (--budget, else
@@ -65,8 +72,9 @@
 #       github.com/pulls/reviews lists the PRs that are theirs: request
 #       their review, as the agent App, on each PR whose `next` is `you`,
 #       and withdraw a request the App made once the PR is an agent's again:
-#       `merge`, `fix`, `park`, a draft, or a review or judgment due. Any
-#       other `wait` keeps what it has. It has no criteria of its own: what
+#       `merge`, `fix`, `park`, a draft, a review or judgment due, or a card
+#       of its own. Any other `wait` keeps what it has. It writes the plan's
+#       cards too, so a PR is owned whether or not anyone runs /prt. It has no criteria of its own: what
 #       makes a PR theirs is next_step's to say. It
 #       never asks again on a head the owner has reviewed or taken
 #       themselves off, never asks on their own PR (GitHub refuses), and
@@ -92,9 +100,19 @@
 #                                what. A hedge ("may have legal
 #                                implications") is refused: until someone
 #                                knows, the PR is unfinished
+#         ordered "<Rule|Guard>: \"<their words>\" <date, where or link>"
+#                                the user's own order for that one change, found
+#                                where the PR says it was given and covering all
+#                                of it: the order is the yes
 #         unfinished "<what>"    work an agent can still do, finding out what
 #                                a suspected kind would do included
-#         unmet "<condition>"    a condition the user set on it is not met
+#         unmet "<the one thing to do> why you: <what an agent lacks>
+#                why this: <link to the condition> est: <n> min"
+#                                a condition the user set that only they can
+#                                meet: their click-work card
+#         awaits "<YYYY-MM-DD>: <event>"
+#                                a condition nobody can hurry: judged again
+#                                from that date
 #         visual-clear, visual-concern "<line>"
 #                                a look at a rendered PR's pictures
 #         reviewed               the run's own critical review of a head CI's
@@ -122,6 +140,7 @@
 # own worktree there, and `prt clean` removes it once nothing claims the PR.
 #
 # Never `gh pr merge`. Exit 1 refused, 2 usage. Python 3 stdlib only.
+import calendar
 import glob
 import importlib.machinery
 import importlib.util
@@ -209,6 +228,31 @@ ALLOWABLE = ("rule", "guard", "release")
 # "May have legal implications": a why that names no outcome.
 HEDGE = re.compile(r"\b(may|might|could|possibl[ey]|potential(ly)?)\b.{0,40}"
                    r"\b(implications?|concerns?|issues?|problems?|impacts?|consequences|ramifications)\b", re.I)
+
+# Who has a PR, for every `next` next_step() can return: no open PR ends where
+# neither an agent nor the user sees it. `day` is the one owner that runs out.
+OWNERS = {
+    "run": "a /prt run: its queue step, fixer, reviewer or judge, in this round or the next",
+    "user": "the user: a review request, or for a PR of their own GitHub's \"Authored by me\"",
+    "click": "the user: one click-work card on their section of the board",
+    "queue": "an agent: the PR's card, ready on the agents' queue",
+    "session": "the live session that claimed it, until its claim lapses",
+    "parent": "whoever has the open PR it depends on",
+    "day": "CI, the merge queue or its author, for a day with no change; then the agents' queue",
+}
+STALL_SECS = 24 * 3600
+# What an `unmet` line carries: a click-work card's proofs (card-write skill).
+CLICK = re.compile(r"(?P<do>\S.*?) (?P<proofs>why you: \S.* why this: .*https://\S+.* est: \d+ ?(?:min|h)\b.*)")
+# What an `ordered` line carries: which kind, the words in quotes, and where.
+ORDERED = re.compile(r"(Rule|Guard): [\"\u201c][^\"\u201d]{8,}[\"\u201d].*(\d{4}-\d\d-\d\d|https://\S+).*")
+AWAITS = re.compile(r"(\d{4}-\d\d-\d\d): \S.*")
+# A word the store's fold reads as a fact. PR text in a log line never sets one.
+FACT = re.compile(r"(^|\s)(status|owner|repo|parent|model|effort|home|until|driver|evidence)=")
+
+
+def plain(text):
+    """One line of text for a log entry, with no word the fold takes as a fact."""
+    return FACT.sub(r"\1\2: ", " ".join(text.split()))
 
 
 def hold_of(line):
@@ -523,7 +567,7 @@ QUERY = """query($owner: String!, $name: String!, $after: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title url body isDraft isCrossRepository mergeable
-        autoMergeRequest { enabledBy { login } }
+        autoMergeRequest { enabledBy { login } } updatedAt
         baseRefName baseRefOid headRefName headRefOid additions deletions
         author { login __typename }
         files(first: 100) { totalCount nodes { path } }
@@ -605,6 +649,7 @@ def rest_pr(repo, number):
     auto = pr.get("auto_merge")
     return {
         "number": number, "title": pr["title"], "url": pr["html_url"], "body": pr["body"] or "",
+        "updatedAt": pr.get("updated_at"),
         "isDraft": pr["draft"], "mergeable": {True: "MERGEABLE", False: "CONFLICTING"}.get(pr["mergeable"], "UNKNOWN"),
         "isCrossRepository": (head["repo"] or {}).get("full_name") != base["repo"]["full_name"],
         "autoMergeRequest": {"enabledBy": {"login": (auto.get("enabled_by") or {}).get("login")}} if auto else None,
@@ -707,12 +752,13 @@ def safety_rx(repo):
 # What the store and the plan add to a PR's facts: its spend over all runs
 # and the per-PR budget, whether its last push is made, how this round may
 # push, whether CI's review missed the head, what a judgment still has to look
-# for, the verdicts' lines, the ruling cards the judgment had seen, and which
-# of the PRs its Depends-On lines name are still open.
+# for, the verdicts' lines, the ruling cards the judgment had seen, which of
+# the PRs its Depends-On lines name are still open and which of those nobody
+# here has, who has the PR (OWNERS), and its cards: the agents' and the user's.
 ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False, "push": "",
                   "gated": False, "review_missed": False, "review_why": "", "own_review": False,
                   "judge": [], "marks": {}, "notes": {}, "judged_cards": [], "yes_head": False,
-                  "depends_open": []}
+                  "depends_open": [], "depends_lost": [], "owner": "", "card": "", "click": ""}
 
 
 def facts(repo, pr):
@@ -753,6 +799,9 @@ def facts(repo, pr):
          "title": pr["title"], "head": pr["headRefName"], "base": pr["baseRefName"],
          "head_oid": pr["headRefOid"], "start_sha": pr["headRefOid"], "sid": None,
          "lines": pr["additions"] + pr["deletions"], "files": len(paths),
+         "updated": pr.get("updatedAt") or "",
+         "touches": ", ".join(paths[:3]) + (f" and {pr['files']['totalCount'] - 3} more"
+                                            if pr["files"]["totalCount"] > 3 else ""),
          "conflicting": pr["mergeable"] == "CONFLICTING", "ci": ci,
          "bot_threads": len(threads) - len(human), "human_threads": len(human),
          "judgment_threads": sum(bool(JUDGMENT.search(c.get("body") or "")) for c in first),
@@ -797,7 +846,7 @@ def facts(repo, pr):
                   + (f["bot_threads"] > 0) + min(2, f["pencils"]) + bool(depends))
     f["rating"] = "low" if f["score"] <= 2 else "medium" if f["score"] <= 5 else "high"
     f["model"] = fixer_model(f)
-    if not (f["draft"] or f["fork"]):
+    if not f["fork"]:
         f["claims"] = claims(pr["url"])
     return f
 
@@ -833,7 +882,7 @@ def unread_facts(repo, pr, err):
     n = pr.get("number") if isinstance(pr, dict) else None
     f = {"ref": f"{repo}#{n}", "repo": repo, "number": n, "url": f"https://github.com/{repo}/pull/{n}",
          "title": "?", "head": "?", "base": "?", "head_oid": "", "start_sha": "", "sid": None,
-         "lines": 0, "files": 0, "conflicting": False, "ci": "unread", "bot_threads": 0,
+         "lines": 0, "files": 0, "updated": "", "touches": "", "conflicting": False, "ci": "unread", "bot_threads": 0,
          "human_threads": 0, "judgment_threads": 0, "severe_threads": 0, "light_threads": 0,
          "threads_unread": True, "changes_requested": [], **ROUND_DEFAULTS,
          "human_asks": [], "asks_here": [], "pencils": 0, "depends_on": [], "desk": ["files unread"], "governing": [],
@@ -1045,13 +1094,16 @@ def read_yes(f):
 
 def read_depends(f):
     """The PRs its `Depends-On:` lines name that have not closed; one that
-    cannot be read counts as open."""
-    f["depends_open"] = []
+    cannot be read counts as open, and as lost, like one in a repo of
+    somebody else's: no one here has it."""
+    f["depends_open"], f["depends_lost"] = [], []
     for d in f["depends_on"]:
         ref = ref_of(f"{f['repo']}{d}" if d.startswith("#") else d)
         p = sh(["gh", "api", f"repos/{ref[0]}/{ref[1]}/pulls/{ref[2]}", "--jq", ".state"], check=False) if ref else None
         if not (p and p.returncode == 0 and p.stdout.strip() == "closed"):
             f["depends_open"].append(d)
+            if not (p and p.returncode == 0 and ref[0].lower() == f["repo"].split("/")[0].lower()):
+                f["depends_lost"].append(d)
     return f
 
 
@@ -1105,9 +1157,19 @@ def unfinished(f):
         no.append("Needs-decision cards unread: no work-item store")
     no.extend(f["claims"])
     no.extend(f"depends on {d}, still open" for d in f["depends_open"])
-    if f["marks"].get("four") == "unmet" and not f["yes_head"]:
-        no.append(f"a condition the user set is not met: {f['notes'].get('four') or '?'}")
+    if unmet(f):
+        no.append(unmet(f))
     return no
+
+
+def unmet(f):
+    """The user's condition on this head that does not hold yet, or ''."""
+    note, four = f["notes"].get("four") or "?", f["marks"].get("four")
+    if f["yes_head"]:
+        return ""
+    if four == "awaits":
+        return f"a condition the user set is not met: until {note}"
+    return f"a condition only the user can meet: {note.split(' why you: ')[0]}" if four == "unmet" else ""
 
 
 def holds(f, um, allow=()):
@@ -1126,7 +1188,8 @@ def holds(f, um, allow=()):
         if f["release"] and "release" not in allow and not (found and found[0] == "Release"):
             out.append(f"Release: merging it publishes {f['title'].split('release ')[-1]}")
         if f["fork"]:
-            out.append(f"Risk: merges code from {f['author'] or 'someone'}'s fork, which CI's review never reads")
+            out.append(f"Risk: puts {f['author'] or 'an unknown author'}'s code in {f['repo']}: their fork changes "
+                       f"{f['touches'] or 'files nobody could list'}, and CI's review never reads a fork")
         if f.get("rendered") and c[look_key(f)] == "owner-yes":
             out.append("What people meet: this repo keeps every change to what it draws for the user's yes")
     if out and f["yes_stale"]:
@@ -1147,19 +1210,25 @@ def judge_due(f, um):
         due.append(f"{f['judgment_threads']} Decide thread(s) open: one of the four kinds, or answered with its default")
     if f["yes_head"]:
         return due
+    if f["dependency"]:  # merges on green unread, as it always has; only its pictures are looked at
+        return due + pictures_due(f, um)
     new = [c for c in f["cards"] or [] if c not in f["judged_cards"]]
     look = ([f"a changed rule in {' '.join(f['governing'])}"] if f["governing"] else []) \
         + ([f"a looser guard in {' '.join(f['safety'])}"] if f["safety"] else []) \
         + ([f"whether ruling card {' '.join(new)} is answered"] if new else []) \
-        + (["what is new since the user's yes to an earlier head"] if f["approved_at"] else [])
+        + (["what is new since the user's yes to an earlier head"] if f["approved_at"] else []) \
+        + ([f"whether the user's condition holds now: their click card {f['click']} is done"] if f["click"] else [])
     judged = f["marks"].get("four")
     if not judged or new:
         due.append(("a ruling card is newer than its judgment" if judged else
                     "no agent has judged it for the four kinds") + (": look for " + "; ".join(look) if look else ""))
-    if f.get("rendered") and criteria(um, f["repo"])[look_key(f)] == "agent-check" \
-            and f["marks"].get("visual") not in ("clear", "concern"):
-        due.append("no agent has looked at its pictures")
-    return due
+    return due + pictures_due(f, um)
+
+
+def pictures_due(f, um):
+    looked = f["marks"].get("visual") in ("clear", "concern")
+    return (["no agent has looked at its pictures"]
+            if f.get("rendered") and criteria(um, f["repo"])[look_key(f)] == "agent-check" and not looked else [])
 
 
 def unattended(f, um, said_yes=False, allow=()):
@@ -1214,81 +1283,108 @@ PUSH_WHY = {"last": "; last push: nit/easy threads only", "none": "; reply only,
 def next_step(f, um, allow=()):
     """(next, why): merge, fix, wait, you or park, from the signals alone.
     `you` is a finished PR that carries one of the four kinds; whatever is
-    unfinished is an agent's work or a wait. It also sets the round's push
-    mode, the fixer model's step up, and which review or judgment is due."""
+    unfinished is an agent's work or a wait. It also sets who has the PR
+    (OWNERS), the round's push mode, the fixer model's step up, and which
+    review or judgment is due."""
     f.update(push="", gated=False, own_review=False, judge=[])
+    step, f["owner"], why = owned_step(f, um, allow)
+    if f["owner"] == "day" and stalled(f):
+        f["owner"] = "queue"
+        why += f"; nothing has changed on it since {f['updated'][:10]}"
+    return step, why
+
+
+def stalled(f):
+    """Nothing has changed on the PR for a day. An unread date is not a stall."""
+    try:
+        at = time.strptime(f["updated"], "%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return False
+    return time.time() - calendar.timegm(at) > STALL_SECS
+
+
+def owned_step(f, um, allow):
+    """(next, owner, why). Every return names its owner, a key of OWNERS."""
     if f["unread"]:
-        return "wait", ", ".join(f["unread"]) + " unread"
+        return "wait", "run", ", ".join(f["unread"]) + " unread"
     if f["threads_unread"]:
-        return "wait", "threads unread: more than 100"
-    if f["draft"]:
-        return "wait", "draft: its author has not finished it"
-    if "blocked" in f["labels"]:
-        return "wait", "labelled blocked"
-    lines = f["blockers"] or []
-    if f["auto_merge"]:
-        return "wait", f["auto_merge"]
+        return "wait", "queue", "threads unread: more than 100"
+    if any(not c.startswith("unverified") for c in f["claims"]):
+        return "wait", "session", "; ".join(f["claims"])
     if f["claims"]:
-        return "wait", "; ".join(f["claims"])
+        return "wait", "run", "; ".join(f["claims"])
+    if f["draft"]:
+        return "wait", "day", "draft: its author has not finished it"
+    if "blocked" in f["labels"]:
+        return "wait", "queue", "labelled blocked: find what on, and take the label off or say so"
+    lines = f["blockers"] or []
     if f["blockers"] is None:
-        return "wait", "pr-blockers could not read the PR: " + f.get("blockers_err", "failed")
+        return "wait", "run", "pr-blockers could not read the PR: " + f.get("blockers_err", "failed")
     if any(l.startswith(pr_blockers().FIXERS) for l in lines):
-        return "wait", "the CI review's fixer job is running"
+        return "wait", "day", "the CI review's fixer job is running"
     work = fix_work(f)
-    if work and (f["fork"] or f["bot_author"]):
-        return "wait", ", ".join(work) + ("; its contributor's to do" if f["fork"] else
-                                          "; the bot regenerates its branch, so a fix goes on the base")
+    if work and f["fork"]:
+        return "wait", "day", ", ".join(work) + "; its contributor's to do"
+    if work and f["bot_author"]:
+        return "wait", "queue", ", ".join(work) + "; the bot regenerates its branch, so a fix goes on the base"
     hard = "fixup-hard" in f["labels"]
+    left = ", ".join(work) or "take the fixup-hard label off once it is clear"
     if hard and f["retries"]:
-        return "park", "fixup-hard: the retry on the stronger model gave up too"
+        return "park", "queue", f"fixup-hard: the retry on the stronger model gave up too; left: {left}"
     if hard or work:
         budget, spent_usd = f["pr_budget_usd"], f["pr_spent_usd"]
         if budget is not None and spent_usd >= budget:
-            return "park", f"spent ${spent_usd:.2f} of ${budget:.2f} over {f['rounds']} rounds"
+            return "park", "queue", f"spent ${spent_usd:.2f} of ${budget:.2f} over {f['rounds']} rounds; left: {left}"
         if f["severe_threads"] and f["rounds"] >= 2:
             f["model"] = "opus"  # its third round with a blocker or should still open
         f["push"] = push_mode(f)
         if hard:
-            return "fix", "fixup-hard: one retry on the stronger model"
-        return "fix", ", ".join(work) + PUSH_WHY.get(f["push"], "")
+            return "fix", "run", "fixup-hard: one retry on the stronger model"
+        return "fix", "run", ", ".join(work) + PUSH_WHY.get(f["push"], "")
     if f["ci"] == "pending" or any(l.startswith(pr_blockers().WAITING) for l in lines):
-        return "wait", "checks pending"
+        return "wait", "day", "checks pending"
     if f["ci"] == "unread":
-        return "wait", "checks unread"
-    if "merge" in f["labels"]:
-        return "wait", "merge label on: the queue has it"
+        return "wait", "run", "checks unread"
     if f["depends_open"]:
-        return "wait", f"depends on {', '.join(f['depends_open'])}, still open"
-    if f["marks"].get("four") == "unmet" and not f["yes_head"]:
-        return "wait", f"a condition the user set is not met: {f['notes'].get('four') or '?'}"
+        return ("wait", "queue" if f["depends_lost"] else "parent",
+                f"depends on {', '.join(f['depends_open'])}, still open")
+    if unmet(f):
+        return "wait", "click" if f["marks"]["four"] == "unmet" else "run", unmet(f)
     guards = sorted({LABEL_GUARDS.match(l)[1] for l in lines if LABEL_GUARDS.match(l)})
     if guards:
-        return "you", (f"Rule: rule text and code change in one PR; red {', '.join(guards)} stays until the user's "
-                       "label lets the mix stand or it is split")
+        return "you", "user", (f"Rule: rule text and code change in one PR; red {', '.join(guards)} stays until the "
+                               "user's label lets the mix stand or it is split")
     owner = f["repo"].split("/")[0].lower()
     if any(a.lower() == owner for a in f["human_asks"]):
-        return "you", "the changes the user asked for are in since their review: only their re-review lifts it"
+        return "you", "user", "the changes the user asked for are in since their review: only their re-review lifts it"
+    if f["auto_merge"]:
+        return "wait", "day", f["auto_merge"]
+    if "merge" in f["labels"]:
+        return "wait", "day", "merge label on: the queue has it"
     # Clean: what follows hands the PR off, to the queue or to the user.
     f["gated"] = True
     if f["review_missed"] is None and not f["release"]:
-        return "wait", "pr-blockers could not read the CI review of this head"
+        return "wait", "run", "pr-blockers could not read the CI review of this head"
     if f["ci"] == "no checks" and f["review_missed"] is True:
         # Nothing has run on this head yet, so CI's review has missed nothing.
-        return "wait", "no check has run on this head"
+        return "wait", "day", "no check has run on this head"
     if unreviewed(f):
         f["own_review"] = True
-        return "wait", unreviewed(f) + ": the run's own review is due"
+        return "wait", "run", unreviewed(f) + ": the run's own review is due"
     held = holds(f, um, allow)
     if held:
-        return "you", "; ".join(held)
+        return "you", "user", "; ".join(held)
     f["judge"] = judge_due(f, um)
     if f["judge"]:
-        return "wait", "; ".join(f["judge"])
+        return "wait", "run", "; ".join(f["judge"])
     no = unattended(f, um, allow=allow)
     if no:
-        return "wait", "; ".join(no)
-    return "merge", "finished, and " + ("it carries none of the four kinds" if f["marks"].get("four") == "clear"
-                                        else "its kind is allowed this run or has the user's yes")
+        return "wait", "queue", "; ".join(no)
+    return "merge", "run", "finished, and " + (
+        "it carries none of the four kinds" if f["marks"].get("four") == "clear"
+        else f"the user ordered it: {f['notes'].get('four') or '?'}" if f["marks"].get("four") == "ordered"
+        else "a dependency bump merges on green" if f["dependency"]
+        else "its kind is allowed this run or has the user's yes")
 
 
 def score_cell(f):
@@ -1359,8 +1455,12 @@ def new_id():
     return sh(["sh", tool("bin/card-id"), "new"]).stdout.strip()
 
 
-def home_item(ref):
-    """The newest work item whose home= is ref, or ''."""
+def item_fold(i):
+    return dict(l.split("=", 1) for l in work_item("fold", i).splitlines() if "=" in l)
+
+
+def home_item(ref, owner=""):
+    """The newest work item whose home= is ref, or ''; with owner, theirs alone."""
     best, when = "", ""
     pat = re.compile(r"\shome=" + re.escape(ref) + r"(\s|$)", re.M)
     for p in glob.glob(str(items_dir() / "*.md")):
@@ -1370,23 +1470,97 @@ def home_item(ref):
         except OSError:
             continue
         i = Path(p).name[:-3]
-        fold = dict(l.split("=", 1) for l in work_item("fold", i).splitlines() if "=" in l)
+        fold = item_fold(i)
+        if owner and (fold.get("owner") or "agent") != owner:
+            continue
         if fold.get("home") == ref and fold.get("updated", "") >= when:
             best, when = i, fold.get("updated", "")
     return best
 
 
-def ensure_item(f, repo):
-    i = home_item(f["ref"])
+def ensure_item(f, repo, owner="", brief=""):
+    i = home_item(f["ref"], owner)
     if i:
         return i, "found"
     i = new_id()
     # A card's title names its subject in words, never the ref (card-write skill).
     title = f.get("title") or rest(f"repos/{repo}/pulls/{ref_of(f['ref'])[2]}")["title"]
     work_item("create", "--id", i, "--owner", "agent", "--repo", repo, "--brief", "-", title,
-              stdin=f"Triage {f['url']}: one critical review, fixes to the fixup contract.\n")
+              stdin=brief or f"{TRIAGE}{f['url']}: one critical review, fixes to the fixup contract.\n")
     work_item("log", i, f"home={f['ref']}")
     return i, "created"
+
+
+# How the briefs prt writes open: only one of its own is ever rewritten.
+TRIAGE, UNSTICK = "Triage ", "Unstick "
+
+
+def put_on_queue(f):
+    """The PR's own card, ready on the agents' queue and saying what the PR is
+    stuck on: the card it has, else a new one, never a second. A card a live
+    session holds stays theirs, and one that already says this is left as it
+    is. Writes nothing the second time."""
+    why = plain(f["why"])
+    brief = f"{UNSTICK}{f['url']}: {why}\n"
+    i, was = ensure_item(f, f["repo"], "agent", brief)
+    f["card"] = i
+    text = (items_dir() / f"{i}.md").read_text()
+    said = [e for e in log_entries(text) if e.startswith("prt stuck ")]
+    # A park is past both fixers' reach at their price; anything else is a look and a small step.
+    line = f"prt stuck model={'opus' if f['next'] == 'park' else 'sonnet'} effort=medium why={why}"
+    fold = item_fold(i)
+    status, held = fold["status"], fold["holder"] and fold["holder_stale"] == "no"
+    if held or (said and said[-1] == line and status in ("ready", "claimed")):
+        return i, "kept"
+    if status == "closed":
+        work_item("claim", i)
+    if re.search(rf"^## Brief\n+(?:{TRIAGE}|{UNSTICK})", text, re.M):
+        work_item("brief", i, "-", stdin=brief)
+    work_item("log", i, line)
+    if status not in ("ready", "claimed"):
+        work_item("log", i, "status=ready")
+    return i, was
+
+
+def put_on_clicks(f):
+    """The user's one click-work card for the condition only they can meet:
+    the card of theirs that links the PR, else a new one. The PR's own item
+    records which, so a card they finish asks for a fresh judgment instead
+    of a second card."""
+    if f["click"]:
+        f["card"] = f["click"]
+        return f["click"], "kept"
+    row = next((r for r in work_item("list").splitlines()
+                if r.split("\t")[1:2] == ["human-click"] and links(f["url"], r)), "")
+    i, was = row.split("\t")[0], "found"
+    if not row:
+        m = CLICK.fullmatch(f["notes"]["four"])
+        do, proofs = (m["do"], m["proofs"]) if m else (f["notes"]["four"], "why you: the condition is yours")
+        i, was = new_id(), "created"
+        work_item("create", "--id", i, "--owner", "human-click", "--repo", f["repo"], "--brief", "-", do[:70],
+                  stdin=f"{do} ([{f['title']}]({f['url']})) {proofs}\n")
+        work_item("log", i, "status=ready")
+    work_item("log", ensure_item(f, f["repo"])[0], "prt", "click", f"card={i}")
+    f["card"] = i
+    return i, was
+
+
+def card_owned(prs):
+    """Write the card of every PR whose owner is one. Returns (what was
+    written, what failed) as lines; a failure costs only its own PR."""
+    wrote, failed = [], []
+    for f in prs:
+        put = {"queue": put_on_queue, "click": put_on_clicks}.get(f["owner"])
+        if not put:
+            continue
+        try:
+            i, was = put(f)
+            if was != "kept":
+                wrote.append(f"{f['ref']}: card {i} ({was}) on the "
+                             + ("agents' queue" if f["owner"] == "queue" else "user's click work") + f": {f['why']}")
+        except (Exit, OSError, KeyError, ValueError) as e:
+            failed.append(f"{f['ref']}: card not written, nobody has it: {e}")
+    return wrote, failed
 
 
 # A log entry as the store writes it (work-item fold): `<iso> <sid8> <words>`.
@@ -1432,8 +1606,9 @@ def ledger(run):
     on its items) and its fixup-hard retries (those lines marked
     retry=fixup-hard), and the dollars run has logged as spent; then its
     verdicts, its spend over all runs, and whether its latest round was
-    marked push=last or push=none, the last push made."""
-    rounds, retries, spent_usd, marks, pr_spent, last = {}, {}, 0.0, {}, {}, {}
+    marked push=last or push=none, the last push made; and the click card
+    its last judgment led to."""
+    rounds, retries, spent_usd, marks, pr_spent, last, clicks = {}, {}, 0.0, {}, {}, {}, {}
     for p in glob.glob(str(items_dir() / "*.md")):
         try:
             text = Path(p).read_text()
@@ -1457,6 +1632,10 @@ def ledger(run):
                                  r"(?: cards=(\S+))?(?: note=(.*))?", e)
                 if m:
                     mine[(m[1], m[2])] = (m[3], (m[5] or "").strip(), (m[4] or "").split(",") if m[4] else [])
+                    if m[1] == "four":
+                        clicks.pop(ref, None)
+                elif e.startswith("prt click card="):
+                    clicks[ref] = e.split("=", 1)[1]
                 elif e.startswith("prt estimate "):
                     for k in [k for k, v in mine.items() if v[0] == "unfinished"
                               or (v[0] == "hold" and not hold_of(v[1]))]:
@@ -1465,7 +1644,7 @@ def ledger(run):
             m = re.fullmatch(r"cost (?=.*\bby=prt\b)(?=.*\brun=(\S+)).*\busd=([0-9.]+).*", e)
             if m and m[1] == run:
                 spent_usd += float(m[2])
-    return rounds, retries, round(spent_usd, 2), marks, pr_spent, last
+    return rounds, retries, round(spent_usd, 2), marks, pr_spent, last, clicks
 
 
 def head_marks(f, marks):
@@ -1480,15 +1659,28 @@ def head_marks(f, marks):
     if out.get("four") == "hold" and not hold_of(f["notes"]["four"]):
         out["four"] = "unfinished"
         f["notes"]["four"] = f"say which kind, and what would happen to whom: {f['notes']['four'] or 'no reason given'}"
+    # What a judgment said of the user's condition lasts until their card is
+    # done, or the date it named: then someone looks again.
+    if (out.get("four") == "unmet" and f["click"] and not f["click_open"]) \
+            or (out.get("four") == "awaits" and f["notes"]["four"][:10] <= time.strftime("%Y-%m-%d")):
+        del out["four"]
     return out
 
 
-def carded_urls():
-    """The Needs-decision cards' lines, for links() against a PR's URL; None
-    when the store is not there, since an empty listing would read as no cards."""
+def carded_urls(owner="human-ruling"):
+    """The lines of that owner's live cards, for links() against a PR's URL;
+    None when the store is not there, since an empty listing would read as no
+    cards."""
     if not items_dir().is_dir():
         return None
-    return [r for r in work_item("list").splitlines() if r.split("\t")[1:2] == ["human-ruling"]]
+    return [r for r in work_item("list").splitlines() if r.split("\t")[1:2] == [owner]]
+
+
+def read_click(f, clicks, live):
+    """The click card the last judgment led to, and whether it is still live."""
+    f["click"] = clicks.get(f["ref"], "")
+    f["click_open"] = any(r.split("\t")[0] == f["click"] for r in live or [])
+    return f
 
 
 def read_all(f, cards):
@@ -1520,12 +1712,13 @@ def assess(repos, refs, run, um, pr_budget, pool, allow=()):
     cards = carded_urls()
     pr_blockers()  # load once, before the threads race on it
     list(pool.map(lambda f: read_all(f, cards), prs))
-    rounds, retries, spent_usd, marks, pr_spent, last = ledger(run)
+    rounds, retries, spent_usd, marks, pr_spent, last, clicks = ledger(run)
+    live = carded_urls("human-click") if clicks else []
     for f in prs:
         f["rounds"], f["retries"] = rounds.get(f["ref"], 0), retries.get(f["ref"], 0)
         f.update(pr_spent_usd=round(pr_spent.get(f["ref"], 0.0), 2), pr_budget_usd=pr_budget,
                  last_push=last.get(f["ref"], False))
-        f["marks"] = head_marks(f, marks)
+        f["marks"] = head_marks(read_click(f, clicks, live), marks)
         f["next"], f["why"] = next_step(f, um, allow)
         f["est_usd"] = None
     # A PR about to be handed off, to the queue or to the user, has its CI
@@ -1575,7 +1768,9 @@ def plan(args):
         f["behind"] = behind
         # Behind is shown, never an action: the queue updates it (fixup contract, pickup skill section 6).
         f["actions"] = fix_work(f) or ["retry fixup-hard"]
+    carded = ([], [])
     if not dry:
+        carded = card_owned(prs)
         work = launch(run, work, pool)
     total = round(sum(f["est_usd"] for f in work), 2)
     used = {f["model"] for f in work}
@@ -1592,7 +1787,7 @@ def plan(args):
         groups.append({"repo": r, "clone": str(clones[r][0]),
                        "cloned": (Path(clones[r][0]) / ".git").is_dir(), "prs": mine})
     out = {"scope": label, "run": run, "cap": cap, "dry_run": dry, "repos": groups, "allow": o["allow"],
-           "next": {n: sum(f["next"] == n for f in prs) for n in NEXTS},
+           "next": {n: sum(f["next"] == n for f in prs) for n in NEXTS}, "carded": carded[0], "uncarded": carded[1],
            "batch": {"worked": len(work), "est_usd": total, "source": source,
                      "budget_usd": budget, "spent_usd": spent_usd}}
     if o["json"]:
@@ -1609,7 +1804,7 @@ def worked(f):
 
 def hold(f, why):
     """Keep a PR's fix out of this round: it waits, saying why."""
-    f["next"], f["why"] = "wait", f"{why}: {f['why']}"
+    f["next"], f["owner"], f["why"] = "wait", "run", f"{why}: {f['why']}"
 
 
 def launch(run, work, pool):
@@ -1618,8 +1813,8 @@ def launch(run, work, pool):
     waits and nothing is written for it. Returns the PRs still worked."""
     cloned = {r: ensure_clone(r) for r in dict.fromkeys(f["repo"] for f in work)}
 
-    def off(f, why):
-        f["next"], f["why"] = "wait", why
+    def off(f, why, owner="run"):
+        f["next"], f["owner"], f["why"] = "wait", owner, why
 
     for f in work:
         path, err = cloned[f["repo"]]
@@ -1634,7 +1829,7 @@ def launch(run, work, pool):
         if p.returncode == 0:
             f["sid"] = sid
         else:
-            off(f, "claimed: " + ((p.stderr or p.stdout).strip().splitlines() or ["card-claim failed"])[-1])
+            off(f, "claimed: " + ((p.stderr or p.stdout).strip().splitlines() or ["card-claim failed"])[-1], "session")
     list(pool.map(claim, [f for f in work if worked(f)]))
     for f in work:
         if not worked(f):
@@ -1667,7 +1862,7 @@ def render(out, work):
     def pr(f):
         return (f["repo"].split("/")[1] if many else "") + f"#{f['number']}"
 
-    rows = [("PR", "state", "score", "next", "why", "model", "est")]
+    rows = [("PR", "state", "score", "next", "who", "why", "model", "est")]
     heads = {}
     for g in groups:
         if not g["prs"]:
@@ -1675,7 +1870,7 @@ def render(out, work):
         heads[len(rows)] = f"{g['repo']} · clone {g['clone']}" + ("" if g["cloned"] else " (cloned at launch)")
         for f in g["prs"]:
             fixing = worked(f) and f["est_usd"] is not None
-            rows.append((pr(f), state_of(f), score_cell(f), f["next"], f["why"],
+            rows.append((pr(f), state_of(f), score_cell(f), f["next"], f["owner"], f["why"],
                          f["model"] if fixing else "-", f"${f['est_usd']:.2f}" if fixing else "-"))
     w = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
     for k, r in enumerate(rows):
@@ -1690,6 +1885,8 @@ def render(out, work):
     b = out["batch"]
     print(f"batch: {b['worked']} fixers, est ${b['est_usd']:.2f} ({b['source']}) · "
           f"spent ${b['spent_usd']:.2f} of ${b['budget_usd']:.2f}")
+    for line in out["carded"] + out["uncarded"]:
+        print(line)
     if not out["dry_run"] and work:
         print()
         for f in work:
@@ -1699,11 +1896,11 @@ def render(out, work):
 
 # ------------------------------------------------------------------ the owner's review requests
 def theirs(f):
-    """True on the owner's turn, False on an agent's or the queue's, None
-    where a wait says nothing about whose turn comes next."""
+    """True on the owner's turn, False on an agent's, the queue's or a card's,
+    None where a wait says nothing about whose turn comes next."""
     if f["next"] != "wait":
         return f["next"] == "you"
-    return False if f.get("draft") or f.get("own_review") or f.get("judge") else None
+    return False if f.get("owner") in ("queue", "click") or f.get("draft") or f.get("own_review") or f.get("judge") else None
 
 
 def as_agent(*args, check=True):
@@ -1763,8 +1960,14 @@ def requests(args):
     label, repos = resolve_scope(o)
     pool = ThreadPoolExecutor(8)
     prs, _ = assess(repos, o["refs"], "", um, pr_budget, pool)
+    if not o["dry"]:
+        # A scheduled run is no session, and the store signs each line with one.
+        os.environ.setdefault("CLAUDE_CODE_SESSION_ID", str(uuid.uuid4()))
+    wrote, uncarded = ([], []) if o["dry"] else card_owned(prs)
+    for line in wrote + uncarded:
+        print(line)
     steps = list(zip(prs, pool.map(request_step_or_failed, prs)))
-    failed = sum(act == "failed" for _, (act, _) in steps)
+    failed = sum(act == "failed" for _, (act, _) in steps) + len(uncarded)
     for f, (act, why) in steps:
         if not act:
             continue
@@ -1929,10 +2132,18 @@ def decide(args):
 
 
 # The verdicts that carry a line, and the (kind, value) each verdict logs.
-LINED = ("hold", "unfinished", "unmet", "visual-concern")
-VERDICTS = {"clear": ("four", "clear"), "hold": ("four", "hold"), "unfinished": ("four", "unfinished"),
-            "unmet": ("four", "unmet"), "visual-clear": ("visual", "clear"),
+LINED = ("hold", "ordered", "unfinished", "unmet", "awaits", "visual-concern")
+VERDICTS = {"clear": ("four", "clear"), "hold": ("four", "hold"), "ordered": ("four", "ordered"),
+            "unfinished": ("four", "unfinished"), "unmet": ("four", "unmet"), "awaits": ("four", "awaits"),
+            "visual-clear": ("visual", "clear"),
             "visual-concern": ("visual", "concern"), "reviewed": ("review", "done")}
+# The shape a verdict's line takes, and what to do when it has not got it.
+SHAPES = {
+    "ordered": (ORDERED, 'the kind, the user\'s words and where they said them: Guard: "let a fork\'s PR run the '
+                         'linter" 2026-12-20, <link>. Not found there, or short of the whole change: log a hold'),
+    "unmet": (CLICK, "<the one thing to do> why you: <what an agent lacks> why this: <link to the condition> "
+                     "est: <n> min. An agent can do it: log unfinished; nobody can hurry it: log awaits"),
+    "awaits": (AWAITS, "<YYYY-MM-DD to look again>: <the event>")}
 
 
 def verdict(args):
@@ -1948,7 +2159,7 @@ def verdict(args):
         die("verdict needs --by <agent id>: the record says who looked")
     note = ""
     if len(args) == 4 and args[2] in LINED and args[3].strip() and "\n" not in args[3]:
-        note = " ".join(args.pop().split())
+        note = plain(args.pop())
     if len(args) != 3 or not re.fullmatch(r"[0-9a-f]{40}", args[1]) or args[2] not in VERDICTS \
             or (args[2] in LINED) != bool(note):
         die("verdict takes <o/r#n> <head sha, 40 hex> " + "|".join(
@@ -1958,6 +2169,8 @@ def verdict(args):
             die('a hold is "<Label>: <why>", the label one of ' + ", ".join(LABELS) + ", the why what would "
                 "happen, and to whom or what. Not known yet: find out, or log unfinished")
         note = ": ".join(hold_of(note))
+    if args[2] in SHAPES and not SHAPES[args[2]][0].fullmatch(note):
+        die(f"{args[2]} takes {SHAPES[args[2]][1]}")
     kind, value = VERDICTS[args[2]]
     owner, name, n = parse_ref(args[0])
     url = f"https://github.com/{owner}/{name}/pull/{n}"
@@ -1989,7 +2202,8 @@ def queue(args):
     if not pr:
         refuse(f"{args[0]} is not an open pull request")
     f = read_review(read_all(facts_or_unread(repo, pr), carded_urls()))
-    f["marks"] = head_marks(f, ledger("")[3])
+    *_, marks, _, _, clicks = ledger("")
+    f["marks"] = head_marks(read_click(f, clicks, carded_urls("human-click") if clicks else []), marks)
     no = unattended(f, um, said_yes, allow)
     line = f"{pr['url']}  label merge"
     if not merge:
