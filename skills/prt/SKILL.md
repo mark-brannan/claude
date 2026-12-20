@@ -81,8 +81,9 @@ Neither look below is ever the PR's author's:
   bump, which merges on green): `~/.claude/bin/pr-judge <ref>...`, in the
   background, one call for all of them. The judge is a session of its own
   on Opus: first with no tools, on the gathered record; then, where the
-  record is incomplete or it is in doubt, with read-only tools. It logs the
-  verdict on that head. Exit 1 names a PR that got none: run it once more,
+  record is incomplete or it is in doubt, with read-only tools, which a PR
+  with any file in `answer_for` gets from the start. It logs the verdict on
+  that head, or none where the head moved meanwhile. Exit 1 names a PR that got none: run it once more,
   then leave it; never log one for it. A verdict a session logs itself, with
   `~/.claude/bin/prt verdict`, is refused where that session signed or
   pushed the PR. What each one brings:

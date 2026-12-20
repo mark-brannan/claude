@@ -2285,7 +2285,8 @@ SIGNATURES = re.compile(r"^\W*🤖 .+ · ([0-9a-f]{8})\W*$|claude\.ai/code/(?:se
 def wrote_it(repo, n, sessions):
     """What ties one of these sessions to the PR as its author, or "": a
     signature in its description or a commit message, or this machine's log of
-    agents' GitHub writes, for a local session that signed neither."""
+    agents' GitHub writes, for a local session that signed neither. Where one
+    of the three cannot be read, that is its answer: nobody can tell."""
     try:
         pr = rest(f"repos/{repo}/pulls/{n}")
         texts = {"description": pr.get("body") or "", "commits": "\n".join(
@@ -2299,8 +2300,14 @@ def wrote_it(repo, n, sessions):
     branch = (pr.get("head") or {}).get("ref")
     names = {str(n), f"https://github.com/{repo}/pull/{n}", branch, f"HEAD:{branch}", f"HEAD:refs/heads/{branch}"}
     root = state.state_dir_or_none()
-    for log in (Path(root) / "metrics" / "gh-writes" / s[:2] / f"{s}.jsonl" for s in sessions if root):
-        for r in jsonl.read(log) if log.is_file() else ():
+    if not root or not (Path(root) / "metrics" / "gh-writes").is_dir():
+        return "nobody can tell: the log of agents' GitHub writes is not on this machine"
+    for log in (Path(root) / "metrics" / "gh-writes" / s[:2] / f"{s}.jsonl" for s in sessions):
+        try:  # a session with no file of its own has written nothing to GitHub
+            rows = list(jsonl.read(log)) if log.exists() else []
+        except OSError:
+            return "nobody can tell: its log of GitHub writes could not be read"
+        for r in rows:
             if isinstance(r, dict) and r.get("repo") == repo and r.get("verb") in ("git push", "pr create") \
                     and names & set(str(r.get("target") or "").split()):
                 return f"it ran `{r['verb']}` for it"

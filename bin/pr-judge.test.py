@@ -3,8 +3,9 @@
 
 No network and no model: the gathered record and the judge's answers are
 fixtures. What matters: doubt, a cut record, an unnamed or looser file and a
-malformed answer never end in `clear`; the judge gets nothing of the scorer's;
-each pass is a session of its own that can write nowhere.
+malformed answer never end in `clear`; a file a rule or a guard lives in is
+judged with tools; a head that moved gets no verdict; the judge gets nothing of
+the scorer's; each pass is a session of its own that can write nowhere.
 Cost per push: under a second.
 """
 import importlib.machinery
@@ -60,15 +61,18 @@ class Settle(unittest.TestCase):
 
 
 class Passes(unittest.TestCase):
-    def run_judge(self, answers, unread=(), f=None, **kw):
-        """(the line, whether it got a verdict, [(full, session)], the verdicts logged)."""
-        answers, asked, logged = iter(answers), [], []
+    def run_judge(self, answers, unread=(), f=None, gathered="a" * 40, heads=(), **kw):
+        """(the line, whether it got a verdict, [(full, session)], the verdicts logged).
+        The PR touches no file that needs its own answer unless f says so;
+        heads are what GitHub answers for its head, in turn."""
+        answers, asked, logged, heads = iter(answers), [], [], iter(heads)
 
         def ask(ref, content, full, session, f):
             asked.append((full, session))
             return next(answers), 0.1
-        with mock.patch.object(pj, "plan", lambda ref: f or facts()), mock.patch.object(pj, "ask", ask), \
-                mock.patch.object(pj, "handed", lambda *a: ([], list(unread))), \
+        with mock.patch.object(pj, "plan", lambda ref: f or facts(governing=[])), mock.patch.object(pj, "ask", ask), \
+                mock.patch.object(pj, "handed", lambda *a: ([], list(unread), gathered)), \
+                mock.patch.object(pj, "head_now", lambda ref: next(heads, "a" * 40)), \
                 mock.patch.object(pj.prt, "verdict", lambda args: logged.append(args)):
             line, ok = pj.judge("o/r#1", None, **kw)
         return line, ok, asked, logged
@@ -83,14 +87,28 @@ class Passes(unittest.TestCase):
             (v,) = logged
             self.assertEqual(v[:2], ["o/r#1", "a" * 40])
             self.assertEqual(v[v.index("--session") + 1], asked[-1][1], "the session that judged is the one named")
-        line, ok, _, logged = self.run_judge([doubt, {**CLEAR, "files": []}])
+        line, ok, _, logged = self.run_judge([doubt, {**CLEAR, "verdict": "maybe"}])
         self.assertEqual((ok, logged), (False, []))
 
+    def test_a_file_a_rule_or_a_guard_lives_in_is_judged_with_tools(self):
+        for kw in ({}, {"governing": [], "safety": ["hooks/q.sh"]}, {"governing": [], "desk": ["files unread"]}):
+            f = facts(**kw)
+            files = [{"path": p, "loose": False} for p in pj.prt.answer_for(f)]
+            _, ok, asked, logged = self.run_judge([{**CLEAR, "files": files}], f=f)
+            self.assertEqual(([full for full, _ in asked], ok, len(logged)), ([True], True, 1), kw)
+
+    def test_a_head_that_moved_gets_no_verdict(self):
+        here, moved = "a" * 40, "c" * 40
+        for kw, passes in (({"gathered": moved}, 0), ({"heads": (moved,)}, 0), ({"heads": (here, moved)}, 1)):
+            line, ok, asked, logged = self.run_judge([CLEAR], **kw)
+            self.assertEqual((ok, len(asked), logged), (False, passes, []), kw)
+            self.assertIn("head moved", line)
+
     def test_pictures_take_the_pass_that_can_open_them(self):
-        f = facts(judge=["no agent has looked at its pictures"])
+        f = facts(judge=["no agent has looked at its pictures"], governing=[])
         _, _, asked, logged = self.run_judge([{**CLEAR, "pictures": {"concern": True, "line": "the chart opens at night"}}], f=f)
         self.assertEqual([full for full, _ in asked], [True])
-        self.assertEqual([v[2:4] for v in logged], [["clear", "--not-looser"], ["visual-concern", "the chart opens at night"]])
+        self.assertEqual([v[2:4] for v in logged], [["clear", "--by"], ["visual-concern", "the chart opens at night"]])
         _, _, _, logged = self.run_judge([CLEAR], f=f)
         self.assertEqual(len(logged), 1, "a look it does not report is none")
 
@@ -104,15 +122,15 @@ class Passes(unittest.TestCase):
 class Apart(unittest.TestCase):
     def test_the_judge_is_handed_no_mark_score_or_prompt_of_the_scorers(self):
         pr = {"number": 1, "body": "see 1792645749ed71a93e", "repository": {"nameWithOwner": "o/r"}}
-        row = {"unread": ["x"], "claim": {"label": "guard", "why": "forks run"}}
+        row = {"head": "a" * 40, "unread": ["x"], "claim": {"label": "guard", "why": "forks run"}}
         seen = []
         with tempfile.TemporaryDirectory() as t, \
                 mock.patch.object(pj.record, "gather", lambda *a: seen.append(a) or (row, pr, [{"type": "text", "text": pr["body"]}], {})), \
                 mock.patch.object(pj.prt, "items_dir", lambda: Path(t)):
             (Path(t) / "1792645749ed71a93e.md").write_text("the card's text")
-            content, unread = pj.handed("o/r#1", facts(), None)
+            content, unread, head = pj.handed("o/r#1", facts(), None)
         text = "\n".join(c["text"] for c in content)
-        self.assertEqual(unread, ["x"])
+        self.assertEqual((unread, head), (["x"], "a" * 40))
         for part in ("It reaches me, and waits for my yes", "the card's text", "guard: forks run", RULES):
             self.assertIn(part, text)
         self.assertNotIn("marked earlier scores", text)

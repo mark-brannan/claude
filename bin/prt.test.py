@@ -433,7 +433,12 @@ class PrtTest(unittest.TestCase):
         cls.tmp.cleanup()
 
     def prt(self, *args, stdin=None, code=0, env=None):
-        """Run prt in the test environment, check its exit code, and return stdout."""
+        """Run prt in the test environment, check its exit code, and return stdout.
+        A verdict is logged where the log of agents' GitHub writes can be read."""
+        if args[0] == "verdict":
+            for d in (".git", "state/global/metrics/gh-writes"):
+                (self.T / "state" / d).mkdir(parents=True, exist_ok=True)
+            env = {"CLAUDE_STATE_REPO": str(self.T / "state"), **(env or {})}
         rc, out, err = run_prt(args, {**self.env, **(env or {})}, stdin)
         self.assertEqual(rc, code, out + err)
         return out
@@ -1240,6 +1245,19 @@ class PrtTest(unittest.TestCase):
                 self.assertEqual(bool(mod.wrote_it("o/r", 9, [SID])), want, (verb, target))
             with mock.patch.object(mod, "rest", side_effect=mod.Exit(1, "no")):
                 self.assertIn("could not be read", mod.wrote_it("o/r", 9, [SID]))
+            # a session with no file of its own wrote nothing; a log nobody can read says nothing
+            self.assertEqual(mod.wrote_it("o/r", 9, ["12345678-0000-0000-0000-000000000000"]), "")
+            log.unlink()
+            log.mkdir()
+            self.assertIn("nobody can tell", mod.wrote_it("o/r", 9, [SID]))
+            log.rmdir()
+            log.parent.rmdir()
+            log.parent.parent.rmdir()
+            self.assertIn("nobody can tell", mod.wrote_it("o/r", 9, [SID]))
+            with mock.patch.object(mod.state, "state_dir_or_none", lambda: None):
+                self.assertIn("nobody can tell", mod.wrote_it("o/r", 9, [SID]))
+        commits.write_text("[]")
+        judge(1, CLAUDE_STATE_REPO=str(self.T / "nostate"))
         # nobody named: refused, and a line that reached the store without one is none
         judge(2, CLAUDE_CODE_SESSION_ID="")
         self.assertEqual(self.plan(f"{REPO}#9", "--dry-run", env=env)[9]["next"], "merge")

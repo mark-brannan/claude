@@ -12,10 +12,11 @@
 # the session that wrote the PR:
 #   1. no tools, on the record bin/pr-attention's script gathers
 #   2. read-only tools, the repo before and after, and the state folder
-# The second runs whenever the first may not decide: the record was cut or
-# could not be read, the judge names a doubt, a file it must answer for is
-# missing or looser, the answer has no usable shape, or pictures need a look.
-# Doubt never ends in `clear`; after the second pass it is `unfinished`.
+# The second runs whenever the first may not decide: the PR touches a file a
+# rule or a guard lives in (`answer_for`), the record was cut or could not be
+# read, the judge names a doubt, the answer has no usable shape, or pictures
+# need a look. Doubt never ends in `clear`; after the second pass it is
+# `unfinished`. A head that moved while it was read gets no verdict.
 #
 # Shared with the scorer: what it reads, and the call that starts a session.
 # Not shared: its prompt, its marks and its answers. It audits this judge.
@@ -101,10 +102,10 @@ def issues_named(pr, text):
 
 
 def handed(ref, f, words):
-    """(the record as the judge reads it, what of it could not be read)."""
+    """(the record as the judge reads it, what of it could not be read, its head)."""
     row, pr, content, _ = record.gather(ref, words, PICTURES)
     if content is None:  # a release or a bump, which the scorer takes by rule
-        return None, []
+        return None, [], row["head"]
     text, first = content[0]["text"], row["claim"]
     due = [d for d in f.get("judge") or [] if "pictures" in d]
     more = "\n\n".join(f"# {h}\n{t or '(none)'}" for h, t in (
@@ -115,7 +116,12 @@ def handed(ref, f, words):
         ("Where to look", "\n".join(f.get("judge") or [])),
         ("Files to answer for", "\n".join(prt.answer_for(f))),
         ("Pictures", "Say what people would meet in the changed pictures." if due else "No look at them is asked for.")))
-    return [{"type": "text", "text": "# The rule\n" + rule()}, *content, {"type": "text", "text": more}], row["unread"]
+    return [{"type": "text", "text": "# The rule\n" + rule()}, *content, {"type": "text", "text": more}], row["unread"], row["head"]
+
+
+def head_now(ref):
+    owner, name, n = prt.parse_ref(ref)
+    return prt.rest(f"repos/{owner}/{name}/pulls/{n}")["head"]["sha"]
 
 
 def prompt(full):
@@ -183,12 +189,14 @@ def judge(ref, words, dry=False, full=False):
         return f"{ref}: nothing to judge: {f['next']}, {f['why']}", True
     if not dry and f["marks"].get("four") == "clear" and all("Decide thread" in d for d in f["judge"]):
         return f"{ref}: judged clear already: answer its Decide threads with their defaults", True
-    content, unread = handed(ref, f, words)
+    content, unread, head = handed(ref, f, words)
     if content is None:
         return f"{ref}: a release or a dependency bump: judged by rule", True
+    if {head, head_now(ref)} != {f["head_oid"]}:
+        return f"{ref}: no verdict: its head moved while the record was read", False
     pictures = any("pictures" in d for d in f.get("judge") or [])
     why = "asked for" if full else f"the record lacks {'; '.join(unread)}" if unread else \
-        "its pictures need a look" if pictures else "over a hundred files" if "*" in prt.answer_for(f) else ""
+        "its pictures need a look" if pictures else "a rule or a guard may live in what it touches" if prt.answer_for(f) else ""
     spent, how = 0.0, []
     for step in (["full"] if why else ["first", "full"]):
         session = str(uuid.uuid4())
@@ -206,6 +214,8 @@ def judge(ref, words, dry=False, full=False):
     if pictures and step == "full" and isinstance(look.get("concern"), bool):
         out.append(["visual-concern", " ".join(str(look.get("line") or "the judge gave no line").split())]
                    if look["concern"] else ["visual-clear"])
+    if head_now(ref) != f["head_oid"]:
+        return f"{ref}: no verdict: its head moved while it was judged {tail}", False
     for v in [] if dry else out:
         with contextlib.redirect_stdout(io.StringIO()):
             prt.verdict([ref, f["head_oid"], *v, "--by", f"pr-judge-{step}", "--session", session])
