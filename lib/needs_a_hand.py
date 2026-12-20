@@ -10,6 +10,8 @@ below reads one of those places and turns what it finds into items:
            timed-out run; a run that exited 10 (ran fine, found something),
            one item per line it printed; a job with no run recorded, or none
            within its schedule
+           The Joplin bridge, on a machine whose job list runs it, also has its
+           own check: its last-run.json older than 15 minutes (BRIDGE_QUIET).
   hooks    hooks that traced a swallowed error in the last day (lib/hooktrace.py)
   state    rescue/* branches in the state repo's clone
   clones   refs/clone-sync/* backups and stashes in config's clone_sync.clones
@@ -48,6 +50,8 @@ import when
 
 TEXT_CAP = 160            # chars per item text: these reach a session's context
 LOG_TAIL = 1 << 20        # bytes of a job log read: many runs' worth
+BRIDGE = "joplin-git-bridge"
+BRIDGE_QUIET = 15 * 60    # seconds without a bridge run before it counts as gone quiet
 LINES_PER_JOB = 20        # exit-10 lines listed per job before one "and N more"
 HOOK_WINDOW = 86400
 GH_TIMEOUT = 30           # seconds per gh call
@@ -192,7 +196,55 @@ def job_items(home, now, host=None):
             out += _one_job(d, name, cron, now, src)
         except Exception as e:  # noqa: BLE001 -- one job's breakage is its own item
             out.append(broke("jobs", f"job {name}", e, scope=f"jobs:{name}", source=src))
+    if any(name == BRIDGE for name, _ in jobs):
+        out += bridge_items(home, now)
     return out
+
+
+def bridge_items(home, now):
+    """The Joplin bridge's own check, read from the file it writes when a run
+    finishes: {"ran": epoch, "workspaces": [{"exit_code", ...}]}. A run that
+    returns early (no workspace list), crashes or is killed at its timeout
+    writes nothing; the job's own record names those, so a failure or timeout
+    under BRIDGE_QUIET old is left to it and this says nothing. Joplin closed
+    (exit 4) or a workspace locked (exit 5) still writes a fresh "ran" and
+    stays quiet. One outage is one id (it carries "ran"), a later one a new
+    id. A machine just woken from sleep can show one line until its next
+    run, at most five minutes."""
+    src, sc = "joplin bridge", "jobs:joplin-bridge"
+    path = os.path.join(home, ".local", "state", "joplin-git-bridge", "last-run.json")
+    shown = "~/.local/state/joplin-git-bridge/last-run.json"
+    try:
+        with open(path, encoding="utf-8") as f:
+            rec = json.loads(f.read(1 << 20))
+    except FileNotFoundError:
+        it = item("jobs", src, f"no run recorded in {shown}", key="norun", scope=sc)
+        it["grace"] = BRIDGE_QUIET  # a bridge just added has not yet run
+        return [it]
+    except (OSError, ValueError):
+        rec = None
+    ran = rec.get("ran") if isinstance(rec, dict) else None
+    if isinstance(ran, bool) or not isinstance(ran, (int, float)) or not 0 < ran < 1e11:
+        return [item("jobs", src, f"{shown} is unreadable", key="badrun", scope=sc)]
+    if now - ran > BRIDGE_QUIET:
+        if _failing_now(home, now):
+            return []
+        return [item("jobs", src, f"no finished run since {time.strftime('%H:%M', time.gmtime(ran))} UTC {_day(ran)}",
+                     key=f"quiet:{int(ran)}", scope=sc, since=ran + BRIDGE_QUIET)]
+    return []
+
+
+def _failing_now(home, now):
+    """True when the bridge job's own record, under BRIDGE_QUIET old, is a failure or a timeout."""
+    try:
+        with open(os.path.join(home, ".local", "state", "jobs", f"{BRIDGE}.last"), encoding="utf-8",
+                  errors="replace") as f:
+            rec = json.loads(f.read(65536))
+        ended = _epoch(rec.get("ended")) or _epoch(rec.get("started"))
+        return (ended is not None and now - ended < BRIDGE_QUIET
+                and bool(rec.get("timed_out") or rec.get("exit") not in (0, 10, None)))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _one_job(d, name, cron, now, src):
