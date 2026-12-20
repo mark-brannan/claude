@@ -1,5 +1,5 @@
-"""The board page: one local, read-only web page of the user's open cards,
-curia and recent agent reports, served by a long-lived server on 127.0.0.1.
+"""The board page: one local web page of the user's open cards, curia and
+recent agent reports, served by a long-lived server on 127.0.0.1.
 
 A board read (`work-item list`) takes seconds, so it never runs per request:
 a snapshot is built in a background thread and kept in memory, rebuilt when
@@ -8,7 +8,9 @@ gets the last snapshot at once (stale while revalidate) with its built_at.
 
 Routes: `/` the page, `/api/board.json` the snapshot, `/doc?path=` one
 markdown file from DOC_DIRS under the state repo's state/global, HEALTH for
-`ensure`. GET only; nothing writes to the state repo. Requests whose Host is
+`ensure`, `/attention` the PR attention audit (lib/pr_attention.py). The one
+write is POST /attention/mark, the user's mark on a score, taken only from
+that page's own origin. Requests whose Host is
 not localhost or 127.0.0.1 are refused, so a page on another site cannot
 reach the server through a rebound DNS name.
 
@@ -30,6 +32,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+
+import pr_attention
 
 PORT = int(os.environ.get("BOARD_PAGE_PORT") or 8741)
 HEALTH = "/__board_page__"
@@ -293,12 +297,31 @@ def make_handler(store, root_fn):
                 body = dict(snap) if snap else {"building": True}
                 body["building"] = store.building or not snap
                 return self._send(200, json.dumps(body).encode(), "application/json")
+            if u.path == "/attention":
+                return self._send(200, pr_attention.page().encode(), "text/html; charset=utf-8")
             if u.path == "/doc":
                 p = doc_path(root_fn(), parse_qs(u.query).get("path", [""])[0])
                 if p is None:
                     return self._send(404, b"not a document this page shows\n", "text/plain")
                 return self._send(200, p.read_bytes(), "text/plain; charset=utf-8")
             return self._send(404, b"not found\n", "text/plain")
+
+        def do_POST(self):  # noqa: N802
+            """The one write: the owner's mark on a PR's attention score. Only this
+            page may send it: JSON from another site needs a preflight nothing answers."""
+            host = self.headers.get("Host")
+            if not host_ok(host) or self.headers.get("Origin") != f"http://{host}" \
+                    or self.headers.get("Content-Type") != "application/json":
+                return self._send(403, b"only this page may write\n", "text/plain")
+            if urlsplit(self.path).path != "/attention/mark":
+                return self._send(404, b"not found\n", "text/plain")
+            try:
+                got = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)))
+                row = pr_attention.mark(str(got["ref"]), str(got["mark"]), str(got["scored_at"]))
+                said = pr_attention.note(row, pr_attention.marks(pr_attention.rows_of()), pr_attention.limits())
+            except (ValueError, KeyError, TypeError, OSError) as e:
+                return self._send(409, f"{e}\n".encode(), "text/plain; charset=utf-8")
+            return self._send(200, said.encode(), "text/plain; charset=utf-8")
 
         def _send(self, code, body, kind):
             self.send_response(code)
@@ -458,7 +481,7 @@ td a,.rep a{color:var(--acc);text-decoration:none;margin-right:.8rem;cursor:poin
 <header><h1>Board</h1><span class="age" id="age">loading…</span><input id="q" type="search" placeholder="Filter" aria-label="Filter"></header>
 <nav id="tabs"><a href="#you" data-t="you">For you</a><a href="#curia" data-t="curia">Curia</a>
 <a href="#reports" data-t="reports">Reports</a><a href="#queue" data-t="queue">Claude's queue</a>
-<a class="ext" href="http://localhost:8740/" target="_blank" rel="noopener">Workshop ↗</a></nav>
+<a class="ext" href="/attention">PR attention</a><a href="http://localhost:8740/" target="_blank" rel="noopener">Workshop ↗</a></nav>
 <main>
 <div id="note"></div>
 <section id="t-you" class="cols"><div><h2>Decide <span class="n" id="dn"></span></h2>

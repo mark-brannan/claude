@@ -20,3 +20,13 @@
 - A sweep — "reconcile", "what's outstanding", "what's stale" — is
   `worklist` for work state, which never edits, and `/sweep` for the cards.
 - Writes are plain files in the state repo; the Stop hook commits and pushes.
+
+## Rewriting a card's brief
+
+1. `work-item fold <id>`, since `brief` does not check the holder. A
+   `holder=` that is set with `holder_stale=no` means a live session has the
+   card: stop here, and do what the skill that sent you says for a held card.
+2. `work-item show <id>`, and copy the text under `## Brief`, minus the
+   `points:` line.
+3. Make the change that skill names.
+4. Send it back with `work-item brief <id> -`, on stdin.
