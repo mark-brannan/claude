@@ -203,7 +203,7 @@ def job_items(home, now, host=None):
 
 def bridge_items(home, now):
     """The Joplin bridge's own check, read from the file it writes at the end
-    of every run: {"ran": epoch, "workspaces": [{"exit_code", ...}]}. Joplin
+    of a finished run (not when it returns early, crashes or times out): {"ran": epoch, "workspaces": [{"exit_code", ...}]}. Joplin
     closed (exit 4) or a workspace locked (exit 5) still writes a fresh "ran",
     so those runs stay quiet here; only a bridge that did not run says
     anything. Errors and open conflicts are the job's exit 1 and 10, read
@@ -225,8 +225,8 @@ def bridge_items(home, now):
     if isinstance(ran, bool) or not isinstance(ran, (int, float)) or not 0 < ran < 1e11:
         return [item("jobs", src, f"{shown} is unreadable", key="badrun", scope=sc)]
     if now - ran > BRIDGE_QUIET:
-        return [item("jobs", src, f"gone quiet: no run since {time.strftime('%H:%M', time.gmtime(ran))} UTC {_day(ran)}",
-                     key="quiet", scope=sc, since=ran + BRIDGE_QUIET)]
+        return [item("jobs", src, f"gone quiet: no finished run since {time.strftime('%H:%M', time.gmtime(ran))} UTC {_day(ran)}",
+                     key=f"quiet:{int(ran)}", scope=sc, since=ran + BRIDGE_QUIET)]
     return []
 
 
