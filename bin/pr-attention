@@ -552,7 +552,7 @@ def main(argv):
     lim = pa.limits()
     run = cmd == "run" and args in ([], ["--dry-run"])
     if not run and not (cmd in ("score", "show") and refs and all(refs) and (cmd == "score" or len(refs) == 1)):
-        print("\n".join(x[2:] for x in Path(__file__).read_text().splitlines()[1:16]), file=sys.stderr)
+        print("\n".join(x[2:] for x in Path(__file__).read_text().splitlines()[1:13]), file=sys.stderr)
         return 2
     words = Words(when.stamp(time.time() - 45 * 86400))
     wants = ["{}/{}#{}".format(*r) for r in refs if r]
