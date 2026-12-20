@@ -1,8 +1,13 @@
 #!/usr/bin/env -S python3 -I
 # gh: in a Claude Code session, gh as the agent's GitHub App, through gh-agent;
 # anywhere else, the real gh. RUNBOOK "Act on GitHub as the agent App".
+# Each call is noted, by tool and gh subcommand only, so a drained API quota
+# can be traced to what drained it (lib/ghquota.py reads the notes).
+import json
 import os
+import subprocess
 import sys
+import time
 from pathlib import Path
 
 SECRETS = os.environ.get("AGENT_BOT_SECRETS") or os.path.expanduser("~/.config/secrets/agent-bot.env")
@@ -16,6 +21,56 @@ def real_gh():
         if c.is_file() and os.access(c, os.X_OK) and not (c.resolve().parent / "gh-agent").exists():
             return str(c)
     sys.exit("gh: no gh on PATH but this shim")
+
+
+SHELLS = {"sh", "bash", "zsh", "dash", "fish"}
+RUNNERS = SHELLS | {"env", "node", "uv", "Python"}
+
+
+def caller(argv):
+    """The tool behind a parent's argv: its script's name, or `session` / `shell` for a
+    command typed into a shell. Never the command's text, which can hold anything."""
+    base = lambda a: os.path.basename(a).lstrip("-")
+    if not argv:
+        return "?"
+    first = base(argv[0])
+    if first not in RUNNERS and not first.startswith("python"):
+        return first
+    for a in argv[1:]:
+        if a.startswith("-"):
+            if a.startswith("-") and not a.startswith("--") and "c" in a:
+                break  # -c: inline code
+            continue
+        if base(a) not in RUNNERS and not base(a).startswith("python"):
+            return base(a)
+    if first in SHELLS:
+        return "session" if os.environ.get("CLAUDECODE") == "1" else "shell"
+    return first.lower()
+
+
+def note(args):
+    """Append this call to the day's file. Best effort: gh runs whatever happens here."""
+    try:
+        if not args or args[0] in ("auth", "--version", "version", "help") or args[:2] == ["api", "rate_limit"]:
+            return  # no quota spent
+        ppid = os.getppid()
+        try:
+            parent = Path(f"/proc/{ppid}/cmdline").read_bytes().decode("utf-8", "replace").rstrip("\0").split("\0")
+        except OSError:
+            parent = subprocess.run(["/bin/ps", "-o", "command=", "-p", str(ppid)], capture_output=True,
+                                    text=True, timeout=2).stdout.split()
+        call = args[0] if args[0] != "api" else "api graphql" if "graphql" in args[1:] else "api rest"
+        if args[0] != "api" and len(args) > 1 and args[1].isalpha():
+            call += " " + args[1]
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        row = {"at": at, "who": "app" if os.environ.get("GH_TOKEN", "").startswith("ghs_") else "user",
+               "caller": caller(parent), "call": call}
+        d = Path(os.path.expanduser("~/.local/state/github-limits/calls"))
+        d.mkdir(parents=True, exist_ok=True)
+        with open(d / f"{at[:10]}.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(row, separators=(",", ":")) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def fallback(args):
@@ -42,4 +97,6 @@ if __name__ == "__main__":
     if why:
         print(f"gh: as the human, not the agent App: {why}", file=sys.stderr, flush=True)
     exe = str(Path(__file__).resolve().parent / "gh-agent") if why == "" else real_gh()
+    if why != "":  # the App's call comes back through here with its token, and is noted then
+        note(args)
     os.execv(exe, [exe, *args])

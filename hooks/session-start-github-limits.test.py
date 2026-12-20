@@ -49,6 +49,20 @@ class Line(unittest.TestCase):
     def test_no_snapshot_is_silent(self):
         self.assertIsNone(self.run_hook())
 
+    def test_a_budget_burning_out_speaks_first(self):
+        reset = int((datetime.now(timezone.utc) + timedelta(minutes=50)).timestamp())
+        d = self.snaps.parent / "meter"
+        d.mkdir()
+        rows = [{"at": stamp(timedelta(minutes=m)), "who": "app", "resource": "graphql", "used": u, "limit": 6550, "reset": reset}
+                for m, u in ((11, 0), (6, 900), (1, 1800))]
+        for r in rows:
+            with (d / (r["at"][:10] + ".jsonl")).open("a") as f:
+                f.write(json.dumps(r) + "\n")
+        self.snap(row("API core used this window", 4500, 5000, "WARN"))
+        said = self.run_hook().split("\n")
+        self.assertTrue(said[0].startswith("GitHub API: app graphql 1,800 of 6,550 (27%), WARN; at this rate empty by "), said)
+        self.assertTrue(said[1].startswith("github-limits: "), said)
+
     def test_ok_rows_are_silent(self):
         self.snap(row("deepest path", 5, 50, "OK"))
         self.assertIsNone(self.run_hook())
