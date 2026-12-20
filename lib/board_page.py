@@ -317,7 +317,7 @@ def make_handler(store, root_fn):
                 return self._send(404, b"not found\n", "text/plain")
             try:
                 got = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)))
-                pr_attention.mark(str(got["ref"]), str(got["mark"]), str(got["head"]))
+                pr_attention.mark(str(got["ref"]), str(got["mark"]), str(got["scored_at"]))
             except (ValueError, KeyError, TypeError, OSError) as e:
                 return self._send(409, f"{e}\n".encode(), "text/plain; charset=utf-8")
             return self._send(200, b"saved\n", "text/plain")
