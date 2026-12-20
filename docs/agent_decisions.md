@@ -1511,3 +1511,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t135602z
 - consent-and-agency and judgment-kept share one line, Agency the Privacy line says a real exposure never goes there Undo: edit the bullet ([#677](https://github.com/mark-brannan/claude/pull/677))
+
+### 20261220t143817z
+- direction: any person taking the merge label off ends a logged yes, not only the repo's owner Undo: compare the login with the owner's in yes_taken_back() in bin/prt ([#678](https://github.com/mark-brannan/claude/pull/678))
