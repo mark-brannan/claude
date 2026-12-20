@@ -704,8 +704,10 @@ undo: `gh-agent --agent-help`.
 | https://github.com/pulls/reviews | The ones that are your turn |
 | https://github.com/pulls?q=is%3Apr+is%3Aopen+archived%3Afalse+user%3Amark-brannan+sort%3Aupdated-desc | Every open one, in every repo you own |
 
-`prt requests` keeps the first true. Your own pull requests never show there,
-since GitHub lets nobody review their own: they are under "Authored by me".
+`prt requests` keeps the first true. It also puts a pull request nobody is on
+onto the agents' queue, and the one thing only you can do onto your click work.
+Your own pull requests never show there, since GitHub lets nobody review their
+own: they are under "Authored by me".
 
 Bring it up to date now, or see what it would change:
 

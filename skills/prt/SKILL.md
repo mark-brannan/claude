@@ -41,13 +41,13 @@ later round passes it. Each PR gets one `next` and a `why`:
 ```
 prt prt-20261204T101500Z · every repo of mark-brannan · 58 open in 20 repos, no cap
 
-  PR             state                      score     next   why                                          model   est
+  PR             state                  score     next   who    why                                          model   est
   mark-brannan/claude · clone ~/claude
-  claude#528     current, green             4 medium  merge  finished, and it carries none of the four..  -       -
-  claude#531     conflicting, green         2 low     fix    resolve conflicts                            sonnet  $1.75
-  claude#530     behind ?, green            6 high    you    Guard: a force-push to main now only asks    -       -
-  claude#527     behind ?, pending          1 low     wait   checks pending                               -       -
-  claude#519     behind ?, red              3 medium  park   spent $5.10 of $5.00 over 4 rounds           -       -
+  claude#528     current, green         4 medium  merge  run    finished, and it carries none of the four..  -       -
+  claude#531     conflicting, green     2 low     fix    run    resolve conflicts                            sonnet  $1.75
+  claude#530     behind ?, green        6 high    you    user   Guard: a force-push to main now only asks    -       -
+  claude#527     behind ?, pending      1 low     wait   day    checks pending                               -       -
+  claude#519     behind ?, red          3 medium  park   queue  spent $5.10 of $5.00 over 4 rounds; left: .. -       -
 
 next: merge 14 · fix 12 · wait 23 · you 5 · park 4
 batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
@@ -67,12 +67,21 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
   `pr-blockers --wait <ref>` in the background, as below. **park** and any
   other **wait**: nothing this round.
 
+`who` is who has the PR; `bin/prt`'s `OWNERS` says each in a line. None is
+left where neither an agent nor the user sees it: `prt` puts a parked PR, a
+red branch its bot regenerates, one labelled `blocked`, and one nothing has
+changed for a day on the agents' queue, on the card it has or a new one,
+with what it is stuck on (`queue`); and a condition only the user can meet
+on their click work, one card (`click`). It writes them itself, here and in
+`prt requests`; never write a second by hand.
+
 One fresh agent per case, never the PR's author or its fixer, recorded
 with `~/.claude/bin/prt verdict <ref> <head sha> <verdict> --by <agent id>`:
 - **`own_review`** (CI's review never covered the head: its cap, a
   follow-up skip, no verdict): it runs the critical-review skill on that
   head, whose threads are the round's review; verdict `reviewed`.
-- **`judge`** (a finished head nobody has judged): on Opus, it reads the
+- **`judge`** (a finished head nobody has judged; never a dependency bump,
+  which merges on green): on Opus, it reads the
   rule, the whole diff, the PR's description and threads, and the user's
   own words on it: the issue, their comments, the repo's decisions file,
   the ruling cards `judge` names. What `judge` says to look for is where
@@ -81,10 +90,19 @@ with `~/.claude/bin/prt verdict <ref> <head sha> <verdict> --by <agent id>`:
   - `hold "<Label>: <why>"`: it carries one. The why is what would
     happen, and to whom or what; two kinds are both named, `Guard: …;
     Money: …`. The session makes it the first line of the PR's body.
+  - `ordered "<Rule|Guard>: \"<their words>\" <date, where or link>"`: the
+    user ordered this very loosening or rule change, and the PR does that and
+    no more: the order is the yes. The PR quotes the words and says where
+    they were said; the agent finds them there itself, and checks that they
+    cover the whole change. Not found, or anything beyond them: a `hold`.
   - `unfinished "<what is left>"`: an agent can still do it, finding out
     what a suspected kind would do included. A hedge is this, never a hold.
-  - `unmet "<condition>"`: a condition the user set on the PR does not hold
-    yet. Such a PR gets one fresh judgment a run, in case it does now.
+  - `unmet "<the one thing to do> why you: <what an agent lacks> why this:
+    <link to the condition> est: <n> min"`: a condition the user set that
+    only they can meet, such as flashing a board. It becomes their click
+    card; once that is done, the PR is judged again.
+  - `awaits "<YYYY-MM-DD>: <event>"`: a condition nobody can hurry, judged
+    again from that date.
   An open Decide thread it settles too: one of the four stays open and
   makes the `hold`; any other is answered with its default, or with the
   user's own words, and resolved.
@@ -254,9 +272,9 @@ Merged or queued unread (26)
   languette#443, searoom#306 visual <picture link>, ...
 Reversed: bot asks to undo what you approved, threads open (1)
 Parked (2)
-  portolani#91  two fixers gave up: conflict in generated goldens
+  portolani#91  two fixers gave up: conflict in generated goldens (agents' card 1797…)
 Waiting on something outside this run (1)
-  rudder#1  the user's condition: flash a board before merging
+  rudder#1  your click work: flash a board before merging (card 1797…)
 ```
 
 **Yours** is every `you`, its `why` whole, with a digest's questions under
