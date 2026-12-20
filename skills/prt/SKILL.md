@@ -54,7 +54,9 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
 ```
 
 - **merge**: `~/.claude/bin/prt queue <ref> --merge`. It checks the PR
-  again and puts the `merge` label on as the agent App. Never `gh pr merge`.
+  again and puts the `merge` label on as the agent App, for that head: a run
+  takes it off once other changes are on the branch that nobody judged, and
+  leaves a label anyone else put on. Never `gh pr merge`.
 - **fix**: one fixer (§3) per PR, in the background, as many at once as
   `~/.claude/bin/dispatch-room` allows; ask it before each start, and on
   no room the next waits for one to end.
@@ -89,7 +91,9 @@ Neither look below is ever the PR's author's:
   that head, or none where the head moved meanwhile. Exit 1 names a PR that got none: run it once more,
   then leave it; never log one for it. A verdict a session logs itself, with
   `~/.claude/bin/prt verdict`, is refused where that session signed or
-  pushed the PR. What each one brings:
+  pushed the PR. Every verdict but `clear` is for the description it read:
+  change what that says and the head is judged again. On an unchanged one a
+  `clear` over it is refused. What each one brings:
   - `clear`: it merges. A file where a rule or a guard lives (`answer_for`)
     has its own answer in it, that no condition of the rule is true of what
     its change does; without it the PR is judged again. An open Decide

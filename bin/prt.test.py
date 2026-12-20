@@ -785,6 +785,20 @@ class PrtTest(unittest.TestCase):
             self.assertEqual(self.prt("decide", f"{REPO}#1", "-", stdin=linked).strip(),
                              f"{card} (exists)")
 
+    def test_07b_a_card_links_its_pr_whatever_its_question_links(self):
+        items = self.T / "linked-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        for k, url in enumerate(("https://x/y/berths.png", f"https://github.com/{REPO}/issues/7", f"https://github.com/{REPO}/pull/12")):
+            line = f"- **direction** · Which of these, {k}? default: A · undo: a revert · risk: low · [see]({url})\n"
+            made = {}
+            for n in (1, 9):  # the same question behind the same link, on two PRs: a card each
+                made[n] = self.prt("decide", f"{REPO}#{n}", "-", stdin=line, env=env).strip()
+                self.assertNotIn("exists", made[n])
+                self.assertIn(url, (items / f"{made[n]}.md").read_text())
+                self.assertEqual(self.prt("decide", f"{REPO}#{n}", "-", stdin=line, env=env).strip(), f"{made[n]} (exists)")
+                self.assertIn(made[n], self.plan(f"{REPO}#{n}", "--dry-run", env=env)[n]["cards"])
+
     def judge(self, n, *verdict, repo=REPO, env=None):
         """Log an agent's verdict on a fixture PR's head; by default `clear`, answering for each of its files."""
         answered = [a for p in self.paths(n, repo) for a in ("--answers-for", p)]
@@ -866,6 +880,89 @@ class PrtTest(unittest.TestCase):
         self.assertIn("not the owner", self.prt("queue", f"{REPO}#17"))
         events.unlink()
         self.assertEqual(self.writes()[before:], [])
+
+    @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
+    def test_08d_a_label_prt_queued_merges_no_other_change(self):
+        """The merge label `prt queue` puts on is for the head it checked: on another change, unjudged, the PR is
+        judged and the label comes off. A label anyone else put on, and a base merged in by GitHub, change nothing."""
+        W, stub, items = "o/w", self.T / "stub", self.T / "label-items"
+        items.mkdir(exist_ok=True)
+        env, log, moved = {"WORK_ITEM_DIR": str(items), "STUB_AGENT": "1"}, stub / "agent-calls", "e" * 40
+        files = [stub / x for x in ("events-41.json", f"rest-commits-w-{moved}.json", "compare-main.json")]
+        self.addCleanup(lambda: [p.unlink(missing_ok=True) for p in (*files, log)])
+        events, commit, compare = files
+
+        def pr(head=f"{41:040d}", labels=("merge",), **kw):
+            (stub / "graphql-w.json").write_text(page([node(41, repo=W, labels=labels, **kw) | {"headRefOid": head}]))
+
+        def labelled(i, login="agent[bot]", kind="Bot"):
+            events.write_text(json.dumps([{"event": "labeled", "label": {"name": "merge"}, "id": i,
+                                           "actor": {"login": login, "type": kind}}]))
+
+        def made(by, parents, base="behind"):
+            """The new head's commit, as GitHub tells it, and whether its second parent is on the base."""
+            commit.write_text(json.dumps({"committer": {"login": by}, "parents": [{"sha": p} for p in parents],
+                                          "commit": {"verification": {"verified": True}}}))
+            compare.write_text(json.dumps({"status": base, "behind_by": 0, "files": []}))
+
+        def step(*args):
+            log.unlink(missing_ok=True)
+            f = self.plan(f"{W}#41", *args, env=env)[41]
+            if f["sid"]:
+                self.prt("release", f"{W}#41", f["sid"], env=env)
+            return f["next"], bool(log.exists() and "DELETE repos/o/w/issues/41/labels/merge" in log.read_text())
+        on, queued = "merge label on: the queue has it", f"{41:040d}"
+        pr(labels=())
+        self.judged(41, repo=W, env=env)
+        labelled(900)
+        self.prt("queue", f"{W}#41", "--merge", env=env)
+        pr()
+        self.assertEqual(step(), ("wait", False))
+        self.assertEqual(self.plan(f"{W}#41", "--dry-run", env=env)[41]["why"], on)
+        # the queue brings the branch up to date: the same change
+        pr(head=moved)
+        made("web-flow", [queued, "c" * 40])
+        self.assertEqual(step(), ("wait", False))
+        self.assertEqual(self.plan(f"{W}#41", "--dry-run", env=env)[41]["why"], on)
+        # a push, a merge made by hand, and a merge of something that is not the base are each another change
+        for by, parents, base in (("someone", [queued], "behind"), ("someone", [queued, "c" * 40], "behind"),
+                                  ("web-flow", [queued, "c" * 40], "diverged"), ("web-flow", ["d" * 40], "behind")):
+            made(by, parents, base)
+            f = self.plan(f"{W}#41", "--dry-run", env=env)[41]
+            self.assertEqual((f["next"], bool(f["judge"])), ("wait", True), (by, parents, base))
+            log.unlink(missing_ok=True)
+            self.plan(f"{W}#41", "--dry-run", env=env)
+            self.assertFalse(log.exists(), "a dry run wrote")
+            self.assertEqual(step(), ("wait", True), (by, parents, base))
+        # checks still running: it is off before they turn green
+        pr(head=moved, ci="PENDING")
+        self.assertEqual(step(), ("wait", True))
+        # the scheduled run takes it off too
+        pr(head=moved)
+        log.unlink(missing_ok=True)
+        self.assertIn("taken off", self.prt("requests", f"{W}#41", env=env))
+        self.assertIn("labels/merge", log.read_text())
+        # a fixer's push would be one more change: the label is off before the fixer goes out, or none goes
+        pr(mergeable="CONFLICTING")
+        self.assertEqual(step(), ("fix", True))
+        out = self.plan(f"{W}#41", env={**env, "STUB_AGENT_FAIL": "HTTP 403"})[41]
+        self.assertEqual((out["next"], out["sid"]), ("wait", None))
+        # put on by the owner, or by a driver with the same App: their standing choice, whatever was pushed
+        pr(head=moved)
+        for who in (("o", "User"), ("agent[bot]", "Bot")):
+            labelled(901, *who)
+            self.assertEqual(step(), ("wait", False), who)
+            self.assertEqual(self.plan(f"{W}#41", "--dry-run", env=env)[41]["why"], on, who)
+        # and queueing a PR that has the driver's label leaves it the driver's
+        pr()
+        before = [p.read_text() for p in items.glob("*.md")]
+        self.prt("queue", f"{W}#41", "--merge", env=env)
+        self.assertEqual([p.read_text() for p in items.glob("*.md")], before)
+        # judged free to merge, the new head keeps prt's label
+        labelled(900)
+        pr(head=moved)
+        self.prt("verdict", f"{W}#41", moved, "clear", "--answers-for", "bin/x", "--by", "agent-j", env=env)
+        self.assertEqual(step(), ("wait", False))
 
     def test_08b_queue_names_what_pr_blockers_finds(self):
         stub = self.T / "stub" / "commits-pr-9.json"
@@ -1154,6 +1251,19 @@ class PrtTest(unittest.TestCase):
                 ("rule: surprising, a session may now merge its own PR",
                  ("Rule: Surprising", "a session may now merge its own PR")),
                 ("Rule: Drifted", None), ("Rule: Drifted: may have legal implications", None),
+                # an outcome that happens to hold a doubt and a noun the hedges use
+                ("Serious: an agent may close issues the user opened, unasked",
+                 ("Serious", "an agent may close issues the user opened, unasked")),
+                ("Rule: Surprising: agents may now merge PRs whose reviews list issues",
+                 ("Rule: Surprising", "agents may now merge PRs whose reviews list issues")),
+                ("Serious: an agent could create issues in any public repo", ("Serious", "an agent could create issues in any public repo")),
+                ("Hidden: a crew could have agents close issues nobody read", ("Hidden", "a crew could have agents close issues nobody read")),
+                ("Unknown: nobody can say how many boats still read the old feed",
+                 ("Unknown", "nobody can say how many boats still read the old feed")),
+                ("Serious: could cause issues", None), ("Serious: the new parser could cause unexpected issues in production", None),
+                ("Unknown: this might possibly have some legal and cost implications.", None),
+                ("Hidden: there may be privacy concerns", None), ("Hidden: may potentially lead to serious problems", None),
+                ("Surprising: could raise security concerns for users", None), ("Serious: it could negatively impact users", None),
                 # no outcome named
                 ("Unknown: may have legal implications", None), ("Serious: potential cost concerns", None),
                 ("Unknown:", None), ("looks risky", None), ("", None),
@@ -1222,7 +1332,7 @@ class PrtTest(unittest.TestCase):
 
         def step(repo="o/r", paths=("rules/code.md",), judged="clear", answered=(), note=""):
             f = mod.facts(repo, node(1, paths=paths, repo=repo))
-            marks = {(repo + "#1"): {("judged", f["head_oid"]): (judged, note, [], list(answered))}}
+            marks = {(repo + "#1"): {("judged", f["head_oid"]): (judged, note, [], list(answered), "")}}
             f["marks"] = mod.head_marks(f | {"click": "", "click_now": False, "click_open": False}, marks)
             f["judged_files"] = list(answered)
             f["notes"] = {"judged": note}
@@ -1244,6 +1354,77 @@ class PrtTest(unittest.TestCase):
             self.assertEqual(step(paths=paths, judged="hold", note=order), ("you", order))
             self.assertEqual(step(paths=paths, judged="hold", note="Rule: " + order), ("you", "Rule: " + order))
             self.assertEqual(step(paths=paths, judged="hold", note="Rule: a session may merge its own PR")[0], "fix")
+
+    def test_12j_a_verdict_is_for_the_description_it_read(self):
+        """A changed description is judged again, once, and told what the last verdict was; on an unchanged one
+        the verdict stands and no clear is taken over it. A clear stands whatever the description says later."""
+        items, stub = self.T / "said-items", self.T / "stub"
+        items.mkdir(exist_ok=True)
+        env, rest = {"WORK_ITEM_DIR": str(items)}, stub / "rest-pulls-k-9.json"
+        self.addCleanup(lambda: rest.unlink(missing_ok=True))
+        (stub / "visual-k").write_text("")
+
+        def describe(body):
+            (stub / "graphql-k.json").write_text(page([node(9, repo="o/k", body=body)]))
+            rest.write_text(json.dumps({"number": 9, "title": "pr 9", "head": {"ref": "b9"}, "body": body}))
+
+        def step():
+            f = self.plan("o/k#9", "--dry-run", env=env)[9]
+            return f["next"], "; ".join(f["judge"])
+
+        def say(*verdict, code=0):
+            return self.prt("verdict", "o/k#9", f"{9:040d}", *verdict, "--by", "agent-j", env=env, code=code)
+        old, hold = "Nothing needed.\n\nIt adds a tide table.", "Drifted: the agreed text said must, this says should"
+        new = old + "\n\nThe user said yes to should: https://x/y"
+        for verdict, stands in ((("hold", hold), "you"), (("unfinished", "the description no longer matches"), "fix"),
+                                (("awaits", "2999-01-01: the release is out"), "wait"), (("unmet", self.UNMET), "wait")):
+            for i in items.glob("*.md"):
+                i.unlink()
+            describe(old)
+            say("visual-clear")
+            say(*verdict)
+            for same in (old, old + "\n\nHead: " + "a" * 40, old.replace("\n", "\r\n") + "  \n"):
+                describe(same)
+                self.assertEqual(step(), (stands, ""), (verdict, same))
+            describe(new)
+            nxt, due = step()
+            self.assertEqual(nxt, "wait", verdict)
+            self.assertIn(verdict[1], due, "the next judge is told what the last one found")
+            # judged again, the same answer stands: no loop
+            say(*verdict)
+            self.assertEqual(step(), (stands, ""), verdict)
+        # the hold's line written as the first line, as the hand-over does, is no new description
+        describe(old)
+        say("hold", hold)
+        describe(old.replace("Nothing needed.", hold))
+        self.assertEqual(step(), ("you", ""))
+        describe("Nothing needed, after all.\n\nIt adds a tide table.")
+        self.assertEqual(step()[0], "wait")
+        # no clear over a verdict on an unchanged record, and one once it changed
+        for verdict in (("hold", hold), ("unfinished", "the description no longer matches")):
+            describe(old)
+            say(*verdict)
+            say("clear", "--answers-for", "bin/x", code=1)
+            self.assertEqual(step()[0], {"hold": "you", "unfinished": "fix"}[verdict[0]])
+            describe(new)
+            say("clear", "--answers-for", "bin/x")
+            self.assertEqual(step()[0], "merge")
+        describe(new + " And again.")
+        self.assertEqual(step()[0], "merge", "a clear is of what the PR does")
+        # a description that changed while it was judged: the verdict is for the one that was read
+        read = self.plan("o/k#9", "--dry-run", env=env)[9]["said"]
+        describe(old)
+        say("hold", hold, "--read", read)
+        self.assertEqual(step()[0], "wait")
+        # a concern about the pictures is a hold, and goes the same way
+        say("clear", "--answers-for", "bin/x")
+        say("visual-concern", "Surprising: the chart opens on night colours")
+        self.assertEqual(step()[0], "you")
+        say("visual-clear", code=1)
+        describe(new)
+        nxt, due = step()
+        self.assertEqual(nxt, "wait")
+        self.assertIn("pictures", due)
 
     def test_12i_the_judge_is_not_the_author(self):
         items = self.T / "author-items"
@@ -1666,6 +1847,7 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(plan()[3]["next"], "merge")
         # a repo that keeps what it draws for the owner's yes is theirs, judged clear or not
         um = CONFIG["unattended_merge"]
+        item.write_text("".join(l for l in logged.splitlines(True) if "value=concern" not in l))
         self.prt("verdict", f"{V}#1", f"{1:040d}", "visual-clear", "--by", "agent-v", env=env)
         flip = self.config("visual.json", dict(CONFIG, unattended_merge=dict(um, repos={"v": {
             "visual_large": "owner-yes"}})))

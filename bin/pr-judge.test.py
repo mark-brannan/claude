@@ -34,7 +34,7 @@ HOLD = {"verdict": "hold", "line": "Serious: a fork's PR runs with the token", "
 
 def facts(**kw):
     return {"ref": "o/r#1", "repo": "o/r", "head_oid": "a" * 40, "base_oid": "b" * 40, "next": "wait", "why": "unjudged",
-            "judge": ["no agent has judged it"], "governing": [RULES], "safety": [], "desk": [], "cards": [], "marks": {}, **kw}
+            "judge": ["no agent has judged it"], "governing": [RULES], "safety": [], "desk": [], "cards": [], "marks": {}, "said": "d" * 24, **kw}
 
 
 class Settle(unittest.TestCase):
@@ -74,6 +74,14 @@ class Settle(unittest.TestCase):
                 self.assertIn(f"`{word}`", pj.prompt(full))
 
 
+    def test_what_nobody_can_find_out_is_a_hold_and_what_an_agent_can_is_not(self):
+        gap = "Unknown: nobody can say how many boats still read the old feed, so some could lose their tides unseen"
+        self.assertEqual(self.settle(True, verdict="hold", line=gap)[0], ["hold", gap])
+        self.assertEqual(self.settle(True, verdict="hold", line=gap, unsure="how many boats read it")[0], ["hold", gap])
+        left = "count the rows the migration drops"
+        self.assertEqual(self.settle(True, verdict="unfinished", line=left)[0], ["unfinished", left])
+
+
 class Passes(unittest.TestCase):
     def run_judge(self, answers, unread=(), f=None, gathered="a" * 40, heads=(), **kw):
         """(the line, whether it got a verdict, [(full, session)], the verdicts logged).
@@ -101,6 +109,7 @@ class Passes(unittest.TestCase):
             (v,) = logged
             self.assertEqual(v[:2], ["o/r#1", "a" * 40])
             self.assertEqual(v[v.index("--session") + 1], asked[-1][1], "the session that judged is the one named")
+            self.assertEqual(v[v.index("--read") + 1], "d" * 24, "and the description it read")
         line, ok, _, logged = self.run_judge([doubt, {**CLEAR, "verdict": "maybe"}])
         self.assertEqual((ok, logged), (False, []))
 
