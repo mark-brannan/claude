@@ -117,6 +117,17 @@ def answer(a, S, print, leave, err):
             oid = next(x[4:] for x in a if x.startswith("oid="))
             print(fixture("runs-" + oid + ".json", '{"data":{"repository":{"callers":null,"object":null}}}'))
             leave(0)
+        if "pullRequest(number" in q and "autoMergeRequest" in q:  # prt's read of one named PR
+            repo = next(x[5:] for x in a if x.startswith("name="))
+            n = int(next(x[7:] for x in a if x.startswith("number=")))
+            nodes = json.loads(fixture("graphql-" + repo + ".json", ""))["data"]["repository"]["pullRequests"]["nodes"]
+            one = next((x for x in nodes if x["number"] == n), None)
+            reply = {"data": {"repository": {"pullRequest": one and {"state": "OPEN", **one}}}}
+            if not one:
+                reply["errors"] = [{"type": "NOT_FOUND", "path": ["repository", "pullRequest"]}]
+                print("gh: Could not resolve to a PullRequest with the number of %d." % n, file=err)
+            print(json.dumps(reply))
+            leave(0 if one else 1)
         if "pullRequest(number" in q and "reviewThreads(" in q:  # pr-blockers: no open threads
             print('{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}')
             leave(0)
@@ -502,6 +513,30 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(got[4]["human_threads"], 1)
         self.assertEqual(got[1]["ci"], "green")
         self.assertEqual(self.writes(), [])
+
+    def test_01e_a_named_pr_is_read_by_number_never_by_listing_its_repo(self):
+        """GitHub prices a listing by its page size: one named PR cost 53 points of a shared hourly budget."""
+        calls = self.T / "stub" / "calls"
+        calls.write_text("")
+        got = self.plan(f"{REPO}#1", f"{REPO}#6", "--dry-run")
+        self.assertEqual(sorted(got), [1, 6])
+        self.assertEqual(got[1], self.plan("--repo", REPO, "--dry-run")[1])
+        calls.write_text("")
+        self.plan(f"{REPO}#1", "--dry-run")
+        self.assertNotIn("pullRequests(", calls.read_text())
+
+    def test_01f_a_named_number_that_is_no_open_pr_is_left_out(self):
+        closed = {**node(90), "state": "CLOSED"}
+        (self.T / "stub" / "graphql-z.json").write_text(page([{**closed, "url": "https://github.com/o/z/pull/90"}]))
+        self.assertEqual(self.plan("o/z#90", "o/z#91", "--dry-run"), {})
+
+    def test_01g_the_rest_path_reads_only_the_named_prs(self):
+        rest_fixtures(self.T / "stub", REPO, PRS)
+        calls = self.T / "stub" / "calls"
+        calls.write_text("")
+        refused = "GitHub GraphQL is not available from Claude Code sessions; use the REST API (HTTP 403)"
+        self.assertEqual(sorted(self.plan(f"{REPO}#1", "--dry-run", env={"STUB_GRAPHQL_FAIL": refused})), [1])
+        self.assertNotIn(f"repos/{REPO}/pulls/6", calls.read_text())
 
     def test_01d_a_full_ccr_thread_list_reads_as_unread(self):
         """The CCR route does not page, so 100 threads may be a truncated list: the user's."""
