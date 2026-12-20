@@ -193,7 +193,7 @@ def require_memory(room=True):
         sys.stderr.write("%s: lib/memfloor.py not found; memory not checked\n"
                          % os.path.basename(sys.argv[0]))
         return
-    why = memfloor.refusal(room)
+    why = memfloor.refusal(room, record=True)
     if why:
         die(why)
 
