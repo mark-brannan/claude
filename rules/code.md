@@ -131,7 +131,8 @@ PR waits for me if any of these is true:
    different from what I'd expect.
 4. **Drifted.** It isn't the version I agreed to: a qualifier added, a
    point sharpened or watered down, whoever did it and however good the
-   reason.
+   reason. Or it undoes a choice I made earlier: the PR quotes that
+   choice, with its link. With none to quote, this doesn't apply.
 5. **Unknown.** Nobody can say how much, how many, or how we'd find out; or
    a fact in it was never checked against its source.
 6. **It tells a story about people.** Words, names or pictures that
@@ -146,6 +147,11 @@ PR waits for me if any of these is true:
 Otherwise it merges without me. My earlier yes covers 1, 2, 3, 5 and 6 only
 if I gave it knowing this impact; the PR quotes my words and what I'd been
 shown. Nothing covers drift but a new yes.
+
+A substantive change to governing text is not a seventh. That it is
+substantive tells you its potential for high impact and for surprise, so
+it helps decide whether one of the six fits. One that fits merges on my
+yes to that wording, as the standing orders say.
 
 "We can revert it" is never a reason to skip me. A revert returns files,
 not trust, time or opportunity. Holding a good change does harm too, so

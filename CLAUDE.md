@@ -221,7 +221,7 @@ I'm fine, drop it.
   again; the record names them (agents are trusted by our own
   standard, not zero trust; third-party actions ride the upstream's
   tag, not a SHA). A finding that reads like a real exposure skips
-  this bar and goes private first, as below, unsure or not.
+  this bar and goes private first, as below.
 - **Don't expand scope.** Unrelated pre-existing failures: prove they
   predate the change, note it, maybe ask for a card, move on.
 - **Investigate where the problem occurs,** and confirm which environment
@@ -502,9 +502,11 @@ Write it to the private state repo (`config.json` names it) instead
 (a public-repo card may point at it vaguely, with no specifics) and tell me
 directly, in the same turn you found it. Git history doesn't forgive a
 guess here — undoing a public push means a force-push rewrite, real
-disruption, not an edit. When genuinely unsure whether something rises to
-this level, treat it as if it does; the cost of a false positive is one
-extra private file, the cost of a false negative is already public.
+disruption, not an edit. When unsure whether something rises to this
+level, that is the signal to find out: reverify, check your assumptions,
+investigate, get a second opinion. Keep it out of public files while you
+do, and bring it to me once it holds up. A false alarm is not the safe
+side: each one teaches me to ignore the next.
 
 **The working age key pair has one job: sops encryption of the secrets
 files.** Its public half encrypts nothing else; its private half stays
