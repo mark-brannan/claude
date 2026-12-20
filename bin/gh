@@ -38,8 +38,8 @@ def caller(argv):
         return first
     for a in argv[1:]:
         if a.startswith("-"):
-            if a.startswith("-") and not a.startswith("--") and "c" in a:
-                break  # -c: inline code
+            if (not a.startswith("--") and "c" in a) or a in ("-e", "--eval", "-p", "--print"):
+                break  # -c, node -e: inline code, never a tool's name
             continue
         if base(a) not in RUNNERS and not base(a).startswith("python"):
             return base(a)
