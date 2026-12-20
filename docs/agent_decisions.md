@@ -1445,3 +1445,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t085327z
 - a day with no change puts a waiting PR on the agents' queue Undo: STALL_SECS in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t085333z
+- correction: a dependency bump merges on green unjudged, as before; the earlier line that it is judged no longer holds Undo: drop the early return for a dependency in judge_due() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
