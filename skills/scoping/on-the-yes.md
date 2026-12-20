@@ -32,13 +32,16 @@ the batch exactly as proposed, cards and the issues the proposal showed:
   file, and the user's yes covers that number (2026-10-22; before it,
   at most one a session, 2026-10-01); the issue guards hold the line
   beyond that;
-- a ruling card the user answered, in their own words or by a plain yes the
-  screen said takes its pick: record the answer where
-  [Where a ruling lands](../agora/SKILL.md#where-a-ruling-lands) says, name
-  the card and the answer in the proposal file, and retire the card per
-  [the lifecycle](../card-write/lifecycle.md), `evidence=` the link to the
-  record. A plain yes answers no question the screen left out, or left for an
-  answer of its own; that card stays open, as does one answered only in part;
+- a yes to the plan closes no agora card (owner `human-ruling`), whatever the
+  screen said. A card closes only when the user answers its question directly,
+  in their own words or by its number on the screen: record the answer where
+  [Where a ruling lands](../agora/SKILL.md#where-a-ruling-lands) says and
+  retire the card per [the lifecycle](../card-write/lifecycle.md),
+  `evidence=` the link to the record. An answer to part of a question leaves
+  its card open. The session the user answered tells them in the same reply,
+  by name, each card closed, the answer recorded and how to reopen it, and
+  each of the plan's agora questions still open; an agent filing for that
+  session hands it this list;
 - an item vetoed, or held on a new word (§4.5), is not filed, and the
   proposal says so.
 

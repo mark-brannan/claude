@@ -111,6 +111,9 @@ would add work, one word each:
 
 yes? One word takes all of it. Or name a plan to drop, a split, a model,
 a criterion to open for this batch, an answer above.
+
+agora questions: a plain yes leaves these open; answer one by its number
+  A1. May the berth list hide boats under way? pick: yes · 3 children
 ```
 
 Every money figure, here and in the end, shows dollars and its percent of
