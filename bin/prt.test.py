@@ -83,6 +83,11 @@ def gh(a):
     return code, "".join(out), "".join(err)
 
 
+def check_runs(reply):
+    suites = ((reply["data"]["repository"]["object"] or {}).get("checkSuites") or {}).get("nodes") or []
+    return [r for s in suites for r in s["checkRuns"]["nodes"]]
+
+
 def answer(a, S, print, leave, err):
     def note(name, line):
         with open(os.path.join(S, name), "a") as f:
@@ -124,7 +129,20 @@ def answer(a, S, print, leave, err):
         q = next((x for x in a if x.startswith("query=")), "")
         if "checkSuites" in q:  # pr-blockers' head_runs, which read_form reuses
             oid = next(x[4:] for x in a if x.startswith("oid="))
-            print(fixture("runs-" + oid + ".json", '{"data":{"repository":{"callers":null,"object":null}}}'))
+            reply = json.loads(fixture("runs-" + oid + ".json", '{"data":{"repository":{"callers":null,"object":null}}}'))
+            for i, r in enumerate(check_runs(reply)):
+                r["id"] = "%s.%d" % (oid, i)
+                del r["annotations"]
+            print(json.dumps(reply))
+            leave(0)
+        if "nodes(ids:" in q:  # its second read: the triage runs' notices, by id
+            nodes = []
+            for x in a:
+                if x.startswith("ids[]="):
+                    oid, _, i = x[6:].partition(".")
+                    r = check_runs(json.loads(fixture("runs-" + oid + ".json", "")))[int(i)]
+                    nodes.append({"id": x[6:], "annotations": r["annotations"]})
+            print(json.dumps({"data": {"nodes": nodes}}))
             leave(0)
         if "pullRequest(number" in q and "autoMergeRequest" in q:  # prt's read of one named PR
             repo = next(x[5:] for x in a if x.startswith("name="))
