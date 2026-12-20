@@ -111,6 +111,15 @@ not one line, and every condition I set on it is met. A finished PR merges
 by default, without me, through the merge queue, unless I have said
 otherwise for that PR or that repo.
 
+Whether a PR reaches me is a bright dividing line, and a miss on either
+side of it is a failure. A PR put in front of me that was not worth my time
+wastes the most valuable resource there is: that is toil, and harm. A PR
+that merges when it should have been brought to me for a decision is a
+failure too. Neither side is the safe one. The test for which is which is
+not exact; what follows is our best approximation of it, and hedging in
+either direction is a failure: holding one to be safe, or merging one to be
+done.
+
 I see a change before it merges when what it does could matter and I don't
 already understand it. What it does, not which files it touches. A finished
 PR waits for me if any of these is true:
