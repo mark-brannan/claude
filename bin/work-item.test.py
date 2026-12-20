@@ -664,6 +664,27 @@ class ChildLeaseTest(unittest.TestCase):
         self.assertEqual(2, r.returncode, r.stderr)
         self.assertNotIn("status=claimed", (self.T / "items-two" / f"{self.OTHER}.md").read_text())
 
+    def test_09_list_reads_the_leases_in_one_go(self):
+        # A listing runs git a fixed few times, never once or more per leased
+        # item; the claim a listing sees is the same one `lease` reports.
+        kids = [f"17000002{n:02d}077c62eb" for n in range(6)]
+        for k in kids:
+            self.wi("one", A, "create", "--id", k, "--parent", self.PARENT, "--brief", LINK, f"Kid {k}")
+            self.assertEqual(0, self.wi("one", A, "claim", k).returncode)
+        shim = self.T / "shim"
+        shim.mkdir()
+        log = self.T / "git.log"
+        real = shutil.which("git")
+        (shim / "git").write_text(f'#!/bin/sh\necho "$1" >> {log}\nexec {real} "$@"\n')
+        (shim / "git").chmod(0o755)
+        env = {"PATH": f"{shim}:{os.environ['PATH']}"}
+        r = self.wi("one", B, "list", **env)
+        rows = {l.split("\t")[0]: l.split("\t") for l in r.stdout.splitlines()}
+        for k in kids:
+            self.assertEqual(["claimed", "077c62eb"], rows[k][2:4], "a live lease holds")
+        runs = log.read_text().split() if log.exists() else []
+        self.assertLessEqual(len(runs), 4, f"git ran per item: {runs}")
+
 
 if __name__ == "__main__":
     unittest.main()
