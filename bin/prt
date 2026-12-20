@@ -1173,7 +1173,7 @@ def own_patch(repo, base, sha):
     if len(files) >= 300:  # a list GitHub may have cut short: no other commit's is known to match it
         return sha
     return [(x["filename"], x.get("previous_filename"), x["status"],
-             [l for l in x["patch"].splitlines() if not l.startswith("@@")] if x.get("patch") else x["sha"]) for x in files]
+             [l for l in x["patch"].splitlines() if l[:1] in "+-" and not l.startswith("\\")] if x.get("patch") else x["sha"]) for x in files]
 
 
 def same_change(f, sha):
@@ -2580,7 +2580,7 @@ def verdict(args):
     url = f"https://github.com/{owner}/{name}/pull/{n}"
     # The ruling cards it could see: one made later asks for a new judgment.
     cards = [r.split("\t")[0] for r in carded_urls() or [] if links(url, r)] if kind == "judged" else []
-    now = description_key(rest(f"repos/{owner}/{name}/pulls/{n}").get("body")) if kind != "review" else ""
+    now = description_key(rest(f"repos/{owner}/{name}/pulls/{n}").get("body")) if kind != "review" and (value == "clear" or not read) else ""
     had = ledger("")[3].get(f"{owner}/{name}#{n}", {}).get((kind, args[1])) if value == "clear" else None
     if had and had[0] in ("hold", "unfinished", "concern") and not redescribed(had[4], now) and not set(cards) - set(had[2]):
         refuse(f"this head was judged {had[0]} already ({had[1]}) and nothing it was judged on has changed: the PR is "

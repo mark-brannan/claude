@@ -236,13 +236,17 @@ def judge(ref, words, dry=False, full=False):
     tail = f"[{'; '.join(([f'straight to full: {why}'] if why else []) + how)}; ${spent:.2f}]"
     if not said:
         return f"{ref}: no verdict {tail}", False
-    out = [said] + ([seen] if seen else [])
+    out = ([seen] if seen else []) + [said]
     if head_now(ref) != f["head_oid"]:
         return f"{ref}: no verdict: its head moved while it was judged {tail}", False
+    refused = ""
     for v in [] if dry else out:
-        with contextlib.redirect_stdout(io.StringIO()):
-            prt.verdict([ref, f["head_oid"], *v, "--by", f"pr-judge-{step}", "--session", session, "--read", f["said"]])
-    return f"{ref}: {' + '.join(' '.join(v) for v in out)} · {got.get('evidence') or ''} {tail}", True
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                prt.verdict([ref, f["head_oid"], *v, "--by", f"pr-judge-{step}", "--session", session, "--read", f["said"]])
+        except prt.Exit as e:
+            refused = f" · {v[0]} not logged: {e}"
+    return f"{ref}: {' + '.join(' '.join(v) for v in out)} · {got.get('evidence') or ''} {tail}{refused}", True
 
 
 def main(argv):
