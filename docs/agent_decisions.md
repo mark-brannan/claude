@@ -1520,3 +1520,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t145110z
 - The GitHub API warning fires at 80% of an hourly budget used, or past 20% when the last 15 minutes' rate would empty it before the reset. Undo: the constants in lib/ghquota.py ([#680](https://github.com/mark-brannan/claude/pull/680))
+
+### 20261220t145346z
+- no separate per-commit store of CI review verdicts; narrow replans already avoid most repeat reads Undo: add a store in read_review ([#681](https://github.com/mark-brannan/claude/pull/681))
