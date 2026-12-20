@@ -741,12 +741,20 @@ class PrtTest(unittest.TestCase):
         """Log an agent's verdict on a fixture PR's head; `clear` by default."""
         return self.prt("verdict", f"{repo}#{n}", f"{n:040d}", *(verdict or ("clear",)), "--by", "agent-j", env=env)
 
+    def judged(self, *ns, repo=REPO, env=None):
+        """`clear` on those heads, written as the store's own log line: judge() without its processes."""
+        for n in ns:
+            (Path((env or self.env)["WORK_ITEM_DIR"]) / f"{1790000000 + n}aaaaaaaa.md").write_text(
+                f"# t\n\n## Log\n2026-01-01T00:00:00Z abcdef12 status=open owner=agent repo={repo}\n"
+                f"2026-01-01T00:00:00Z abcdef12 stop home={repo}#{n}\n"
+                f"2026-01-01T00:00:00Z abcdef12 prt verdict kind=four sha={n:040d} value=clear by=agent-j\n")
+
     def test_08_queue_prints_unless_merge_and_enforces_the_criteria(self):
         before = len(self.writes())
         self.assertIn(UNJUDGED, self.prt("queue", f"{REPO}#9"))
         self.prt("queue", f"{REPO}#9", "--merge", code=1)
-        for n in (9, 2, 1):
-            self.judge(n)
+        self.judged(9, 2)
+        self.judge(1)
         out = self.prt("queue", f"{REPO}#9")
         self.assertIn("label merge", out)
         self.assertNotIn("refused", out)
@@ -1207,8 +1215,7 @@ class PrtTest(unittest.TestCase):
 
         def plan(env=env):
             return self.plan("--repo", V, "--dry-run", env=env)
-        for n in (1, 2, 3):
-            self.judge(n, repo=V, env=env)
+        self.judged(1, 2, 3, repo=V, env=env)
         p = plan()
         # The check's "no rendered path touched" is not in any field of its run: every PR is rendered.
         self.assertEqual([p[n]["rendered"] for n in (1, 2, 3)], [True, True, True])
@@ -1265,8 +1272,7 @@ class PrtTest(unittest.TestCase):
         items = T / "searoom-items"
         items.mkdir(exist_ok=True)
         env = {"WORK_ITEM_DIR": str(items)}
-        for n in (1, 2, 3, 4, 5):
-            self.judge(n, repo=S, env=env)
+        self.judged(1, 2, 3, 4, 5, repo=S, env=env)
         p = self.plan("--repo", S, "--dry-run", env=env)
         self.assertEqual([p[n]["rendered"] for n in (1, 2, 3, 4, 5)], [False, False, True, True, True])
         self.assertEqual((p[1]["next"], p[2]["next"]), ("merge", "merge"))
@@ -1430,7 +1436,7 @@ class PrtTest(unittest.TestCase):
         self.assertIn("own review has not run", self.prt("queue", "o/c#41", env=env))
         self.prt("verdict", "o/c#41", head, "reviewed", "--by", "agent-r", env=env)
         self.assertEqual(self.plan("o/c#41", "--dry-run", env=env)[41]["why"], UNJUDGED)
-        self.judge(41, repo="o/c", env=env)
+        self.judged(41, repo="o/c", env=env)
         self.assertEqual(self.plan("o/c#41", "--dry-run", env=env)[41]["next"], "merge")
         # any other skip is not the cap: the PR is handed off as before
         runs.write_text(ci_runs("skip (12 changed lines (at most 50), no risky path or governing document)"))
@@ -1495,7 +1501,7 @@ class PrtTest(unittest.TestCase):
         env = {"WORK_ITEM_DIR": str(items)}
         runs.write_text(ci_runs(followup))
         self.prt("verdict", "o/w#43", head, "reviewed", "--by", "agent-r", env=env)
-        self.judge(43, repo="o/w", env=env)
+        self.judged(43, repo="o/w", env=env)
         self.assertEqual(self.plan("o/w#43", "--dry-run", env=env)[43]["next"], "merge")
 
     def test_20c_a_languette_rules_only_diff_is_judged_for_a_looser_guard(self):
