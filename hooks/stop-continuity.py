@@ -2111,7 +2111,7 @@ def push_state(SR, cloud, backoff=3):
             rc, tip = git("rev-parse", "-q", "--verify", "FETCH_HEAD^{commit}")
             new = onto(tip.strip()) if rc == 0 and tip.strip() else ""
             why = ("push refused" if new else
-                   "no commit to push: a conflict beyond two appends to a log or two writes of a pickup item or a deleted live metrics file, a failed signature, or git before 2.38")
+                   "no commit to push: a conflict beyond two appends to a log or two writes of a pickup item or a deleted live metrics file, a failed signature, git before 2.38, or a merge-tree without -X")
             # A conflict, or a push lost to a moved tip, is tried once more
             # on a fresh fetch.
             if new and (new == tip.strip() or git_bounded(120, "push", "-q", "origin", f"{new}:refs/heads/main") == 0):

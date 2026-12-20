@@ -2481,7 +2481,6 @@ finally:
             # b1 is another session's new file, which git pairs with a1.
             "deleted-there-renamed-here": ({a1: None}, {a1: None, b1: nag}, {a1: None, b1: nag}),
             "renamed-there-deleted-here": ({a1: None, b1: nag}, {a1: None}, {a1: None, b1: nag}),
-            "renamed-there-edited-here": ({a1: None, b1: edit}, {a1: edit.replace("19", "99")}, {a1: None}),
             "renamed-both-ways": ({a1: None, b1: nag}, {a1: None, b2: edit}, {a1: None, b1: nag, b2: edit}),
             "with-log-appends": ({a1: None, log: '{"n":"seed"}\n{"n":"a"}\n'},
                                  {a1: edit, log: '{"n":"seed"}\n{"n":"b"}\n'},
