@@ -119,8 +119,8 @@ the rulings to date:
   the walk as suspect.
 - **Who merges.** `~/.claude/rules/code.md`, "PR ownership", says which PRs
   wait for the user's yes, in either lane: a finished one merges by default.
-  In the autonomous lane, where a PR's diff stays inside this brief and it
-  carries none of the four kinds there, the driver puts `merge` and
+  In the autonomous lane, where a PR's diff stays inside this brief and
+  no condition listed there is true of it, the driver puts `merge` and
   `mixed-loops-ok` on it once its last review round is clean, names the
   brief in the PR body, and the queue lands it on main alone. Where the
   repo's own instructions forbid naming cards, the PR body carries no

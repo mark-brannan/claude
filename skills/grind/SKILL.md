@@ -97,18 +97,18 @@ filed to 250% of the budget by estimate (limits.grind.bench_pct), started to
   150% (limits.grind.fill_pct): estimates are guesses and past batches spent
   well under them; a bench plan starts when a started one ends or parks
 left out: 25 GREEN children past that, by value; all AMBER, RED, DEAD
-of the 110: 4 are gated; about 9 will carry one of the four and wait (a guess)
+of the 110: 4 are gated; about 9 will wait for you under the rule (a guess)
 
 merge: a finished PR merges by default (rules/code.md, "PR ownership")
-  waits for your yes   the four kinds there, each with its label and why
-  an agent looks first every PR, for the four; a rendered one's pictures
+  waits for your yes   one a condition there is true of, with which and why
+  an agent looks first every PR, against that rule; a rendered one's pictures
   kept for you         signalk-noaa-space-weather: what it draws
 
 would add work, one word each:
   1. May agents close issues whose fix is on main? pick: yes · 12 children
 
 yes? One word takes all of it. Or name a plan to drop, a split, a model,
-a kind to let through for this batch, an answer above.
+an answer above.
 ```
 
 Every money figure, here and in the end, shows dollars and its percent of
@@ -134,8 +134,8 @@ merged by the batch, 35 (a revert is the undo): claude#601, portolani#90, ...
 yours, 2 · an agent's, 13 open, each with what would move it
 | whose | PR            | what                              | diff     | why                                        |
 |-------|---------------|-----------------------------------|----------|--------------------------------------------|
-| yours | claude#603    | spend-gate reads the price table  | +22 -9   | Guard: a run past $20 now only warns       |
-| yours | searoom#145   | berth list sorts by arrival       | +62 -14  | What people meet: the home berth drops off |
+| yours | claude#603    | spend-gate reads the price table  | +22 -9   | Serious: a run past $20 now only warns     |
+| yours | searoom#145   | berth list sorts by arrival       | +62 -14  | Surprising: the home berth drops off       |
 | agent | nav-wright#77 | tide table reads the new feed     | +18 -6   | queue step denied to the agent             |
 | agent | symphony#212  | DC overview: split the house bank | +240 -96 | round cap spent, [should] open             |
 say yes to a row of yours and it is queued
@@ -430,11 +430,10 @@ and the log, with `yes=unattended` and the order in place of the user's
 words, and go on to §6 in the same turn. The yes covers the
 plans, the split, the models and the merge criteria as shown;
 under `--unattended` every pick stands as shown: AMBER items stay out,
-no plan is taken with `allow=`, merges stay under the rule and
-`unattended_merge` as read now, and the user reads the log and the end
-(§2) after the fact; a kind the user lets through for the batch becomes
-`allow=` on each plan's take (§6.3), and nothing an agent infers widens
-or narrows it.
+merges stay under the rule and `unattended_merge` as read now, and the
+user reads the log and the end (§2) after the fact. No order for a batch
+waives a hold: the rule says when an earlier yes covers one, PR by PR,
+and nothing an agent infers widens or narrows it.
 
 ## 6. On the yes
 
@@ -476,8 +475,7 @@ or narrows it.
 3. **Take.** Each started plan, kept or new, is taken with one line on
    its parent: `~/.claude/bin/work-item log <parent-id> taken=<the grind
    log's path> share=<n>usd clock=<epoch seconds, or none>`, and
-   `allow=<kind>` (rule, guard or release) where the user let one
-   through, and `status=ready` on each of its children, so they are
+   `status=ready` on each of its children, so they are
    claimable only now. Those are the plan's stops, and driver.md reads
    them there. A bench plan stays kept until
    §7 takes it.
@@ -578,8 +576,9 @@ row from the parent's `child=` lines, and says so.
   shown beside its row, outside the batch's dollars.
 - **Every PR the batch opened or worked,** from the walks. Merged ones in
   one line. Of the open ones, `~/.claude/bin/prt <refs> --dry-run --json`
-  says whose each is: `you` is the user's, its `why` the label and what
-  would happen; anything else is an agent's still, and its row says what
+  says whose each is: `you` is the user's, its `why` which condition of
+  the rule is true of it and what would happen; anything else is an
+  agent's still, and its row says what
   would move it. No unfinished PR is put to the user.
 - **Children not started,** by plan, with the stop that left them, and
   the bench plans never started, which stay kept for a later order.

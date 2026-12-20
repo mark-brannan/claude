@@ -1,6 +1,6 @@
 ---
 name: prt
-description: PR triage — drive every open pull request in all of the user's repos to an end state, in rounds. Fix what an agent can, queue every finished PR that carries none of the four kinds in rules/code.md, and hand the user only the ones that do, each with its label and why. Use on "/prt", "/prt --dry-run", "triage the PRs", "drain the PR queue". Bare `/prt` is every repo and starts at once; args that name PRs or repos are the whole job. Not for one PR's review (/critical-review, /pickup) and not for issues (/orchestrate). Fable or Opus; fixers Sonnet, Opus for a PR rated high, a fixup-hard retry, or a third round with a blocker or should open.
+description: PR triage — drive every open pull request in all of the user's repos to an end state, in rounds. Fix what an agent can, queue every finished PR that rules/code.md, "PR ownership", lets merge without the user, and hand them only the ones it says wait, each with which condition is true of it and why. Use on "/prt", "/prt --dry-run", "triage the PRs", "drain the PR queue". Bare `/prt` is every repo and starts at once; args that name PRs or repos are the whole job. Not for one PR's review (/critical-review, /pickup) and not for issues (/orchestrate). Fable or Opus; fixers Sonnet, Opus for a PR rated high, a fixup-hard retry, or a third round with a blocker or should open.
 argument-hint: "[--dry-run] [--budget USD] [--project <name> | --repo owner/repo | owner/repo#n ...]"
 disable-model-invocation: true
 ---
@@ -11,8 +11,8 @@ Orchestrate fills the band of open PRs; this drains it. Every open PR is
 driven to an end state: merged or queued, parked, waiting on something
 outside the run, or on the user's short list. What is theirs is the rule
 in `~/.claude/rules/code.md`, "PR ownership": a finished PR merges by
-default, and only the four kinds there hold one. This skill never
-restates them.
+default, and waits for them only where a condition listed there is true
+of what it does. This skill never restates them.
 
 `~/.claude/bin/prt` is the mechanical half: the scope, each PR's next
 step, the holds, the budget, the claims and the store writes. This
@@ -43,9 +43,9 @@ prt prt-20261204T101500Z · every repo of mark-brannan · 58 open in 20 repos, n
 
   PR             state                  score     next   who    why                                          model   est
   mark-brannan/claude · clone ~/claude
-  claude#528     current, green         4 medium  merge  run    finished, and it carries none of the four..  -       -
+  claude#528     current, green         4 medium  merge  run    finished, and nothing in it waits for the..  -       -
   claude#531     conflicting, green     2 low     fix    run    resolve conflicts                            sonnet  $1.75
-  claude#530     behind ?, green        6 high    you    user   Guard: a force-push to main now only asks    -       -
+  claude#530     behind ?, green        6 high    you    user   Serious: a force-push to main now only asks  -       -
   claude#527     behind ?, pending      1 low     wait   day    checks pending                               -       -
   claude#519     behind ?, red          3 medium  park   queue  spent $5.10 of $5.00 over 4 rounds; left: .. -       -
 
@@ -58,8 +58,9 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
 - **fix**: one fixer (§3) per PR, in the background, as many at once as
   `~/.claude/bin/dispatch-room` allows; ask it before each start, and on
   no room the next waits for one to end.
-- **you**: its `why` is the label and what would happen, and that is its
-  row in the summary. Where a Decide thread is open too, one digest agent
+- **you**: its `why` is the rule's word for the condition that is true of
+  it and what would happen, or what the user said of that PR or repo, and
+  that is its row in the summary. Where a Decide thread is open too, one digest agent
   (§4), read-only, once per PR per run. No fix round is spent on a Decide
   or Reversed thread a fixer has reported.
 - **wait** with `own_review` or `judge` set: the look below, then
@@ -76,11 +77,13 @@ with what it is stuck on (`queue`); a condition only the user can meet goes
 on their click work, one card (`click`). Never write one by hand.
 
 Neither look below is ever the PR's author's:
-- **`judge`** (a finished head nobody has judged for the four kinds, or
-  whose changed pictures nobody has looked at; never a plain dependency
-  bump, which merges on green): `~/.claude/bin/pr-judge <ref>...`, in the
+- **`judge`** (a finished head nobody has judged against the rule, or
+  whose changed pictures nobody has looked at; a release is judged like
+  any other, and only a plain dependency bump merges on green unjudged):
+  `~/.claude/bin/pr-judge <ref>...`, in the
   background, one call for all of them. The judge is a session of its own
-  on Opus: first with no tools, on the gathered record; then, where the
+  on Opus, handed the rule as it reads today: first with no tools, on the
+  gathered record; then, where the
   record is incomplete or it is in doubt, with read-only tools, which a PR
   with any file in `answer_for` gets from the start. It logs the verdict on
   that head, or none where the head moved meanwhile. Exit 1 names a PR that got none: run it once more,
@@ -88,27 +91,34 @@ Neither look below is ever the PR's author's:
   `~/.claude/bin/prt verdict`, is refused where that session signed or
   pushed the PR. What each one brings:
   - `clear`: it merges. A file where a rule or a guard lives (`answer_for`)
-    has its own word in it, that neither got looser there; without it the
-    PR is judged again. An open Decide thread is then answered with its
-    default, or with the user's own words, and resolved.
-  - `hold "<Label>: <why>"`: the user's. The session makes it the first line
-    of the PR's body, and quotes their words there where they asked for it:
-    a looser guard or a changed rule waits for their yes all the same.
-  - `unfinished "<what is left>"`: a fixer's, then judged again.
+    has its own answer in it, that no condition of the rule is true of what
+    its change does; without it the PR is judged again. An open Decide
+    thread is then answered with its default, or with the user's own
+    words, and resolved.
+  - `hold "<Word>: <why>"`: the user's. The word is the rule's own for the
+    condition that is true of it. The session makes it the first line of
+    the PR's body, and quotes there the user's words and what they had been
+    shown where they said yes to it before: whether that yes covers it is
+    the rule's to say, and no order for the run does.
+  - `unfinished "<what is left>"`: a fixer's, then judged again. One that
+    reads `card the question: ...` is a choice the PR puts to the user (a
+    mockup's pick) that no ruling card asks yet: the fixer reports it as a
+    Decide line, §5 makes the card, and the PR then merges while only the
+    card waits.
   - `unmet`: a condition only the user can meet. It becomes their click
     card, and the PR is judged again once that is done.
   - `awaits "<YYYY-MM-DD>: <event>"`: judged again from that date.
-  - `visual-clear`, `visual-concern "<line>"`: the look at the pictures.
+  - `visual-clear`, `visual-concern "<Word>: <line>"`: the look at the
+    pictures. A concern is a hold, and reads like one.
 - **`own_review`** (CI's review never covered the head: its cap, a
   follow-up skip, no verdict): a fresh agent, neither the author nor the
   fixer, runs the critical-review skill on that head, whose threads are the
   round's review, and logs `~/.claude/bin/prt verdict <ref> <head sha>
   reviewed --by <agent id>`.
 
-What a repo keeps for the user past the four is in `config.json`'s
-`unattended_merge` block, under `repos`. `--allow <kind>` (rule, guard or
-release) lets one through for the run, and is passed to every `prt` and `prt
-queue` call only when the user's order for the run says so. The budgets live
+What the user has said of one repo, past the rule, is in `config.json`'s
+`unattended_merge` block, under `repos`. Nothing lets a hold through for a
+whole run: the user's yes is to one PR (§6). The budgets live
 in `prt` too: a PR with work whose logged spend reached
 `limits.prt.pr_budget_usd` parks, and a round claims only what fits
 `limits.prt.budget_usd` (or `--budget`) after the run's logged spend; the
@@ -198,7 +208,8 @@ under sid <sid>; you release that claim at the end.
    thread that only says the line is stale.
 6. One round. Do not poll CI or wait for a bot to re-review. Never merge,
    never post `@mergifyio`, never touch `awaiting-human` or `blocked`.
-   File no cards or issues: anything card-shaped goes in your report.
+   File no cards or issues: anything card-shaped goes in your report, a
+   question the work says to card as a Decide line.
    Leave your worktree where it is; the triage session removes it.
 7. Last step, whatever happened before it:
    `~/.claude/hooks/claim-stamp.py card-release <url> <sid>`
@@ -255,12 +266,12 @@ never a delta:
 ```
 prt-<run> · all repos · 58 open in 20 repos · 3 rounds · spent $34 of $60
 
-Yours: finished, one of the four; say yes and it is queued (5)      pick
-  claude#530    Guard: a force-push to main now only asks             yes
-  portolani#473 What people meet: era headings after 1650, A B or C   B
-  wire-wright#27 Release: merging it publishes 0.0.2-alpha.0          yes
-Merged or queued unread (26)
+Yours: finished, and waiting for you; say yes and it is queued (2)  pick
+  claude#530    Serious: a force-push to main now only asks           yes
+  nav-wright#77 Unknown: its storm thresholds were never checked      no
+Merged or queued unread (29)
   languette#443, searoom#306 visual <picture link>, ...
+  portolani#473 a mockup: its question waits on ruling card 1797…
 Reversed: bot asks to undo what you approved, threads open (1)
 Parked (2)
   portolani#91  two fixers gave up: conflict in generated goldens (agents' card 1797…)

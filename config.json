@@ -94,7 +94,7 @@
     }
   },
   "unattended_merge": {
-    "source": "a finished PR merges by default, and what holds one for the user is one of the four kinds in rules/code.md, PR ownership, never a value here. bin/prt's next_step() and unattended() read this block for what is left to set. enabled false holds every PR. visual and visual_large say who looks at a rendered PR in a repo with .github/show-dont-tell.yml (visual_large when it is labelled goldens-large): \"agent-check\" takes a visual-clear verdict on the head, logged with prt verdict; \"owner-yes\" the repo owner's current approval, or their own merge label; true nobody. repos holds per-repo entries, keyed by repo name, any of these keys over the default. pencil lists the values no one has measured",
+    "source": "a finished PR merges by default, and what holds one for the user is a condition of rules/code.md, PR ownership, being true of what it does, never a value here. bin/prt's next_step() and unattended() read this block for what is left to set. enabled false holds every PR. visual and visual_large say who looks at a rendered PR in a repo with .github/show-dont-tell.yml (visual_large when it is labelled goldens-large): \"agent-check\" takes a visual-clear verdict on the head, logged with prt verdict; \"owner-yes\" the repo owner's current approval, or their own merge label; true nobody. repos holds per-repo entries, keyed by repo name, any of these keys over the default. pencil lists the values no one has measured",
     "pencil": ["visual", "visual_large"],
     "enabled": true,
     "visual": "agent-check",
