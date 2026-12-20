@@ -68,11 +68,12 @@ the harness then refuses from the shared checkout, `cd` or not.
   `clear` (exit 0): go on. `moved:` (exit 1): the child ends `moved`, its
   why the `moved:` lines whole. No worker starts and no PR opens; the
   card stays as the take left it, ready and unclaimed, and the next
-  survey grades it afresh. An earlier child's merge to a file this one
-  was graded against is a move like any other. `unread:` (exit 2): run
-  it once more, past the reset when GitHub's quota is spent; unread
-  still, the child ends `left` with that line, since nothing shows its
-  source held still.
+  survey grades it afresh. A file changed only by this plan's own merges
+  has not moved, since the plan's order allowed for them; the `clear:`
+  line names them. Anyone else's change beside them is a move.
+  `unread:` (exit 2): run it once more, past the reset when GitHub's
+  quota is spent; unread still, the child ends `left` with that line,
+  since nothing shows its source held still.
 - **The wrap check** is step 2's, made before a fixer, the driver's own
   review or a verdict agent starts:
 
