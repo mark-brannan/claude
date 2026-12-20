@@ -73,7 +73,8 @@ thread on this PR already ended as `Dropped:` or `Deferred:` is never
 raised again, in any wording: read the resolved threads first.
 A finding tells the reader something the PR page does not already show:
 a failing check, a label awaiting the user, or an ask the body already
-makes is never a thread.
+makes is never a thread. Nor is a stale or missing `Head:` line: a
+push hook sets it.
 
 **No prose-accept ask yet.** Never ask for a `bin/prose-accept` run, or
 for a scenario to be run against base and head, in any tag or wording.
@@ -109,19 +110,19 @@ Where the fix is to the PR body, the comment carries a pair of fences
 instead, the text in the body now and the text to put in its place:
 
 ````
-🤖 [nit] [easy] The body names a head two pushes old.
+🤖 [nit] [easy] The Try it command misspells the tool.
 ```body-old
-Head: 6324f84
+~/.claude/bin/self-chek
 ```
 ```body-new
-Head: c0ec689
+~/.claude/bin/self-check
 ```
 🤖 claude-sonnet-5-5 · medium · 1a2b3c4d
 ````
 
 `body-old` is whole lines of the body, copied verbatim as it reads now,
 never empty, and enough of them to occur there exactly once; part of a
-longer line does not match. To change `Head: abc1234`, the fence holds
+longer line does not match. To change `~/.claude/bin/self-chek`, the fence holds
 that whole line. One pair to a thread, one
 body edit to a pair, and no suggestion fence beside it. An addition is
 written as a replace: `body-old` holds the whole existing line to add
