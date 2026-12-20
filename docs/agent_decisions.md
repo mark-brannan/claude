@@ -1457,3 +1457,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t095442z
 - the judge is a headless session of its own, since an agent of a run shares the session that pushed the fix Undo: bin/pr-judge: start the judge as an agent of the run ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t095448z
+- the not-the-author check covers the judgment and the look at pictures; a run may still log its own critical review as done Undo: verdict() in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
