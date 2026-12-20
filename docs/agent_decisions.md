@@ -1505,3 +1505,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t132200z
 - correction: a fork's finished PR and a red mixed-loops check still go to the user, each under no word of the rule; the labels Risk and Rule on them are gone Undo: drop the fork line in holds(), and the mixed-loops line in owned_step(), in bin/prt ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t133416z
+- Cost and Legal lines sit under the first line, never as it a PR with neither a cost nor a legal side says nothing about them Undo: edit the bullet ([#675](https://github.com/mark-brannan/claude/pull/675))
