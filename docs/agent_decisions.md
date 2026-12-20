@@ -1481,3 +1481,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t123155z
 - A card with several questions is marked in pencil only once all are answered The worker that opens the PR logs built= on the agora question's card Undo: mark each question on its own line, or drop the built= field ([#663](https://github.com/mark-brannan/claude/pull/663))
+
+### 20261220t125203z
+- A card with several questions has one pencil line, answered=part until all are answered, naming each answer; this replaces 'marked only once all are answered' Undo: a line per question ([#663](https://github.com/mark-brannan/claude/pull/663))
