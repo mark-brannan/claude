@@ -1431,6 +1431,13 @@ class MetricsLiveTest(unittest.TestCase):
         w.has("past 200k the agent is told to ask once about a hand-off", "ask the user once", w.ctx(tool(plain, top)))
         w.t("and the repeat is silent after that", "", w.ctx(tool(plain, top)))
 
+        def headless(sid):
+            return w.ctx(w.hook(w.payload(top, sid, repo, "PostToolUse"), "posttooluse",
+                                env={**again, "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}))
+
+        w.hasnt("a headless session past 200k is not told to ask", "ask the user", headless("abababab-sdk"))
+        w.has("and its repeat goes on, since nobody answered", "stopping point is due", headless("abababab-sdk"))
+
         early = "d6d6d6d6-driver"
         claim("batch6.md", early)
         w.has("a driver at 110k is still told to relay", "relay the driver now", w.ctx(tool(early, mid)))

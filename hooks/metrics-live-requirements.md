@@ -270,7 +270,8 @@ the answer is the user's, and after it the repeat is silent.
 **A curia sitting shows its turn number on every turn.** A curia is expected
 to run long, so no context line reaches it. The screen says which turn it is
 instead: the exact count of prompts the user has typed in the session, shown
-as each one arrives. A dialog answer is not a turn.
+as each one arrives. A dialog answer or a sub-agent's hand-back is
+not a turn.
 
 ```
 🏛 turn 12

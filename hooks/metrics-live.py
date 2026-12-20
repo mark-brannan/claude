@@ -1094,13 +1094,17 @@ class Hook:
         seen = max(self.m_ctx_at, self.m_ctx_hushed)
         r = rung_of(k.model_context_lines, k.model_context_step, ctx)
         rd = rung_of(k.driver_context_lines, k.model_context_step, ctx)
-        # The driver scan runs only when a rung of its ladder is newly behind,
-        # once per prompt: a plain session hushes that rung until its next prompt.
-        if rd > seen:
+        # The driver scan runs only when a rung of either ladder is newly
+        # behind, once per prompt. A driver's rungs come from its own ladder;
+        # the other ladder's rung is hushed until the next prompt, so neither
+        # side rescans on every tool call.
+        if rd > seen or r > seen:
             if self.driver:
-                r = rd
+                r, self.m_ctx_hushed = rd, max(self.m_ctx_hushed, r)
             elif r <= seen:
                 self.m_ctx_hushed = rd
+        # Nobody can answer a question in a headless session.
+        headless = os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-")
         if r > seen:
             if self.hush and not self.driver:
                 self.m_ctx_hushed = r
@@ -1110,8 +1114,7 @@ class Hook:
                 # relay signal (pickup skill, "the driver relays").
                 self.model_lines.append(f"Context at {kfmt(ctx)}, past {kfmt(r)}: "
                                         "relay the driver now (pickup skill).")
-            elif (self.m_ctx_at < k.model_context_ask_at <= r
-                  and not os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-")):
+            elif self.m_ctx_at < k.model_context_ask_at <= r and not headless:
                 self.model_lines.append(f"Context at {kfmt(ctx)}, past {kfmt(r)}: ask the user once, with "
                                         "AskUserQuestion, whether to hand off; unless the answer is yes, carry on "
                                         "and do not ask again.")
@@ -1121,7 +1124,8 @@ class Hook:
                 self.model_lines.append(f"Context at {kfmt(ctx)}, past {kfmt(r)} "
                                         f"(last offered at {kfmt(self.m_ctx_at)}).")
             self.m_ctx_at, self.m_ctx_tools = r, 0
-        elif self.event == "posttooluse" and 0 < self.m_ctx_at < k.model_context_ask_at and k.model_context_repeat > 0:
+        elif (self.event == "posttooluse" and self.m_ctx_at > 0 and k.model_context_repeat > 0
+              and (self.m_ctx_at < k.model_context_ask_at or headless)):
             # The one deliberate repeat: a rung raised and not acted on is said
             # again after model_context_repeat tool calls, since a long
             # autonomous run can burn a rung without ever reaching a prompt.
