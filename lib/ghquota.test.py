@@ -46,6 +46,12 @@ class Quota(unittest.TestCase):
         self.assertEqual(ghquota.outlook([read(0, 0), read(5, 700)], T0 + 300)["status"], "OK")
         self.assertIsNone(ghquota.outlook([read(0, 6500)], T0 + 1800))
 
+    def test_a_logged_out_reading_is_never_counted(self):
+        self.assertFalse(ghquota.signed_in({"core": {"limit": 60}, "graphql": {"limit": 0}}))
+        self.assertTrue(ghquota.signed_in({"core": {"limit": 5000}, "graphql": {"limit": 5000}}))
+        rows = [read(0, 100, limit=5000), {**read(5, 0, limit=60), "resource": "graphql"}, read(10, 300, limit=5000)]
+        self.assertEqual([p for _, _, p in ghquota.spends(ghquota.pools(rows)[("app", "graphql")])], [200])
+
     def test_gone_is_fail(self):
         self.assertEqual(ghquota.outlook([read(50, 6550)], T0 + 3000)["status"], "FAIL")
 
