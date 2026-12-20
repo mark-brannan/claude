@@ -990,7 +990,11 @@ class PrtTest(unittest.TestCase):
         def labelled(i, login="agent[bot]", kind="Bot"):
             wrote[1].write_text(json.dumps([{"event": "labeled", "label": {"name": "merge"}, "id": i,
                                              "actor": {"login": login, "type": kind}}]))
-        return (f"{repo}#{n}", types.SimpleNamespace(pr=pr, patch=patch, labelled=labelled),
+
+        def unlabelled(at, login, kind):
+            wrote[1].write_text(json.dumps([{"event": "unlabeled", "label": {"name": "merge"}, "id": 901, "created_at": at,
+                                             "actor": {"login": login, "type": kind}}]))
+        return (f"{repo}#{n}", types.SimpleNamespace(pr=pr, patch=patch, labelled=labelled, unlabelled=unlabelled),
                 {"WORK_ITEM_DIR": str(items), "STUB_AGENT": "1"}, log)
 
     @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
@@ -1028,6 +1032,15 @@ class PrtTest(unittest.TestCase):
         stub.patch(moved, None)
         self.assertEqual(step(labels=(), head=moved), "wait")
         self.assertIn("unread", self.prt("queue", W, env=env))
+        # a person takes the label off after the yes: it ends there. prt's own removal, or one before the yes, ends nothing
+        stub.patch(moved, "new", line=9)
+        for at, login, kind, then in (("2999-01-01T00:00:00Z", "agent[bot]", "Bot", "merge"),
+                                      ("2020-01-01T00:00:00Z", "o", "User", "merge"),
+                                      ("2999-01-01T00:00:00Z", "o", "User", "wait")):
+            stub.unlabelled(at, login, kind)
+            self.assertEqual(step(labels=(), head=moved), then, (at, login))
+        self.prt("queue", W, "--merge", env=env, code=1)
+        stub.labelled(900)
         # another patch: the yes never saw it
         stub.patch(moved, "more")
         stub.pr(labels=(), head=moved)
@@ -2250,6 +2263,7 @@ class PrtTest(unittest.TestCase):
         head = f"{43:040d}"
         (self.T / "stub" / "graphql-w.json").write_text(page([node(43, repo="o/w")]))
         runs = self.T / "stub" / f"runs-{head}.json"
+        self.addCleanup(lambda: runs.unlink(missing_ok=True))  # it is named by head alone: any later test's PR 43 would read it
         followup = ("skip (follow-up: no risky path or governing document changed since the last "
                     "reviewed head (78e000e))")
         # green, with the review workflow absent from the head: only another workflow's run

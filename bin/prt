@@ -140,7 +140,8 @@
 #       --merge, and only when it finds
 #       nothing. The label is for the change on that head: the PR's own patch,
 #       whatever is merged into it. Its item's log says which, and keeps a
-#       --said-yes the same way: not asked again while the change is the same.
+#       --said-yes the same way: not asked again while the change is the same,
+#       until a person takes the label off.
 #       --said-yes is the user's yes to this PR in the current turn:
 #       it waives the judgment and the holds, never an unfinished PR.
 #
@@ -1153,6 +1154,18 @@ def merge_labeller(f):
     return (last[0], last[1]) if len(last) == 3 else ("", "")
 
 
+def yes_taken_back(f, since):
+    """Whether a person took the merge label off after that time, as the PR's
+    events tell it: that ends a yes given before it. None where unread."""
+    p = sh(["gh", "api", f"repos/{f['repo']}/issues/{f['number']}/events", "--paginate", "--jq",
+            '.[] | select(.event == "unlabeled" and .label.name == "merge")'
+            ' | "\\(.created_at) \\(.actor.type) \\(.actor.login)"'], check=False)
+    if p.returncode != 0:
+        return None
+    return any(at > since and kind == "User" and login not in agent_logins()
+               for at, kind, login in (l.split(" ", 2) for l in p.stdout.splitlines() if l))
+
+
 def own_patch(repo, base, sha):
     """The PR's own patch at that commit, from where it left its base, without
     the line numbers: a base merged in leaves it as it was."""
@@ -1178,7 +1191,8 @@ def same_change(f, sha):
 
 def read_queued(f, queued):
     """What `prt queue` logged for the PR, where it is for the change the PR
-    has now. The user's yes is then their yes to this head. A merge label is
+    has now. The user's yes is then their yes to this head, until a person takes
+    the merge label off after it. A merge label is
     prt's only where the label's own event says so: one prt did not log (the
     owner's, or a driver's in the autonomous lane) is a standing choice, and
     prt leaves it. What could not be read makes the PR unread: nothing is
@@ -1189,10 +1203,14 @@ def read_queued(f, queued):
         if not f["label_event"]:
             merge_labeller(f)
         ours, unread = mine.get(f["label_event"], ""), not f["label_event"]
-    still = {sha: same_change(f, sha) for sha in {ours, mine.get("yes", "")} - {""}}
+    yes, yes_at = mine.get("yes", ("", ""))
+    still = {sha: same_change(f, sha) for sha in {ours, yes} - {""}}
     f["queued_head"], f["label_moved"] = ours, still.get(ours) is False
-    if still.get(mine.get("yes")):
-        f["said_yes"] = f["owner_yes"] = f["yes_head"] = True
+    if still.get(yes):
+        back = yes_taken_back(f, yes_at)
+        unread = unread or back is None
+        if back is False:
+            f["said_yes"] = f["owner_yes"] = f["yes_head"] = True
     if unread or None in still.values():
         f["unread"] = [*f["unread"], "whether this is still the change that was queued"]
     return f
@@ -1851,7 +1869,7 @@ def ledger(run):
     marked push=last or push=none, the last push made; its last click card
     with whether that came of its last judgment; and what `prt queue` logged:
     the head each merge label was put on for, by the label's event, and the
-    head of the user's last yes, as `yes`."""
+    head of the user's last yes with when it was logged, as `yes`."""
     rounds, retries, spent_usd, marks, pr_spent, last, clicks, queued = {}, {}, 0.0, {}, {}, {}, {}, {}
     for p in glob.glob(str(items_dir() / "*.md")):
         try:
@@ -1871,7 +1889,7 @@ def ledger(run):
             # `prt verdict` entries, the last per (kind, sha): a named check's result on one head.
             # A round logged after `unfinished` has worked it: the head is judged again.
             mine = marks.setdefault(ref, {})
-            for e in entries:
+            for at, e in stamped_entries(text):
                 m = re.fullmatch(r"prt verdict kind=(\S+) sha=([0-9a-f]{40}) value=(\S+)(?: by=\S+)?( session=\S+)?"
                                  r"(?: cards=(\S+))?(?: files=(\S+))?(?: said=([0-9a-f]{24}))?(?: note=(.*))?", e)
                 # A judgment that names no session is nobody's. The other two kinds were logged without one.
@@ -1885,7 +1903,7 @@ def ledger(run):
                 elif m := re.fullmatch(r"prt queued sha=([0-9a-f]{40}) label=(\d+)", e):
                     queued.setdefault(ref, {})[m[2]] = m[1]
                 elif m := re.fullmatch(r"prt said-yes sha=([0-9a-f]{40})", e):
-                    queued.setdefault(ref, {})["yes"] = m[1]
+                    queued.setdefault(ref, {})["yes"] = (m[1], at)
                 elif e.startswith("prt estimate "):
                     for k in [k for k, v in mine.items() if v[0] == "unfinished"
                               or (v[0] == "hold" and not hold_of(v[1]))]:

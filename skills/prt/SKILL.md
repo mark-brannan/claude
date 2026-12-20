@@ -297,8 +297,9 @@ rendered, so its visuals never make it a row here.
 **When the user answers** in the session: a yes to a "Yours" row runs `prt
 queue <ref> --merge --said-yes`, passed only on the user's word in the
 current turn, naming that PR. The yes is logged, and holds while the PR is
-the same change: never ask for it twice. An answer to a question goes to a
-fixer for that PR as its instruction; the PR rejoins the rounds.
+the same change, or until a person takes the `merge` label off: short of
+that, never ask for it twice. An answer to a question goes to a fixer for
+that PR as its instruction; the PR rejoins the rounds.
 
 ## Never
 
