@@ -1472,3 +1472,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t115604z
 - A pick is not taken when the user leaves out the item that rests on it In grind's screen the agora list comes before the yes line, since the yes now takes it Undo: drop the clause, or move the list below the yes line ([#663](https://github.com/mark-brannan/claude/pull/663))
+
+### 20261220t115610z
+- answered= and its evidence= link must be on one log line, and the evidence an http link Undo: widen the pattern in answered() ([#673](https://github.com/mark-brannan/claude/pull/673))
