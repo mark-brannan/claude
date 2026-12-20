@@ -35,10 +35,10 @@ the harness then refuses from the shared checkout, `cd` or not.
   child it starts only if the PR reached main, and otherwise ends
   `not started`.
 - **Admission, one at a time.** Before a child's worker starts, an agent
-  on `haiku` makes the stop check, then the recheck, then waits for room
-  in one Bash call at the tool's longest timeout,
-  `~/.claude/bin/dispatch-room --wait`,
+  on `haiku` makes the stop check, then waits for room in one Bash call
+  at the tool's longest timeout, `~/.claude/bin/dispatch-room --wait`,
   and again, after a stop check, when that ends with no room (exit 1).
+  Room found, it makes the recheck, last before the worker starts.
   One call returns within the prompt cache's five minutes, so each loop
   turn reads its context warm.
   Admissions run in series across the whole script, so starts are
@@ -57,9 +57,9 @@ the harness then refuses from the shared checkout, `cd` or not.
   child past step 0 runs to its end, its fix rounds and its merge
   included; the round cap bounds it, and so do the wrap check and the
   hard stop.
-- **The recheck** is the admission agent's, once per child, after its
-  first stop check: has anything the child was graded against moved
-  (docs/distributed-grind.md §2)?
+- **The recheck** is the admission agent's, once per child, after the
+  wait for room, so nothing moves unseen while the child waits: has
+  anything it was graded against moved (docs/distributed-grind.md §2)?
 
   ```sh
   ~/.claude/bin/grind-watch recheck <id>
@@ -69,10 +69,10 @@ the harness then refuses from the shared checkout, `cd` or not.
   why the `moved:` lines whole. No worker starts and no PR opens; the
   card stays as the take left it, ready and unclaimed, and the next
   survey grades it afresh. An earlier child's merge to a file this one
-  was graded against is a move
-  like any other. `unread:` (exit 2): run it once more, past the reset
-  when GitHub's quota is spent; unread still, the child ends `left` with
-  that line, since nothing shows its source held still.
+  was graded against is a move like any other. `unread:` (exit 2): run
+  it once more, past the reset when GitHub's quota is spent; unread
+  still, the child ends `left` with that line, since nothing shows its
+  source held still.
 - **The wrap check** is step 2's, made before a fixer, the driver's own
   review or a verdict agent starts:
 
