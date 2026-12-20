@@ -707,10 +707,12 @@ def safety_rx(repo):
 # What the store and the plan add to a PR's facts: its spend over all runs
 # and the per-PR budget, whether its last push is made, how this round may
 # push, whether CI's review missed the head, what a judgment still has to look
-# for, the verdicts' lines, and the ruling cards the judgment had seen.
+# for, the verdicts' lines, the ruling cards the judgment had seen, and which
+# of the PRs its Depends-On lines name are still open.
 ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False, "push": "",
                   "gated": False, "review_missed": False, "review_why": "", "own_review": False,
-                  "judge": [], "marks": {}, "notes": {}, "judged_cards": [], "yes_head": False}
+                  "judge": [], "marks": {}, "notes": {}, "judged_cards": [], "yes_head": False,
+                  "depends_open": []}
 
 
 def facts(repo, pr):
@@ -1041,6 +1043,18 @@ def read_yes(f):
     return f
 
 
+def read_depends(f):
+    """The PRs its `Depends-On:` lines name that have not closed; one that
+    cannot be read counts as open."""
+    f["depends_open"] = []
+    for d in f["depends_on"]:
+        ref = ref_of(f"{f['repo']}{d}" if d.startswith("#") else d)
+        p = sh(["gh", "api", f"repos/{ref[0]}/{ref[1]}/pulls/{ref[2]}", "--jq", ".state"], check=False) if ref else None
+        if not (p and p.returncode == 0 and p.stdout.strip() == "closed"):
+            f["depends_open"].append(d)
+    return f
+
+
 _visual = {}
 
 
@@ -1071,8 +1085,6 @@ def unfinished(f):
     no = [what + " unread" for what in f["unread"]]
     if f["draft"]:
         no.append("draft")
-    if f["fork"]:
-        no.append("head is in a fork")
     if "blocked" in f["labels"]:
         no.append("labelled blocked")
     if f["ci"] not in ("green", "no checks") or f["conflicting"]:
@@ -1092,6 +1104,9 @@ def unfinished(f):
     if f["cards"] is None:
         no.append("Needs-decision cards unread: no work-item store")
     no.extend(f["claims"])
+    no.extend(f"depends on {d}, still open" for d in f["depends_open"])
+    if f["marks"].get("four") == "unmet" and not f["yes_head"]:
+        no.append(f"a condition the user set is not met: {f['notes'].get('four') or '?'}")
     return no
 
 
@@ -1157,8 +1172,8 @@ def unattended(f, um, said_yes=False, allow=()):
     if unreviewed(f):
         no.append(unreviewed(f) + ("" if f["review_missed"] is None else
                                    " and the run's own review has not run"))
-    if f["marks"].get("four") in ("unfinished", "unmet"):
-        no.append(f"{f['marks']['four']}: {f['notes'].get('four') or '?'}")
+    if f["marks"].get("four") == "unfinished":
+        no.append(f"unfinished: {f['notes'].get('four') or '?'}")
     return no + holds(f, um, allow) + judge_due(f, um)
 
 
@@ -1242,6 +1257,10 @@ def next_step(f, um, allow=()):
         return "wait", "checks unread"
     if "merge" in f["labels"]:
         return "wait", "merge label on: the queue has it"
+    if f["depends_open"]:
+        return "wait", f"depends on {', '.join(f['depends_open'])}, still open"
+    if f["marks"].get("four") == "unmet" and not f["yes_head"]:
+        return "wait", f"a condition the user set is not met: {f['notes'].get('four') or '?'}"
     guards = sorted({LABEL_GUARDS.match(l)[1] for l in lines if LABEL_GUARDS.match(l)})
     if guards:
         return "you", (f"Rule: rule text and code change in one PR; red {', '.join(guards)} stays until the user's "
@@ -1262,8 +1281,6 @@ def next_step(f, um, allow=()):
     held = holds(f, um, allow)
     if held:
         return "you", "; ".join(held)
-    if f["marks"].get("four") == "unmet" and not f["yes_head"]:
-        return "wait", f"a condition the user set is not met: {f['notes'].get('four') or '?'}"
     f["judge"] = judge_due(f, um)
     if f["judge"]:
         return "wait", "; ".join(f["judge"])
@@ -1485,6 +1502,7 @@ def read_all(f, cards):
     if f["approved_at"] or "merge" in f["labels"]:
         read_yes(f)
     read_rendered(f)
+    read_depends(f)
     return f
 
 

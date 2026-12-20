@@ -1005,7 +1005,9 @@ class PrtTest(unittest.TestCase):
         both = dict(four="hold", note="Guard: x passes unasked; Money: each run costs $2")
         self.assertEqual(len(no(allow=("guard",), **both)), 1, "a second kind is not opened by the first")
         self.assertEqual(no(reviews=(("APPROVED", OWNER),), **held), [])
-        self.assertEqual(no(four="unmet", note="flash a board"), ["unmet: flash a board"])
+        unmet = dict(four="unmet", note="flash a board")
+        self.assertEqual(no(**unmet), ["a condition the user set is not met: flash a board"])
+        self.assertEqual(no(said_yes=True, **unmet), no(**unmet), "a yes to the PR does not meet the condition")
         self.assertEqual(no(four="unfinished", note="find out"), ["unfinished: find out"])
         # a yes to an earlier head answers no judgment of this one: it never saw what came after
         old = ("APPROVED", OWNER, "a" * 40)
@@ -1045,6 +1047,11 @@ class PrtTest(unittest.TestCase):
             self.assertIn("not the owner", got[0])
         labeller = ("O", "User")
         self.assertEqual(no(labels=("merge",), **held), [])
+        # a fork's code waits for the user's yes, and the yes lets it through
+        f = mod.facts("o/r", node(1) | {"isCrossRepository": True})
+        f["marks"] = {"four": "clear"}
+        self.assertEqual(mod.unattended(f, um), ["Risk: merges code from me's fork, which CI's review never reads"])
+        self.assertEqual(mod.unattended(f, um, True), [])
         # unfinished, whatever config or the user's yes says
         for kw in ({"draft": True}, {"labels": ("blocked",)}, {"ci": "FAILURE"}, {"ci": "PENDING"},
                    {"mergeable": "CONFLICTING"}, {"threads": (BOT,)}, {"threads": (HUMAN,)},
@@ -1107,9 +1114,29 @@ class PrtTest(unittest.TestCase):
         self.prt("release", f"{REPO}#9", sid, env=env)
         self.assertEqual(step()[0], "wait")
         self.assertIn(UNJUDGED, step()[1])
-        # a condition of the user's is nobody's to merge past, and not a question for them
+        # a condition of the user's is nobody's to merge past, and not a question for them, on a release too
         self.judge(9, "unmet", "flash a board before merging", env=env)
         self.assertEqual(step(), ("wait", "a condition the user set is not met: flash a board before merging"))
+        self.judge(13, "unmet", "flash a board before merging", env=env)
+        f = self.plan(f"{REPO}#13", "--dry-run", env=env)[13]
+        self.assertEqual((f["next"], f["why"]), step())
+
+    def test_12c_a_pr_waits_for_the_ones_it_depends_on(self):
+        mod = load_prt()
+        states = {"repos/o/r/pulls/7": "closed", "repos/o/r/pulls/8": "open", "repos/o/s/pulls/9": "closed"}
+        def sh(args, stdin=None, check=True):
+            out = states.get(args[2], "")
+            return types.SimpleNamespace(returncode=0 if out else 1, stdout=out, stderr="")
+        mod.sh = sh
+
+        def step(*refs):
+            f = mod.read_depends(mod.facts("o/r", node(1, body="".join(f"Depends-On: {r}\n" for r in refs))))
+            f["marks"] = {"four": "clear"}
+            return mod.next_step(f, CONFIG["unattended_merge"]), mod.unattended(f, CONFIG["unattended_merge"], True)
+        self.assertEqual(step("#7", "o/s#9", "https://github.com/o/r/pull/7"), (CLEAR, []))
+        for open_ in ("#8", "#404", "nonsense"):  # open, unreadable, not a reference
+            self.assertEqual(step("#7", open_), (("wait", f"depends on {open_}, still open"),
+                                                 [f"depends on {open_}, still open"]), open_)
 
     def test_14_every_read_the_gate_uses_fails_closed(self):
         """A failed call, a missing key, a list cut short or an odd type leaves the PR not merge, saying what."""
