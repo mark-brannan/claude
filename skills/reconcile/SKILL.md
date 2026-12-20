@@ -66,7 +66,9 @@ that's a `/agora` card.
   naming what superseded it. Never reword or delete the body.
 - **"Pending:" tail with no contract:** don't resolve it — rewrite it as a
   proper card with input (the exact question) and output type (a card's brief
-  by `work-item brief <id> -`; a memo's tail as a new card with `work-item
+  by step 4 of
+  [Rewriting a card's brief](../card-write/lifecycle.md#rewriting-a-cards-brief),
+  its holder checked as under Output; a memo's tail as a new card with `work-item
   create`, title quoted as `/sweep` quotes a value), or hand it to `/agora`
   if it needs judgment now.
 - **Blocked issue whose blocker is closed or dated past:** relabel `ready`,
@@ -76,7 +78,6 @@ that's a `/agora` card.
 
 Under 15 lines: what was checked (counts, not a list) and how many the cap left, what was corrected
 and its proof link, what's left as a `/agora` candidate. A card a live session
-holds (the holder column of `work-item list --all`) is reported, not edited:
-`brief` does not check the holder, so you do. Board corrections are item files the Stop
+holds (the holder column of `work-item list --all`) is reported, not edited. Board corrections are item files the Stop
 hook commits, so their proof is the link in the brief; commit memo corrections in
 the state repo with the `gh` evidence in the commit message.

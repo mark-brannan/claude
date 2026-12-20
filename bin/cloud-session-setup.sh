@@ -131,6 +131,7 @@ lib/status.py
 lib/pr_record.py
 lib/needs_a_hand.py
 lib/board_page.py
+lib/pr_attention.py
 lib/cards.py
 lib/view_server.py
 lib/try_it.py
