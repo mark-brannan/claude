@@ -1385,3 +1385,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t052449z
 - PR attention bands: 60 and over reads as needing the owner, under 40 as not, confidence under 65 as unsure Undo: limits.pr_attention in config.json ([#659](https://github.com/mark-brannan/claude/pull/659))
+
+### 20261220t052704z
+- prt requests asks for the owner's review on parked PRs too, since agents have stopped on them Undo: drop park from THEIRS in bin/prt ([#658](https://github.com/mark-brannan/claude/pull/658))
