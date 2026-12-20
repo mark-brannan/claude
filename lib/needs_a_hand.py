@@ -225,8 +225,8 @@ def bridge_items(home, now):
     if isinstance(ran, bool) or not isinstance(ran, (int, float)) or not 0 < ran < 1e11:
         return [item("jobs", src, f"{shown} is unreadable", key="badrun", scope=sc)]
     if now - ran > BRIDGE_QUIET:
-        return [item("jobs", src, f"the Joplin bridge has gone quiet: no run since {time.strftime('%H:%M', time.gmtime(ran))}"
-                                  f" UTC on {_day(ran)}", key="quiet", scope=sc, since=ran + BRIDGE_QUIET)]
+        return [item("jobs", src, f"gone quiet: no run since {time.strftime('%H:%M', time.gmtime(ran))} UTC {_day(ran)}",
+                     key="quiet", scope=sc, since=ran + BRIDGE_QUIET)]
     return []
 
 

@@ -182,7 +182,7 @@ class Bridge(Base):
 
     def test_a_stale_run_prints_the_line(self):
         self.bridge(NOW - 16 * 60)
-        self.assertEqual(self.quiet(), ["the Joplin bridge has gone quiet: no run since 07:44 UTC on 2027-01-15"])
+        self.assertEqual(self.quiet(), ["gone quiet: no run since 07:44 UTC 2027-01-15"])
 
     def test_missing_file_waits_out_a_grace_then_shows(self):
         self.job("joplin-git-bridge")
@@ -192,7 +192,7 @@ class Bridge(Base):
 
     def test_unreadable_file_is_an_item(self):
         self.job("joplin-git-bridge")
-        for bad in ("not json", "[]", json.dumps({"ran": "yesterday"}), json.dumps({"workspaces": []})):
+        for bad in ("not json", "[]", json.dumps({"ran": "yesterday"}), '{"ran": NaN}', '{"ran": -Infinity}', '{"ran": 1800000000000}', json.dumps({"workspaces": []})):
             self.run_file(bad)
             self.assertEqual(self.quiet(), ["~/.local/state/joplin-git-bridge/last-run.json is unreadable"], bad)
 
