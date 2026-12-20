@@ -32,12 +32,30 @@ the batch exactly as proposed, cards and the issues the proposal showed:
   file, and the user's yes covers that number (2026-10-22; before it,
   at most one a session, 2026-10-01); the issue guards hold the line
   beyond that;
+- a plain yes takes, in pencil, the pick of each agora question the screen
+  listed (one a card owned `human-ruling` asks), unless the user leaves out
+  all the items resting on it. A direct answer to any agora question, listed
+  or not, counts the same and wins over the pick. Each is used at once and
+  logged on its card, which stays open:
+  `~/.claude/bin/work-item log <id> answered=<YYYY-MM-DD> 'evidence=<GitHub link to the proposal>' "pencil: $answer"`
+  with `$answer` in the user's words, quoted as `/sweep` quotes a value. On a
+  card with several questions it names each one answered, with `answered=part`
+  while one is open; a later line repeats those still in pencil, each with its
+  date and link. Only the next agora records an answer as a ruling and closes
+  the card. A question answered neither way (not listed, no pick, "not A1", an
+  unattended run) stays open. Items resting on it are not filed, nor any an
+  answer rules out. The reply names each pencil answer, that the next agora
+  confirms it, each question still open, and each item not filed; an agent
+  filing for that session is given the user's reply and hands this back;
 - an item vetoed, or held on a new word (§4.5), is not filed, and the
   proposal says so.
 
 The parent is the batch, not a session's work: the driver below claims it
 and no child's session marks it done. An item that rests on pencil says which, in
-the record's words, on its card. Record what was filed in the proposal file
+the record's words, on its card. One resting on an agora question also names
+that question's card, where the worker that opens its PR logs it:
+`~/.claude/bin/work-item log <question's card> 'built=<PR link>'`.
+Record what was filed in the proposal file
 (the parent and each child by its printed id), then:
 
 ```bash

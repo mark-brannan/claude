@@ -311,8 +311,13 @@ Show the proposal and stop. Nothing is claimable before the user's yes.
 
 Ask which items to take; all is the default, and one word takes it. A
 reply may instead name items to take, items to leave out, or both, in
-plain words; read it as said. An item over 150 words is split before it
-is shown. Measure with `wc -w` from the
+plain words; read it as said. The plan's agora questions, every question of
+each card owned `human-ruling`, are listed apart and numbered (A1, A2), each
+with its pick, under the words "a plain yes takes these picks in pencil; the
+next agora confirms them". One without a pick says it stays open. One answered
+while the plan is held is logged by [on-the-yes.md](on-the-yes.md)'s bullet,
+and nothing is filed. An item over 150 words is split before it is shown.
+Measure with `wc -w` from the
 work-items heading to the next heading of its level or higher, so an
 item's own `###` heading counts inside the section, not as its end. Count as
 [brief.md](../agora/brief.md) counts, and say the count.
