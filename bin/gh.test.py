@@ -8,6 +8,7 @@
 # session's fallback to the human says so in one stderr line. AGENT_BOT_OFF=0
 # is the escape unset. A failed mint fails the call; it never falls back to
 # the user.
+import json
 import os
 import shutil
 import subprocess
@@ -49,6 +50,28 @@ class Shim(unittest.TestCase):
 
     def test_a_session_with_the_secret_runs_as_the_app(self):
         self.assertEqual(self.gh("pr", "comment", "1", "--body", "x")[1], "agent pr comment 1 --body x")
+
+    def notes(self):
+        return [json.loads(l) for p in sorted((self.T / ".local/state/github-limits/calls").glob("*.jsonl")) for l in p.read_text().splitlines()]
+
+    def test_a_call_is_noted_by_tool_and_subcommand_never_its_text(self):
+        tool = self.T / "prt"
+        tool.write_text("import subprocess\nsubprocess.run(['gh', 'api', 'graphql', '-f', 'query=SECRET'])\n")
+        subprocess.run(["python3", str(tool)], env={**self.env, "GH_TOKEN": "ghs_x"}, check=True, capture_output=True)
+        self.gh("pr", "list", GH_TOKEN="t")
+        self.gh("api", "rate_limit", GH_TOKEN="t")
+        got = [(n["who"], n["caller"], n["call"]) for n in self.notes()]
+        self.assertEqual(got[0], ("app", "prt", "api graphql"))
+        self.assertEqual([(g[0], g[2]) for g in got[1:]], [("user", "pr list")], "reading the limit spends nothing")
+        self.assertNotIn("SECRET", json.dumps(self.notes()))
+
+    def test_a_call_the_app_makes_is_noted_once_by_the_second_pass(self):
+        self.gh("pr", "list")
+        self.assertFalse((self.T / ".local").exists(), "gh-agent runs the shim again with its token")
+
+    def test_gh_runs_when_the_note_cannot_be_written(self):
+        (self.T / ".local").write_text("a file in the way")
+        self.assertEqual(self.gh("pr", "list", GH_TOKEN="t")[1], "user pr list")
 
     def test_who_the_user_is_and_merging_stay_the_users(self):
         self.assertEqual(self.gh("api", "user", "--jq", ".login")[1], "user api user --jq .login")

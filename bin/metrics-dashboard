@@ -2,8 +2,8 @@
 # metrics-dashboard -- render the metrics SQLite file (see metrics-db) as one
 # self-contained HTML page: inline SVG, no scripts, no network, so it opens
 # from file://, survives being mailed to a phone, and reads the same in the
-# dark. Six tabs, switched by CSS radios: an overview of one number per aim, then
-# the charts behind each (your time, decisions and friction, work landed, cost),
+# dark. Seven tabs, switched by CSS radios: an overview of one number per aim, then
+# the charts behind each (your time, decisions and friction, work landed, cost, GitHub API),
 # and the board's cards by owner (lib/cards.py).
 # What each figure means: docs/metrics-dashboard-spec.md.
 #
@@ -100,7 +100,7 @@ def lines(title, keys, series, every=7, unit="", right=None, ycap=None, ystep=No
     marks: [(key, label)] drawn as dotted verticals under the lines."""
     vmax = max([v for _, s in series for v in s.values() if v is not None] or [0])
     tk = [round(i * ystep, 2) for i in range(round(ycap / ystep) + 1)] if ycap else None  # a fixed, fine axis; values above it ride the top edge
-    g, y, pw, ph, top = frame(keys, vmax, every, tk, (lambda t: f"${t:,.2f}") if ycap else (lambda t: "$" + fmt(t)) if unit == "$" else fmt)
+    g, y, pw, ph, top = frame(keys, vmax, every, tk, (lambda t: f"{t:.0f}%") if unit == "%" and ycap else (lambda t: f"${t:,.2f}") if ycap else (lambda t: "$" + fmt(t)) if unit == "$" else fmt)
     n = max(len(keys), 1); xs = lambda i: ML + pw * (i + 0.5) / n
     body = [g, marks_svg(keys, marks, n, pw, ph)]
     for si, (name, s) in enumerate(series):
@@ -264,9 +264,9 @@ def kpi(aim, label, vals, tab, unit="", good="down", nd=1):
     return (f'<label class="kpi" for="tab-{tab}"><span class="aim">{html.escape(aim)}</span><b>{fmt(now)}{unit}</b>'
             f'<span>{html.escape(label)}</span>{delta(now, prev, good)}{spark([r(v) for v in vals])}</label>')
 
-# Tabs in order: (id, label). The overview's cards point into the other four.
+# Tabs in order: (id, label). The overview's cards point into the others.
 TABS = [("overview", "Overview"), ("time", "Your time"), ("friction", "Decisions & friction"),
-        ("work", "Work landed"), ("cost", "Cost"), ("cards", "Cards")]
+        ("work", "Work landed"), ("cost", "Cost"), ("api", "GitHub API"), ("cards", "Cards")]
 
 # --- data ----------------------------------------------------------------------
 def days(n, end):
@@ -308,6 +308,42 @@ def session_minutes(rows):
             continue
         out[r["host"]].update(range(a, b + 1))
     return out
+
+def quota_figs(q, today):
+    """GitHub API budgets: (tiles, figures, peak) where peak(lo, hi) is the highest share, in
+    percent, any one budget reached on those days; None with no reading. Meaning: the spec."""
+    if not q("select 1 from sqlite_master where name='gh_quota'"):
+        return [], [], lambda lo, hi: None
+    peak = lambda lo, hi: q("select max(100.0 * used / cap) from gh_quota where substr(at,1,10) between ? and ?", lo, hi)[0][0]
+    ago = lambda n: (today - dt.timedelta(days=n)).isoformat()
+    near = lambda lo, hi: q("select count(distinct substr(at,1,13)) from gh_quota where used >= 0.8 * cap and substr(at,1,10) between ? and ?", lo, hi)[0][0]
+    whole = lambda v: None if v is None else round(v)
+    blind = lambda lo, hi: q("select 100.0 * sum(case when calls = 0 then points else 0 end) / nullif(sum(points), 0) from gh_quota_use where substr(at,1,10) between ? and ?", lo, hi)[0][0]
+    tiles = [tile("highest share of an hourly budget, 7d", whole(peak(ago(6), ago(0))), whole(peak(ago(13), ago(7))), unit="%"),
+             tile("hours with a budget 80% gone, 7d", near(ago(6), ago(0)), near(ago(13), ago(7))),
+             tile("spent by something not seen on this machine, 7d", whole(blind(ago(6), ago(0))), whole(blind(ago(13), ago(7))), unit="%")]
+    budgets = [("app", "graphql"), ("app", "core"), ("user", "graphql"), ("user", "core")]
+    label = lambda who, res: f"{'agent App' if who == 'app' else 'you'}, {'REST' if res == 'core' else 'GraphQL'}"
+    hkeys = [f"{ago(d)}T{h:02d}" for d in range(6, -1, -1) for h in range(24)]
+    dkeys = [ago(d) for d in range(55, -1, -1)]
+    def share(width, lo):
+        rows = q(f"select substr(at,1,{width}) k, who, resource, max(100.0 * used / cap) v from gh_quota where at >= ? group by 1,2,3", lo)
+        return [(label(*b), {r["k"]: round(r["v"], 1) for r in rows if (r["who"], r["resource"]) == b}) for b in budgets]
+    who_rows = q("select caller, who, resource, sum(calls) n, sum(points) p from gh_quota_use where at >= ? group by 1,2,3 order by p desc limit 15", ago(6))
+    cap = {(r["who"], r["resource"]): r["cap"] for r in q("select who, resource, max(cap) cap from gh_quota group by 1,2")}
+    hot = q("select substr(at,1,13) k, who, resource, sum(points) p from gh_quota_use where at >= ? group by 1,2,3 order by p desc limit 8", ago(6))
+    def callers(r):
+        top = q("select caller, sum(calls) n, sum(points) p from gh_quota_use where substr(at,1,13) = ? and who = ? and resource = ? group by 1 order by p desc limit 3", r["k"], r["who"], r["resource"])
+        return ", ".join(f"{t['caller']} {fmt(round(t['p']))}" + (f" in {t['n']} calls" if t["n"] else "") for t in top)
+    return tiles, [
+        lines("Highest share of each hourly budget used, by hour, last 7 days (UTC)", hkeys, share(13, ago(6)), every=24, unit="%", ycap=100, ystep=20),
+        lines("Highest share of each hourly budget used, by day", dkeys, share(10, ago(55)), unit="%", ycap=100, ystep=20),
+        table_card("Who spent it, last 7 days", ["caller", "budget", "calls", "points, estimated", "points per call"],
+                   [(r["caller"], label(r["who"], r["resource"]), fmt(r["n"]), fmt(round(r["p"])), f"{r['p'] / r['n']:.1f}" if r["n"] else "–") for r in who_rows], labels=2),
+        table_card("Heaviest hours, last 7 days (UTC)", ["hour", "budget", "top callers, by estimated points", "points", "of the budget"],
+                   [(r["k"].replace("T", " ") + "h", label(r["who"], r["resource"]), callers(r), fmt(round(r["p"])),
+                     f"{100 * r['p'] / cap[(r['who'], r['resource'])]:.0f}%") for r in hot], labels=3),
+    ], peak
 
 def ratio_bar(r):
     """actual ÷ estimate on a log scale, 1× in the middle, ±10× at the ends:
@@ -745,6 +781,9 @@ def build(db, out, ndays):
         ("cost", tile("context per turn, 7d", r0(per_turn(a7, b7)), r0(per_turn(a14, b14)), unit="k", good="down")),
     ]
 
+    quota_tiles, quota_charts, quota_peak = quota_figs(q, today)
+    tiles += [("api", t) for t in quota_tiles]
+
     # overview: one number per aim, over twelve 7-day windows ending today ---------
     W12 = [((today - dt.timedelta(days=7 * k + 6)).isoformat(), (today - dt.timedelta(days=7 * k)).isoformat()) for k in range(11, -1, -1)]
     def dsum(sql, lo, hi): return q(sql, lo, hi)[0][0] or 0
@@ -766,6 +805,7 @@ def build(db, out, ndays):
         kpi("What lands", "PRs merged, 7d", over(merged_in), "work", good=None, nd=0),
         kpi("Your words", "words you typed per merged PR, 7d", over(words_per_pr), "work", nd=0),
         kpi("Cost", "API-equivalent $, 7d", over(lambda lo, hi: dsum(S7 % "sum(cost_usd)", lo, hi)), "cost", nd=0),
+        kpi("GitHub API", "highest share of an hourly budget, 7d", over(quota_peak), "api", "%", nd=0),
     ]
     merged_w = {r["w"]: (r["agent"] or 0) + (r["other"] or 0) for r in merged}
     words_pr_w = {r["w"]: round(r["wd"] / merged_w[r["w"]]) for r in typing_w if merged_w.get(r["w"]) and r["wd"]}
@@ -838,6 +878,7 @@ def build(db, out, ndays):
             lines("Commits per prompt, weekly", wkeys, [("commits/prompt", per_prompt("cm", 1, 2))], every=4),
         ],
         "ci": ci_figs,
+        "api": quota_charts,
         "cost": model_charts + [
             areas("API-equivalent $ per week, by model, last 13 whole weeks (91 days)", w90, model_series, every=1, wide=True),
             lines("API-equivalent $ per merged PR, weekly mean", w90, [pr_cost], every=4),
@@ -876,11 +917,16 @@ def build(db, out, ndays):
         "agent": "A touch is one typed prompt. A PR's touches are the prompts typed into every session that committed on its branch. Words per merged PR divides all words typed in the week by the PRs merged in it.",
         "cost": cost_note + "Dollars are the Stop hook's estimate at API list price, pricing each session's four token counts per model (hooks/session-metrics.jq): a weight for comparing sessions, models and weeks, not a bill. A sub-agent's spend lands on its own model. Cold context and context per turn are split by session length, because a one-shot fixer and a long sitting are different work and their mean says nothing about either. Cold context is the share of context tokens written to the cache instead of re-read from it; a write is priced far above a re-read, and a gap past the cache window makes the next turn cold for the whole context. A merged PR's dollars are those of the sessions that committed on its branch, each session's figure split evenly across the branches it committed on; PRs with no session are left out of the mean.",
         "ci": ci_note,
+        "api": ("GitHub gives each identity an hourly budget, one for REST and one for GraphQL; you and the agent App each have both, and every machine "
+                "and session shares them. The readings are GitHub's own (github-meter, every five minutes). Who spent it is an estimate: the points "
+                "used between two readings, split evenly over the gh calls this machine made in between. High points per call is the mark of an "
+                "overpriced query. Points with no call here came from another machine, CI or an MCP server. This page is as old as its build time; "
+                "a budget running out right now is said at session start."),
     }
     titles = {"open": "Open work", "sessions": "Sessions", "friction": "Friction", "decisions": "Decisions", "flow": "Decision flow",
-              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks"}
+              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks", "api": "GitHub API budgets"}
     layout = {"time": ["sessions", "typing", "input", "estimates", "agent_estimates"], "friction": ["friction", "decisions", "flow"],
-              "work": ["open", "agent"], "cost": ["cost", "ci"]}
+              "work": ["open", "agent"], "cost": ["cost", "ci"], "api": ["api"]}
     figs["cost"].insert(0, lanes.window_html(db, model_name))
     section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid">{"".join(figs[k])}</div>'
     win = lanes.window_html(db, model_name)
@@ -930,7 +976,7 @@ svg.spark {{ width:100%; height:32px; margin-top:6px }} .spark path {{ fill:none
 h2 {{ font-size:16px; margin:24px 0 2px }} .note {{ margin:0 0 10px; font-size:12px }}
 .cols {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr)); gap:16px; align-items:start }}
 .grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px }}
-#p-cost .grid {{ grid-template-columns:repeat(auto-fill,minmax(min(100%,640px),1fr)) }}
+#p-cost .grid, #p-api .grid {{ grid-template-columns:repeat(auto-fill,minmax(min(100%,640px),1fr)) }}
 figure {{ margin:0; background:var(--surface); border:1px solid var(--grid); border-radius:6px; padding:10px 12px 8px }}
 figcaption {{ font-size:13px; color:var(--ink2); margin-bottom:4px }} svg {{ width:100%; height:auto; display:block; overflow:visible }}
 .grid line {{ stroke:var(--grid); stroke-width:1 }} line.base {{ stroke:var(--base) }} .ax {{ fill:var(--muted); font-size:10px }} .lbl {{ fill:var(--ink2); font-size:10px }} .pl {{ fill:var(--ink); font-size:20px }}

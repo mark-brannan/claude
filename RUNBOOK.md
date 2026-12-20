@@ -516,6 +516,24 @@ NucBoxK12, 2026-11-06, mostly GitHub calls):
 `spend --refresh` does the same GitHub load and harvest of CI review artifacts, so a grind
 walk's `spend --by pr --refresh` shows the CI cost of PRs opened since the last scheduled run.
 
+## See what is using the GitHub API quota
+
+The metrics page's GitHub API tab: how near each hourly budget came to running
+out, which tool spent it, and the heaviest hours. A budget running out now is
+said at session start. For a reading this minute:
+
+```bash
+github-meter
+```
+
+`github-meter` runs every five minutes from dotfiles' `~/.config/jobs` and costs no
+quota. The `gh` shim notes each call's tool and subcommand, never its arguments, in
+`~/.local/state/github-limits/calls/`; both are local to the machine and kept 100 days.
+A call that skips the shim (an MCP server, CI, another machine) shows as "not seen on
+this machine". Thresholds are in `lib/ghquota.py`.
+
+Verify: `cron-jobs status` shows `github-meter` at exit 0.
+
 ## See the board's cards
 
 `cards-page` prints every board card as one dark HTML page, read live from the

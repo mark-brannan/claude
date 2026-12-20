@@ -145,6 +145,10 @@ class DashboardFixture(unittest.TestCase):
         cx.execute("insert or replace into meta values ('gh_refreshed_at', '2026-01-01T00:00:00Z')")
         # Pencil calls as metrics-db reads them off a decisions branch: three now, one in the 28 days before.
         cx.executemany("insert into pencil values (?, 'acme/widgets', 'a call')", [(day(1),), (day(2),), (day(3),), (day(40),)])
+        # One heavy caller, one light, and spend nothing here made.
+        cx.executemany("insert into gh_quota values (?, 'app', 'graphql', ?, 6550)", [(day(1), 5895), (day(2), 100)])
+        cx.executemany("insert into gh_quota_use values (?, 'app', 'graphql', ?, ?, ?)",
+                       [(day(1), "greedy-tool", 10, 5300.0), (day(1), "light-tool", 50, 50.0), (day(1), "not seen on this machine", 0, 545.0)])
         cx.commit()
         cx.close()
         cls.run_result = subprocess.run([sys.executable, str(DASH), "--db", str(cls.db), "--out", str(cls.out)],
@@ -203,6 +207,13 @@ class RenderTest(DashboardFixture):
             if small: self.assertIn('class="flat"', small)
         self.assertIn('class="flat"', md.delta(3, 1, None))
         self.assertIn('class="good"', md.delta(3, 1, "up"))
+
+    def test_github_api_names_the_share_used_and_the_dear_caller(self):
+        panel = self.page.split('id="p-api"')[1].split('id="p-cards"')[0]
+        self.assertIn("<b>90%</b><span>highest share of an hourly budget, 7d", panel)
+        self.assertIn("<b>9%</b><span>spent by something not seen on this machine", panel)
+        self.assertIn('<td>greedy-tool</td><td>agent App, GraphQL</td><td class="num">10</td><td class="num">5,300</td><td class="num">530.0</td>',
+                      panel.replace("class=num", 'class="num"'))
 
     def test_every_tab_label_points_at_a_radio_and_a_panel(self):
         for t in re.findall(r'<label for="tab-(\w+)">', self.page):
