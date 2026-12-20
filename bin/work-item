@@ -73,6 +73,7 @@
 # and is its, as this clone's copy of origin reads it, whatever the registry
 # here says; a lease that cannot be read keeps the hour's window.
 # Python 3 stdlib only.
+import contextlib
 import os
 import re
 import subprocess
@@ -321,7 +322,19 @@ class LeaseSnapshot:
         return lib, lease.secs, out
 
 
-_SNAP = None  # a LeaseSnapshot while `list` runs, else None
+_SNAP = None  # a LeaseSnapshot while a listing runs, else None
+
+
+@contextlib.contextmanager
+def listing():
+    """Within the block, lease checks read one snapshot; cleared on the way
+    out, so nothing after a listing (a claim, a renew) reads stale leases."""
+    global _SNAP
+    _SNAP = LeaseSnapshot()
+    try:
+        yield
+    finally:
+        _SNAP = None
 
 
 def minutes(key, env):
@@ -593,8 +606,12 @@ HOME = re.compile(r"([\w.-]+)/([\w.-]+)#(\d+)")
 
 def open_homed(home, every=False):
     """The folded items whose home is <home>: not done or closed, unless every."""
-    global _SNAP
-    _SNAP = LeaseSnapshot()
+    with listing():  # read whole, so the snapshot is gone before the caller acts
+        return list(_open_homed(home, every))
+
+
+def _open_homed(home, every):
+    """open_homed's loop, a generator."""
     d = items_dir()
     cutoff = iso(time.time() - stale_secs())
     for p in sorted(d.glob("*.md")) if d.is_dir() else []:
@@ -661,8 +678,11 @@ def list_items(args):
     on it would (Item.move)."""
     if args not in ([], ["--all"]):
         die("list takes only --all")
-    global _SNAP
-    _SNAP = LeaseSnapshot()
+    with listing():
+        _list_items(args)
+
+
+def _list_items(args):
     d = items_dir()
     cutoff = iso(time.time() - stale_secs())
     for p in sorted(d.glob("*.md")) if d.is_dir() else []:
