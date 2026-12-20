@@ -319,7 +319,13 @@ class Knobs:
         self.friction_turns = self.number("METRICS_FRICTION_TURNS", 20)
         # Model-facing ladders, separate from the screen ones: the screen line
         # is a glance, the injection an instruction. Edge-triggered alike.
-        self.model_context_lines = self.ladder("METRICS_MODEL_CONTEXT_LINES", "105000 125000 175000 200000")
+        self.model_context_lines = self.ladder("METRICS_MODEL_CONTEXT_LINES", "150000 200000")
+        # At this rung the line asks the agent to ask the user, once, whether
+        # to hand off; nothing repeats after it.
+        self.model_context_ask_at = self.number("METRICS_MODEL_CONTEXT_ASK_AT", 200000)
+        # A batch driver's own ladder: its rungs are its relay signal, so they
+        # stay low when the plain session's move.
+        self.driver_context_lines = self.ladder("METRICS_DRIVER_CONTEXT_LINES", "105000 125000 175000 200000")
         self.model_context_step = self.number("METRICS_MODEL_CONTEXT_STEP", 50000)
         # Tool calls of silence after a context rung was raised and not acted
         # on, before it is said again: the engine's one deliberate repeat. 0 disables.
@@ -562,6 +568,8 @@ class Hook:
         self.m_sit_said = num(nag.get("model_sitting_said"), self.m_sit_at)
         self.m_ctx_tools = num(nag.get("model_context_tools"))
         self.m_ctx_hushed = num(nag.get("model_context_hushed"))
+        # -1: a nag file from before the count existed, seeded by count_turn.
+        self.turns = num(nag.get("turns"), -1)
         self.bed_warn_at = num(nag.get("bed_warn_at"))
         self.bed_past_at = num(nag.get("bed_past_at"))
         if self.tl_sitting != self.sit_start:
@@ -632,6 +640,7 @@ class Hook:
                 "late_nagged": self.late_nagged, "model_context_at": self.m_ctx_at,
                 "model_sitting_at": self.m_sit_at, "model_sitting_said": self.m_sit_said,
                 "model_context_tools": self.m_ctx_tools, "model_context_hushed": self.m_ctx_hushed,
+                "turns": self.turns,
                 "bed_warn_at": self.bed_warn_at, "bed_past_at": self.bed_past_at}))
         finally:
             if not self.nag_locked:
@@ -959,6 +968,7 @@ class Hook:
             soft("held", self.deliver_held)
         soft("clock", self.local_clock)
         if is_prompt:
+            soft("turn", self.count_turn)
             soft("wind", self.wind_clock)
         elif self.event == "stop":
             self.stamp_time_last([self.crossf] if os.path.isfile(self.crossf) else [],
@@ -1000,6 +1010,17 @@ class Hook:
         self.l_eve = local.strftime("%Y-%m-%d")
         if local.hour < k.night_end_hour:
             self.l_eve = at(self.now_ts - 86400, self.ltz).strftime("%Y-%m-%d")
+
+    def count_turn(self):
+        """The session's turn number: one per prompt the user typed, counted
+        here as it arrives, since the transcript may not hold it yet. Shown in
+        a curia sitting, and on the `/curia` prompt that opens one, which
+        arrives before the skill writes LIVE."""
+        if self.turns < 0:
+            self.turns = num(obj(self.metrics.get("session")).get("user_turns")) if os.path.isfile(self.nagf) else 0
+        self.turns += 1
+        if self.curia_live or re.match(r"\s*/curia\s+\S", self.prompt):
+            self.sys_lines.append(f"🏛 turn {self.turns}")
 
     def wind_clock(self):
         """The sitting clock is wound by prompts and nothing else: a Stop fires
@@ -1066,7 +1087,11 @@ class Hook:
         # event that crossed it (dotfiles#282). On can_inject, not is_prompt:
         # context climbs while the model works, and a rung crossed mid-turn is
         # the moment worth saying so.
-        r = rung_of(k.model_context_lines, k.model_context_step, ctx)
+        # The driver scan runs only once the lowest rung of either ladder is
+        # behind, so a small session never pays for it.
+        low = min(k.driver_context_lines + k.model_context_lines, default=0)
+        lines = k.driver_context_lines if ctx >= low and self.driver else k.model_context_lines
+        r = rung_of(lines, k.model_context_step, ctx)
         if self.event in ("prompt", "userpromptsubmit"):
             # The hush is read again each prompt: a curia that closed or a
             # claim that ended gets its line on the next turn.
@@ -1080,13 +1105,17 @@ class Hook:
                 # relay signal (pickup skill, "the driver relays").
                 self.model_lines.append(f"Context at {kfmt(ctx)}, past {kfmt(r)}: "
                                         "relay the driver now (pickup skill).")
+            elif self.m_ctx_at < k.model_context_ask_at <= r:
+                self.model_lines.append(f"Context at {kfmt(ctx)}, past {kfmt(r)}: ask the user once, with "
+                                        "AskUserQuestion, whether to hand off; unless the answer is yes, carry on "
+                                        "and do not ask again.")
             elif self.m_ctx_at == 0:
                 self.model_lines.append(f"Context at {kfmt(ctx)}, past {kfmt(r)}: a stopping point is due.")
             else:
                 self.model_lines.append(f"Context at {kfmt(ctx)}, past {kfmt(r)} "
                                         f"(last offered at {kfmt(self.m_ctx_at)}).")
             self.m_ctx_at, self.m_ctx_tools = r, 0
-        elif self.event == "posttooluse" and self.m_ctx_at > 0 and k.model_context_repeat > 0:
+        elif self.event == "posttooluse" and 0 < self.m_ctx_at < k.model_context_ask_at and k.model_context_repeat > 0:
             # The one deliberate repeat: a rung raised and not acted on is said
             # again after model_context_repeat tool calls, since a long
             # autonomous run can burn a rung without ever reaching a prompt.

@@ -259,8 +259,22 @@ curia sitting, nothing nags the model: no context line or its repeat, no
 sitting line, and the Stop block never asks for a hand-off, whatever armed it.
 Crossings are still counted and recorded, and the block still shows them:
 hush is about what reaches the model, never the record. One line gets
-through to a driver: at each model context rung, once, "relay the driver now"
-(the pickup skill says how); it has no repeat.
+through to a driver: at each rung of its own context ladder, once, "relay the
+driver now" (the pickup skill says how); it has no repeat.
+
+**A context line is worth acting on when it fires.** The first rung sits well
+clear of where a session starts, so it speaks about the work and not the
+start. At a higher rung the agent asks the user, once, whether to hand off;
+the answer is the user's, and after it the repeat is silent.
+
+**A curia sitting shows its turn number on every turn.** A curia is expected
+to run long, so no context line reaches it. The screen says which turn it is
+instead: the exact count of prompts the user has typed in the session, shown
+as each one arrives. A dialog answer is not a turn.
+
+```
+🏛 turn 12
+```
 
 ## The sitting clock, and getting out of the chair
 
