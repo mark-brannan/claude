@@ -6,9 +6,10 @@ derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
 - 2026-12-20 — a finished PR merges by default, and reaches the maintainer
-  only with a choice their words do not settle, a change to what a rule
-  requires, a guard getting looser, or a release; a repo with a merge rule
-  of its own keeps it (space-weather's,
+  only with a choice their words do not settle (money, risk, legal and
+  people among them), a change to what a rule requires, a guard getting
+  looser, or a release, labelled with which it is and why; a repo with a
+  merge rule of its own keeps it (space-weather's,
   [claude#585](https://github.com/mark-brannan/claude/pull/585)), because
   PRs waited on the maintainer for the files they touched
   ([PR ownership](../rules/code.md#pr-ownership),

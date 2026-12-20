@@ -112,11 +112,17 @@ by default, without me, through the merge queue, unless I have said
 otherwise for that PR or that repo. It reaches me, and waits for my yes,
 only when it carries one of these four:
 
-1. a choice my words do not settle, about what people meet or what it
-   teaches them, or one that goes against something I have said;
+1. a choice my words do not settle, about money, risk, legal or people, or
+   about what people meet or what it teaches them, or one that goes against
+   something I have said;
 2. a change to what a rule requires;
 3. a guard getting looser;
 4. a release.
+
+Its first line names which one, and why: `Legal: links a GPL library into
+our MIT package`. The why is what would happen, and to whom or what. "May
+have legal implications" is a hedge, not a why; a PR with no better why
+carries none of the four.
 
 It is never sent to me for the files it touches, for being unfinished, or
 for an open ruling card I have already answered.
@@ -126,7 +132,7 @@ for an open ruling card I have already answered.
   strongly it needed my attention, and how confident that agent is. I read
   the scores as a sheet, worst mismatches first: a merge that should have
   reached me, a hold that need not have. The audit is ongoing and reads
-  these scores: it is how the four are tested.
+  these scores: it is how the four, and the labels, are tested.
 - **Threads before checks.** A running check or a long local suite is
   background: start it and work the threads while it runs. A running fixer
   job is the exception below: wait it out before you push.
