@@ -160,7 +160,7 @@ same for every plan:
 | `fix` | one fresh fixer, below, one push at most, then step 2 again; rounds and their cap are on-the-yes's "Reviews" |
 | `wait`, `own_review` true | the driver's own review, below, then step 2 again |
 | `wait` on checks pending or the CI review's fixer | step 2 again, however long CI takes: `pr-blockers --wait` is the wait |
-| `wait`, `judge` not empty | `/prt` §2's fresh agent for that judgment, once per head and per verdict it clears: an `unfinished` a round has worked asks for a new one; then step 2 again |
+| `wait`, `judge` not empty | `/prt` §2's fresh agent for that judgment, then step 2 again; once per head, and once more when a round has worked an `unfinished` |
 | any other `wait` | the child ends `waiting`, the `why` kept whole: outside the batch, as `/prt` §2's Stop has it |
 | `you`, `park` | the child ends `left`, the `why` kept whole |
 

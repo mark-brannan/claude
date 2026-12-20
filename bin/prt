@@ -207,8 +207,8 @@ LABELS = ("Money", "Risk", "Legal", "People", "What people meet", "What it teach
 # The kinds --allow may open for one run.
 ALLOWABLE = ("rule", "guard", "release")
 # "May have legal implications": a why that names no outcome.
-HEDGE = re.compile(r"\b(may|might|could|can|possibl[ey]|potential(ly)?)\b.{0,40}"
 HEDGE = re.compile(r"\b(may|might|could|possibl[ey]|potential(ly)?)\b.{0,40}"
+                   r"\b(implications?|concerns?|issues?|problems?|impacts?|consequences|ramifications)\b", re.I)
 
 
 def hold_of(line):

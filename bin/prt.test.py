@@ -1069,6 +1069,8 @@ class PrtTest(unittest.TestCase):
                 ("Legal: links a GPL library into our MIT package", ("Legal", "links a GPL library into our MIT package")),
                 ("what people meet:  the chart opens on night colours", ("What people meet", "the chart opens on night colours")),
                 ("Risk: a wrong key could let any site read the token", ("Risk", "a wrong key could let any site read the token")),
+                ("People: crew can no longer report issues from the app",
+                 ("People", "crew can no longer report issues from the app")),
                 ("Legal: may have legal implications", None), ("Money: potential cost concerns", None),
                 ("Legal:", None), ("looks risky", None), ("Taste: the font is thin", None), ("", None)):
             self.assertEqual(mod.hold_of(line), want, line)
