@@ -7,15 +7,16 @@ maintainer's words.
 
 - 2026-12-20 — a finished PR merges by default, and reaches the maintainer
   only with a choice their words do not settle, a change to what a rule
-  requires, a guard getting looser, or a release; every PR from now on is
-  scored as it goes, with a confidence, on whether it needed their
-  attention, and the scores are audited; a repo with a merge rule of its
-  own keeps it (space-weather's,
-  [claude#585](https://github.com/mark-brannan/claude/pull/585)), because PRs waited on the
-  maintainer for the files they touched, and a default to merge is safe
-  only while its misses are seen
+  requires, a guard getting looser, or a release; a repo with a merge rule
+  of its own keeps it (space-weather's,
+  [claude#585](https://github.com/mark-brannan/claude/pull/585)), because
+  PRs waited on the maintainer for the files they touched
   ([PR ownership](../rules/code.md#pr-ownership),
   [claude#657](https://github.com/mark-brannan/claude/pull/657)).
+- 2026-12-20 — every PR from now on is scored as it goes, with a
+  confidence, on whether it needed the maintainer's attention, and the
+  scores are audited, because a default to merge is safe only while its
+  misses are seen ([claude#657](https://github.com/mark-brannan/claude/pull/657)).
 
 - 2026-12-17 — work-item id: each item's id is made once, by its creator, and held,
   and the store refuses a second write of the same id; the same-second

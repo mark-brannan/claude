@@ -58,9 +58,8 @@ project-specific facts belong in that project's own CLAUDE.md.
   finished. Never wait to be asked, never leave a pushed branch without a
   PR. Draft or ready, reviewer or none, is yours to judge; `pr-blockers`
   printing nothing, with every condition I set on it met, is what says it
-  is finished. A branch opened this
-  way ends only one way: merged via PR, never folded back to main and
-  deleted.
+  is finished. A branch opened this way ends only one way: merged via PR,
+  never folded back to main and deleted.
 
 - **One idea, one PR.** A PR is where an idea gets worked out. Every
   iteration on it lands there until it merges, however many sessions work
@@ -109,9 +108,9 @@ project-specific facts belong in that project's own CLAUDE.md.
 
 A PR is yours until it is finished: `pr-blockers` prints nothing for it,
 not one line, and every condition I set on it is met. A finished PR merges
-by default, without me, unless I have said otherwise for that PR or that
-repo. It reaches me, and waits for my yes, only when it carries one of
-these four:
+by default, without me, through the merge queue, unless I have said
+otherwise for that PR or that repo. It reaches me, and waits for my yes,
+only when it carries one of these four:
 
 1. a choice my words do not settle, about what people meet, what it
    teaches them, or something I have said;
@@ -126,8 +125,8 @@ for an open ruling card I have already answered.
   merged or held, by an agent that did not write it: a number for how
   strongly it needed my attention, and how confident that agent is. I read
   the scores as a sheet, worst mismatches first: a merge that should have
-  reached me, a hold that need not have. The audit is ongoing: it is how
-  the four are tested.
+  reached me, a hold that need not have. The audit is ongoing and reads
+  these scores: it is how the four are tested.
 - **Threads before checks.** A running check or a long local suite is
   background: start it and work the threads while it runs. A running fixer
   job is the exception below: wait it out before you push.
@@ -164,9 +163,9 @@ for an open ruling card I have already answered.
   no more.
 - **What agents and bots need sits folded below,** in `<details>`, a blank
   line after `</summary>` so the headings render, each on its own line: Try
-  it, the `## Pencil:` list, goldens, pins,
-  measurements, and a `Head: <sha>` line naming the last push, so a head
-  that moves after hand-over shows on the PR page (dotfiles#286).
+  it, the `## Pencil:` list, goldens, pins, measurements, and a
+  `Head: <sha>` line naming the last push, so a head that moves after
+  hand-over shows on the PR page (dotfiles#286).
 - **The PR title is `area: summary`** ("skills: pickup reads the card
   first"), because a squash merge makes it the commit subject. A repo that
   releases with release-please (it has a `release-please-config.json`)
