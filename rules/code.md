@@ -109,21 +109,75 @@ project-specific facts belong in that project's own CLAUDE.md.
 A PR is yours until it is finished: `pr-blockers` prints nothing for it,
 not one line, and every condition I set on it is met. A finished PR merges
 by default, without me, through the merge queue, unless I have said
-otherwise for that PR or that repo. It reaches me, and waits for my yes,
-only when it carries one of these four:
+otherwise for that PR or that repo.
 
-1. a choice my words do not settle, about money, risk, legal or people, or
-   about what people meet or what it teaches them, or one that goes against
-   something I have said;
-2. a change to what a rule requires;
-3. a guard getting looser;
-4. a release.
+Whether a PR reaches me is a bright dividing line, and a miss on either
+side of it is a failure. A PR put in front of me that was not worth my time
+wastes the most valuable resource there is: that is toil, and harm. A PR
+that merges when it should have been brought to me for a decision is a
+failure too. Neither side is the safe one. The test for which is which is
+not exact; what follows is our best approximation of it, and hedging in
+either direction is a failure: holding one to be safe, or merging one to be
+done.
 
-Its body's first line names which one, and why: `Legal: links a GPL library
-into our MIT package`. The why is what would happen, and to whom or what.
-"May have legal implications" is a hedge, not a why: find out what would
-happen. Until you know, the PR is unfinished and stays yours; if it turns
-out to be nothing, it is none of the four.
+I see a change before it merges when what it does could matter and I don't
+already understand it. What it does, not which files it touches. A finished
+PR waits for me if any of these is true:
+
+1. **Serious.** It could do real harm before anyone stops it, counting how
+   bad and to how many.
+2. **Hidden.** It could do harm, however small, that we might never notice.
+3. **Surprising.** Its effect, good or bad, is larger than I knew, or
+   different from what I'd expect.
+4. **Drifted.** It isn't the version I agreed to: a qualifier added, a
+   point sharpened or watered down, whoever did it and however good the
+   reason. Or it undoes a choice I made earlier: the PR quotes that
+   choice, with its link. With none to quote, this doesn't apply.
+5. **Unknown.** Nobody can say how much, how many, or how we'd find out; or
+   a fact in it was never checked against its source.
+6. **It tells a story about people.** Words, names or pictures that
+   describe a people, a faith or a painful history, when someone could
+   fairly be hurt by them, including by what they leave out. The agent
+   names who, how they might read it, and what I've already said. It never
+   answers this by softening: blandness that blurs a truth or an injustice
+   is a harm too, so it brings the truest, strongest version. If it can't
+   name who would be hurt and how, this one doesn't apply. Its first-line
+   word is `People`.
+
+Otherwise it merges without me. My earlier yes covers 1, 2, 3, 5 and 6 only
+if I gave it knowing this impact; the PR quotes my words and what I'd been
+shown. Nothing covers drift but a new yes.
+
+A substantive change to governing text is not a seventh. That it is
+substantive tells you its potential for high impact and for surprise, so
+it helps decide whether one of the six fits. Either way it merges only on
+my yes to that wording, as the standing orders say. A yes I already gave
+is that yes: to the wording itself, or to a scoped change delivered
+exactly as agreed. With no drift, no failing check and no open review
+comment, it needs no second look from me.
+Without that yes it is Drifted where it departs from my wording, and
+Surprising where I gave none. Its first line opens with `Rule:`, then that
+word, what it changes, and for whom.
+
+"We can revert it" is never a reason to skip me. A revert returns files,
+not trust, time or opportunity. Holding a good change does harm too, so
+what waits says what the wait costs.
+
+Beauty is judged over time, not one PR at a time: at intervals, the same
+views side by side, then and now, beside my own words on what is beautiful.
+An agent may say what changed, never that it got better. A change to the
+overall character comes to me first.
+
+A mockup and its question are separate: the mockup can merge, only the
+choice needs me.
+
+A PR that waits says in its body's first line which of these is true, and
+why: `Unknown: its storm thresholds were never checked against their
+source, so a gale alert could reach the boat late or not at all`.
+The why is what would happen, and to whom or what. "May have legal
+implications" is a hedge, not a why: find out what would happen. Until you
+know, the PR is unfinished and stays yours; if it turns out to be nothing,
+it is none of the six.
 
 It is never sent to me for the files it touches, for being unfinished, or
 for an open ruling card I have already answered.
@@ -133,7 +187,7 @@ for an open ruling card I have already answered.
   strongly it needed my attention, and how confident that agent is. I read
   the scores as a sheet, worst mismatches first: a merge that should have
   reached me, a hold that need not have. The audit is ongoing and reads
-  these scores: it is how the four, and the labels, are tested.
+  these scores: it is how the six, and the labels, are tested.
 - **Threads before checks.** A running check or a long local suite is
   background: start it and work the threads while it runs. A running fixer
   job is the exception below: wait it out before you push.

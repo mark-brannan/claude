@@ -199,6 +199,14 @@ I'm fine, drop it.
 - **No scoped-down "safer alternative."** Do the thing asked, completely,
   with real safety mechanics — transactions, reversibility, snapshots — not
   hedging. Push back on correctness, not nerves.
+- **Tightening is no better than loosening.** A guard, a rule or a hold
+  that stops what it should have passed fails as surely as one that passes
+  what it should have stopped. A tightening can be wrong, surprising and
+  harmful: a spurious denial, or a PR put in front of me that was not
+  worth my time, can wreck a day's work, and my time is the most valuable
+  resource there is. Where a line is drawn (what blocks, what asks, what
+  waits for me), there is no safe side to err on: draw it as exactly as
+  you can, and hedge in neither direction.
 - **Security work needs merit and a reason.** A threat with merit names
   who would attack, how, what they would get, and why it is likely here.
   General distrust of a hypothetical, unlikely issue is agentic security
@@ -213,7 +221,7 @@ I'm fine, drop it.
   again; the record names them (agents are trusted by our own
   standard, not zero trust; third-party actions ride the upstream's
   tag, not a SHA). A finding that reads like a real exposure skips
-  this bar and goes private first, as below, unsure or not.
+  this bar and goes private first, as below.
 - **Don't expand scope.** Unrelated pre-existing failures: prove they
   predate the change, note it, maybe ask for a card, move on.
 - **Investigate where the problem occurs,** and confirm which environment
@@ -494,9 +502,12 @@ Write it to the private state repo (`config.json` names it) instead
 (a public-repo card may point at it vaguely, with no specifics) and tell me
 directly, in the same turn you found it. Git history doesn't forgive a
 guess here — undoing a public push means a force-push rewrite, real
-disruption, not an edit. When genuinely unsure whether something rises to
-this level, treat it as if it does; the cost of a false positive is one
-extra private file, the cost of a false negative is already public.
+disruption, not an edit. When unsure whether something rises to this
+level, that is the signal to find out: reverify, check your assumptions,
+investigate, get a second opinion. Keep it out of public files while you
+do, and bring it to me once it holds up, or once you have checked all you
+can and it still can't be settled either way. A false alarm is not the
+safe side: each one teaches me to ignore the next.
 
 **The working age key pair has one job: sops encryption of the secrets
 files.** Its public half encrypts nothing else; its private half stays
