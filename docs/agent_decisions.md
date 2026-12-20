@@ -1490,3 +1490,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t132129z
 - nothing is held for being a release: it is judged like any other PR, and pr-judge reads it Undo: restore the release line in holds() in bin/prt and the by_rule read in handed() in bin/pr-judge ([#669](https://github.com/mark-brannan/claude/pull/669))
+
+### 20261220t132136z
+- a choice a PR puts to the user that no ruling card asks (a mockup's pick) is judged unfinished, 'card the question': a fixer reports it, /prt cards it with prt decide, and the PR then merges while the card waits Undo: delete that sentence in lib/pr_judge.md ([#669](https://github.com/mark-brannan/claude/pull/669))
