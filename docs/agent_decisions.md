@@ -1406,3 +1406,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261220t054550z
 - grind recheck: an unreadable source or a child with no graded record ends left, never runs Undo: revert the PR ([#664](https://github.com/mark-brannan/claude/pull/664))
+
+### 20261220t054555z
+- grind recheck: a moved card is named by stamp, not by the log line's text Undo: revert the PR ([#664](https://github.com/mark-brannan/claude/pull/664))
