@@ -83,19 +83,25 @@ class Settle(unittest.TestCase):
 
 
 class Passes(unittest.TestCase):
-    def run_judge(self, answers, unread=(), f=None, gathered="a" * 40, heads=(), **kw):
+    def run_judge(self, answers, unread=(), f=None, gathered="a" * 40, heads=(), refuse="", **kw):
         """(the line, whether it got a verdict, [(full, session)], the verdicts logged).
         The PR touches no file that needs its own answer unless f says so;
-        heads are what GitHub answers for its head, in turn."""
+        heads are what GitHub answers for its head, in turn; refuse is a
+        verdict prt will not log."""
         answers, asked, logged, heads = iter(answers), [], [], iter(heads)
 
         def ask(ref, content, full, session, f):
             asked.append((full, session))
             return next(answers), 0.1
+
+        def verdict(args):
+            if args[2] == refuse:
+                raise pj.prt.Exit(1, "judged already")
+            logged.append(args)
         with mock.patch.object(pj, "plan", lambda ref: f or facts(governing=[])), mock.patch.object(pj, "ask", ask), \
                 mock.patch.object(pj, "handed", lambda *a: ([], list(unread), gathered)), \
                 mock.patch.object(pj, "head_now", lambda ref: next(heads, "a" * 40)), \
-                mock.patch.object(pj.prt, "verdict", lambda args: logged.append(args)):
+                mock.patch.object(pj.prt, "verdict", verdict):
             line, ok = pj.judge("o/r#1", None, **kw)
         return line, ok, asked, logged
 
@@ -132,9 +138,13 @@ class Passes(unittest.TestCase):
         seen = "Surprising: the chart opens at night for every reader"
         _, _, asked, logged = self.run_judge([{**CLEAR, "pictures": {"concern": True, "line": seen}}], f=f)
         self.assertEqual([full for full, _ in asked], [True])
-        self.assertEqual([v[2:4] for v in logged], [["clear", "--by"], ["visual-concern", seen]])
+        self.assertEqual([v[2:4] for v in logged], [["visual-concern", seen], ["clear", "--by"]])
         _, _, _, logged = self.run_judge([{**CLEAR, "pictures": {"concern": False}}], f=f)
-        self.assertEqual([v[2] for v in logged], ["clear", "visual-clear"])
+        self.assertEqual([v[2] for v in logged], ["visual-clear", "clear"])
+        # the judgment is refused: the look is logged all the same, and the line says what was not
+        line, _, _, logged = self.run_judge([{**CLEAR, "pictures": {"concern": False}}], f=f, refuse="clear")
+        self.assertEqual([v[2] for v in logged], ["visual-clear"])
+        self.assertIn("clear not logged: judged already", line)
         _, _, _, logged = self.run_judge([CLEAR], f=f)
         self.assertEqual(len(logged), 1, "a look it does not report is none")
         # a concern that names no condition of the rule, or no outcome, is no verdict at all

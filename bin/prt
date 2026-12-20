@@ -1167,8 +1167,8 @@ def yes_taken_back(f, since):
 
 
 def own_patch(repo, base, sha):
-    """The PR's own patch at that commit, from where it left its base, without
-    the line numbers: a base merged in leaves it as it was."""
+    """The PR's own patch at that commit, from where it left its base, its
+    added and removed lines alone: a base merged in leaves those as they were."""
     files = rest(f"repos/{repo}/compare/{base}...{sha}")["files"]
     if len(files) >= 300:  # a list GitHub may have cut short: no other commit's is known to match it
         return sha
