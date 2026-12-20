@@ -182,7 +182,31 @@ class Bridge(Base):
 
     def test_a_stale_run_prints_the_line(self):
         self.bridge(NOW - 16 * 60)
-        self.assertEqual(self.quiet(), ["gone quiet: no run since 07:44 UTC 2027-01-15"])
+        self.assertEqual(self.quiet(), ["no finished run since 07:44 UTC 2027-01-15"])
+
+    def test_a_second_outage_is_a_new_item_and_one_outage_stays_one(self):
+        self.bridge(NOW - 3600)
+        first = self.gather()
+        again = self.gather(now=NOW + 600)  # the same outage, ten minutes on
+        self.assertEqual([i["id"] for i in again], [i["id"] for i in first])
+        self.bridge(NOW + 700)  # recovered
+        self.assertEqual(self.quiet(), [])
+        self.bridge(NOW + 7200)  # ran again, then went quiet a second time
+        second = [i for i in self.gather(now=NOW + 7200 + 4200) if i["source"] == "joplin bridge"]
+        self.assertEqual(len(second), 1)
+        self.assertNotIn(second[0]["id"], [i["id"] for i in first])
+
+    def test_a_job_failing_now_is_one_item_not_two(self):
+        for rec in ({"exit": 2}, {"exit": 1}, {"timed_out": True, "exit": None}):
+            self.bridge(NOW - 3600)
+            self.job("joplin-git-bridge", ended=NOW - 60, **rec)
+            got = [s for s, _ in self.texts(self.gather())]
+            self.assertEqual(got, ["job joplin-git-bridge"], rec)
+
+    def test_a_job_that_failed_long_ago_does_not_hide_a_quiet_bridge(self):
+        self.bridge(NOW - 3600)
+        self.job("joplin-git-bridge", ended=NOW - 3000, exit=1)
+        self.assertEqual(len(self.quiet()), 1)
 
     def test_missing_file_waits_out_a_grace_then_shows(self):
         self.job("joplin-git-bridge")

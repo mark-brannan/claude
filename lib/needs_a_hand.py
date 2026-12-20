@@ -202,12 +202,14 @@ def job_items(home, now, host=None):
 
 
 def bridge_items(home, now):
-    """The Joplin bridge's own check, read from the file it writes at the end
-    of a finished run (not when it returns early, crashes or times out): {"ran": epoch, "workspaces": [{"exit_code", ...}]}. Joplin
-    closed (exit 4) or a workspace locked (exit 5) still writes a fresh "ran",
-    so those runs stay quiet here; only a bridge that did not run says
-    anything. Errors and open conflicts are the job's exit 1 and 10, read
-    above. A machine just woken from sleep can show one line until its next
+    """The Joplin bridge's own check, read from the file it writes when a run
+    finishes: {"ran": epoch, "workspaces": [{"exit_code", ...}]}. A run that
+    returns early (no workspace list), crashes or is killed at its timeout
+    writes nothing; the job's own record names those, so a failure or timeout
+    under BRIDGE_QUIET old is left to it and this says nothing. Joplin closed
+    (exit 4) or a workspace locked (exit 5) still writes a fresh "ran" and
+    stays quiet. One outage is one id (it carries "ran"), a later one a new
+    id. A machine just woken from sleep can show one line until its next
     run, at most five minutes."""
     src, sc = "joplin bridge", "jobs:joplin-bridge"
     path = os.path.join(home, ".local", "state", "joplin-git-bridge", "last-run.json")
@@ -225,9 +227,24 @@ def bridge_items(home, now):
     if isinstance(ran, bool) or not isinstance(ran, (int, float)) or not 0 < ran < 1e11:
         return [item("jobs", src, f"{shown} is unreadable", key="badrun", scope=sc)]
     if now - ran > BRIDGE_QUIET:
-        return [item("jobs", src, f"gone quiet: no finished run since {time.strftime('%H:%M', time.gmtime(ran))} UTC {_day(ran)}",
+        if _failing_now(home, now):
+            return []
+        return [item("jobs", src, f"no finished run since {time.strftime('%H:%M', time.gmtime(ran))} UTC {_day(ran)}",
                      key=f"quiet:{int(ran)}", scope=sc, since=ran + BRIDGE_QUIET)]
     return []
+
+
+def _failing_now(home, now):
+    """True when the bridge job's own record, under BRIDGE_QUIET old, is a failure or a timeout."""
+    try:
+        with open(os.path.join(home, ".local", "state", "jobs", f"{BRIDGE}.last"), encoding="utf-8",
+                  errors="replace") as f:
+            rec = json.loads(f.read(65536))
+        ended = _epoch(rec.get("ended")) or _epoch(rec.get("started"))
+        return (ended is not None and now - ended < BRIDGE_QUIET
+                and bool(rec.get("timed_out") or rec.get("exit") not in (0, 10, None)))
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _one_job(d, name, cron, now, src):
