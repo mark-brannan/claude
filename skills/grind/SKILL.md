@@ -109,11 +109,12 @@ merge: a PR is queued when `prt queue --merge` finds nothing against it
 would add work, one word each:
   1. May agents close issues whose fix is on main? pick: yes · 12 children
 
+agora questions: a plain yes takes these picks in pencil; the next agora
+confirms them
+  A1. May the berth list hide boats under way? pick: yes · 3 children
+
 yes? One word takes all of it. Or name a plan to drop, a split, a model,
 a criterion to open for this batch, an answer above.
-
-agora questions: a plain yes leaves these open; answer one by its number
-  A1. May the berth list hide boats under way? pick: yes · 3 children
 ```
 
 Every money figure, here and in the end, shows dollars and its percent of
@@ -434,7 +435,8 @@ Show the §2 proposal and stop, as `/scoping` §5 stops. Under
 and the log, with `yes=unattended` and the order in place of the user's
 words, and go on to §6 in the same turn. The yes covers the
 plans, the split, the models and the merge criteria as shown;
-under `--unattended` every pick stands as shown: AMBER items stay out,
+under `--unattended` every pick stands as shown: AMBER items, and items
+resting on an agora question, stay out,
 no plan is taken with `allow=`, merges stay under `unattended_merge` as read
 now, and the user reads the log and the end (§2) after the fact; a criterion
 the user opens for the batch becomes `allow=` on each plan's take (§6.3),
