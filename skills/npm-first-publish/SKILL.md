@@ -89,9 +89,18 @@ free account fails on private. Provenance stays opt-in; leave it to CI.
 
 ## After the 0.0.0 publish
 
+npm may show a `0.0.0-stage` placeholder for a few minutes while it
+processes the publish. Wait for `0.0.0`; there is nothing to approve.
+
 Register the trusted publisher for the package on npmjs.com (GitHub
-Actions publisher: repo plus workflow filename). Then merge the release
-PR: 0.0.1 publishes from CI, and so does every later release.
+Actions publisher: repo plus workflow filename). Under Allowed actions,
+tick `npm publish`: a new publisher allows only `npm stage publish`.
+`npm dist-tag` is needed only if the workflow runs that command. Then
+merge the release PR: 0.0.1 publishes from CI, and so does every later
+release. If it merged already and its publish failed, dispatch the publish
+workflow on the release's tag (`vX.Y.Z`, or `<name>-vX.Y.Z` for a component):
+
+    gh workflow run <workflow file> -R <owner/repo> --ref <tag>
 
 ## Assumption
 
