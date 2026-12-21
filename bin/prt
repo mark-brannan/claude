@@ -66,8 +66,9 @@
 #       nothing.
 #       A new run (no --run) first closes the card prt made for each PR that
 #       has since merged or closed, in any repo: its brief still opens
-#       `Triage <the PR>`, the PR is its home, and no live session holds it.
-#       A PR that reopens needs its card reopened (status=ready).
+#       `Triage <the PR>` or `Unstick <the PR>`, the PR is its home, and no
+#       live session holds it. A PR that reopens needs its card reopened
+#       (status=ready).
 #   <scope>: --repo o/r (repeatable) | --project <name> | --all, [--owner <login>]
 #       With no scope flag, every source, non-archived repo of the owner with
 #       an open PR, as --all. --project is the owner's repos with topic
@@ -1795,14 +1796,14 @@ def triage_cards():
             text = (store / f"{r[0]}.md").read_text()
         except (OSError, UnicodeDecodeError):
             continue
-        m = re.search(rf"^## Brief\n+(?:points: .*\n+)?{TRIAGE}(https://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)): ", text, re.M)
+        m = re.search(rf"^## Brief\n+(?:points: .*\n+)?(?:{TRIAGE}|{UNSTICK})(https://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)): ", text, re.M)
         if m:
             out.append((r[0], f"{m[2]}#{m[3]}", m[1]))
     return out
 
 
 def close_triage_cards(dry, pool):
-    """Close the triage cards of PRs that have merged or closed. Returns (what
+    """Close the Triage and Unstick cards of PRs that have merged or closed. Returns (what
     it closed, what failed) as lines; a failure costs only its own card."""
     def read(card):
         repo, _, n = card[1].partition("#")

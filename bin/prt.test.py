@@ -371,14 +371,18 @@ class PrtTest(PrtBase):
                              capture_output=True, env={**self.env, "WORK_ITEM_DIR": str(items)}).stdout
         return dict(l.split("=", 1) for l in out.splitlines())
 
-    def test_05b_a_new_run_closes_the_triage_card_of_a_pr_that_merged_or_closed(self):
+    def test_05b_a_new_run_closes_the_triage_and_unstick_cards_of_a_pr_that_merged_or_closed(self):
         items, add = self.triage_store("triage")
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         merged, closed = add(1, "closed", merged=True), add(2, "closed")
         quiet = add(13, "closed", merged=True, held="2026-01-01T00:00:01Z")  # a holder gone quiet has let go
+        stuck = "Unstick {url}: parked"
+        unstuck = [add(14, "closed", merged=True, brief=stuck), add(15, "closed", brief=stuck)]
         kept = {"open PR": add(3, "open"),
+                "open PR, stuck": add(16, "open", brief=stuck),
+                "held, stuck": add(17, "closed", merged=True, held=now, brief=stuck),
                 "held": add(4, "closed", merged=True, held=now),
-                "another kind of card": add(6, "closed", merged=True, brief="Unstick {url}: parked"),
+                "another kind of card": add(6, "closed", merged=True, brief="Review {url}: parked"),
                 "triage in words, not prt's own": add(7, "closed", merged=True, brief="Triage the warnings on {url}: two"),
                 "another home": add(8, "closed", merged=True, home="o/z#3"),
                 "the user's": add(9, "closed", merged=True, owner="human-ruling"),
@@ -389,14 +393,15 @@ class PrtTest(PrtBase):
         def run(*args):
             return json.loads(self.prt("--repo", "o/s", "--json", *args, env=env))
         dry = run("--dry-run")
-        self.assertEqual([l.split()[1] for l in dry["cards_closed"]], [merged, closed, quiet])
+        self.assertEqual([l.split()[1] for l in dry["cards_closed"]], [merged, closed, quiet, *unstuck])
         self.assertEqual(run("--run", "prt-x")["cards_closed"], [], "a later round of a run closes none")
         self.assertEqual({p.name: p.read_text() for p in items.iterdir()}, before)
 
         out = run()
-        self.assertEqual([l.split()[1] for l in out["cards_closed"]], [merged, closed, quiet])
+        self.assertEqual([l.split()[1] for l in out["cards_closed"]], [merged, closed, quiet, *unstuck])
         self.assertEqual([l.split()[1] for l in out["cards_not_closed"]], [kept["unreadable PR"]])
-        for n, i, how in ((1, merged, "PR merged"), (2, closed, "PR closed unmerged"), (13, quiet, "PR merged")):
+        for n, i, how in ((1, merged, "PR merged"), (2, closed, "PR closed unmerged"), (13, quiet, "PR merged"),
+                          (14, unstuck[0], "PR merged"), (15, unstuck[1], "PR closed unmerged")):
             self.assertEqual(self.fold(items, i)["status"], "done")
             self.assertTrue((items / f"{i}.md").read_text().rstrip().endswith(
                 f"status=done evidence=https://github.com/o/z/pull/{n} {how}"))
