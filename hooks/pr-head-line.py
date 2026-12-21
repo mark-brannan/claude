@@ -58,7 +58,7 @@ def pushes(cmd, cwd):
         wd = shell.workdir(here, hit[3]) or cwd
         for ref in hit[1].split()[1:] or ["HEAD"]:  # [0] is the remote
             br = ref.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/")
-            if br == "HEAD":
+            if br == "HEAD" or "$" in br:  # an unexpanded variable: the checkout's branch, the guess workdir() makes too
                 br = gitrun.out("rev-parse", "--abbrev-ref", "HEAD", cwd=wd)
             if br and br != "HEAD" and (wd, br) not in found:
                 found.append((wd, br))
@@ -71,8 +71,8 @@ def with_head(body, sha):
     if HEAD_LINE.search(body):
         return HEAD_LINE.sub(line, body)
     i = body.rfind("</details>")
-    if i >= 0 and body[body.rfind("\n", 0, i) + 1:i].strip():
-        return body[:i] + f"\n\n{line}\n\n" + body[i:]  # the tag shares its line with text
+    if i >= 0:
+        return body[:i].rstrip("\n") + f"\n\n{line}\n\n" + body[i:]  # its own line, a blank each side
     if i < 0:
         m = list(re.finditer(r"^.*Generated with", body, re.M))
         i = m[-1].start() if m else -1

@@ -46,7 +46,8 @@ class PrHeadLineTest(unittest.TestCase):
         self.repo = root / "repo"
         self.repo.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE_", "GIT_"))}
-        self.env.update(HOME=str(self.home), FAKE_GH_DIR=str(self.gh),
+        (self.home / "state" / ".git").mkdir(parents=True)  # a throwaway state repo, so the trace never lands in the machine's own
+        self.env.update(HOME=str(self.home), FAKE_GH_DIR=str(self.gh), CLAUDE_STATE_REPO=str(self.home / "state"),
                         PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
                         GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_SYSTEM="/dev/null")
         subprocess.run(["git", "init", "-q", "-b", "feature"], cwd=self.repo, env=self.env, check=True)
