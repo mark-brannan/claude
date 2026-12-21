@@ -69,6 +69,8 @@ jobs:
 
   tool-tests:
     runs-on: ubuntu-latest
+    outputs:
+      why: ${{ steps.suites.outputs.why }} # ci-gate names its check with it
     steps:
       - uses: actions/checkout@v7
         with:
@@ -92,34 +94,11 @@ jobs:
           mkdir -p "$HOME/.claude/plugins"
           jq -n --arg p "$d" '{version:2,plugins:{"languette@languette":[{scope:"user",installPath:$p}]}}' \
             > "$HOME/.claude/plugins/installed_plugins.json"
-      # Four at a time, like the suites below: one at a time they took 89s.
-      - name: Python test suites
-        run: |
-          set -euo pipefail
-          printf '%s\n' bin/*.test.py hooks/*.test.py lib/*.test.py \
-            | xargs -P 4 -I{} bash -c '
-                t="$1"
-                # slowest suite took 23s locally, 4 at a time; a hang still names its suite
-                rc=0; out=$(timeout 90 python3 "$t" 2>&1) || rc=$?
-                # buffered and locked, so parallel output does not interleave
-                {
-                  flock 9
-                  printf "::group::%s\n%s\n::endgroup::\n" "$t" "$out"
-                  if [ "$rc" -eq 124 ]; then echo "::error::$t timed out after 90s"
-                  elif [ "$rc" -ne 0 ]; then echo "::error::$t failed"; fi
-                } 9>"$RUNNER_TEMP/py-suites.lock"
-                [ "$rc" -eq 0 ]
-              ' _ {}
-      - name: Run every other test suite in parallel
-        run: |
-          set -euo pipefail
-          printf '%s\n' hooks/*.test.sh bin/*.test.sh \
-            | xargs -P 4 -I{} bash -c '
-                t="$1"
-                echo "::group::$t"
-                if bash "$t"; then echo "ok"; else echo "::error::$t failed"; exit 1; fi
-                echo "::endgroup::"
-              ' _ {}
+      # Four at a time: one at a time the Python suites alone took 89s. Every
+      # suite runs whatever fails, and bin/run-suites says how a red is named.
+      - name: Test suites
+        id: suites
+        run: python3 bin/run-suites -j 4 bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
 
   # Gherkin scenarios on pytest-bdd: features/<hook>.feature, each scenario a
   # row of hooks/<hook>-requirements.md's acceptance table, driven by

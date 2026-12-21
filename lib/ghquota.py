@@ -21,6 +21,7 @@ import when
 from status import FAIL, OK, WARN
 
 RESOURCES = ("core", "graphql")
+ANON_LIMIT = 60  # GitHub's REST limit with no login; a reading at or under it is not an identity's
 KEEP_DAYS = 100  # past the dashboard's 12 weekly windows
 # Thresholds, a first guess to tune on real readings.
 WARN_USED = 0.8     # this much gone is worth a word whatever the rate
@@ -55,11 +56,16 @@ def prune(today):
             os.unlink(p)
 
 
+def signed_in(resources):
+    """False for GitHub's answer to a call with no login: no GraphQL at all."""
+    return (resources.get("graphql") or {}).get("limit", 0) > 0
+
+
 def pools(meter):
     """{(who, resource): [reading, ...]}, oldest first; a malformed row is skipped."""
     out = collections.defaultdict(list)
     for r in meter:
-        if all(isinstance(r.get(k), int) for k in ("used", "limit", "reset")) and r["limit"] > 0:
+        if all(isinstance(r.get(k), int) for k in ("used", "limit", "reset")) and r["limit"] > ANON_LIMIT:
             out[(r.get("who"), r.get("resource"))].append(r)
     return out
 
