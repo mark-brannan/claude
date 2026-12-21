@@ -42,15 +42,18 @@ READMEs say where things are and how to view them; they do not define.
 | Markdown lines | Lines of `.md` files that are not blank. |
 | Blank lines | Blank lines of all the files counted above. |
 | Lines added | Lines at the end of the window minus lines at its start, so moved or rewritten lines count nothing and a cleanup goes below zero. |
-| Copy-paste share | Of a repo's lines that are not blank, the percentage inside a run of six that appears more than once in that repo, runs of spaces read as one. Code files (comments included) and test files are measured apart. |
+| Copy-paste share | Percentage of non-blank lines in a run of six such lines seen more than once in the repo, spaces collapsed. |
 
 ## Windows
 
 Daily series cover the last 56 days (`--days`, minimum 14). Weekly series
 cover the whole record. Every tile compares the last 7 days with the 7 before.
 Open-work tiles compare today with 7 days ago.
-Repo figures read `main` as it stood at the end of each week, and as it stands now for
-the current one.
+Repo figures read `main` as it stood at the end of each week for weekly series, and as it
+stands now for the current week. Tiles and tables count back from now: 7 and 28 days
+means `main` as it stood exactly that long ago. "Code lines added" compares the last 7 days
+with the 7 before, like other tiles; the copy-paste and largest-file tiles compare today
+with 7 days ago.
 
 ## Overview
 
@@ -233,7 +236,8 @@ an hourly GraphQL one, shared by every machine. Points are GitHub's price for a 
 
 How big each standard repo is, and what it is growing in. Git keeps every past
 state of `main`, so these figures are worked out from the clones on this machine
-and cover each repo's whole history; nothing is collected on a schedule. A repo
+and cover each repo's whole history; nothing is collected on a schedule. Copy-paste
+share is measured for code files, comments included, and apart for test files. A repo
 with no clone here is listed as such, never as zero.
 
 claude and languette have charts of their own. Every standard repo is in the table.
@@ -244,7 +248,7 @@ claude and languette have charts of their own. Every standard repo is in the tab
 | Lines added per week, by kind: languette | same | Is it still holding steady? |
 | Lines added per week, by kind: the other standard repos | same, summed | Is the growth somewhere I am not looking? |
 | Copy-paste share, weekly | copy-paste share, claude and languette, code files and test files | Is copying creeping back? |
-| Every standard repo, today | code, comment, test, markdown, blank and generated lines; code lines added in 7 and 28 days; copy-paste share of code and of tests; most code added in 28 days first | Which repo should I look at? |
+| Every standard repo, today | lines of each kind; code lines added, 7 and 28 days (sorted by 28); copy-paste share, code and tests | Which repo should I look at? |
 | Ten largest code files | repo, file, its lines today and 28 days ago | Which file should be split? |
 
 What these cannot show: the same job done twice in different words, the same
