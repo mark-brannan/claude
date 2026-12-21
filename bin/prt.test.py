@@ -375,9 +375,9 @@ class PrtTest(PrtBase):
         items, add = self.triage_store("triage")
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         merged, closed = add(1, "closed", merged=True), add(2, "closed")
+        quiet = add(13, "closed", merged=True, held="2026-01-01T00:00:01Z")  # a holder gone quiet has let go
         kept = {"open PR": add(3, "open"),
                 "held": add(4, "closed", merged=True, held=now),
-                "held, holder gone quiet": add(5, "closed", merged=True, held="2026-01-01T00:00:01Z"),
                 "another kind of card": add(6, "closed", merged=True, brief="Unstick {url}: parked"),
                 "triage in words, not prt's own": add(7, "closed", merged=True, brief="Triage the warnings on {url}: two"),
                 "another home": add(8, "closed", merged=True, home="o/z#3"),
@@ -389,14 +389,14 @@ class PrtTest(PrtBase):
         def run(*args):
             return json.loads(self.prt("--repo", "o/s", "--json", *args, env=env))
         dry = run("--dry-run")
-        self.assertEqual([l.split()[1] for l in dry["cards_closed"]], [merged, closed])
+        self.assertEqual([l.split()[1] for l in dry["cards_closed"]], [merged, closed, quiet])
         self.assertEqual(run("--run", "prt-x")["cards_closed"], [], "a later round of a run closes none")
         self.assertEqual({p.name: p.read_text() for p in items.iterdir()}, before)
 
         out = run()
-        self.assertEqual([l.split()[1] for l in out["cards_closed"]], [merged, closed])
+        self.assertEqual([l.split()[1] for l in out["cards_closed"]], [merged, closed, quiet])
         self.assertEqual([l.split()[1] for l in out["cards_not_closed"]], [kept["unreadable PR"]])
-        for n, i, how in ((1, merged, "PR merged"), (2, closed, "PR closed unmerged")):
+        for n, i, how in ((1, merged, "PR merged"), (2, closed, "PR closed unmerged"), (13, quiet, "PR merged")):
             self.assertEqual(self.fold(items, i)["status"], "done")
             self.assertTrue((items / f"{i}.md").read_text().rstrip().endswith(
                 f"status=done evidence=https://github.com/o/z/pull/{n} {how}"))
