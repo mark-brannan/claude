@@ -78,7 +78,8 @@ unless the fix was on GitHub) and see the item gone.
 Route through `/card-write`: toil that needs a full session goes to the
 agent queue (owner `agent`); judgment goes to the user's decisions (owner
 `human-ruling`). One card per cause, not per symptom; its brief names the
-item ids it covers as `needs-a-hand:<id>`.
+item ids it covers as `needs-a-hand:<id>`, every one of `ids` where the
+item has them.
 
 Before writing one, look for a card already covering it, once for `id` and
 once for each of `ids`; a hit on any of them covers the item:
