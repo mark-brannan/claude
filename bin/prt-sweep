@@ -42,7 +42,8 @@ from pathlib import Path
 NAME = "prt-sweep"
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
-sys.path[:0] = [str(HERE.parent / "lib"), os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import memfloor  # noqa: E402
 
 ds = SourceFileLoader("driver_start", str(HERE / "driver-start")).load_module()
