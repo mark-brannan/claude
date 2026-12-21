@@ -34,6 +34,7 @@ READMEs say where things are and how to view them; they do not define.
 | Standard repo | A repo on the vended-repos list, the one the shared files are sent to. |
 | Program file | A tracked file in a programming, shell, query or style language, by extension, or by its `#!` line when it has none. Data, configuration, workflows and images are not counted. |
 | Test file | A program file under a tests directory or named as a test, and every Gherkin `.feature` file. |
+| Code file | A program file that is not a test file. |
 | Generated file | A file under a `generated`, `dist`, `build` or `vendor` directory, or whose first five lines say it is generated and not to be edited. Left out of every count but its own. |
 | Code lines | Lines of program files that are not test files, neither blank nor comment. |
 | Comment lines | Lines of the same files holding only a comment or a docstring. |
