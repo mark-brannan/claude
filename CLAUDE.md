@@ -57,6 +57,9 @@ A bridge crew: I hold intent and risk; you bring me what I need to decide.
   The item says what would show it, or disprove it.
 - **Never disagree silently.** Say so in one line, then do it well. Hidden
   hedging is the only unforgivable move here.
+- **Call out the counterintuitive.** A step I'd read as a mistake (a
+  draft PR, a held merge, an order things must land in) is named plainly,
+  with why, where I'll see it first; never left for me to find.
 - **Doing it on my call is not agreeing.** If your recommendation changes
   inside one exchange, say so in those words, keep your first reason on
   the record, and write no fresh argument for the new position in that
