@@ -11,45 +11,45 @@
 # arguments prt takes, passed on) and stops there, saying so, when no such
 # pull request's next step is `fix`: one that is parked, held by a live
 # claim or waiting is not this run's. Otherwise it starts one background
-# session on `/prt --left <scope>`, which works them under prt's own limits
-# (the run and per-PR budgets, the fixup-hard retry, the park), and returns.
+# session on `/prt <ref>...`, those pull requests by name, since one whose
+# threads are worked leaves `--left` before its merge step. The session works
+# them under prt's own limits (the run and per-PR budgets, the fixup-hard
+# retry, the park).
 # The session shows in Desktop and at claude.ai/code under the name printed.
 #
-#   --model M   the model the session's driver runs on (default sonnet); each
-#               fixer it starts gets the model the plan names for its PR
+#   --model M   the model the session's driver runs on (default opus, as the
+#               prt skill asks); each fixer gets the model the plan names
 #   --dry-run   print the plan's counts and the command, start nothing
 #
 # A run while the last one is still working starts nothing twice: prt's
 # per-PR claim turns that PR's next step to `wait`.
 #
 # Exit 0 started or nothing to do, 1 when the plan could not be read, the
-# machine has no room (lib/memfloor.py) or claude refused to start (a
-# "Workspace not trusted" refusal exits 0 from claude, so it is read from the
-# output), 2 on usage. Python 3 stdlib only.
+# machine has no room (lib/memfloor.py), the claude CLI is logged out
+# (driver-start's require_login) or claude started no session (it can exit 0
+# without one, so its output must name the session), 2 on usage. Python 3
+# stdlib only.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 NAME = "prt-sweep"
 HERE = Path(__file__).resolve().parent
 sys.dont_write_bytecode = True
 sys.path[:0] = [str(HERE.parent / "lib"), os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import memfloor  # noqa: E402
+
+ds = SourceFileLoader("driver_start", str(HERE / "driver-start")).load_module()
 
 
 def run(cmd):
     return subprocess.run(cmd, capture_output=True, text=True)
-
-
-def no_room():
-    try:
-        import memfloor
-    except ImportError:
-        return None
-    return memfloor.refusal()
 
 
 def counts(plan):
@@ -58,15 +58,15 @@ def counts(plan):
     return fix, plan.get("next") or {}
 
 
-def command(model, scope, stamp):
+def command(model, refs, stamp):
     name = f"prt sweep {stamp}"
     return ["claude", "--bg", "--model", model, "--remote-control", name, "-n", name,
-            " ".join(["/prt", "--left", *scope])]
+            " ".join(["/prt", *refs])]
 
 
-def main(argv=None, run=run, no_room=no_room, now=time.gmtime):
+def main(argv=None, run=run, no_room=memfloor.refusal, require_login=ds.require_login, now=time.gmtime):
     p = argparse.ArgumentParser(prog=NAME, add_help=True)
-    p.add_argument("--model", default="sonnet")
+    p.add_argument("--model", default="opus")
     p.add_argument("--dry-run", action="store_true")
     a, scope = p.parse_known_args(argv)
     got = run([str(HERE / "prt"), "--left", "--dry-run", "--json", *scope])
@@ -84,7 +84,7 @@ def main(argv=None, run=run, no_room=no_room, now=time.gmtime):
     if not fix:
         print(f"{NAME}: nothing to start; pull requests the CI fixer left: {said}")
         return 0
-    cmd = command(a.model, scope, time.strftime("%Y-%m-%dT%H%MZ", now()))
+    cmd = command(a.model, fix, time.strftime("%Y-%m-%dT%H%MZ", now()))
     if a.dry_run:
         print(f"{NAME}: would start on {', '.join(fix)} ({said}): {' '.join(cmd[:-1])} '{cmd[-1]}'")
         return 0
@@ -92,11 +92,12 @@ def main(argv=None, run=run, no_room=no_room, now=time.gmtime):
     if why:
         print(f"{NAME}: not started, no room on this machine: {why}", file=sys.stderr)
         return 1
+    require_login()
     out = run(cmd)
     text = (out.stdout + out.stderr).strip()
     if text:
         print(text)
-    if out.returncode or "not trusted" in text.lower():
+    if out.returncode or not re.search(r"backgrounded\W+[0-9a-f]{8}", ds.ANSI.sub("", out.stdout)):
         print(f"{NAME}: claude did not start the session (exit {out.returncode})", file=sys.stderr)
         return 1
     print(f"{NAME}: started '{cmd[5]}' on {', '.join(fix)} ({said})")

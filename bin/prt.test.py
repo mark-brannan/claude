@@ -583,6 +583,10 @@ class PrtTest(unittest.TestCase):
         self.assertEqual(sorted(got), [91])
         self.assertEqual(got[91], every[91])
         self.assertIn("2 left by the CI fixer", self.prt("--repo", "o/z", "--left", "--dry-run"))
+        # a PR whose threads were not all read may hold one: it stays in
+        nodes[1]["reviewThreads"]["totalCount"] = 101
+        (self.T / "stub" / "graphql-z.json").write_text(page(nodes))
+        self.assertEqual(sorted(self.plan("--repo", "o/z", "--left", "--dry-run")), [91, 92])
 
     def test_01f_a_named_number_that_is_no_open_pr_is_left_out(self):
         closed = {**node(90), "state": "CLOSED"}

@@ -75,7 +75,8 @@
 #       taken by the fixer"). The fixer never returns to a thread it has
 #       replied to, so these wait on a run: bin/prt-sweep starts one on a
 #       schedule. Such a PR is planned like any other; the state column
-#       says how many threads were left.
+#       says how many threads were left. A PR whose threads could not be
+#       read stays in.
 #   prt requests [<scope>] [<ref>...] [--dry-run]
 #       keep the repo owner's GitHub review requests true, so
 #       github.com/pulls/reviews lists the PRs that are theirs: request
@@ -2048,16 +2049,16 @@ NEXTS = ("merge", "fix", "wait", "you", "park")
 def assess(repos, refs, run, um, pr_budget, pool, left=False):
     """(PRs, spent_usd): every open PR in the repos, or the named refs alone,
     each with its `next` and `why`; with `left`, only those with a thread the
-    CI fixer left. Reads only."""
+    CI fixer left, or whose threads went unread. Reads only."""
     named = {}
     for ref in refs:
-        prs = [f for f in prs if f.get("fixer_left") or f.get("threads_unread")]
+        repo, _, n = ref.lower().partition("#")
         named.setdefault(repo, set()).add(int(n))
     nodes = [(r, pr) for r in repos if not named or r.lower() in named
              for pr in open_prs(r, sorted(named.get(r.lower(), ())))]
     prs = list(pool.map(lambda rp: facts_or_unread(*rp), nodes))
     if left:  # before the per-PR reads below, which the rest of the scope is spared
-        prs = [f for f in prs if f.get("fixer_left")]
+        prs = [f for f in prs if f.get("fixer_left") or f.get("threads_unread")]
     cards = carded_urls()
     pr_blockers()  # load once, before the threads race on it
     list(pool.map(lambda f: read_all(f, cards), prs))

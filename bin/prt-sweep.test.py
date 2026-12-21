@@ -33,7 +33,7 @@ def reply(out="", code=0, err=""):
 
 
 class Sweep(unittest.TestCase):
-    def go(self, argv, prt, claude=reply("backgrounded"), room=None):
+    def go(self, argv, prt, claude=reply("backgrounded · 1a2b3c4d"), room=None, login=lambda: None):
         self.calls = []
 
         def run(cmd):
@@ -41,19 +41,19 @@ class Sweep(unittest.TestCase):
             return prt if cmd[0].endswith("/prt") else claude
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = ps.main(argv, run=run, no_room=lambda: room, now=NOW)
+            code = ps.main(argv, run=run, no_room=lambda: room, require_login=login, now=NOW)
         return code, out.getvalue(), err.getvalue()
 
     def started(self):
         return [c for c in self.calls if c[0] == "claude"]
 
-    def test_fixable_work_starts_one_session_on_the_left_scope(self):
+    def test_fixable_work_starts_one_session_on_those_pull_requests(self):
         code, out, _ = self.go([], reply(plan(fix=2, park=1)))
         self.assertEqual(code, 0)
         self.assertEqual(self.calls[0][1:], ["--left", "--dry-run", "--json"])
         (cmd,) = self.started()
-        self.assertEqual(cmd[-1], "/prt --left")
-        self.assertEqual(cmd[1:4], ["--bg", "--model", "sonnet"])
+        self.assertEqual(cmd[-1], "/prt o/r#10 o/r#11")
+        self.assertEqual(cmd[1:4], ["--bg", "--model", "opus"])
         self.assertIn("prt sweep 2026-12-21T2110Z", cmd)
         self.assertIn("o/r#10, o/r#11", out)
         self.assertIn("fix 2, park 1", out)
@@ -65,22 +65,29 @@ class Sweep(unittest.TestCase):
             self.assertIn("nothing to start", out)
 
     def test_the_scope_and_model_are_passed_on(self):
-        code, _, _ = self.go(["--model", "opus", "--repo", "o/r"], reply(plan(fix=1)))
+        code, _, _ = self.go(["--model", "fable", "--repo", "o/r"], reply(plan(fix=1)))
         self.assertEqual(code, 0)
         self.assertEqual(self.calls[0][1:], ["--left", "--dry-run", "--json", "--repo", "o/r"])
         (cmd,) = self.started()
-        self.assertEqual((cmd[3], cmd[-1]), ("opus", "/prt --left --repo o/r"))
+        self.assertEqual((cmd[3], cmd[-1]), ("fable", "/prt o/r#10"))
 
     def test_dry_run_starts_nothing_and_shows_the_command(self):
         code, out, _ = self.go(["--dry-run"], reply(plan(fix=1)))
         self.assertEqual((code, self.started()), (0, []))
         self.assertIn("would start on o/r#10", out)
-        self.assertIn("'/prt --left'", out)
+        self.assertIn("'/prt o/r#10'", out)
 
     def test_no_room_on_the_machine_refuses_the_start(self):
         code, _, err = self.go([], reply(plan(fix=1)), room="1.2 GB free of a 4 GB floor")
         self.assertEqual((code, self.started()), (1, []))
         self.assertIn("1.2 GB free", err)
+
+    def test_a_logged_out_claude_refuses_the_start(self):
+        def logged_out():
+            sys.exit(1)
+        with self.assertRaises(SystemExit) as e:
+            self.go([], reply(plan(fix=1)), login=logged_out)
+        self.assertEqual((e.exception.code, self.started()), (1, []))
 
     def test_an_unreadable_plan_fails_and_starts_nothing(self):
         for prt in (reply("not json"), reply("", 1, "gh: rate limited"), reply("[]")):
@@ -94,7 +101,7 @@ class Sweep(unittest.TestCase):
         self.assertIn("unknown argument", err)
 
     def test_a_claude_that_refuses_fails_even_on_exit_zero(self):
-        for claude in (reply("", 1, "no login"), reply("Workspace not trusted", 0)):
+        for claude in (reply("", 1, "no login"), reply("Workspace not trusted", 0), reply("", 0)):
             code, _, err = self.go([], reply(plan(fix=1)), claude)
             self.assertEqual(code, 1)
             self.assertIn("did not start", err)
