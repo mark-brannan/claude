@@ -2051,7 +2051,7 @@ def assess(repos, refs, run, um, pr_budget, pool, left=False):
     CI fixer left. Reads only."""
     named = {}
     for ref in refs:
-        repo, _, n = ref.lower().partition("#")
+        prs = [f for f in prs if f.get("fixer_left") or f.get("threads_unread")]
         named.setdefault(repo, set()).add(int(n))
     nodes = [(r, pr) for r in repos if not named or r.lower() in named
              for pr in open_prs(r, sorted(named.get(r.lower(), ())))]
