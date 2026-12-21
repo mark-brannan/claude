@@ -25,7 +25,7 @@ from unittest import mock
 
 sys.dont_write_bytecode = True  # no __pycache__ left beside the tools
 from prt_harness import (
-    BOT, CLAUDE, CLEAR, CONFIG, CS, FIXES, NEXT, PRS, PRT, REPO, SID, UNJUDGED, PrtBase, load_prt,
+    ACTIONS, BOT, CLAUDE, CLEAR, CONFIG, CS, FIXES, HUMAN, NEXT, PRS, PRT, REPO, SID, UNJUDGED, PrtBase, load_prt,
     node, page, rest_fixtures, run_prt,
 )
 
