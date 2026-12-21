@@ -35,7 +35,8 @@ reads it and the rest read only their own. With the argument `local`,
 drop `--github`.
 
 Each item has `id`, `source`, `text`, `first_seen`, `age_days`, and `url`
-where one helps. Exit 0 means an empty list: say so in one line and stop.
+where one helps. Lines from one job that share an error arrive as one item
+with a count. A job's line has `ids` too: every id that names it. Exit 0 means an empty list: say so in one line and stop.
 Exit 2 means the tool broke: that is the digest's first row, still broken.
 
 ## 2. Sort each item by kind
@@ -79,7 +80,8 @@ agent queue (owner `agent`); judgment goes to the user's decisions (owner
 `human-ruling`). One card per cause, not per symptom; its brief names the
 item ids it covers as `needs-a-hand:<id>`.
 
-Before writing one, look for a card already covering it:
+Before writing one, look for a card already covering it, once for `id` and
+once for each of `ids`; a hit on any of them covers the item:
 
 ```sh
 ~/.claude/bin/work-item list --all | grep -F 'needs-a-hand:<id>'
