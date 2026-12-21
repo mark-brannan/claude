@@ -69,7 +69,9 @@ class Result:
         return names[0] + (f" +{len(names) - 1} more" if len(names) > 1 else "")
 
     def cause(self):
-        found = CAUSE.findall(self.out)
+        # after the first failure header: a passing test may have printed an error line of its own
+        first = FAILED.search(self.out)
+        found = CAUSE.findall(self.out[first.start():] if first else self.out)
         return found[0] if found and not self.timed_out else ""
 
 
