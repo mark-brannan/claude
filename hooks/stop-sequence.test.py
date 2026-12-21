@@ -27,6 +27,8 @@ class StopSequenceTest(unittest.TestCase):
         self.dir = self.root / "hooks"  # beside bin/, where the exporters are looked for
         self.dir.mkdir()
         (self.root / "bin").mkdir()
+        for name in ("input-export", "presence-export"):  # exit 0: no case traces into the live state repo
+            (self.root / "bin" / name).write_text("")
         shutil.copy(HOOK, self.dir / "stop-sequence.py")
         self.log = self.dir / "log"
 
