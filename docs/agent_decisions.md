@@ -1535,3 +1535,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261221t212652z
 - claude#691: split prt's tests into two files rather than speed them up ([#691](https://github.com/mark-brannan/claude/pull/691))
+
+### 20261221t214805z
+- A PR closed without merging also closes its triage card, and a new prt run does this for every repo's cards, not only its scope's. Undo: reopen the card with status=ready; revert the PR ([#695](https://github.com/mark-brannan/claude/pull/695))
