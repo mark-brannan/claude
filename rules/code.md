@@ -214,6 +214,8 @@ for an open ruling card I have already answered.
   holds the hand-resolution, and a rebase drops it. Behind is not a
   conflict; the queue updates it. A stacked PR is the one rebase left, with
   `--onto`, after its parent merges.
+- **A PR that must not merge yet carries the `blocked` label:** I may merge
+  on the title alone. Take it off when that clears.
 - **The body opens with what I must do.** In this order: a first line that
   says what is needed from me, or that nothing is; then the thing itself,
   shown and not described; then what is at stake, with your pick where
@@ -222,14 +224,6 @@ for an open ruling card I have already answered.
   something to try, the live link or command; for a release, what ships;
   for rule text, the old and new wording. Nothing needed is one line and
   no more, but for the four lines below.
-- **A PR that must not merge yet carries the `blocked` label,** from
-  `gh pr create --label blocked`, or the moment you learn it. I merge on a
-  title I like, sometimes ahead of CI, and may miss a "do not merge yet" in
-  the body. It is for what the merge button doesn't show: something else
-  must land or be done first, or the change was never seen working. A
-  running check, an open thread or a wait for my yes is not that. The first
-  line says what it waits on; whoever clears that takes the label off in
-  the same turn.
 - **Cost, legal, privacy and agency get a line each,** right under the first
   line, on any PR that changes one of them, whether it waits for me or
   merges without me. A line says what is now true, and for whom:
