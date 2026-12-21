@@ -36,7 +36,7 @@ drop `--github`.
 
 Each item has `id`, `source`, `text`, `first_seen`, `age_days`, and `url`
 where one helps. Lines from one job that share an error arrive as one item
-with a count. A job's line has `ids` too: every id that names it. Exit 0 means an empty list: say so in one line and stop.
+with a count; the other lines are in `~/.local/state/jobs/<job>.log`. A job's line has `ids` too: every id that names it. Exit 0 means an empty list: say so in one line and stop.
 Exit 2 means the tool broke: that is the digest's first row, still broken.
 
 ## 2. Sort each item by kind
