@@ -537,9 +537,11 @@ Verify: `cron-jobs status` shows `github-meter` at exit 0.
 ## See the board's cards
 
 `cards-page` prints every board card as one dark HTML page, read live from the
-board, one section per owner: Agora queue (`human-ruling`), Click work
-(`human-click`) and Agent's work (`agent`, folded). The dashboard's "Cards"
-tab is the same view as of its build.
+board: Agora queue (`human-ruling`) and Click work (`human-click`) as cards
+that show their question, what happens unanswered and their named links, in
+bands (now, waiting, parked); then Agent's work (`agent`) as a table by repo
+with each repo's cards folded. The dashboard's "Cards" tab is the same view
+as of its build.
 
 ```bash
 cards-page > "$TMPDIR/cards.html"    # --repo NAME keeps one repo; then open the file in a browser
