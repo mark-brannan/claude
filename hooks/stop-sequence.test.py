@@ -7,6 +7,7 @@
 # against the real hooks; these cases stub both hooks to pin the sequencing
 # itself: order, the STOP_VERDICT_SINCE handoff, whose stdout passes, and
 # fail-open on a hung first hook.
+import json
 import os
 import shutil
 import subprocess
@@ -131,6 +132,21 @@ class StopSequenceTest(unittest.TestCase):
         self.stub_exporters(0, 0)
         self.assertEqual(self.run_seq(STOP_INPUT_SECS="1").returncode, 0)
         self.assertEqual(self.log.read_text().splitlines(), ["input-export start", "input-export end"])
+
+    def test_a_failed_export_is_traced_where_the_next_session_reads_it(self):
+        shutil.copytree(HOOK.parent.parent / "lib", self.root / "lib")
+        state = self.root / "state-repo"
+        (state / ".git").mkdir(parents=True)
+        self.stub_py("../bin/input-export", "")
+        self.stub_py("../bin/presence-export",
+                     'print("presence-export: Home Assistant answered 401", file=sys.stderr)\nsys.exit(1)')
+        for _ in range(2):  # once a session, however many Stops
+            self.assertEqual(self.run_seq(CLAUDE_STATE_REPO=str(state)).returncode, 0)
+        rows = [json.loads(line) for f in (state / "state/global/metrics/hook-errors").rglob("*.jsonl")
+                for line in f.read_text().splitlines()]
+        self.assertEqual([(r["hook"], r["stage"], r["session_id"], r["error"]) for r in rows],
+                         [("stop-sequence", "presence-export", "s",
+                           "RuntimeError: exit 1: presence-export: Home Assistant answered 401")])
 
     def test_missing_hooks_fail_open(self):
         r = self.run_seq()

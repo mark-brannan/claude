@@ -7,7 +7,9 @@ carries them. Each answers in well under a second; input-export exits at once
 on a host with no ActivityWatch, presence-export at once with no Home
 Assistant token and within two seconds off the home network. The two share one
 STOP_INPUT_SECS cap: presence-export gets what input-export left of it, and is
-skipped when under a second remains.
+skipped when under a second remains. An exporter that exits non-zero is
+traced to metrics/hook-errors/ (lib/hooktrace.py), once a session, which the
+next SessionStart reads out.
 
 Claude Code runs every matching hook in parallel. Run as two entries, the
 📦 notice computed its own "archivable" while stop-continuity.py was still
@@ -21,20 +23,24 @@ lets the second speak, and the second then reports that no verdict came.
 Only metrics-live.py's stdout is passed through; it is the one that emits
 the notice and the block.
 """
+import json
 import os
 import signal
 import subprocess
 import sys
 import time
 
+sys.dont_write_bytecode = True
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 # Inside settings.json's 330s for the entry, so the readout always gets its turn.
 CONTINUITY_SECS = int(os.environ.get("STOP_CONTINUITY_SECS", "290"))
 READOUT_SECS = int(os.environ.get("STOP_READOUT_SECS", "30"))
 INPUT_SECS = int(os.environ.get("STOP_INPUT_SECS", "10"))
 
 
-def run(argv, payload, timeout, env=None, keep_stdout=False):
+def run(argv, payload, timeout, env=None, keep_stdout=False, on_fail=None):
     # Its own process group, killed whole on timeout: subprocess.run kills only
     # the hook, and a git push under it would outlive this hook holding the state
     # lock while the readout reports on a Stop still in flight.
@@ -42,12 +48,14 @@ def run(argv, payload, timeout, env=None, keep_stdout=False):
         proc = subprocess.Popen(
             argv, stdin=subprocess.PIPE, env=env, start_new_session=True,
             stdout=subprocess.PIPE if keep_stdout else subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE if on_fail else subprocess.DEVNULL,
         )
     except OSError:
         return b""
     try:
-        out, _ = proc.communicate(payload, timeout=timeout)
+        out, err = proc.communicate(payload, timeout=timeout)
+        if on_fail and proc.returncode:
+            on_fail(proc.returncode, err.decode("utf-8", "replace").strip())
         return out or b""
     except subprocess.TimeoutExpired:
         # SIGTERM first so the hook's handler can stop its timed children, which
@@ -65,14 +73,35 @@ def run(argv, payload, timeout, env=None, keep_stdout=False):
         return b""
 
 
+def export(name, payload, timeout):
+    def failed(code, err):
+        # stderr's last line: the exporters print one, a crash ends on its error.
+        try:
+            import hooktrace
+            hooktrace.trace("stop-sequence", name,
+                            RuntimeError(f"exit {code}: {err.splitlines()[-1] if err else 'no stderr'}"),
+                            session_of(payload), "Stop", once=True)
+        except Exception as e:  # noqa: BLE001 -- the readout still has to run
+            print(f"stop-sequence: {name} exit {code}, not traced: {e}", file=sys.stderr)
+
+    run(["python3", os.path.join(HOOK_DIR, "..", "bin", name), "--quiet"], b"", timeout, on_fail=failed)
+
+
+def session_of(payload):
+    try:
+        return str(json.loads(payload).get("session_id") or "")
+    except (ValueError, AttributeError):
+        return ""
+
+
 def main():
     payload = sys.stdin.buffer.read()
     since = str(int(time.time()))
     started = time.monotonic()
-    run(["python3", os.path.join(HOOK_DIR, "..", "bin", "input-export"), "--quiet"], b"", INPUT_SECS)
+    export("input-export", payload, INPUT_SECS)
     left = INPUT_SECS - (time.monotonic() - started)
     if left >= 1:
-        run(["python3", os.path.join(HOOK_DIR, "..", "bin", "presence-export"), "--quiet"], b"", left)
+        export("presence-export", payload, left)
     # The cap it is killed at, so its own git deadline ends inside it.
     run(["python3", os.path.join(HOOK_DIR, "stop-continuity.py")], payload, CONTINUITY_SECS,
         env=dict(os.environ, STOP_CONTINUITY_SECS=str(CONTINUITY_SECS)))
