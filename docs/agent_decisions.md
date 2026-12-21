@@ -1532,3 +1532,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261221t212455z
 - whoever clears the blocker takes the blocked label off Undo: delete that clause ([#690](https://github.com/mark-brannan/claude/pull/690))
+
+### 20261221t212652z
+- claude#691: split prt's tests into two files rather than speed them up ([#691](https://github.com/mark-brannan/claude/pull/691))
