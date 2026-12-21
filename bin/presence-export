@@ -88,6 +88,7 @@ def history(base, token, entity, start, end):
     u = urllib.parse.urlsplit(base)
     if u.scheme not in ("http", "https") or not u.hostname:  # urllib calls some of these unreachable
         raise ValueError("not an http address")
+    u.port  # raises ValueError on a port out of range, which urllib would not
     q = urllib.parse.urlencode({"end_time": iso(end), "filter_entity_id": entity,
                                 "minimal_response": "", "no_attributes": ""})
     url = f"{base.rstrip('/')}/api/history/period/{urllib.parse.quote(iso(start))}?{q}"

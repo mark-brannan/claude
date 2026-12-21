@@ -174,7 +174,8 @@ class Export(unittest.TestCase):
                          (1, "", "presence-export: HA_URL or HOME_ASSISTANT_TOKEN is malformed\n"))
 
     def test_a_malformed_address_exits_1(self):
-        for url in ("192.168.0.142", "localhost:8123", "htp://127.0.0.1", "http://", "http://127.0.0.1:80x"):
+        for url in ("192.168.0.142", "localhost:8123", "htp://127.0.0.1", "http://", "http://127.0.0.1:80x",
+                    "http://127.0.0.1:99999"):
             with self.subTest(url=url):
                 self.assert_malformed(self.run_export(url))
 
