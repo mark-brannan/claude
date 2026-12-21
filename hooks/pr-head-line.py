@@ -4,20 +4,23 @@ line to the head GitHub now holds, so the line always names the last push and
 no person or reviewer has to keep it current (rules/code.md, dotfiles#286).
 
 Fires on every Bash call and returns at once unless the command text holds
-`git` and, later on the same line, `push`. The branch is the destination of a
-`src:dst` refspec on that line, else the checkout's current branch. It asks
-GitHub for that branch's PR and live head, never the local one, so a push that
-failed changes nothing and a push from a detached HEAD still lands.
+`git` and, later on the same line, `push`. The branches are the refspecs'
+destinations (`src:dst`, or a bare `name`), else the current branch of the
+directory the push ran in: `cd dir &&` and `git -C dir` are followed by
+log-gh-writes.py's parser. It asks GitHub for each branch's PR and live head,
+never the local one, so a push that failed changes nothing and a push from a
+detached HEAD still lands.
 
 The line is rewritten where it stands. With none, it goes just above the last
 `</details>` (the folded part for agents), else above the `Generated with`
 sign-off, else at the end. A closed or merged PR, or a body that already names
-the head, is left alone. Cost: one `gh pr view` per push, plus one `gh pr
+the head, is left alone. Cost: one `gh pr view` per pushed branch, plus one `gh pr
 edit` when the line was stale.
 
 Prints nothing. Fails open: any error exits 0 and is traced
 (lib/hooktrace.py).
 """
+import importlib
 import json
 import os
 import re
@@ -29,29 +32,31 @@ sys.dont_write_bytecode = True
 import lib_state  # noqa: E402  (puts lib/ on sys.path; reads the event)
 
 PUSH = re.compile(r"\bgit\b.*\bpush\b")  # per line: `.` does not cross a newline
-HEAD_LINE = re.compile(r"^Head: [0-9a-f]{7,40}[ \t]*$", re.M)
+HEAD_LINE = re.compile(r"^Head: [0-9a-f]{7,40}(?=[ \t\r]*$)", re.M)  # `\r`: GitHub's web editor saves CRLF
+REDIRECT = re.compile(r"\d*[<>]")
 SHORT = 7
 
 
-def branches(cmd, cwd):
-    """Branches the command pushed: refspec destinations, else the current one."""
+def pushes(cmd, cwd):
+    """(directory, branch) for each branch the command pushed."""
     import gitrun
-    found = []
-    for line in cmd.splitlines():
-        m = PUSH.search(line)
-        if not m:
+    shell = importlib.import_module("log-gh-writes")
+    found, here = [], cwd
+    for toks in shell.segments(cmd):
+        if toks[0] == "cd":
+            here = shell.chdir(here, toks[1:])
             continue
-        line = re.split(r"[;&|]", line[m.end():])[0]
-        for tok in line.split():
-            if ":" in tok and not tok.startswith(("-", "http", "git@", "ssh:")):
-                dst = tok.split(":", 1)[1]
-                dst = dst[len("refs/heads/"):] if dst.startswith("refs/heads/") else dst
-                if dst and dst not in found:
-                    found.append(dst)
-    if not found:
-        cur = gitrun.out("rev-parse", "--abbrev-ref", "HEAD", cwd=cwd)
-        if cur and cur != "HEAD":
-            found.append(cur)
+        cut = next((i for i, t in enumerate(toks) if REDIRECT.match(t)), len(toks))
+        hit = shell.classify(toks[:cut])
+        if not hit or hit[0] != "git push":
+            continue
+        wd = shell.workdir(here, hit[3]) or cwd
+        for ref in hit[1].split()[1:] or ["HEAD"]:  # [0] is the remote
+            br = ref.lstrip("+").rpartition(":")[2].removeprefix("refs/heads/")
+            if br == "HEAD":
+                br = gitrun.out("rev-parse", "--abbrev-ref", "HEAD", cwd=wd)
+            if br and br != "HEAD" and (wd, br) not in found:
+                found.append((wd, br))
     return found
 
 
@@ -84,11 +89,8 @@ def main():
     cwd = str(ev.get("cwd") or "")
     if not cwd or not os.path.isdir(cwd):
         return
-    import gitrun
-    if not gitrun.ok("rev-parse", "--git-dir", cwd=cwd):
-        return
-    for br in branches(cmd, cwd):
-        r = gh("pr", "view", br, "--json", "number,state,body,headRefOid", cwd=cwd)
+    for wd, br in pushes(cmd, cwd):
+        r = gh("pr", "view", br, "--json", "number,state,body,headRefOid", cwd=wd)
         if r.returncode:
             continue  # no PR for this branch, or no gh here
         pr = json.loads(r.stdout)
@@ -97,7 +99,7 @@ def main():
         body = pr.get("body") or ""
         new = with_head(body, pr["headRefOid"])
         if new != body:
-            e = gh("pr", "edit", str(pr["number"]), "--body-file", "-", cwd=cwd, input=new)
+            e = gh("pr", "edit", str(pr["number"]), "--body-file", "-", cwd=wd, input=new)
             if e.returncode:
                 raise RuntimeError(f"gh pr edit {pr['number']}: {e.stderr.strip()}")
 

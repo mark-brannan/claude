@@ -22,13 +22,13 @@ import json, os, sys
 d = os.environ["FAKE_GH_DIR"]
 pr = json.load(open(os.path.join(d, "pr.json")))
 a = sys.argv[1:]
-open(os.path.join(d, "calls"), "a").write(" ".join(a) + "\n")
+open(os.path.join(d, "calls"), "a").write(os.getcwd() + " " + " ".join(a) + "\n")
 if a[:2] == ["pr", "view"]:
     if a[2] != pr["branch"]:
         sys.exit(1)
     print(json.dumps({k: pr[k] for k in ("number", "state", "body", "headRefOid")}))
 elif a[:2] == ["pr", "edit"]:
-    open(os.path.join(d, "written"), "w").write(sys.stdin.read())
+    open(os.path.join(d, "written"), "wb").write(sys.stdin.buffer.read())
 """
 
 
@@ -54,14 +54,14 @@ class PrHeadLineTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_hook(self, body, command="git push origin feature", branch="feature", state="OPEN"):
+    def run_hook(self, body, command="git push origin feature", branch="feature", state="OPEN", cwd=None):
         (self.gh / "pr.json").write_text(json.dumps(
             {"branch": branch, "number": 7, "state": state, "body": body, "headRefOid": LIVE}))
-        ev = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(self.repo)}
+        ev = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or self.repo)}
         subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), text=True,
                        env=self.env, capture_output=True, timeout=30)
         w = self.gh / "written"
-        return w.read_text() if w.exists() else None
+        return w.read_bytes().decode() if w.exists() else None
 
     def test_a_stale_line_is_rewritten_to_the_live_head(self):
         body = "Nothing needed.\n\n<details>\n<summary>For agents</summary>\n\nHead: 6324f84\n\n</details>\n"
@@ -84,6 +84,34 @@ class PrHeadLineTest(unittest.TestCase):
         out = self.run_hook("Head: 6324f84\n", command="git push --force-with-lease=other:abc origin HEAD:refs/heads/other",
                             branch="other")
         self.assertEqual(out, "Head: c0ec689\n")
+
+    def test_a_bare_refspec_names_the_branch_not_the_checkout(self):
+        for command in ("git push origin other", "git push origin +other 2>&1 | tail -3"):
+            with self.subTest(command):
+                (self.gh / "written").unlink(missing_ok=True)
+                self.assertEqual(self.run_hook("Head: 6324f84\n", command=command, branch="other"),
+                                 "Head: c0ec689\n")
+        self.assertNotIn("pr view feature", (self.gh / "calls").read_text())
+
+    def test_no_refspec_or_head_means_the_current_branch(self):
+        for command in ("git push", "git push origin 2>&1", "git push -u origin HEAD"):
+            with self.subTest(command):
+                (self.gh / "written").unlink(missing_ok=True)
+                self.assertEqual(self.run_hook("Head: 6324f84\n", command=command), "Head: c0ec689\n")
+
+    def test_the_push_directory_is_followed_not_the_session_one(self):
+        for command in ("cd repo && git push origin feature", "git -C repo push", "cd repo && git push"):
+            with self.subTest(command):
+                (self.gh / "written").unlink(missing_ok=True)
+                (self.gh / "calls").unlink(missing_ok=True)
+                out = self.run_hook("Head: 6324f84\n", command=command, cwd=self.repo.parent)
+                self.assertEqual(out, "Head: c0ec689\n")
+                for call in (self.gh / "calls").read_text().splitlines():
+                    self.assertTrue(call.startswith(f"{self.repo} "), call)
+
+    def test_a_crlf_body_is_rewritten_in_place(self):
+        body = "x\r\n\r\n<details>\r\n\r\nHead: 6324f84\r\n\r\n</details>\r\n"
+        self.assertEqual(self.run_hook(body), body.replace("6324f84", "c0ec689"))
 
     def test_a_merged_pr_is_left_alone(self):
         self.assertIsNone(self.run_hook("Head: 6324f84\n", state="MERGED"))
