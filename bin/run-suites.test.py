@@ -71,13 +71,14 @@ class RunSuites(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("timed out after 1s", why)
         pid = int(re.search(r"^===== a\.test\.py.*\n(\d+)$", out, re.M)[1])
-        for _ in range(100):
+        for _ in range(50):
             try:
                 os.kill(pid, 0)
             except ProcessLookupError:
-                return
-            time.sleep(0.05)
-        self.fail(f"the suite's child {pid} outlived the limit")
+                break
+            time.sleep(0.02)
+        else:
+            self.fail(f"the suite's child {pid} outlived the limit")
 
     def test_the_cause_is_the_failing_tests_own(self):
         noisy = FAIL.replace("def test_good(self): pass", "def test_good(self): print('ValueError: expected', flush=True)")
