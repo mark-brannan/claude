@@ -53,6 +53,7 @@ wanted direction keeps its delta grey.
 | What lands | PRs merged, 7d | PRs with `merged_at` in window | none | Work landed |
 | Your words | words you typed per merged PR, 7d | typed words / PRs merged, same window | down | Work landed |
 | Cost | API-equivalent $, 7d | sum of session `cost_usd` | down | Cost |
+| GitHub API | highest share of an hourly budget, 7d | max over budgets of used / limit | down | GitHub API |
 
 ## Tiles
 
@@ -77,6 +78,9 @@ Delta colour: green when the change moves in the wanted direction.
 | cold context share, 7d | 100 x cache-creation / (cache-creation + cache-read) tokens | down | How much context is paid for at the write price? |
 | context per turn, 7d | context tokens / assistant turns, in thousands | down | How heavy is each turn? |
 | hours at desk (radar), 7d | at-desk seconds / 3600 | none | How long do I sit at the computer? |
+| highest share of an hourly budget, 7d | max over budgets of used / limit | down | How near did we come to running out? |
+| hours with a budget 80% gone, 7d | clock hours with any reading at 80% or more | down | How often was it close? |
+| spent by something not seen on this machine, 7d | points in steps with no `gh` call here / all points | down | How much of the spend can't be traced? |
 | days with radar data, 7d | days with any radar minute | up | How much of the window does the radar cover? |
 
 ## Sections and charts
@@ -196,6 +200,17 @@ A session counts toward a branch when it committed on the head branch.
 | Context per turn, weekly mean | context tokens / assistant turns, in thousands | Are turns getting heavier? |
 | Turns per session, weekly mean | assistant turns / sessions | Are sessions getting longer? |
 | Sessions per week, by length | elapsed under 5 min, 5 min to 1 h, over 1 h | What is the mix of short and long sessions? |
+
+### GitHub API budgets (tab: GitHub API)
+
+Two identities, the user and the agent App, each have an hourly REST budget and
+an hourly GraphQL one, shared by every machine. Points are GitHub's price for a call.
+
+| Chart | Formula | Question |
+|---|---|---|
+| Highest share of each hourly budget used, by hour and by day | max of used / limit among the readings in the hour or day | Are we likely to run out? |
+| Who spent it | points between two readings, split evenly over the `gh` calls this machine made between them; summed by caller | Which tool is expensive, and per call or by volume? |
+| Heaviest hours | the same points by clock hour, with the top callers | What was running when it spiked? |
 
 ## Colours
 
