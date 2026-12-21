@@ -1541,3 +1541,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261221t214809z
 - Only a brief prt itself wrote, Triage plus the PR's URL, counts as a triage card; a hand-written brief that opens with the word stays open. Undo: loosen the pattern in triage_cards() ([#695](https://github.com/mark-brannan/claude/pull/695))
+
+### 20261221t214813z
+- Triage cards are closed at the start of a new prt run only, not in its later --run rounds. Undo: drop the run test in plan() ([#695](https://github.com/mark-brannan/claude/pull/695))
