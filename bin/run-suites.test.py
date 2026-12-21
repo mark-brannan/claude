@@ -5,9 +5,11 @@
 # summary and the `why` output; one failure never hides another; and a suite
 # near the limit warns while it still passes.
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -21,7 +23,7 @@ FAIL = ("import unittest\nclass T(unittest.TestCase):\n"
 HANG = ("import time, unittest\nclass T(unittest.TestCase):\n"
         "    def test_a(self): pass\n"
         "    def test_stuck(self): time.sleep(60)\nunittest.main()\n")
-ORPHAN = "import subprocess, time\nsubprocess.Popen(['sleep', '60'])\ntime.sleep(60)\n"
+ORPHAN = "import subprocess, time\nprint(subprocess.Popen(['sleep', '60']).pid, flush=True)\ntime.sleep(60)\n"
 
 
 class RunSuites(unittest.TestCase):
@@ -65,10 +67,18 @@ class RunSuites(unittest.TestCase):
         self.assertIn("timed out after 2s in test_stuck", out)
 
     def test_a_timeout_ends_what_the_suite_started(self):
-        # go() has its own 40 s timeout: a child left holding the output would trip it
-        code, _, why, _ = self.go({"a.test.py": ORPHAN}, "--limit", "1")
+        code, out, why, _ = self.go({"a.test.py": ORPHAN}, "--limit", "1")
         self.assertEqual(code, 1)
         self.assertIn("timed out after 1s", why)
+        pid = int(re.search(r"^===== a\.test\.py.*\n(\d+)$", out, re.M)[1])
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail(f"the suite's child {pid} outlived the limit")
 
     def test_near_the_limit_warns_and_passes(self):
         code, out, why, summary = self.go({"a.test.sh": "sleep 2.2\n"}, "--limit", "3")
