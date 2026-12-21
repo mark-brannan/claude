@@ -64,6 +64,10 @@
 #       a round (default limits.prt.pr_cap, 0 is none). A config value that
 #       is missing or malformed refuses the run (exit 2). --dry-run writes
 #       nothing.
+#       A new run (no --run) first closes the card prt made for each PR that
+#       has since merged or closed, in any repo: its brief still opens
+#       `Triage <the PR>`, the PR is its home, and nobody holds it, live or
+#       not. A PR that reopens needs its card reopened (status=ready).
 #   <scope>: --repo o/r (repeatable) | --project <name> | --all, [--owner <login>]
 #       With no scope flag, every source, non-archived repo of the owner with
 #       an open PR, as --all. --project is the owner's repos with topic
@@ -1745,6 +1749,63 @@ def put_on_queue(f):
     return i, was
 
 
+def triage_cards():
+    """(card id, PR ref, PR url) of each live card prt made to work a PR that
+    still says so and that nobody holds now."""
+    out, store = [], items_dir()  # once: it is a process
+    for r in board() if store.is_dir() else ():
+        if r[1] != "agent" or r[3]:
+            continue
+        try:
+            text = (store / f"{r[0]}.md").read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        m = re.search(rf"^## Brief\n+(?:points: .*\n+)?{TRIAGE}(https://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)): ", text, re.M)
+        if m:
+            out.append((r[0], f"{m[2]}#{m[3]}", m[1]))
+    return out
+
+
+def close_triage_cards(dry, pool):
+    """Close the triage cards of PRs that have merged or closed. Returns (what
+    it closed, what failed) as lines; a failure costs only its own card."""
+    def read(card):
+        repo, _, n = card[1].partition("#")
+        try:
+            pr = rest(f"repos/{repo}/pulls/{n}")
+            return "" if pr.get("state") != "closed" else "merged" if pr.get("merged") else "closed unmerged"
+        except (Exit, ValueError, AttributeError) as e:
+            return e
+
+    global _board
+    cards, did, failed = triage_cards(), [], []
+    ended = [(c, how) for c, how in zip(cards, pool.map(read, cards)) if how]
+    if not ended:
+        return did, failed
+    with one_writer():
+        for (i, ref, url), how in ended:
+            if isinstance(how, Exception):
+                failed.append(f"card {i} left open: {ref} could not be read: {how}")
+                continue
+            try:
+                # list drops a holder gone quiet, fold names them; read here, after any other run's writes
+                fold = item_fold(i)
+                if fold["holder"] or fold["home"] != ref or fold["status"] in ("done", "closed"):
+                    continue
+                if not dry:
+                    work_item("claim", i)
+                    try:
+                        work_item("log", i, "status=done", f"evidence={url}", "PR", how)
+                    except Exit:
+                        work_item("release", i)
+                        raise
+                did.append(f"card {i} {'would close' if dry else 'closed'}: {ref} {how}")
+            except (Exit, OSError, KeyError) as e:
+                failed.append(f"card {i} left open: {ref} {how}: {e}")
+    _board = None
+    return did, failed
+
+
 def card_named(note):
     """The live click card an `unmet` line names as `card:<id>`, or ''."""
     m = re.search(r"\bcard:([0-9]{10}[0-9a-f]{8})\b", note)
@@ -2055,6 +2116,7 @@ def plan(args):
     # Claim reads, pr-blockers and compares are each a network call per PR:
     # read them side by side.
     pool = ThreadPoolExecutor(8)
+    closed, unclosed = ([], []) if o["run"] else close_triage_cards(dry, pool)
     prs, spent_usd = assess(repos, o["refs"], run, um, pr_budget, pool)
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
@@ -2099,6 +2161,7 @@ def plan(args):
                        "cloned": (Path(clones[r][0]) / ".git").is_dir(), "prs": mine})
     out = {"scope": label, "run": run, "cap": cap, "dry_run": dry, "repos": groups,
            "next": {n: sum(f["next"] == n for f in prs) for n in NEXTS},
+           "cards_closed": closed, "cards_not_closed": unclosed,
            "batch": {"worked": len(work), "est_usd": total, "source": source,
                      "budget_usd": budget, "spent_usd": spent_usd}}
     if o["json"]:
@@ -2191,6 +2254,8 @@ def render(out, work):
     n_open = sum(len(g["prs"]) for g in groups)
     print(f"prt {out['run']} · {out['scope']} · {n_open} open"
           + (f" in {len(groups)} repos" if many else "") + (f", cap {out['cap']}" if out["cap"] else ", no cap")          + (" · dry run: nothing written, nothing pushed" if out["dry_run"] else ""))
+    for line in out["cards_closed"] + out["cards_not_closed"]:
+        print(line)
     print()
 
     def pr(f):
