@@ -449,7 +449,12 @@
           {
             "type": "command",
             "command": "h=\"$HOME/.claude/hooks/log-gh-writes.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null || true"
-          },
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|mcp__.*__(push_files|create_or_update_file|delete_file)",
+        "hooks": [
           {
             "type": "command",
             "command": "h=\"$HOME/.claude/hooks/pr-head-line.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",

@@ -24,8 +24,10 @@ pr = json.load(open(os.path.join(d, "pr.json")))
 a = sys.argv[1:]
 open(os.path.join(d, "calls"), "a").write(os.getcwd() + " " + " ".join(a) + "\n")
 if a[:2] == ["pr", "view"]:
+    if pr["fail"]:
+        sys.exit(pr["fail"])
     if a[2] != pr["branch"]:
-        sys.exit(1)
+        sys.exit(f'no pull requests found for branch "{a[2]}"')
     print(json.dumps({k: pr[k] for k in ("number", "state", "body", "headRefOid")}))
 elif a[:2] == ["pr", "edit"]:
     open(os.path.join(d, "written"), "wb").write(sys.stdin.buffer.read())
@@ -54,14 +56,20 @@ class PrHeadLineTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_hook(self, body, command="git push origin feature", branch="feature", state="OPEN", cwd=None):
+    def run_hook(self, body, command="git push origin feature", branch="feature", state="OPEN", cwd=None,
+                 tool="Bash", args=None, fail=""):
         (self.gh / "pr.json").write_text(json.dumps(
-            {"branch": branch, "number": 7, "state": state, "body": body, "headRefOid": LIVE}))
-        ev = {"tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd or self.repo)}
+            {"branch": branch, "number": 7, "state": state, "body": body, "headRefOid": LIVE,
+             "fail": fail}))
+        ev = {"tool_name": tool, "tool_input": args or {"command": command}, "cwd": str(cwd or self.repo)}
         subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), text=True,
                        env=self.env, capture_output=True, timeout=30)
         w = self.gh / "written"
         return w.read_bytes().decode() if w.exists() else None
+
+    def traces(self):
+        """Everything the hook left under its throwaway home, where the trace goes."""
+        return "\n".join(p.read_text(errors="replace") for p in self.home.rglob("*") if p.is_file())
 
     def test_a_stale_line_is_rewritten_to_the_live_head(self):
         body = "Nothing needed.\n\n<details>\n<summary>For agents</summary>\n\nHead: 6324f84\n\n</details>\n"
@@ -75,6 +83,10 @@ class PrHeadLineTest(unittest.TestCase):
         body = "x\n\n<details>\n<summary>s</summary>\n\n## Pencil: none\n\n</details>\n\nsign\n"
         out = self.run_hook(body)
         self.assertIn("## Pencil: none\n\nHead: c0ec689\n\n</details>", out)
+
+    def test_a_missing_line_never_joins_the_text_before_the_fold_s_end(self):
+        out = self.run_hook("<details>\n<summary>s</summary>\n\n## Pencil: none</details>\n")
+        self.assertEqual(out, "<details>\n<summary>s</summary>\n\n## Pencil: none\n\nHead: c0ec689\n\n</details>\n")
 
     def test_a_missing_line_with_no_fold_goes_above_the_sign_off(self):
         out = self.run_hook("x\n\n\U0001f916 Generated with Claude Code\n")
@@ -122,6 +134,37 @@ class PrHeadLineTest(unittest.TestCase):
 
     def test_a_branch_with_no_pr_makes_no_edit(self):
         self.assertIsNone(self.run_hook("Head: 6324f84\n", branch="someone-else"))
+        self.assertNotIn("no pull requests found", self.traces())
+
+    def test_a_failing_gh_is_traced(self):
+        self.assertIsNone(self.run_hook("Head: 6324f84\n", fail="HTTP 403: API rate limit exceeded"))
+        self.assertIn("API rate limit exceeded", self.traces())
+
+    def test_a_repo_not_on_github_is_no_error(self):
+        for msg in ("no git remotes found", "none of the git remotes configured for this repository point to"
+                    " a known GitHub host."):
+            with self.subTest(msg):
+                self.assertIsNone(self.run_hook("Head: 6324f84\n", fail=msg))
+                self.assertNotIn("git remotes", self.traces())
+
+    def test_an_mcp_push_names_its_own_repo_and_branch(self):
+        for name in ("push_files", "create_or_update_file", "delete_file"):
+            with self.subTest(name):
+                (self.gh / "written").unlink(missing_ok=True)
+                (self.gh / "calls").unlink(missing_ok=True)
+                out = self.run_hook("Head: 6324f84\n", branch="other", tool=f"mcp__github-pat__{name}",
+                                    args={"owner": "o", "repo": "r", "branch": "other"})
+                self.assertEqual(out, "Head: c0ec689\n")
+                for call in (self.gh / "calls").read_text().splitlines():
+                    self.assertIn(" -R o/r ", call)
+
+    def test_the_settings_matcher_runs_the_hook_on_every_push_tool(self):
+        entries = json.loads((HOOK.parent.parent / "settings.json").read_text())["hooks"]["PostToolUse"]
+        mine = [e["matcher"] for e in entries if any(HOOK.name in h["command"] for h in e["hooks"])]
+        self.assertEqual(len(mine), 1)
+        for tool in ("Bash", "mcp__github__push_files", "mcp__github-pat__create_or_update_file",
+                     "mcp__github__delete_file"):
+            self.assertRegex(tool, f"^({mine[0]})$")
 
 
 if __name__ == "__main__":

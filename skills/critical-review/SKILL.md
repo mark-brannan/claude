@@ -112,18 +112,18 @@ instead, the text in the body now and the text to put in its place:
 ````
 🤖 [nit] [easy] The Try it command misspells the tool.
 ```body-old
-~/.claude/bin/self-chek
+`~/.claude/bin/self-chek` (one table, ~1 s, measured)
 ```
 ```body-new
-~/.claude/bin/self-check
+`~/.claude/bin/self-check` (one table, ~1 s, measured)
 ```
 🤖 claude-sonnet-5-5 · medium · 1a2b3c4d
 ````
 
 `body-old` is whole lines of the body, copied verbatim as it reads now,
 never empty, and enough of them to occur there exactly once; part of a
-longer line does not match. To change `~/.claude/bin/self-chek`, the fence holds
-that whole line. One pair to a thread, one
+longer line does not match. To change `self-chek` in that line, the fence
+holds the whole line. One pair to a thread, one
 body edit to a pair, and no suggestion fence beside it. An addition is
 written as a replace: `body-old` holds the whole existing line to add
 after (`## Pencil:`, say), `body-new` that line and the addition. A body

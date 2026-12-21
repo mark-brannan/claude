@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""PostToolUse, Bash: after a `git push`, set the open PR's `Head: <sha>` body
-line to the head GitHub now holds, so the line always names the last push and
-no person or reviewer has to keep it current (rules/code.md, dotfiles#286).
+"""PostToolUse, Bash and the GitHub MCP push tools: after a push, set the open
+PR's `Head: <sha>` body line to the head GitHub now holds, so the line always
+names the last push and no person or reviewer has to keep it current
+(rules/code.md, dotfiles#286).
 
-Fires on every Bash call and returns at once unless the command text holds
+An MCP push names its repo and branch in its input. For Bash the hook fires on
+every call and returns at once unless the command text holds
 `git` and, later on the same line, `push`. The branches are the refspecs'
 destinations (`src:dst`, or a bare `name`), else the current branch of the
 directory the push ran in: `cd dir &&` and `git -C dir` are followed by
@@ -17,8 +19,9 @@ sign-off, else at the end. A closed or merged PR, or a body that already names
 the head, is left alone. Cost: one `gh pr view` per pushed branch, plus one `gh pr
 edit` when the line was stale.
 
-Prints nothing. Fails open: any error exits 0 and is traced
-(lib/hooktrace.py).
+Prints nothing. Fails open: any error, a failing `gh` included, exits 0 and is
+traced (lib/hooktrace.py); a branch with no PR, or a repo not on GitHub, is not
+an error.
 """
 import importlib
 import json
@@ -33,6 +36,8 @@ import lib_state  # noqa: E402  (puts lib/ on sys.path; reads the event)
 
 PUSH = re.compile(r"\bgit\b.*\bpush\b")  # per line: `.` does not cross a newline
 HEAD_LINE = re.compile(r"^Head: [0-9a-f]{7,40}(?=[ \t\r]*$)", re.M)  # `\r`: GitHub's web editor saves CRLF
+MCP_PUSH = re.compile(r"mcp__.*__(push_files|create_or_update_file|delete_file)")
+NO_PR = re.compile(r"no pull requests found|no git remotes found|none of the git remotes")
 REDIRECT = re.compile(r"\d*[<>]")
 SHORT = 7
 
@@ -66,6 +71,8 @@ def with_head(body, sha):
     if HEAD_LINE.search(body):
         return HEAD_LINE.sub(line, body)
     i = body.rfind("</details>")
+    if i >= 0 and body[body.rfind("\n", 0, i) + 1:i].strip():
+        return body[:i] + f"\n\n{line}\n\n" + body[i:]  # the tag shares its line with text
     if i < 0:
         m = list(re.finditer(r"^.*Generated with", body, re.M))
         i = m[-1].start() if m else -1
@@ -76,32 +83,41 @@ def with_head(body, sha):
 
 def gh(*args, cwd, input=None):
     return subprocess.run(["gh", *args], cwd=cwd, input=input, capture_output=True,
-                          text=True, timeout=20)
+                          text=True, timeout=10)  # two branches, four calls, fit settings.json's 45 s
+
+
+def set_head(br, cwd, *repo):
+    """Bring the Head: line of br's open PR up to date; repo is `-R owner/name` or nothing."""
+    r = gh("pr", "view", br, *repo, "--json", "number,state,body,headRefOid", cwd=cwd)
+    if r.returncode:
+        if NO_PR.search(r.stderr):
+            return
+        raise RuntimeError(f"gh pr view {br}: {r.stderr.strip()}")
+    pr = json.loads(r.stdout)
+    if pr.get("state") != "OPEN" or not pr.get("headRefOid"):
+        return
+    body = pr.get("body") or ""
+    new = with_head(body, pr["headRefOid"])
+    if new != body:
+        e = gh("pr", "edit", str(pr["number"]), *repo, "--body-file", "-", cwd=cwd, input=new)
+        if e.returncode:
+            raise RuntimeError(f"gh pr edit {pr['number']}: {e.stderr.strip()}")
 
 
 def main():
     ev = lib_state.event()
-    if ev.get("tool_name") != "Bash":
-        return
-    cmd = str((ev.get("tool_input") or {}).get("command") or "")
-    if not PUSH.search(cmd):
-        return
+    tool, args = str(ev.get("tool_name") or ""), ev.get("tool_input") or {}
     cwd = str(ev.get("cwd") or "")
     if not cwd or not os.path.isdir(cwd):
         return
-    for wd, br in pushes(cmd, cwd):
-        r = gh("pr", "view", br, "--json", "number,state,body,headRefOid", cwd=wd)
-        if r.returncode:
-            continue  # no PR for this branch, or no gh here
-        pr = json.loads(r.stdout)
-        if pr.get("state") != "OPEN" or not pr.get("headRefOid"):
-            continue
-        body = pr.get("body") or ""
-        new = with_head(body, pr["headRefOid"])
-        if new != body:
-            e = gh("pr", "edit", str(pr["number"]), "--body-file", "-", cwd=wd, input=new)
-            if e.returncode:
-                raise RuntimeError(f"gh pr edit {pr['number']}: {e.stderr.strip()}")
+    if MCP_PUSH.fullmatch(tool):
+        if all(args.get(k) for k in ("owner", "repo", "branch")):
+            set_head(args["branch"], cwd, "-R", f"{args['owner']}/{args['repo']}")
+    elif tool == "Bash":
+        cmd = str(args.get("command") or "")
+        if PUSH.search(cmd):
+            for wd, br in pushes(cmd, cwd):
+                set_head(br, wd)
 
 
 if __name__ == "__main__":
