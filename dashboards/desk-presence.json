@@ -257,6 +257,7 @@
         "h": 8
       },
       "interval": "30s",
+      "maxDataPoints": 2880,
       "datasource": {
         "type": "victoriametrics-metrics-datasource",
         "uid": "victoriametrics"
