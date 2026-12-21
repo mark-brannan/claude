@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Run test suites side by side, and say in one line why a run is red.
+
+    run-suites [-j N] [--limit SECS] SUITE...
+
+A suite is a .py or .sh file that exits 0 when it passes. Every suite runs,
+whatever failed before it. Failures print last, after the passing suites'
+folded output, so the end of the log is the reason.
+
+On GitHub the reason also goes to the job's annotations, its step summary, and
+a `why` step output, which ci-gate puts in the name of the failing check.
+
+The limit is wall time, and GitHub's runners differ in speed by about half. So
+a suite that takes two thirds of the limit passes with a warning: on a slower
+runner it would be stopped, on a pull request that never touched it. A suite
+that needs longer says so in its first lines, with what was measured:
+
+    # limit: 150s, takes 61 to 77 s on GitHub
+"""
+import argparse
+import concurrent.futures
+import itertools
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+from status import FAIL, OK, WARN, line  # noqa: E402
+
+LIMIT = 90
+NEAR = 2 / 3  # of the limit
+WHY_CHARS = 120  # a check's name is read in a narrow column
+FAILED = re.compile(r"^(?:FAIL|ERROR|not ok)\b[:\s]*(?:\d+\s*)?(?:-\s*)?(.+)$", re.M)
+OWN_LIMIT = re.compile(r"^# limit: (\d+)s\b", re.M)
+CAUSE = re.compile(r"^(?:\w+\.)*\w*(?:Error|Exception|Interrupt)\b.*$", re.M)
+
+
+class Result:
+    def __init__(self, suite, code, out, secs, limit):
+        self.suite, self.code, self.out, self.secs, self.limit = suite, code, out, secs, limit
+        self.timed_out = code is None
+
+    @property
+    def ok(self):
+        return self.code == 0
+
+    def tests(self):
+        """The names of the tests that failed, in order, each once."""
+        # unittest prints "FAIL: test_x (module.Class.test_x)"; the name is enough
+        names = (re.sub(r"^(test\w*) \(.*$", r"\1", m.strip()) for m in FAILED.findall(self.out))
+        return list(dict.fromkeys(names))
+
+    def reason(self):
+        if self.timed_out:
+            # faulthandler's dump lists the innermost frame first
+            at = re.search(r'^  File ".*", line \d+ in (test\w*)$', self.out, re.M)
+            return f"timed out after {self.limit:g}s" + (f" in {at[1]}" if at else "")
+        names = self.tests()
+        if not names:
+            return f"failed, exit {self.code}"
+        return names[0] + (f" +{len(names) - 1} more" if len(names) > 1 else "")
+
+    def cause(self):
+        # after the first failure header: a passing test may have printed an error line of its own
+        first = FAILED.search(self.out)
+        found = CAUSE.findall(self.out[first.start():] if first else self.out)
+        return found[0] if found and not self.timed_out else ""
+
+
+def run(suite, limit):
+    with open(suite, errors="replace") as f:
+        own = OWN_LIMIT.search("".join(itertools.islice(f, 20)))
+    limit = float(own[1]) if own else limit
+    cmd = [sys.executable if suite.endswith(".py") else "bash", suite]
+    env = {**os.environ, "PYTHONFAULTHANDLER": "1"}
+    start = time.monotonic()
+    # A file, not a pipe: a process the suite left behind would hold a pipe open.
+    with tempfile.TemporaryFile() as f:
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
+                             env=env, start_new_session=True)
+        try:
+            code = p.wait(limit)
+        except subprocess.TimeoutExpired:
+            code = None
+            p.send_signal(signal.SIGABRT)  # faulthandler prints the test it was in
+            try:
+                p.wait(5)
+            except subprocess.TimeoutExpired:
+                pass
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            p.wait()
+        secs = time.monotonic() - start
+        f.seek(0)
+        out = f.read().decode(errors="replace")
+    return Result(suite, code, out, secs, limit)
+
+
+def escape(text):
+    """Text for a GitHub workflow command."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def why(failed):
+    text = "; ".join(f"{Path(r.suite).name}: {r.reason()}" for r in failed)
+    text = " ".join(text.split())
+    return text if len(text) <= WHY_CHARS else text[:WHY_CHARS - 1] + "…"
+
+
+def summary(results, failed, slow):
+    lines = []
+    if failed:
+        lines += [f"### {len(failed)} of {len(results)} suites failed", ""]
+        for r in failed:
+            tail = "\n".join(r.out.rstrip().splitlines()[-40:]).replace("````", "'''")
+            lines += [f"**`{r.suite}`**: {r.reason()}", "", "<details><summary>end of its output</summary>", "",
+                      "````text", tail, "````", "", "</details>", ""]
+    if slow:
+        lines += ["### Close to the time limit", ""]
+        lines += [f"- `{r.suite}` took {r.secs:.0f}s of {r.limit:g}s" for r in slow] + [""]
+    lines += ["| slowest suites | seconds |", "| --- | --: |"]
+    lines += [f"| `{r.suite}` | {r.secs:.0f} |" for r in sorted(results, key=lambda r: -r.secs)[:5]]
+    return "\n".join(lines) + "\n"
+
+
+def append(variable, text):
+    path = os.environ.get(variable)
+    if path:
+        with open(path, "a") as f:
+            f.write(text)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("-j", type=int, default=4, metavar="N", help="suites at a time (4)")
+    ap.add_argument("--limit", type=float, default=LIMIT, metavar="SECS", help=f"for each suite ({LIMIT})")
+    ap.add_argument("suites", nargs="+", metavar="SUITE")
+    a = ap.parse_args(argv)
+    missing = [s for s in a.suites if not Path(s).is_file()]
+    if missing:
+        ap.error("no such suite: " + " ".join(missing))
+
+    github = os.environ.get("GITHUB_ACTIONS") == "true"
+    lock = threading.Lock()
+
+    def one(suite):
+        r = run(suite, a.limit)
+        with lock:
+            if r.ok and github:
+                print(f"::group::{line(OK, r.suite)} ({r.secs:.0f}s)\n{r.out.rstrip()}\n::endgroup::", flush=True)
+            else:
+                print(f"{line(OK if r.ok else FAIL, r.suite)} ({r.secs:.0f}s)", flush=True)
+        return r
+
+    with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
+        results = list(pool.map(one, a.suites))
+    failed = [r for r in results if not r.ok]
+    slow = [r for r in results if r.ok and r.secs >= r.limit * NEAR]
+
+    for r in failed:
+        print(f"\n===== {r.suite}: {r.reason()} =====\n{r.out.rstrip()}")
+    print()
+    for r in slow:
+        text = (f"{r.suite} took {r.secs:.0f}s of its {r.limit:g}s limit; "
+                "a slower runner would stop it. Speed it up or split it.")
+        print(f"::warning title=Close to the time limit::{escape(text)}" if github else line(WARN, text))
+    for r in failed:
+        text = f"{r.suite}: {r.reason()}" + (f"\n{r.cause()}" if r.cause() else "")
+        print(f"::error title=Test suite failed::{escape(text)}" if github else line(FAIL, text))
+    print(f"{len(results) - len(failed)} of {len(results)} suites passed")
+
+    append("GITHUB_STEP_SUMMARY", summary(results, failed, slow))
+    if failed:
+        append("GITHUB_OUTPUT", f"why={why(failed)}\n")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
