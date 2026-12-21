@@ -1538,3 +1538,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261221t214805z
 - A PR closed without merging also closes its triage card, and a new prt run does this for every repo's cards, not only its scope's. Undo: reopen the card with status=ready; revert the PR ([#695](https://github.com/mark-brannan/claude/pull/695))
+
+### 20261221t214809z
+- Only a brief prt itself wrote, Triage plus the PR's URL, counts as a triage card; a hand-written brief that opens with the word stays open. Undo: loosen the pattern in triage_cards() ([#695](https://github.com/mark-brannan/claude/pull/695))
