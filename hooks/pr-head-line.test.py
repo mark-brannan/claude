@@ -28,9 +28,19 @@ if a[:2] == ["pr", "view"]:
         sys.exit(pr["fail"])
     if a[2] != pr["branch"]:
         sys.exit(f'no pull requests found for branch "{a[2]}"')
-    print(json.dumps({k: pr[k] for k in ("number", "state", "body", "headRefOid")}))
-elif a[:2] == ["pr", "edit"]:
-    open(os.path.join(d, "written"), "wb").write(sys.stdin.buffer.read())
+    print(json.dumps({k: pr[k] for k in ("id", "number", "state", "body", "headRefOid")}))
+elif a == ["api", "graphql", "--input", "-"]:
+    v = json.load(sys.stdin)["variables"]
+    assert v["id"] == pr["id"]
+    if pr["between"]:  # someone else's edit lands just before this write
+        pr["body"] = pr["between"].pop(0)
+    edits = [{"diff": v["body"]}, {"diff": None if pr["redacted"] else pr["body"]}]
+    pr["body"] = v["body"]
+    json.dump(pr, open(os.path.join(d, "pr.json"), "w"))
+    open(os.path.join(d, "written"), "wb").write(v["body"].encode())
+    print(json.dumps({"data": {"updatePullRequest": {"pullRequest": {"userContentEdits": {"nodes": edits}}}}}))
+else:
+    sys.exit(f"unexpected gh call: {a}")
 """
 
 
@@ -58,15 +68,18 @@ class PrHeadLineTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_hook(self, body, command="git push origin feature", branch="feature", state="OPEN", cwd=None,
-                 tool="Bash", args=None, fail=""):
+                 tool="Bash", args=None, fail="", between=(), redacted=False):
         (self.gh / "pr.json").write_text(json.dumps(
-            {"branch": branch, "number": 7, "state": state, "body": body, "headRefOid": LIVE,
+            {"branch": branch, "id": "PR_x", "between": between, "redacted": redacted, "number": 7, "state": state, "body": body, "headRefOid": LIVE,
              "fail": fail}))
         ev = {"tool_name": tool, "tool_input": args or {"command": command}, "cwd": str(cwd or self.repo)}
         subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), text=True,
                        env=self.env, capture_output=True, timeout=30)
         w = self.gh / "written"
         return w.read_bytes().decode() if w.exists() else None
+
+    def writes(self):
+        return (self.gh / "calls").read_text().count(" api graphql ")
 
     def traces(self):
         """Everything the hook left under its throwaway home, where the trace goes."""
@@ -78,7 +91,31 @@ class PrHeadLineTest(unittest.TestCase):
 
     def test_a_current_line_makes_no_edit(self):
         self.assertIsNone(self.run_hook("x\n\nHead: c0ec689\n"))
-        self.assertNotIn("pr edit", (self.gh / "calls").read_text())
+        self.assertEqual(self.writes(), 0)
+
+    def test_an_edit_made_between_read_and_write_is_kept(self):
+        out = self.run_hook("old\n\nHead: 6324f84\n", between=["old, and a person's edit\n\nHead: 6324f84\n"])
+        self.assertEqual(out, "old, and a person's edit\n\nHead: c0ec689\n")
+        self.assertEqual(self.writes(), 2)
+
+    def test_a_second_edit_in_between_is_traced_not_silent(self):
+        self.run_hook("a\n\nHead: 6324f84\n", between=["b\n\nHead: 6324f84\n", "c\n\nHead: 6324f84\n"])
+        self.assertEqual(self.writes(), 2)
+        self.assertIn("edit history", self.traces())
+
+    def test_a_quiet_body_is_written_once(self):
+        self.run_hook("x\n\nHead: 6324f84\n")
+        self.assertEqual(self.writes(), 1)
+
+    def test_a_deleted_history_entry_never_empties_the_body(self):
+        self.assertEqual(self.run_hook("x\n\nHead: 6324f84\n", redacted=True), "x\n\nHead: c0ec689\n")
+        self.assertEqual(self.writes(), 1)
+
+    def test_a_quoted_line_or_fold_is_left_alone(self):
+        for quoted in ("```\nHead: 6324f84\n</details>\n```", "~~~text\nHead: 6324f84\n~~~"):
+            with self.subTest(quoted):
+                self.assertEqual(self.run_hook(f"Head: abc1234\n\n{quoted}\n"), f"Head: c0ec689\n\n{quoted}\n")
+                self.assertEqual(self.run_hook(f"{quoted}\n"), f"{quoted}\n\nHead: c0ec689\n")
 
     def test_a_missing_line_goes_inside_the_fold(self):
         body = "x\n\n<details>\n<summary>s</summary>\n\n## Pencil: none\n\n</details>\n\nsign\n"
@@ -90,8 +127,10 @@ class PrHeadLineTest(unittest.TestCase):
         self.assertEqual(out, "<details>\n<summary>s</summary>\n\n## Pencil: none\n\nHead: c0ec689\n\n</details>\n")
 
     def test_a_missing_line_with_no_fold_goes_above_the_sign_off(self):
-        out = self.run_hook("x\n\n\U0001f916 Generated with Claude Code\n")
-        self.assertLess(out.index("Head: c0ec689"), out.index("Generated with"))
+        sign = "\U0001f916 Generated with Claude Code\n"
+        for above, want in (("x\n\n", "x\n\n"), ("x\n", "x\n\n"), ("x\r\n\r\n", "x\n\n"), ("", "")):
+            with self.subTest(above):
+                self.assertEqual(self.run_hook(above + sign), f"{want}Head: c0ec689\n\n{sign}")
 
     def test_the_refspec_destination_names_the_branch(self):
         out = self.run_hook("Head: 6324f84\n", command="git push --force-with-lease=other:abc origin HEAD:refs/heads/other",
@@ -135,6 +174,7 @@ class PrHeadLineTest(unittest.TestCase):
 
     def test_a_branch_with_no_pr_makes_no_edit(self):
         self.assertIsNone(self.run_hook("Head: 6324f84\n", branch="someone-else"))
+        self.assertEqual(self.writes(), 0)
         self.assertNotIn("no pull requests found", self.traces())
 
     def test_a_failing_gh_is_traced(self):
@@ -156,8 +196,7 @@ class PrHeadLineTest(unittest.TestCase):
                 out = self.run_hook("Head: 6324f84\n", branch="other", tool=f"mcp__github-pat__{name}",
                                     args={"owner": "o", "repo": "r", "branch": "other"})
                 self.assertEqual(out, "Head: c0ec689\n")
-                for call in (self.gh / "calls").read_text().splitlines():
-                    self.assertIn(" -R o/r ", call)
+                self.assertIn(" pr view other -R o/r ", (self.gh / "calls").read_text())
 
     def test_the_settings_matcher_runs_the_hook_on_every_push_tool(self):
         entries = json.loads((HOOK.parent.parent / "settings.json").read_text())["hooks"]["PostToolUse"]

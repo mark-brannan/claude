@@ -13,11 +13,16 @@ log-gh-writes.py's parser. It asks GitHub for each branch's PR and live head,
 never the local one, so a push that failed changes nothing and a push from a
 detached HEAD still lands.
 
-The line is rewritten where it stands. With none, it goes just above the last
-`</details>` (the folded part for agents), else above the `Generated with`
-sign-off, else at the end. A closed or merged PR, or a body that already names
-the head, is left alone. Cost: one `gh pr view` per pushed branch, plus one `gh pr
-edit` when the line was stale.
+The line is rewritten where it stands; one quoted in code is left alone. With
+none, it goes just above the last `</details>` (the folded part for agents),
+else above the `Generated with` sign-off, else at the end. A closed or merged
+PR, or a body that already names the head, is left alone.
+
+GitHub has no conditional write, so an edit someone makes between the read and
+the write would be lost. The write therefore returns the version it replaced;
+when that is not the one read, it is written back with its Head: line set.
+Cost: one read per pushed branch, one write when the line was stale, one more
+when an edit came in between.
 
 Prints nothing. Fails open: any error, a failing `gh` included, exits 0 and is
 traced (lib/hooktrace.py); a branch with no PR, or a repo not on GitHub, is not
@@ -39,6 +44,13 @@ HEAD_LINE = re.compile(r"^Head: [0-9a-f]{7,40}(?=[ \t\r]*$)", re.M)  # `\r`: Git
 MCP_PUSH = re.compile(r"mcp__.*__(push_files|create_or_update_file|delete_file)")
 NO_PR = re.compile(r"no pull requests found|no git remotes found|none of the git remotes")
 REDIRECT = re.compile(r"\d*[<>]")
+CODE = re.compile(r"^[ \t]*(```+|~~~+).*?^[ \t]*\1[`~]*[ \t\r]*$|`[^`\n]+`", re.M | re.S)
+SIGN_OFF = re.compile(r"^.*Generated with", re.M)
+SET_BODY = """mutation($id: ID!, $body: String!) {
+  updatePullRequest(input: {pullRequestId: $id, body: $body}) {
+    pullRequest { userContentEdits(first: 2) { nodes { diff } } }  # newest first; diff is the whole body
+  }
+}"""
 SHORT = 7
 
 
@@ -68,27 +80,37 @@ def pushes(cmd, cwd):
 def with_head(body, sha):
     """body with its Head: line naming sha; body unchanged if it already does."""
     line = f"Head: {sha[:SHORT]}"
-    if HEAD_LINE.search(body):
-        return HEAD_LINE.sub(line, body)
-    i = body.rfind("</details>")
-    if i >= 0:
-        return body[:i].rstrip("\n") + f"\n\n{line}\n\n" + body[i:]  # its own line, a blank each side
+    text = CODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), body)  # quoted code blanked out, every offset kept
+    stale = list(HEAD_LINE.finditer(text))
+    if stale:
+        for m in reversed(stale):
+            body = body[:m.start()] + line + body[m.end():]
+        return body
+    i = text.rfind("</details>")
     if i < 0:
-        m = list(re.finditer(r"^.*Generated with", body, re.M))
-        i = m[-1].start() if m else -1
-    if i < 0:
-        return body.rstrip("\n") + f"\n\n{line}\n"
-    return body[:i] + f"{line}\n\n" + body[i:]
+        i = max((m.start() for m in SIGN_OFF.finditer(text)), default=len(body))
+    above, below = body[:i].rstrip("\r\n"), body[i:]  # its own line, a blank each side
+    return (f"{above}\n\n" if above else "") + f"{line}\n" + (f"\n{below}" if below else "")
 
 
 def gh(*args, cwd, input=None):
     return subprocess.run(["gh", *args], cwd=cwd, input=input, capture_output=True,
-                          text=True, timeout=10)  # two branches, four calls, fit settings.json's 45 s
+                          text=True, timeout=7)  # two branches, six calls, fit settings.json's 45 s
+
+
+def write(pr_id, body, cwd):
+    """Set the PR's body; return its two latest versions, this one and the one it replaced."""
+    ask = json.dumps({"query": SET_BODY, "variables": {"id": pr_id, "body": body}})
+    r = gh("api", "graphql", "--input", "-", cwd=cwd, input=ask)
+    if r.returncode:
+        raise RuntimeError(f"updatePullRequest: {r.stderr.strip()}")
+    pr = json.loads(r.stdout)["data"]["updatePullRequest"]["pullRequest"]
+    return ([n["diff"] for n in pr["userContentEdits"]["nodes"]] + [None, None])[:2]
 
 
 def set_head(br, cwd, *repo):
     """Bring the Head: line of br's open PR up to date; repo is `-R owner/name` or nothing."""
-    r = gh("pr", "view", br, *repo, "--json", "number,state,body,headRefOid", cwd=cwd)
+    r = gh("pr", "view", br, *repo, "--json", "id,number,state,body,headRefOid", cwd=cwd)
     if r.returncode:
         if NO_PR.search(r.stderr):
             return
@@ -96,12 +118,16 @@ def set_head(br, cwd, *repo):
     pr = json.loads(r.stdout)
     if pr.get("state") != "OPEN" or not pr.get("headRefOid"):
         return
-    body = pr.get("body") or ""
-    new = with_head(body, pr["headRefOid"])
-    if new != body:
-        e = gh("pr", "edit", str(pr["number"]), *repo, "--body-file", "-", cwd=cwd, input=new)
-        if e.returncode:
-            raise RuntimeError(f"gh pr edit {pr['number']}: {e.stderr.strip()}")
+    seen = pr.get("body") or ""
+    new = with_head(seen, pr["headRefOid"])
+    if new == seen:
+        return
+    now, replaced = write(pr["id"], new, cwd)
+    if replaced not in (None, seen):  # someone edited the body since the read: put theirs back, with the line
+        _, again = write(pr["id"], with_head(replaced, pr["headRefOid"]), cwd)
+        if again not in (None, now):
+            raise RuntimeError(f"PR {pr['number']}: a body edit made during the push was overwritten;"
+                               " it is in the body's edit history")
 
 
 def main():
