@@ -5,7 +5,9 @@ First, input-export writes this host's new input minutes into the state repo,
 and presence-export the desk radar's, so the commit stop-continuity.py makes
 carries them. Each answers in well under a second; input-export exits at once
 on a host with no ActivityWatch, presence-export at once with no Home
-Assistant token and within two seconds off the home network.
+Assistant token and within two seconds off the home network. The two share one
+STOP_INPUT_SECS cap: presence-export gets what input-export left of it, and is
+skipped when under a second remains.
 
 Claude Code runs every matching hook in parallel. Run as two entries, the
 📦 notice computed its own "archivable" while stop-continuity.py was still
@@ -66,8 +68,11 @@ def run(argv, payload, timeout, env=None, keep_stdout=False):
 def main():
     payload = sys.stdin.buffer.read()
     since = str(int(time.time()))
+    started = time.monotonic()
     run(["python3", os.path.join(HOOK_DIR, "..", "bin", "input-export"), "--quiet"], b"", INPUT_SECS)
-    run(["python3", os.path.join(HOOK_DIR, "..", "bin", "presence-export"), "--quiet"], b"", INPUT_SECS)
+    left = INPUT_SECS - (time.monotonic() - started)
+    if left >= 1:
+        run(["python3", os.path.join(HOOK_DIR, "..", "bin", "presence-export"), "--quiet"], b"", left)
     # The cap it is killed at, so its own git deadline ends inside it.
     run(["python3", os.path.join(HOOK_DIR, "stop-continuity.py")], payload, CONTINUITY_SECS,
         env=dict(os.environ, STOP_CONTINUITY_SECS=str(CONTINUITY_SECS)))
