@@ -1526,3 +1526,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261221t211833z
 - desk presence dashboard: daily hours sum presence samples, not the device's desk-seconds counter ([#688](https://github.com/mark-brannan/claude/pull/688))
+
+### 20261221t212442z
+- a wait for the user's yes does not get the blocked label Undo: delete that clause ([#690](https://github.com/mark-brannan/claude/pull/690))
