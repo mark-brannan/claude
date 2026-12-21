@@ -1544,3 +1544,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261221t214813z
 - Triage cards are closed at the start of a new prt run only, not in its later --run rounds. Undo: drop the run test in plan() ([#695](https://github.com/mark-brannan/claude/pull/695))
+
+### 20261221t214906z
+- Repo size: lines added is net, end minus start, not gross additions. Undo: edit the term in docs/metrics-dashboard-spec.md. Repo size: Gherkin .feature files count as tests. Undo: same term table. Repo size: comments and docstrings are their own kind, and the copy-paste share of code still includes them. Undo: same term table. Repo size: data, configuration and workflow files are not counted. Undo: same term table. ([#696](https://github.com/mark-brannan/claude/pull/696))
