@@ -26,11 +26,12 @@
 #
 # Usage: presence-export [--days N] [--state DIR] [--url URL] [--entity ID] [--device NAME] [--quiet]
 # Run at every Stop by hooks/stop-sequence.py, beside input-export.
-# Exit 0 on success and when no token is set or HA does not answer (a host
-# off the home network has nothing to export), 1 when HA refuses the request
-# or answers something other than JSON, 3 when the state repo cannot be found.
+# Exit 0 on success, when no token is set, and when HA is not there (a host
+# off the home network has nothing to export: no answer, or a captive portal or
+# other device answering in its place), 1 on 401, 403 or 500 (a refused token
+# or a broken HA), 3 when the state repo cannot be found.
 # Python 3 stdlib only.
-import argparse, datetime, json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, datetime, http.client, json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
 
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -182,15 +183,16 @@ def main():
     try:
         got = history(a.url, tok, a.entity, start, now)
     except urllib.error.HTTPError as e:
-        print(f"presence-export: Home Assistant at {a.url} answered {e.code}", file=sys.stderr)
-        return 1
-    except (urllib.error.URLError, socket.timeout, OSError):
+        if e.code in (401, 403, 500):
+            print(f"presence-export: Home Assistant at {a.url} answered {e.code}", file=sys.stderr)
+            return 1
+        got = None
+    except (urllib.error.URLError, http.client.HTTPException, socket.timeout, OSError, ValueError):
+        got = None
+    if not isinstance(got, list):
         if not a.quiet:
             print(f"presence-export: no Home Assistant at {a.url}; nothing to export")
         return 0
-    except ValueError:
-        print(f"presence-export: Home Assistant at {a.url} did not answer JSON", file=sys.stderr)
-        return 1
     changes = got[0] if got and isinstance(got[0], list) else []
     rows = aggregate(changes, start, now, before=int(now // 60))
     by_day = {}

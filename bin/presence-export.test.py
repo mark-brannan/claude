@@ -8,8 +8,8 @@
 # What matters: on and off spans spread across the minutes they touch;
 # unknown and unavailable leave gaps, never zeros; the first state is clipped
 # to the window's start; the minute in progress is left out; a rerun writes
-# nothing new; no token or no HA exits 0 having written nothing; a refused
-# token exits 1.
+# nothing new; no token, no HA or another device in its place exits 0 having
+# written nothing; a refused token or a server error exits 1.
 import http.server
 import importlib.machinery
 import importlib.util
@@ -54,6 +54,10 @@ class FakeHA(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         FakeHA.seen.append(u)
+        if u.path.startswith("/as/"):  # /as/<status>: what answers is not a working HA
+            self.send_response(int(u.path.split("/")[2])); self.end_headers()
+            self.wfile.write(b"<html>sign in</html>")
+            return
         if self.headers.get("Authorization") != f"Bearer {TOKEN}":
             self.send_response(401); self.end_headers(); return
         q = urllib.parse.parse_qs(u.query, keep_blank_values=True)
@@ -156,6 +160,17 @@ class Export(unittest.TestCase):
         p = self.run_export("http://127.0.0.1:9")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse((self.sd / "metrics" / "presence").exists())
+
+    def test_another_device_at_the_address_exits_0_and_writes_nothing(self):
+        for status in (200, 302, 404):
+            p = self.run_export(f"{self.url}/as/{status}")
+            self.assertEqual((p.returncode, p.stderr), (0, ""), status)
+        self.assertFalse((self.sd / "metrics" / "presence").exists())
+
+    def test_a_server_error_exits_1(self):
+        p = self.run_export(f"{self.url}/as/500")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("500", p.stderr)
 
     def test_a_refused_token_exits_1_and_writes_nothing(self):
         p = self.run_export(token="wrong")
