@@ -634,7 +634,7 @@ PR_FIELDS = """
         labels(first: 30) { totalCount nodes { name } }
         reviewThreads(first: 100) { totalCount nodes { isResolved
           comments(first: 1) { nodes { url body author { login __typename } } }
-          last: comments(last: 1) { nodes { body } } } }
+          last: comments(last: 1) { nodes { body author { login } } } } }
         reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
         latestOpinionatedReviews(first: 20) { totalCount nodes { state commit { oid } author { login __typename } } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
@@ -719,7 +719,7 @@ def rest_pr(repo, number):
             first = [{"url": c["html_url"], "body": c.get("body") or "", "author": ghrest.actor(c["user"])}]
             if len(t["comment_ids"]) > 1:
                 c = rest(f"repos/{repo}/pulls/comments/{t['comment_ids'][-1]}")
-            last = [{"body": c.get("body") or ""}]
+            last = [{"body": c.get("body") or "", "author": ghrest.actor(c["user"])}]
         threads.append({"isResolved": t["resolved"], "comments": {"nodes": first}, "last": {"nodes": last}})
     auto = pr.get("auto_merge")
     return {
@@ -871,10 +871,16 @@ ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False
 FIXER_LEFT = re.compile(r"\A\s*🤖 (?:Left for the author|Not taken by the fixer):.*^🤖 claude-fixer\b", re.S | re.M)
 
 
+FIXER_LOGIN = "github-actions"  # the workflow token, which the fixer replies under
+
+
 def fixer_left(threads):
-    """How many of these open threads end on the CI fixer's hand-off."""
-    return sum(bool(FIXER_LEFT.search((((t.get("last") or {}).get("nodes") or [{}])[-1] or {}).get("body") or ""))
-               for t in threads)
+    """How many of these open threads end on the CI fixer's hand-off. The
+    words count only from the fixer's own login: anyone may comment on a
+    public pull request."""
+    lasts = [((t.get("last") or {}).get("nodes") or [{}])[-1] or {} for t in threads]
+    return sum(((c.get("author") or {}).get("login") or "").removesuffix("[bot]") == FIXER_LOGIN
+               and bool(FIXER_LEFT.search(c.get("body") or "")) for c in lasts)
 
 
 def facts(repo, pr):

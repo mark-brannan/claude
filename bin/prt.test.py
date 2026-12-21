@@ -566,13 +566,16 @@ class PrtTest(unittest.TestCase):
         def ending(n, *lasts):
             pr = node(n, threads=[(CLAUDE, "[should] x")] * len(lasts))
             for t, last in zip(pr["reviewThreads"]["nodes"], lasts):
-                t["last"] = {"nodes": [{"body": last}]}
+                who, body = last if isinstance(last, tuple) else (ACTIONS, last)
+                t["last"] = {"nodes": [{"body": body, "author": who}]}
             return {**pr, "url": f"https://github.com/o/z/pull/{n}"}
         left = "🤖 Left for the author: needs a test in another file." + sign
         nodes = [ending(91, left, "🤖 Not taken by the fixer: a deletion." + sign, "🤖 Fixed in abc1234 (agent edit)." + sign),
                  ending(92, "🤖 Rejected by the fixer: moot. No change made." + sign, "[should] x"),
                  # answered since, a person quoting the words, and the words with no fixer signature
-                 ending(93, "Done in abc1234.", "> 🤖 Left for the author: x." + sign, "🤖 Left for the author: x.")]
+                 ending(93, "Done in abc1234.", "> 🤖 Left for the author: x." + sign, "🤖 Left for the author: x.",
+                        # the fixer's exact words from anyone else: a public pull request takes any comment
+                        (HUMAN, left), ({"login": "stranger"}, left), (None, left))]
         (self.T / "stub" / "graphql-z.json").write_text(page(nodes))
         every = self.plan("--repo", "o/z", "--dry-run")
         self.assertEqual({n: f["fixer_left"] for n, f in every.items()}, {91: 2, 92: 0, 93: 0})
