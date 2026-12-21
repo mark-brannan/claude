@@ -12,10 +12,14 @@ a `why` step output, which ci-gate puts in the name of the failing check.
 
 The limit is wall time, and GitHub's runners differ in speed by about half. So
 a suite that takes two thirds of the limit passes with a warning: on a slower
-runner it would be stopped, on a pull request that never touched it.
+runner it would be stopped, on a pull request that never touched it. A suite
+that needs longer says so in its first lines, with what was measured:
+
+    # limit: 150s, takes 61 to 77 s on GitHub
 """
 import argparse
 import concurrent.futures
+import itertools
 import os
 import re
 import signal
@@ -26,10 +30,16 @@ import threading
 import time
 from pathlib import Path
 
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+from status import FAIL, OK, WARN, line  # noqa: E402
+
 LIMIT = 90
-WARN = 2 / 3  # of the limit
+NEAR = 2 / 3  # of the limit
 WHY_CHARS = 120  # a check's name is read in a narrow column
 FAILED = re.compile(r"^(?:FAIL|ERROR|not ok)\b[:\s]*(?:\d+\s*)?(?:-\s*)?(.+)$", re.M)
+OWN_LIMIT = re.compile(r"^# limit: (\d+)s\b", re.M)
 CAUSE = re.compile(r"^(?:\w+\.)*\w*(?:Error|Exception|Interrupt)\b.*$", re.M)
 
 
@@ -64,6 +74,9 @@ class Result:
 
 
 def run(suite, limit):
+    with open(suite, errors="replace") as f:
+        own = OWN_LIMIT.search("".join(itertools.islice(f, 20)))
+    limit = float(own[1]) if own else limit
     cmd = [sys.executable if suite.endswith(".py") else "bash", suite]
     env = {**os.environ, "PYTHONFAULTHANDLER": "1"}
     start = time.monotonic()
@@ -142,15 +155,15 @@ def main(argv=None):
         r = run(suite, a.limit)
         with lock:
             if r.ok and github:
-                print(f"::group::ok {r.suite} ({r.secs:.0f}s)\n{r.out.rstrip()}\n::endgroup::", flush=True)
+                print(f"::group::{line(OK, r.suite)} ({r.secs:.0f}s)\n{r.out.rstrip()}\n::endgroup::", flush=True)
             else:
-                print(f"{'ok' if r.ok else 'FAILED'} {r.suite} ({r.secs:.0f}s)", flush=True)
+                print(f"{line(OK if r.ok else FAIL, r.suite)} ({r.secs:.0f}s)", flush=True)
         return r
 
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         results = list(pool.map(one, a.suites))
     failed = [r for r in results if not r.ok]
-    slow = [r for r in results if r.ok and r.secs >= a.limit * WARN]
+    slow = [r for r in results if r.ok and r.secs >= r.limit * NEAR]
 
     for r in failed:
         print(f"\n===== {r.suite}: {r.reason()} =====\n{r.out.rstrip()}")
@@ -158,10 +171,10 @@ def main(argv=None):
     for r in slow:
         text = (f"{r.suite} took {r.secs:.0f}s of its {r.limit:g}s limit; "
                 "a slower runner would stop it. Speed it up or split it.")
-        print(f"::warning title=Close to the time limit::{escape(text)}" if github else f"SLOW {text}")
+        print(f"::warning title=Close to the time limit::{escape(text)}" if github else line(WARN, text))
     for r in failed:
         text = f"{r.suite}: {r.reason()}" + (f"\n{r.cause()}" if r.cause() else "")
-        print(f"::error title=Test suite failed::{escape(text)}" if github else f"FAILED {text}")
+        print(f"::error title=Test suite failed::{escape(text)}" if github else line(FAIL, text))
     print(f"{len(results) - len(failed)} of {len(results)} suites passed")
 
     append("GITHUB_STEP_SUMMARY", summary(results, failed, slow))

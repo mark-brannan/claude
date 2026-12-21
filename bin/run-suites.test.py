@@ -53,7 +53,7 @@ class RunSuites(unittest.TestCase):
         self.assertIn("::error title=Test suite failed::a.test.py: test_two +1 more%0AKeyError: 'x'", out)
         self.assertIn("**`a.test.py`**: test_two +1 more", summary)
         # the reason is the end of the log, below the passing suites
-        self.assertGreater(out.index("===== a.test.py"), out.index("ok b.test.py"))
+        self.assertGreater(out.index("===== a.test.py"), out.index("OK    b.test.py"))
 
     def test_every_suite_runs_and_every_failure_is_reported(self):
         code, _, why, _ = self.go({"a.test.sh": "echo 'FAIL: first thing'; exit 1\n", "b.test.sh": "exit 3\n"}, "-j", "1")
@@ -76,6 +76,10 @@ class RunSuites(unittest.TestCase):
         self.assertIn("::warning title=Close to the time limit::a.test.sh took 2s of its 3s limit", out)
         self.assertIn("Close to the time limit", summary)
 
+    def test_a_suite_sets_its_own_limit(self):
+        code, _, why, _ = self.go({"a.test.sh": "# limit: 1s, measured\nsleep 5\n", "b.test.sh": "sleep 2\n"})
+        self.assertEqual((code, why), (1, "why=a.test.sh: timed out after 1s\n"))
+
     def test_why_is_one_short_line(self):
         _, _, why, _ = self.go({f"suite-{i}.test.sh": "echo 'FAIL: a long name for a test'; exit 1\n" for i in range(9)})
         self.assertEqual(why.count("\n"), 1)
@@ -90,7 +94,7 @@ class RunSuites(unittest.TestCase):
     def test_off_github_prints_no_workflow_commands(self):
         code, out, _, _ = self.go({"a.test.py": FAIL}, github=False)
         self.assertEqual(code, 1)
-        self.assertIn("FAILED a.test.py: test_two +1 more", out)
+        self.assertIn("FAIL  a.test.py: test_two +1 more", out)
         self.assertNotIn("::", out)
 
 
