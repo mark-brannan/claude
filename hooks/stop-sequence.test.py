@@ -150,6 +150,16 @@ class StopSequenceTest(unittest.TestCase):
                          [("stop-sequence", "presence-export", "s",
                            "RuntimeError: exit 1: presence-export: Home Assistant answered 401")])
 
+    def test_an_exporter_that_is_not_installed_is_not_an_error(self):
+        shutil.copytree(HOOK.parent.parent / "lib", self.root / "lib")
+        state = self.root / "state-repo"
+        (state / ".git").mkdir(parents=True)
+        for name in ("input-export", "presence-export"):
+            (self.root / "bin" / name).unlink()
+        r = self.run_seq(CLAUDE_STATE_REPO=str(state))
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        self.assertEqual(list(state.rglob("*.jsonl")), [])
+
     def test_missing_hooks_fail_open(self):
         r = self.run_seq()
         self.assertEqual(r.returncode, 0)

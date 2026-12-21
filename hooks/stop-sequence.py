@@ -9,7 +9,7 @@ Assistant token and within two seconds off the home network. The two share one
 STOP_INPUT_SECS cap: presence-export gets what input-export left of it, and is
 skipped when under a second remains. An exporter that exits non-zero is
 traced to metrics/hook-errors/ (lib/hooktrace.py), once a session, which the
-next SessionStart reads out.
+next SessionStart reads out; one that is not installed is skipped.
 
 Claude Code runs every matching hook in parallel. Run as two entries, the
 📦 notice computed its own "archivable" while stop-continuity.py was still
@@ -74,6 +74,10 @@ def run(argv, payload, timeout, env=None, keep_stdout=False, on_fail=None):
 
 
 def export(name, payload, timeout):
+    path = os.path.join(HOOK_DIR, "..", "bin", name)
+    if not os.path.exists(path):  # not installed (a cloud VM has neither): nothing to export
+        return
+
     def failed(code, err):
         # stderr's last line: the exporters print one, a crash ends on its error.
         try:
@@ -84,7 +88,7 @@ def export(name, payload, timeout):
         except Exception as e:  # noqa: BLE001 -- the readout still has to run
             print(f"stop-sequence: {name} exit {code}, not traced: {e}", file=sys.stderr)
 
-    run(["python3", os.path.join(HOOK_DIR, "..", "bin", name), "--quiet"], b"", timeout, on_fail=failed)
+    run(["python3", path, "--quiet"], b"", timeout, on_fail=failed)
 
 
 def session_of(payload):

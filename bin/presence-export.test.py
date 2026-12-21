@@ -9,7 +9,8 @@
 # unknown and unavailable leave gaps, never zeros; the first state is clipped
 # to the window's start; the minute in progress is left out; a rerun writes
 # nothing new; no token, no HA or another device in its place exits 0 having
-# written nothing; a refused token or a server error exits 1.
+# written nothing; a refused token, a server error, or a malformed address or
+# token exits 1, and no message holds the token.
 import http.server
 import importlib.machinery
 import importlib.util
@@ -55,7 +56,8 @@ class FakeHA(http.server.BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         FakeHA.seen.append(u)
         if u.path.startswith("/as/"):  # /as/<status>: what answers is not a working HA
-            self.send_response(int(u.path.split("/")[2])); self.end_headers()
+            self.send_response(int(u.path.split("/")[2]))
+            self.send_header("Location", "http://[bad"); self.end_headers()
             self.wfile.write(b"<html>sign in</html>")
             return
         if self.headers.get("Authorization") != f"Bearer {TOKEN}":
@@ -166,6 +168,24 @@ class Export(unittest.TestCase):
             p = self.run_export(f"{self.url}/as/{status}")
             self.assertEqual((p.returncode, p.stderr), (0, ""), status)
         self.assertFalse((self.sd / "metrics" / "presence").exists())
+
+    def assert_malformed(self, p):
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (1, "", "presence-export: HA_URL or HOME_ASSISTANT_TOKEN is malformed\n"))
+
+    def test_a_malformed_address_exits_1(self):
+        for url in ("192.168.0.142", "localhost:8123", "htp://127.0.0.1", "http://", "http://127.0.0.1:80x"):
+            with self.subTest(url=url):
+                self.assert_malformed(self.run_export(url))
+
+    def test_a_malformed_token_exits_1_and_is_never_printed(self):
+        # The whole of stderr is compared, so no part of the token can be in it.
+        for tok in ("made-up\ntoken", "made-up\r\ntoken", "\u201cmade-up-token\u201d"):
+            with self.subTest(tok=tok):
+                self.assert_malformed(self.run_export(token=tok))
+        f = self.sd / "token.env"
+        f.write_bytes(b"HOME_ASSISTANT_TOKEN=made-up\xfftoken\n")
+        self.assert_malformed(self.run_export(token=None, token_file=f))
 
     def test_a_server_error_exits_1(self):
         p = self.run_export(f"{self.url}/as/500")
