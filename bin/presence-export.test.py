@@ -112,8 +112,9 @@ class Export(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_export(self, url=None, token=TOKEN, *extra):
+    def run_export(self, url=None, token=TOKEN, *extra, token_file=None):
         env = {k: v for k, v in os.environ.items() if k not in ("HOME_ASSISTANT_TOKEN", "HA_URL", "PRESENCE_ENTITY")}
+        env["HA_TOKEN_ENV_FILE"] = str(token_file or self.sd / "no-such.env")
         if token:
             env["HOME_ASSISTANT_TOKEN"] = token
         return subprocess.run([sys.executable, str(ENGINE), "--state", str(self.sd), "--url", url or self.url,
@@ -142,6 +143,14 @@ class Export(unittest.TestCase):
         p = self.run_export(token=None)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse((self.sd / "metrics" / "presence").exists())
+
+    def test_the_token_is_read_from_the_secrets_file_when_the_environment_has_none(self):
+        f = self.sd / "token.env"
+        f.write_text(f"# comment\nexport HOME_ASSISTANT_TOKEN='{TOKEN}'\n")
+        p = self.run_export(None, None, token_file=f)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue((self.out / (pe.day_of(M) + ".jsonl")).exists())
+        self.assertNotIn(TOKEN, p.stdout + p.stderr)
 
     def test_no_home_assistant_exits_0_and_writes_nothing(self):
         p = self.run_export("http://127.0.0.1:9")

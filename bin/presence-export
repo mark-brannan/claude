@@ -6,7 +6,9 @@
 # Reads the history of one binary_sensor (--entity, PRESENCE_ENTITY, default
 # binary_sensor.desk_presence_presence) from Home Assistant's REST API
 # (--url, HA_URL, default http://192.168.0.142) with the long-lived token in
-# HOME_ASSISTANT_TOKEN. Each state holds from its last_changed to the next.
+# HOME_ASSISTANT_TOKEN, else in ~/.config/secrets/home_assistant_token.env
+# (HA_TOKEN_ENV_FILE names another), so the Stop hook and a scheduled job
+# find it with no environment. Each state holds from its last_changed to the next.
 #
 # Writes <state repo>/state/global/metrics/presence/<device>/YYYY-MM-DD.jsonl,
 # one file per UTC day, one line per minute the history knows a state for:
@@ -23,6 +25,7 @@
 # change. The minute still in progress is never written.
 #
 # Usage: presence-export [--days N] [--state DIR] [--url URL] [--entity ID] [--device NAME] [--quiet]
+# Run at every Stop by hooks/stop-sequence.py, beside input-export.
 # Exit 0 on success and when no token is set or HA does not answer (a host
 # off the home network has nothing to export), 1 when HA refuses the request
 # or answers something other than JSON, 3 when the state repo cannot be found.
@@ -39,6 +42,23 @@ except ImportError:
     sys.exit("presence-export: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
 KNOWN = {"on", "off"}
+TOKEN_FILE = os.environ.get("HA_TOKEN_ENV_FILE") or os.path.expanduser("~/.config/secrets/home_assistant_token.env")
+TIMEOUT = 2  # seconds; Home Assistant is on the LAN and answers in ~0.15 s, and every Stop waits on this off it
+
+def token():
+    """The token from the environment, else from the secrets file; never printed."""
+    t = os.environ.get("HOME_ASSISTANT_TOKEN")
+    if t:
+        return t
+    try:
+        with open(TOKEN_FILE, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip().removeprefix("export ").strip()
+                if line.startswith("HOME_ASSISTANT_TOKEN="):
+                    return line.split("=", 1)[1].strip().strip("'\"")
+    except OSError:
+        pass
+    return ""
 
 def state_dir():
     try:
@@ -58,7 +78,7 @@ def history(base, token, entity, start, end):
                                 "minimal_response": "", "no_attributes": ""})
     url = f"{base.rstrip('/')}/api/history/period/{urllib.parse.quote(iso(start))}?{q}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(req, timeout=5) as r:
+    with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
         return json.load(r)
 
 def spans(changes, start, end):
@@ -139,10 +159,10 @@ def main():
     if not sd:
         print("presence-export: state repo not found", file=sys.stderr)
         return 3
-    token = os.environ.get("HOME_ASSISTANT_TOKEN")
-    if not token:
+    tok = token()
+    if not tok:
         if not a.quiet:
-            print("presence-export: HOME_ASSISTANT_TOKEN not set; nothing to export")
+            print(f"presence-export: no HOME_ASSISTANT_TOKEN (env or {TOKEN_FILE}); nothing to export")
         return 0
     device = a.device or device_of(a.entity)
     out = os.path.join(sd, "metrics", "presence", device)
@@ -155,7 +175,7 @@ def main():
     else:
         start = (now // 86400 - a.days) * 86400
     try:
-        got = history(a.url, token, a.entity, start, now)
+        got = history(a.url, tok, a.entity, start, now)
     except urllib.error.HTTPError as e:
         print(f"presence-export: Home Assistant at {a.url} answered {e.code}", file=sys.stderr)
         return 1
