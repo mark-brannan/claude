@@ -45,6 +45,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - List the review threads and PRs that need you, across the vended repos: `~/.claude/bin/review-subset`
 - Count the week's fixer commits and signed rejections across the vended repos: `~/.claude/bin/fixer-audit` (`--write` files it under the state repo's `reports/`; `--json` for machines)
 - Count a run's human touches per merged PR, the agent's logged GitHub writes subtracted: `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]` (its header says what it cannot see)
+- [Pick up what the CI fixer left](#pick-up-what-the-ci-fixer-left)
 - [Audit the `awaiting-human` label](#audit-the-awaiting-human-label)
 - [Find out which session holds a branch](#find-out-which-session-holds-a-branch)
 - [Re-sign a PR's commits by hand](#re-sign-a-prs-commits-by-hand)
@@ -736,6 +737,22 @@ Bring it up to date now, or see what it would change:
 
 To take one off the list yourself, review it or remove yourself as reviewer:
 it stays off until a new commit lands and it is still your turn.
+
+## Pick up what the CI fixer left
+
+A review thread the CI fixer answers "Left for the author" is never taken
+by the fixer again. The `prt-sweep` job starts a background `/prt` session
+on those pull requests, and only when one of them has work an agent can do.
+
+```bash
+~/.claude/bin/prt --left --dry-run     # which pull requests, and each one's next step
+~/.claude/bin/prt-sweep --dry-run      # what the job would start
+~/.claude/bin/prt-sweep                # start it now
+```
+
+It worked when the session named `prt sweep <time>` shows in Desktop or at
+https://claude.ai/code and the next `prt --left --dry-run` lists fewer. Its
+spend is under `limits.prt` in `config.json`.
 
 ## Audit the `awaiting-human` label
 
