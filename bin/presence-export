@@ -85,7 +85,11 @@ def history(base, token, entity, start, end):
     url = f"{base.rstrip('/')}/api/history/period/{urllib.parse.quote(iso(start))}?{q}"
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
     with urllib.request.build_opener(NoRedirect).open(req, timeout=TIMEOUT) as r:
-        return json.load(r)
+        body = r.read()
+    try:
+        return json.loads(body)
+    except ValueError:  # not JSON: another device answers at this address
+        return None
 
 def spans(changes, start, end):
     """(t0, t1, state) for each state in the history, clipped to [start, end)."""
@@ -187,7 +191,11 @@ def main():
             print(f"presence-export: Home Assistant at {a.url} answered {e.code}", file=sys.stderr)
             return 1
         got = None
-    except (urllib.error.URLError, http.client.HTTPException, socket.timeout, OSError, ValueError):
+    except (http.client.InvalidURL, ValueError):
+        # Raised while the request is built; never print the exception, it can hold the token.
+        print("presence-export: HA_URL or HOME_ASSISTANT_TOKEN is malformed", file=sys.stderr)
+        return 1
+    except (urllib.error.URLError, http.client.HTTPException, socket.timeout, OSError):
         got = None
     if not isinstance(got, list):
         if not a.quiet:

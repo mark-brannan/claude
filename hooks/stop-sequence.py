@@ -84,7 +84,10 @@ def export(name, payload, timeout):
         except Exception as e:  # noqa: BLE001 -- the readout still has to run
             print(f"stop-sequence: {name} exit {code}, not traced: {e}", file=sys.stderr)
 
-    run(["python3", os.path.join(HOOK_DIR, "..", "bin", name), "--quiet"], b"", timeout, on_fail=failed)
+    path = os.path.join(HOOK_DIR, "..", "bin", name)
+    if not os.path.exists(path):  # a cloud VM installs neither exporter
+        return
+    run(["python3", path, "--quiet"], b"", timeout, on_fail=failed)
 
 
 def session_of(payload):
