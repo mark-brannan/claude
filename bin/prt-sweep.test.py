@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+# Tests for prt-sweep. Run: python3 bin/prt-sweep.test.py
+# Offline: prt, claude and the memory reading are injected.
+import importlib.machinery
+import importlib.util
+import io
+import json
+import sys
+import time
+import unittest
+from contextlib import redirect_stdout, redirect_stderr
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.dont_write_bytecode = True
+TOOL = Path(__file__).resolve().parent / "prt-sweep"
+spec = importlib.util.spec_from_loader("prt_sweep", importlib.machinery.SourceFileLoader("prt_sweep", str(TOOL)))
+ps = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ps)
+
+NOW = lambda: time.strptime("2026-12-21T21:10", "%Y-%m-%dT%H:%M")
+
+
+def plan(**nexts):
+    """A prt plan with one PR per next step named, n of each."""
+    prs = [{"ref": f"o/r#{k}{i}", "next": n} for k, (n, c) in enumerate(nexts.items(), 1) for i in range(c)]
+    return json.dumps({"repos": [{"repo": "o/r", "prs": prs}],
+                       "next": {n: nexts.get(n, 0) for n in ("merge", "fix", "wait", "you", "park")}})
+
+
+def reply(out="", code=0, err=""):
+    return SimpleNamespace(stdout=out, stderr=err, returncode=code)
+
+
+class Sweep(unittest.TestCase):
+    def go(self, argv, prt, claude=reply("backgrounded"), room=None):
+        self.calls = []
+
+        def run(cmd):
+            self.calls.append(cmd)
+            return prt if cmd[0].endswith("/prt") else claude
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = ps.main(argv, run=run, no_room=lambda: room, now=NOW)
+        return code, out.getvalue(), err.getvalue()
+
+    def started(self):
+        return [c for c in self.calls if c[0] == "claude"]
+
+    def test_fixable_work_starts_one_session_on_the_left_scope(self):
+        code, out, _ = self.go([], reply(plan(fix=2, park=1)))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls[0][1:], ["--left", "--dry-run", "--json"])
+        (cmd,) = self.started()
+        self.assertEqual(cmd[-1], "/prt --left")
+        self.assertEqual(cmd[1:4], ["--bg", "--model", "sonnet"])
+        self.assertIn("prt sweep 2026-12-21T2110Z", cmd)
+        self.assertIn("o/r#10, o/r#11", out)
+        self.assertIn("fix 2, park 1", out)
+
+    def test_nothing_fixable_starts_nothing_and_is_no_failure(self):
+        for nexts in ({}, {"park": 3}, {"wait": 1, "you": 2}):
+            code, out, _ = self.go([], reply(plan(**nexts)))
+            self.assertEqual((code, self.started()), (0, []), nexts)
+            self.assertIn("nothing to start", out)
+
+    def test_the_scope_and_model_are_passed_on(self):
+        code, _, _ = self.go(["--model", "opus", "--repo", "o/r"], reply(plan(fix=1)))
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls[0][1:], ["--left", "--dry-run", "--json", "--repo", "o/r"])
+        (cmd,) = self.started()
+        self.assertEqual((cmd[3], cmd[-1]), ("opus", "/prt --left --repo o/r"))
+
+    def test_dry_run_starts_nothing_and_shows_the_command(self):
+        code, out, _ = self.go(["--dry-run"], reply(plan(fix=1)))
+        self.assertEqual((code, self.started()), (0, []))
+        self.assertIn("would start on o/r#10", out)
+        self.assertIn("'/prt --left'", out)
+
+    def test_no_room_on_the_machine_refuses_the_start(self):
+        code, _, err = self.go([], reply(plan(fix=1)), room="1.2 GB free of a 4 GB floor")
+        self.assertEqual((code, self.started()), (1, []))
+        self.assertIn("1.2 GB free", err)
+
+    def test_an_unreadable_plan_fails_and_starts_nothing(self):
+        for prt in (reply("not json"), reply("", 1, "gh: rate limited"), reply("[]")):
+            code, _, err = self.go([], prt)
+            self.assertEqual((code, self.started()), (1, []))
+            self.assertIn("could not be read", err)
+
+    def test_a_scope_prt_refuses_is_a_usage_error(self):
+        code, _, err = self.go(["--bogus"], reply("", 2, "prt: unknown argument --bogus"))
+        self.assertEqual((code, self.started()), (2, []))
+        self.assertIn("unknown argument", err)
+
+    def test_a_claude_that_refuses_fails_even_on_exit_zero(self):
+        for claude in (reply("", 1, "no login"), reply("Workspace not trusted", 0)):
+            code, _, err = self.go([], reply(plan(fix=1)), claude)
+            self.assertEqual(code, 1)
+            self.assertIn("did not start", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
