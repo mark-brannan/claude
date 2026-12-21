@@ -1529,3 +1529,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261221t212442z
 - a wait for the user's yes does not get the blocked label Undo: delete that clause ([#690](https://github.com/mark-brannan/claude/pull/690))
+
+### 20261221t212455z
+- whoever clears the blocker takes the blocked label off Undo: delete that clause ([#690](https://github.com/mark-brannan/claude/pull/690))
