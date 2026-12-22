@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -26,7 +27,7 @@ from unittest import mock
 sys.dont_write_bytecode = True  # no __pycache__ left beside the tools
 from prt_harness import (
     ACTIONS, BOT, CLAUDE, CLEAR, CONFIG, CS, FIXES, HUMAN, NEXT, PRS, PRT, REPO, SID, UNJUDGED, PrtBase, load_prt,
-    node, page, rest_fixtures, run_prt,
+    ROOT, node, page, rest_fixtures, run_prt,
 )
 
 
@@ -346,6 +347,67 @@ class PrtTest(PrtBase):
         self.assertIsNone(third[11]["sid"])
         self.assertEqual(self.plan(*FIXES, "--dry-run")[11]["next"], "fix")
         self.prt("release", f"{REPO}#15", first[15]["sid"])
+
+    def triage_store(self, name):
+        """(items dir, add): a store of its own; add(n, state, ...) puts a card for o/z#n there and
+        that PR's state in the stub, and returns the card's id."""
+        items = self.T / f"{name}-items"
+        items.mkdir()
+
+        def add(n, state, merged=False, brief="Triage {url}: one critical review.", home="o/z#{n}", held="", owner="agent"):
+            i, at = f"{1791000000 + n}bbbbbbbb", "2026-01-01T00:00:00Z"
+            pr = self.T / "stub" / f"rest-pulls-z-{n}.json"
+            pr.write_text(json.dumps({"number": n, "state": state, "merged": merged}) if state else "not json")
+            self.addCleanup(pr.unlink)
+            (items / f"{i}.md").write_text(
+                f"# pr {n}\n\n## Brief\n{brief.format(url=f'https://github.com/o/z/pull/{n}')}\n\n## Log\n"
+                f"{at} abcdef12 status=open owner={owner} repo=o/z home={home.format(n=n)}\n"
+                + (f"{held} 99999999 status=claimed\n" if held else ""))
+            return i
+        return items, add
+
+    def fold(self, items, i):
+        out = subprocess.run([sys.executable, str(ROOT / "bin" / "work-item"), "fold", i], check=True, text=True,
+                             capture_output=True, env={**self.env, "WORK_ITEM_DIR": str(items)}).stdout
+        return dict(l.split("=", 1) for l in out.splitlines())
+
+    def test_05b_a_new_run_closes_the_triage_and_unstick_cards_of_a_pr_that_merged_or_closed(self):
+        items, add = self.triage_store("triage")
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        merged, closed = add(1, "closed", merged=True), add(2, "closed")
+        quiet = add(13, "closed", merged=True, held="2026-01-01T00:00:01Z")  # a holder gone quiet has let go
+        stuck = "Unstick {url}: parked"
+        unstuck = [add(14, "closed", merged=True, brief=stuck), add(15, "closed", brief=stuck)]
+        kept = {"open PR": add(3, "open"),
+                "open PR, stuck": add(16, "open", brief=stuck),
+                "held, stuck": add(17, "closed", merged=True, held=now, brief=stuck),
+                "held": add(4, "closed", merged=True, held=now),
+                "another kind of card": add(6, "closed", merged=True, brief="Review {url}: parked"),
+                "triage in words, not prt's own": add(7, "closed", merged=True, brief="Triage the warnings on {url}: two"),
+                "another home": add(8, "closed", merged=True, home="o/z#3"),
+                "the user's": add(9, "closed", merged=True, owner="human-ruling"),
+                "unreadable PR": add(10, "")}
+        env = {"WORK_ITEM_DIR": str(items)}
+        before = {p.name: p.read_text() for p in items.iterdir()}
+
+        def run(*args):
+            return json.loads(self.prt("--repo", "o/s", "--json", *args, env=env))
+        dry = run("--dry-run")
+        self.assertEqual([l.split()[1] for l in dry["cards_closed"]], [merged, closed, quiet, *unstuck])
+        self.assertEqual(run("--run", "prt-x")["cards_closed"], [], "a later round of a run closes none")
+        self.assertEqual({p.name: p.read_text() for p in items.iterdir()}, before)
+
+        out = run()
+        self.assertEqual([l.split()[1] for l in out["cards_closed"]], [merged, closed, quiet, *unstuck])
+        self.assertEqual([l.split()[1] for l in out["cards_not_closed"]], [kept["unreadable PR"]])
+        for n, i, how in ((1, merged, "PR merged"), (2, closed, "PR closed unmerged"), (13, quiet, "PR merged"),
+                          (14, unstuck[0], "PR merged"), (15, unstuck[1], "PR closed unmerged")):
+            self.assertEqual(self.fold(items, i)["status"], "done")
+            self.assertTrue((items / f"{i}.md").read_text().rstrip().endswith(
+                f"status=done evidence=https://github.com/o/z/pull/{n} {how}"))
+        for why, i in kept.items():
+            self.assertEqual((items / f"{i}.md").read_text(), before[f"{i}.md"], why)
+        self.assertEqual(run()["cards_closed"], [], "closed once")
 
     def test_06_decide_makes_one_ruling_card(self):
         line = (f"- **direction** · Ship it? default: yes · undo: a revert · risk: none much · "
