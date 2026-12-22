@@ -453,6 +453,16 @@
         ]
       },
       {
+        "matcher": "Bash|mcp__.*__(push_files|create_or_update_file|delete_file)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/pr-head-line.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "timeout": 45
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",

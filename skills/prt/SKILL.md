@@ -214,9 +214,9 @@ under sid <sid>; you release that claim at the end.
    `git push --force-with-lease=<branch>:<start sha> origin HEAD:<branch>`;
    a second push leases on the sha your first one left. A refused lease
    means someone else pushed: stop, say whose push you found, go to
-   step 7. Stage by path; never `--no-verify`. After every push, set the
-   body's `Head:` line (a body edit, never a commit): that resolves a
-   thread that only says the line is stale.
+   step 7. Stage by path; never `--no-verify`. The push hook sets the
+   body's `Head:` line; a thread that only says the line is stale is
+   resolved with a `Dropped:` reply, no edit.
 6. One round. Do not poll CI or wait for a bot to re-review. Never merge,
    never post `@mergifyio`, never touch `awaiting-human` or `blocked`.
    File no cards or issues: anything card-shaped goes in your report, a
