@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# pr-judge: the approval review. An agent that did not write a PR decides
+# pr-judge: the unattended-merge review. An agent that did not write a PR decides
 # whether it may merge without the user.
 #
 #   pr-judge <o/r#n>... [--dry-run] [--full]
@@ -212,9 +212,9 @@ def judge(ref, words, dry=False, full=False):
     """Review one PR and log it; the line to print, and whether it got a verdict."""
     f = plan(ref)
     if not (f.get("judge") or dry):
-        return f"{ref}: no approval review due: {f['next']}, {f['why']}", True
+        return f"{ref}: no unattended-merge review due: {f['next']}, {f['why']}", True
     if not dry and f["marks"].get("judged") == "clear" and all("Decide thread" in d for d in f["judge"]):
-        return f"{ref}: approval review already clear: answer its Decide threads with their defaults", True
+        return f"{ref}: unattended-merge review already clear: answer its Decide threads with their defaults", True
     content, unread, head = handed(ref, f, words)
     if {head, head_now(ref)} != {f["head_oid"]}:
         return f"{ref}: no verdict: its head moved while the record was read", False

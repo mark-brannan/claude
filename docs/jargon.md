@@ -16,3 +16,4 @@ or signposted".
 | agora | the sitting where the user answers quick decisions in a batch, one at a time | a question that needs discussion, or work an agent can finish alone | `skills/agora/` |
 | grind | a large batch of unattended agent work taken from every backlog, run on one yes | one repo's issues worked from a session, or the open PRs alone | `skills/grind/` |
 | driver-session | the session that runs one plan of a grind: it starts the workers and sees their PRs merged | a worker, which does one item | `skills/grind/driver.md` |
+| unattended-merge review | the verdict an agent that did not write a PR gives on whether it may merge without the user | the user's own approving review on GitHub, or the CI review of the diff | `bin/pr-judge`, `bin/prt` |
