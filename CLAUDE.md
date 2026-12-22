@@ -289,7 +289,8 @@ I'm fine, drop it.
   its minutes are billed. A check a private repo needs runs locally, in a
   hook or a cron job. A run that says payments failed or the spending limit
   was reached is a paid job that should not exist: remove it, and never
-  send me to Billing.
+  send me to Billing. This holds over "Built once": a shared workflow gets
+  no caller in a private repo.
 - **Compute runs in minutes, never hours, in CI or on my machine.** Before
   adding a test, a matrix leg or a workflow, state its cost per push and the
   account-wide concurrent-job cap it draws on; before a local run, its wall
