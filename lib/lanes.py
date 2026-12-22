@@ -105,7 +105,7 @@ def lanes_html(db_path):
     # streak = minutes since the last gap over BREAK; gaps are shaded
     streak, gaps, run, prev = {}, [], 0, None
     for m in (r[0] // 60 for r in act):
-        run = run + 1 if prev is not None and m - prev <= BREAK else 1
+        run = run + m - prev if prev is not None and m - prev <= BREAK else 1
         if prev is not None and m - prev > BREAK: gaps.append((prev * 60 + 60, m * 60))
         streak[m] = run; prev = m
     RES = sorted(m * 60 for m, v in streak.items() if v == 1)
