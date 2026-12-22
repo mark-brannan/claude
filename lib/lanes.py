@@ -1,6 +1,6 @@
 """lanes_html(db_path): the metrics dashboard's multi-lane view on one time axis.
-Keystroke rate, clicks and scroll, decisions and friction against the unbroken
-stretch since your last break, and sessions with their API-equivalent cost, with a
+Keystroke rate over the desk radar's presence, clicks and scroll, decisions and
+friction against the unbroken stretch since your last break (keyboard and radar), and sessions with their API-equivalent cost, with a
 1 / 3 / 7 / 30 day range per CSS radio. Reads metrics.db read-only; stdlib only;
 returns an HTML fragment (inline SVG, no scripts) styled by the dashboard's CSS
 variables, every rule under .lanes."""
@@ -83,16 +83,25 @@ def _load(db_path):
                 try: out.append(_ts(t))
                 except Exception: pass
             return sorted(out)
-        return act, sess, ev("select ts from friction where retracted=0"), ev("select ts from decisions")
+        desk = []
+        if cx.execute("select 1 from sqlite_master where name='presence'").fetchone():
+            desk = cx.execute("select minute, max(present) from presence group by minute order by minute").fetchall()
+        return act, desk, sess, ev("select ts from friction where retracted=0"), ev("select ts from decisions")
     finally:
         cx.close()
 
 
 def lanes_html(db_path):
-    act, sess, fts, dts = _load(db_path)
+    act, desk, sess, fts, dts = _load(db_path)
     if not act:
         return '<div class="lanes"><p class="note">No keyboard and mouse minutes recorded yet.</p></div>'
-    end = act[-1][0] + 60
+    end = max(act[-1][0], desk[-1][0] * 60 if desk else 0) + 60
+    # sitting = minutes since the radar last saw the chair empty for over BREAK
+    sitting, run, prev = {}, 0, None
+    for m, sec in desk:
+        if (sec or 0) < 30: continue
+        run = run + m - prev if prev is not None and m - prev <= BREAK + 1 else 1
+        sitting[m] = run; prev = m
     # streak = minutes since the last gap over BREAK; gaps are shaded
     streak, gaps, run, prev = {}, [], 0, None
     for m in (r[0] // 60 for r in act):
@@ -121,6 +130,11 @@ def lanes_html(db_path):
         for m, v in streak.items():
             b = bix(m * 60)
             if b is not None: WK[b] = max(WK[b], v)
+        AT = [0.0] * nb; SIT = [0] * nb
+        for m, sec in desk:
+            b = bix(m * 60)
+            if b is not None:
+                AT[b] += (sec or 0) / 60.0; SIT[b] = max(SIT[b], sitting.get(m, 0))
         for arr, ev in ((FR, fts), (DE, dts)):
             for t in ev:
                 b = bix(t)
@@ -157,21 +171,26 @@ def lanes_html(db_path):
         ctr = lambda arr: [(i + .5, v) for i, v in enumerate(arr)]
         bw = max(1.5, (W - L - R) / nb * .8)
         MX = [max(v) if v else 0 for v in KM]
-        def inp(ch, _):
+        def inp(ch, ch2):
+            for i, v in enumerate(AT):  # behind the lines: share of the bucket the radar saw you
+                if v:
+                    y = ch2.Y(min(100.0, 100.0 * v / (bk / 60)))
+                    ch.p.append(f'<rect class="desk" x="{ch.X(i):.1f}" y="{y:.1f}" width="{ch.X(i+1)-ch.X(i):.1f}" height="{ch2.Y(0)-y:.1f}" fill="var(--s3)" opacity=".2"/>')
             ch.line(ctr(MX), 0, 1.8)  # sawtooth: peak minute in each bucket
             ch.line(ctr([_pct(v, .9) if v else 0 for v in KM]), 4, 1.2)
             ch.line(ctr([sum(v) / len(v) if v else 0 for v in KM]), 1, 1.6)
             ch.line(ctr([_pct(v, .5) if v else 0 for v in KM]), 3, 1.2)
-        lane(1, "Keystrokes per minute, over active minutes in each bucket: max (blue, bold) · p90 (grey) · mean (orange) · p50 (teal)",
-             inp, max(MX) or 1, lambda v: f"{v:,.0f}/min")
+        lane(1, "Keys per active minute: max (blue) · p90 (grey) · mean (orange) · p50 (teal) · green fill: % at desk (radar)",
+             inp, max(MX) or 1, lambda v: f"{v:,.0f}/min", 100, lambda v: f"{v:g}%")
         lane(2, "Clicks (orange) · scroll (teal)", lambda ch, _: (ch.line(ctr(C), 1, 1.5), ch.line(ctr(Sc), 3, 1.5)),
              max(max(C), max(Sc)) or 1, lambda v: f"{v:,.0f}")
-        DS, FS = saw(dts, start, bk, nb), saw(fts, start, bk, nb); wm = max(WK) or 1
+        DS, FS = saw(dts, start, bk, nb), saw(fts, start, bk, nb); wm = max(WK + SIT) or 1
         def df(ch, ch2):
             d = "M" + " L".join(f"{ch2.X(xx):.1f},{ch2.Y(y):.1f}" for xx, y in [(0, 0)] + ctr(WK) + [(nb, 0)]) + "Z"
             ch.p.insert(0, f'<path d="{d}" fill="var(--s2)" opacity=".16"/>')
+            if any(SIT): ch2.line(ctr(SIT), 3, 1.8)
             ch.line(ctr(DE), 6, 1, .35); ch.line(ctr(FR), 2, 1, .35); ch.line(ctr(DS), 6, 1.9); ch.line(ctr(FS), 2, 2.1)
-        lane(0, "Decisions (grey) · friction (red): bold = running count since your last break, thin = count in the bucket · orange fill: minutes since last break",
+        lane(0, "Decisions (grey) · friction (red) · orange fill: minutes since keyboard break · teal: minutes sitting (radar)",
              df, max(DS + FS + DE + FR) or 1, lambda v: f"{v:g}", wm, lambda v: f"{v:g}m")
         lane(3, "Sessions running (line, left axis) · API-equivalent $ (green bars, right axis, spread over each session's run)",
              lambda ch, ch2: (ch2.bars(ctr(CO), 5, bw), ch.line(ctr(A), 1, 1.8)),
