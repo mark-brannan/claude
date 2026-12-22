@@ -1553,3 +1553,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261222t071705z
 - The mixed-loops exemption covers all of docs/jargon.md, not added rows alone. Undo: drop NOT_DESIGN from bin/mixed-loops-screen.py ([#701](https://github.com/mark-brannan/claude/pull/701))
+
+### 20261222t071759z
+- desk presence: distance and radar strength are drawn only while presence is on Undo: drop the and on() clause from the five queries ([#688](https://github.com/mark-brannan/claude/pull/688))
