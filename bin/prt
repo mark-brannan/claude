@@ -1818,7 +1818,7 @@ def close_triage_cards(dry, pool):
     ended = [(c, how) for c, how in zip(cards, pool.map(read, cards)) if how]
     if not ended:
         return did, failed
-    with one_writer():
+    with contextlib.nullcontext() if dry else one_writer():
         for (i, ref, url), how in ended:
             if isinstance(how, Exception):
                 failed.append(f"card {i} left open: {ref} could not be read: {how}")
