@@ -79,11 +79,10 @@ work through one plan together.
 
 ## 4. Provenance
 
-A card no turn of the user's asked for, however many of the user's words
-it cites, is graded RED until the user confirms it. The confirmation is a
-`confirmed=<YYYY-MM-DD>` line on the card's log, written with
-`work-item log` in a turn the user drove. Grind never runs an unconfirmed
-one.
+A card an agent wrote is graded RED until its log carries
+`confirmed=<YYYY-MM-DD>`, written with `work-item log` in a turn the user
+drove; how many of the user's words its brief cites changes nothing. Grind
+never runs an unconfirmed one.
 
 ## 5. Liveness across machines
 
@@ -96,9 +95,9 @@ drivers working the same plan from different machines is normal and safe;
 two holding the same child cannot happen.
 
 A lease can lapse under a holder still at work, so the holder renews it on
-origin before each push, rebuilt on origin's tip as a take is. A renewal that
-finds the lease held by another means the child is no longer this holder's:
-it stops the child and pushes nothing.
+origin before each push to the child's branch, rebuilt on origin's tip as a
+take is. A renewal that finds the lease held by another means the child is
+no longer this holder's: it stops the child and pushes nothing.
 
 ## Not here
 
