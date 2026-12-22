@@ -67,9 +67,9 @@ higher one was the part that was never supposed to move.
 8. **Prefer ids that need no coordination.** First a logical composite
    that is unique by construction (a session id and its turn number);
    then a probabilistically unique one, a time prefix read only by hand
-   (rule 3) and enough random characters after it; slugs and sequences last, since they need locks
-   and duplicate checks. A check that the id is free before using it is
-   the smell.
+   (rule 3) and enough random characters after it; slugs and sequences
+   last, since they need locks and duplicate checks. A check that the id
+   is free before using it is the smell.
 9. **Every choice about an identifier is a one-way door, and mine.**
    Shape, length, character set and source of uniqueness come to me with
    a recommendation, never as an agent's default.
