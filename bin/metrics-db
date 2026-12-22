@@ -507,6 +507,21 @@ def archived_prompts(f):
         if "kind" not in d and isinstance(d.get("text"), str):
             yield d.get("sessionId"), d.get("cwd"), d.get("timestamp"), d["text"]
 
+def archive_holds_text(p):
+    """Whether an archive file has any record with text, counted or not."""
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and isinstance(d.get("text"), str) and d["text"].strip():
+                    return True
+    except OSError:
+        pass
+    return False
+
 def scan_typing(cx, paths, known, prompts_of):
     """Refresh the rows of each file in paths that changed since it was last read."""
     scanned = 0
@@ -542,8 +557,13 @@ def scan_typing(cx, paths, known, prompts_of):
         cx.executemany("insert into typed_prompts values (?,?,?,?,?,?)",
                        [(p, sid, *row) for row in per_prompt])
         words, chars, pasted = (sum(r[i] for r in per_prompt) for i in (1, 2, 3))
+        n = len(per_prompt)
+        if n == 0 and prompts_of is archived_prompts and archive_holds_text(p):
+            # Counts to zero but holds words a person typed (commands, queued
+            # prompts, dialog answers): unknown, not headless. The row stays cached.
+            n = None
         cx.execute("insert or replace into typing values (?,?,?,?,?,?,?,?,?,?,?)",
-                   (p, sid, st.st_mtime, st.st_size, cwd, first, last, len(per_prompt), chars, words, pasted))
+                   (p, sid, st.st_mtime, st.st_size, cwd, first, last, n, chars, words, pasted))
     return scanned
 
 def load_typing(cx, projects, sd):
