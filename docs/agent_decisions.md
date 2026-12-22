@@ -1556,3 +1556,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261222t071759z
 - desk presence: distance and radar strength are drawn only while presence is on Undo: drop the and on() clause from the five queries ([#688](https://github.com/mark-brannan/claude/pull/688))
+
+### 20261222t221735z
+- code rules: the branch thresholds stay, compressed, because some repos don't require a PR Undo: revert ([#703](https://github.com/mark-brannan/claude/pull/703))
