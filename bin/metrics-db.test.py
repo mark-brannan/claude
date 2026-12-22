@@ -562,6 +562,14 @@ class TypedArchiveTest(FixtureTest):
         self.build("--quiet")
         self.assertEqual(self.counts("sess-mac"), (1, 1, 1))
 
+    def test_typed_words_the_scan_does_not_count_leave_the_session_unknown_not_headless(self):
+        self.archive("sess-queued", "typed while it was busy", kind="queued")
+        self.archive("sess-command", "<command-message>go</command-message>\n<command-name>/go</command-name>")
+        self.build("--quiet")
+        for sid in ("sess-queued", "sess-command"):
+            self.assertEqual(self.fx.q("select prompts from typing where session_id=?", sid), [(None,)])
+        self.assertIn("2 sessions from the archive", self.build().stdout)
+
     def test_a_deleted_transcript_falls_back_to_the_archive_and_back(self):
         self.archive("sess-typed-1", "archived words")
         t = self.fx.projects / "-fixture-cwd" / "sess-typed-1.jsonl"
