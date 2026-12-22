@@ -570,6 +570,22 @@ class TypedArchiveTest(FixtureTest):
             self.assertEqual(self.fx.q("select prompts from typing where session_id=?", sid), [(None,)])
         self.assertIn("2 sessions from the archive", self.build().stdout)
 
+    def test_a_prompt_with_an_image_counts_the_same_from_both(self):
+        def blocks(content, **extra):
+            row = json.loads(transcript_line(content, "2026-10-05T10:00:00Z", session="sess-image"))
+            return json.dumps({**row, **extra}, separators=(",", ":")) + "\n"
+        human = {"origin": {"kind": "human"}}
+        t = self.fx.projects / "-fixture-cwd" / "sess-image.jsonl"
+        t.write_text(blocks([{"type": "image"}, {"type": "text", "text": "look at this"}], **human)
+                     + blocks([{"type": "tool_result", "content": "machine output"}], **human)
+                     + blocks([{"type": "text", "text": "[Request interrupted by user]"}]))
+        self.archive("sess-image", "look at this")
+        self.build("--quiet")
+        self.assertEqual(self.counts("sess-image"), (1, 3, 1))
+        t.unlink()
+        self.build("--quiet")
+        self.assertEqual(self.counts("sess-image"), (1, 3, 1))
+
     def test_a_deleted_transcript_falls_back_to_the_archive_and_back(self):
         self.archive("sess-typed-1", "archived words")
         t = self.fx.projects / "-fixture-cwd" / "sess-typed-1.jsonl"

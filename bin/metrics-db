@@ -473,6 +473,7 @@ def load_decision_flow(cx, sd, roots, fetch=False):
 # blocks are counted apart: pasting is not typing.
 TYPED_RULE = 1  # raise it when what counts as typed changes: the next build recounts every file
 USER_LINE = '"role":"user","content":"'
+USER_BLOCKS = '"role":"user","content":['
 INJECTED = re.compile(r"^\s*(<|Another Claude session sent a message|Stop hook feedback:|"
                       r"Review this change for security vulnerabilities|"
                       r"You previously flagged these candidate vulnerabilities)")
@@ -480,18 +481,31 @@ COMMAND = re.compile(r"^\s*<command-name>([^<]*)</command-name>")
 PASTED = re.compile(r"<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
 LEADING_PASTE = re.compile(r"^\s*(?:" + PASTED.pattern + r"\s*)+", re.S)
 
+def typed_blocks(d, blocks):
+    """The text of a prompt stored as content blocks (one sent with an image), by the
+    archive's rule for what was typed; None for a tool result or an unmarked record."""
+    blocks = [b for b in blocks if isinstance(b, dict)]
+    origin = d.get("origin")
+    typed = origin.get("kind") == "human" if isinstance(origin, dict) else d.get("promptSource") is not None
+    if not typed or any(b.get("type") == "tool_result" for b in blocks):
+        return None
+    return "\n".join(b.get("text") or "" for b in blocks if b.get("type") == "text")
+
 def transcript_prompts(f):
     """(session id, cwd, timestamp, text) of each main-line user record with text content.
     A compaction summary and the harness's own notes (isMeta) are user records too,
     but nobody typed them."""
     for line in f:
-        if USER_LINE not in line or '"isSidechain":true' in line:
+        blocks = USER_BLOCKS in line and ('"kind":"human"' in line or '"promptSource":' in line)
+        if not (blocks or USER_LINE in line) or '"isSidechain":true' in line:
             continue
         try:
             d = json.loads(line)
         except ValueError:
             continue
         c = (d.get("message") or {}).get("content")
+        if isinstance(c, list):
+            c = typed_blocks(d, c)
         if isinstance(c, str) and not d.get("isMeta") and not d.get("isCompactSummary"):
             yield d.get("sessionId"), d.get("cwd"), d.get("timestamp"), c
 
