@@ -292,7 +292,7 @@ def desk_figs(pres, typed, ndays=14):
     clock. pres: {minute: seconds present}; typed: the minutes of active input."""
     if not pres:
         return ['<p class="note">No desk radar data yet.</p>']
-    last = lanes._local(max(pres) * 60).date()
+    last = dt.datetime.now(lanes.TZ).date()  # a stalled export shows as gaps, not as a complete chart
     days = [(last - dt.timedelta(days=i)).isoformat() for i in range(ndays - 1, -1, -1)]
     typing, still, slots, seen = defaultdict(float), defaultdict(float), defaultdict(lambda: [0.0, 0.0]), set()
     for m, sec in pres.items():
@@ -805,7 +805,7 @@ def build(db, out, ndays):
         ("time", tile("chars to Claude per key, 7d", round(win(TH7, a7, b7) / in7(keys_in, a7, b7), 2) if in7(keys_in, a7, b7) else None,
              round(win(TH7, a14, b14) / in7(keys_in, a14, b14), 2) if in7(keys_in, a14, b14) else None, good="up")),
         ("time", tile("days with input data, 7d", sum(1 for d in cover if dkeys[a7] <= d <= dkeys[b7]), sum(1 for d in cover if dkeys[a14] <= d <= dkeys[b14]), good="up")),
-        ("time", tile("hours at desk (radar), 7d", round(in7(at_desk, a7, b7), 1) if any(dkeys[a7] <= d <= dkeys[b7] for d in radar_cover) else None, round(in7(at_desk, a14, b14), 1) if radar_days(a14, b14) == radar_days(a7, b7) else None, good=None)),
+        ("time", tile("hours at desk (radar), 7d", round(in7(at_desk, a7, b7), 1) if any(dkeys[a7] <= d <= dkeys[b7] for d in radar_cover) else None, round(in7(at_desk, a14, b14), 1) if radar_days(a14, b14) == radar_days(a7, b7) > 0 else None, good=None)),
         ("time", tile("days with radar data, 7d", sum(1 for d in radar_cover if dkeys[a7] <= d <= dkeys[b7]), sum(1 for d in radar_cover if dkeys[a14] <= d <= dkeys[b14]), good="up")),
         ("work", tile("open issues", open_on("issue", dkeys[-1]), open_on("issue", dkeys[-8]), good="down")),
         ("work", tile("open PRs", open_on("pr", dkeys[-1]), open_on("pr", dkeys[-8]), good="down")),

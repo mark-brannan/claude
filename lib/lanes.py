@@ -110,12 +110,12 @@ def lanes_html(db_path):
     act, keyed, desk, sess, fts, dts = _load(db_path)
     if not act:
         return '<div class="lanes"><p class="note">No keyboard and mouse minutes recorded yet.</p></div>'
-    end = max(act[-1][0], desk[-1][0] * 60 if desk else 0) + 60
+    end = max(keyed[-1] * 60, desk[-1][0] * 60 if desk else 0) + 60
     # one rule for both lines, so the space between them is time in the chair and off the keyboard
     sitting, _ = _stretches(m for m, sec in desk if sec >= THERE)
     streak, gaps = _stretches(keyed)  # gaps are shaded
     # away = neither keyboard nor radar for AWAY; a long stretch at the desk without typing is not
-    seen = sorted({r[0] // 60 for r in act} | set(sitting))
+    seen = sorted(set(keyed) | set(sitting))
     gaps = [g for g in gaps if g[1] - g[0] < AWAY] + [(a * 60 + 60, b * 60) for a, b in zip(seen, seen[1:]) if (b - a) * 60 - 60 >= AWAY]
     RES = sorted(m * 60 for m, v in streak.items() if v == 1)
 
