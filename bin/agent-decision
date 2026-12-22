@@ -49,10 +49,10 @@
 #     and the PR's touched docs/, rules/ and CLAUDE.md as they stand on the
 #     base branch, text only (an image there is no record). A
 #     call that contradicts a sentence there is refused with the sentence
-#     quoted; the agent writes the Reversed line instead. The judge runs
+#     quoted; the agent writes the Reversed line instead. This consistency check runs
 #     with no hooks, settings or tools, on the record alone (about 2k tokens,
-#     a few seconds). No record to read means nothing to judge; a record or
-#     a judge that cannot be read refuses, since an entry the record was not read for is
+#     a few seconds). No record to read means nothing to check; a record or
+#     a check that cannot be read refuses, since an entry the record was not read for is
 #     the failure this guards (languette#116: "adds, never replaces", logged
 #     three times as "replaces").
 #
@@ -125,7 +125,7 @@ SAID = re.compile(r"https://github\.com/([^/\s]+/[^/\s]+)/(?:issues/(\d+)(?:#iss
                   r"|pull/(\d+)#(?:issuecomment-(\d+)|discussion_r(\d+)|pullrequestreview-(\d+)))")
 SIGNED = "🤖"
 RECORD_PATHS = ("docs/", "rules/", "CLAUDE.md")
-RECORD_CAP = 120_000  # chars of the whole record handed to the judge; 340k chars cost $0.44 against the $0.25 budget
+RECORD_CAP = 120_000  # chars of the whole record handed to the consistency check; 340k chars cost $0.44 against the $0.25 budget
 ISSUE_CAP = 10  # issues read from one PR body
 JUDGE = ["claude", "-p", "--setting-sources", "", "--no-session-persistence", "--tools", "",
          "--model", "sonnet", "--effort", "low", "--max-budget-usd", "0.25",
@@ -333,7 +333,7 @@ def pr_record(root, tag):
 def as_text(blob):
     """The blob as text, or None for an image or other binary under docs/: decoded,
     it is replacement characters at about one token each, which filled the record
-    and spent the judge's budget before it could answer (portolani#89's PNGs).
+    and spent the check's budget before it could answer (portolani#89's PNGs).
     A text file in another encoding stays, its odd bytes replaced."""
     if b"\0" in blob[:8000]:  # git's own binary test
         return None
@@ -358,7 +358,7 @@ def fit(record, cap):
 
 
 def log_run(tag, out, rc):
-    """One line per judge run, failed ones too, in the state repo's metrics/headless-runs (claude#219).
+    """One line per consistency check, failed ones too, in the state repo's metrics/headless-runs (claude#219).
     The CLI's whole result message is kept: what it reports is mined later, not picked now."""
     pr = PR_REF.search(tag)
     rec = {**out, "ts": when.stamp(), "what": "agent-decision judge",
@@ -401,22 +401,22 @@ def ask_judge(prompt, tag=""):
 
 
 def judged(call, undo, record, tag=""):
-    """None when the judge reads the call as consistent with the record, else
+    """None when the check reads the call as consistent with the record, else
     the refusal. The record is handed over on stdin; nothing else is."""
     text = "\n\n".join(frame(label, body) for label, body in fit(record, RECORD_CAP))
     prompt = f"Call: {call}\nUndo: {undo or '(none given)'}\n\nThe record:\n\n{text}\n"
     try:
         result, why = ask_judge(prompt, tag)
     except (OSError, KeyError, TypeError, subprocess.TimeoutExpired) as e:
-        return f"the judge failed ({e!r}); nothing logged"
+        return f"the consistency check failed ({e!r}); nothing logged"
     if why:  # no room, a spent budget, a down CLI: the record was never the problem
-        return f"the judge gave no verdict ({why}); nothing logged"
+        return f"the consistency check gave no answer ({why}); nothing logged"
     try:
         verdict = json.loads(result.strip().strip("`").removeprefix("json").strip())
     except (ValueError, AttributeError) as e:
-        return f"the judge's reply was not a verdict ({e}); nothing logged"
+        return f"the consistency check's reply could not be read ({e}); nothing logged"
     if not isinstance(verdict, dict):
-        return f"the judge's reply was not a verdict ({result.strip()[:80]!r}); nothing logged"
+        return f"the consistency check's reply could not be read ({result.strip()[:80]!r}); nothing logged"
     if str(verdict.get("verdict", "")).lower().startswith("contradict"):
         return (f"the call contradicts {verdict.get('source') or 'the record'}: \"{verdict.get('quote') or ''}\"\n"
                 "  A reversal is never a pencil call: keep the instruction, write the Reversed line, "

@@ -273,7 +273,7 @@ NEXT = {1: "wait", 2: "wait", 3: "wait", 4: "fix", 5: "wait", 6: "fix", 7: "wait
 FIXES = (f"{REPO}#6", f"{REPO}#11", f"{REPO}#15")
 CONFIG = {"limits": {"prt": {"pr_cap": 0, "budget_usd": 60, "pr_budget_usd": 5}},
           "unattended_merge": {"enabled": True, "visual": "agent-check", "visual_large": "agent-check"}}
-UNJUDGED = "no agent has judged whether it waits for the user"
+UNJUDGED = "no independent agent has reviewed whether it can merge without the user"
 CLEAR = ("merge", "finished, and nothing in it waits for the user")
 
 

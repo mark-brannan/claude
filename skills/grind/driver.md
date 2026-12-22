@@ -167,7 +167,7 @@ which.
 | lands an open PR | `~/.claude/bin/worker-start -C <repo> --pr <pr> --worktree <repo>/.claude/worktrees/<slug> --item <id>`. "The PR exists: open no other, and push to its branch as `HEAD:<branch>`. A claim stamp on it from another session: ~/.claude/skills/pickup/held-branch.md says whether the branch is free; a live holder ends the child, return failed and name the holder." |
 | writes a report | none. "Open no PR and commit nothing. Write one file, `<the driver's state worktree>/state/global/research/<date>-<slug>.md`: the decision the number feeds, then the number and how it was measured, measured or guessed said plainly. Return report and the path." Steps 2 and 3 are skipped. |
 
-**2. Read the PR's next step, never judge it.** An agent on `haiku` runs
+**2. Read the PR's next step, never second-guess it.** An agent on `haiku` runs
 `~/.claude/bin/pr-blockers --wait --leave-easy <ref>`, then
 `~/.claude/bin/prt <ref> --dry-run --json`, and returns that PR's `next`,
 `why`, `push`, `model`, `own_review`, `judge`, `head` and `head_oid`. `prt`
@@ -180,7 +180,7 @@ same for every plan:
 | `fix` | one fresh fixer, below, one push at most, then step 2 again; rounds and their cap are on-the-yes's "Reviews" |
 | `wait`, `own_review` true | the driver's own review, below, then step 2 again |
 | `wait` on checks pending or the CI review's fixer | step 2 again, however long CI takes: `pr-blockers --wait` is the wait |
-| `wait`, `judge` not empty | `~/.claude/bin/pr-judge <ref>`, as `/prt` §2 says, then step 2 again; once per head, and once more when a round has worked an `unfinished` |
+| `wait`, `judge` not empty: its approval review is due | `~/.claude/bin/pr-judge <ref>`, as `/prt` §2 says, then step 2 again; once per head, and once more when a round has worked an `unfinished` |
 | any other `wait` | the child ends `waiting`, the `why` kept whole: outside the batch, as `/prt` §2's Stop has it |
 | `you`, `park` | the child ends `left`, the `why` kept whole |
 

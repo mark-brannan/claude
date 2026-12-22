@@ -31,17 +31,17 @@
 #                `yes`; a new [blocker] or [should] makes it `yes` again
 #         wait   nothing to do this round: checks pending, the CI review's
 #                fixer running, the merge label on (one `prt queue` put on
-#                for another change than the PR has now, which nobody has
-#                judged, counts as off, and a run or `prt requests` takes it
+#                for another change than the PR has now, which no
+#                approval review has covered, counts as off, and a run or `prt requests` takes it
 #                off; any other is left),
 #                auto-merge armed, a live
 #                claim, over the cap, past the budget, or a head the CI
 #                review never covered (its cap, a follow-up skip, no
 #                verdict) or whose review cannot be trusted (a fork, no
 #                base, a workflow edit): `own_review`, the run's own
-#                review of that head is due. A clean head nobody has judged
-#                against that rule waits too: `judge` says what the agent
-#                that judges it looks for. So does a draft, a red branch a
+#                review of that head is due. A clean head with no approval
+#                review (may it merge without the user, by that rule)
+#                waits too: `judge` says what that review looks for. So does a draft, a red branch a
 #                bot regenerates, and a condition of the user's not yet met
 #         you    finished, and a condition of that rule is true of what it
 #                does: `why` is the rule's word for it and what would happen
@@ -87,7 +87,7 @@
 #       github.com/pulls/reviews lists the PRs that are theirs: request
 #       their review, as the agent App, on each PR whose `next` is `you`,
 #       and withdraw a request the App made once the PR is an agent's again:
-#       `merge`, `fix`, `park`, a draft, a review or judgment due, or a card
+#       `merge`, `fix`, `park`, a draft, a review of either kind due, or a card
 #       of its own. Any other `wait` keeps what it has. It is also the one
 #       writer of the cards `who` names, so a PR is owned whether or not
 #       anyone runs /prt: one nobody would otherwise see (parked, a red branch
@@ -113,12 +113,12 @@
 #                                         becomes a Needs-ruling card
 #   prt verdict <o/r#n> <head sha> <verdict> --by <agent id>
 #       log the verdict of an agent that did not write the PR, for that head
-#       alone, on the PR's item. --session <id> names the session that judged
+#       alone, on the PR's item. --session <id> names the session that reviewed it
 #       (default: this one); one that signed or pushed the PR is refused.
 #       Any but a clear is for the description it read (--read <the plan's
 #       `said`>, default: the one there now): once that says something else the
-#       head is judged again, and until then a clear over it is refused.
-#       bin/pr-judge judges and logs in one step:
+#       head is reviewed again, and until then a clear over it is refused.
+#       bin/pr-judge reviews and logs in one step:
 #         clear [--answers-for <path>]...
 #                                no condition of the rule is true of what it
 #                                does, nor of what its change to that file
@@ -139,7 +139,7 @@
 #                                meet: their click-work card. `card:<id>` in
 #                                place of the proofs names one that asks it
 #         awaits "<YYYY-MM-DD>: <event>"
-#                                a condition nobody can hurry: judged again
+#                                a condition nobody can hurry: reviewed again
 #                                from that date
 #         visual-clear, visual-concern "<Word>: <line>"
 #                                a look at a rendered PR's pictures. A concern
@@ -155,7 +155,7 @@
 #       --said-yes the same way: not asked again while the change is the same,
 #       until a person takes the label off.
 #       --said-yes is the user's yes to this PR in the current turn:
-#       it waives the judgment and the holds, never an unfinished PR.
+#       it waives the approval review and the holds, never an unfinished PR.
 #
 # The lock is per PR. Before anything else is written for a worked PR, prt
 # claims it (claim-stamp.py card-claim) under a sid made for that PR in this
@@ -283,7 +283,7 @@ def names_no_outcome(why):
 # Who has a PR, for every `next` next_step() can return: no open PR ends where
 # neither an agent nor the user sees it. `day` is the one owner that runs out.
 OWNERS = {
-    "run": "a /prt run: its queue step, fixer, reviewer or judge; with no change for a day, the agents' queue",
+    "run": "a /prt run: its queue step, fixer, reviewer or approval review; with no change for a day, the agents' queue",
     "user": "the user: a review request, or for a PR of their own GitHub's \"Authored by me\"",
     "click": "the user: one click-work card on their section of the board",
     "queue": "an agent: the PR's card, ready on the agents' queue",
@@ -1406,8 +1406,8 @@ def answer_for(f):
 
 
 def judge_due(f, um):
-    """What an agent that did not write the PR still has to judge on this
-    head. Paths and ruling cards are in it as where to look: neither
+    """What the approval review, by an agent that did not write the PR, still
+    has to settle on this head. Paths and ruling cards are in it as where to look: neither
     decides anything here."""
     due = []
     if f["judgment_threads"]:
@@ -1423,15 +1423,15 @@ def judge_due(f, um):
         + ([f"what its change to a guard in {' '.join(f['safety'])} does"] if f["safety"] else []) \
         + ([f"whether ruling card {' '.join(new)} is answered"] if new else []) \
         + (["what is new since the user's yes to an earlier head"] if f["approved_at"] else []) \
-        + ([f"whether the description, changed since this head's last judgment, answers it: {last}"] if last else []) \
+        + ([f"whether the description, changed since this head's last approval review, answers it: {last}"] if last else []) \
         + ([f"whether the user's condition holds now: their click card {f['click']} is "
             + ("still open" if f["click_open"] else "done")] if f["click"] else [])
     judged = f["marks"].get("judged")
     if not judged or new:
-        due.append(("a ruling card is newer than its judgment" if judged else
-                    "no agent has judged whether it waits for the user") + (": look for " + "; ".join(look) if look else ""))
+        due.append(("a ruling card is newer than its approval review" if judged else
+                    "no independent agent has reviewed whether it can merge without the user") + (": look for " + "; ".join(look) if look else ""))
     elif judged == "clear" and (silent := [p for p in answer_for(f) if p not in f["judged_files"]]):
-        due.append("its judgment does not answer for " + " ".join(silent))
+        due.append("its approval review does not answer for " + " ".join(silent))
     return due + pictures_due(f, um)
 
 
@@ -2667,13 +2667,13 @@ def verdict(args):
             v + (' "<one line>"' if v in LINED else "") for v in VERDICTS) + " --by <agent id>")
     read = "".join(given["--read"][:1])
     if given["--read"] and not re.fullmatch(r"[0-9a-f]{24}", read):
-        die("--read takes the plan's `said`: the description the judge read")
+        die("--read takes the plan's `said`: the description the reviewer read")
     if paths and args[2] != "clear":
         die("--answers-for goes with clear: a file whose change waits for the user makes the hold")
     sessions = given["--session"][:1] or [s for s in (os.environ.get(k) for k in (
         "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID")) if s]
     if not sessions or not re.fullmatch(r"[\w-]{8,}", sessions[0]):
-        die("no session named: a verdict says which session judged (--session <id>)")
+        die("no session named: a verdict says which session reviewed it (--session <id>)")
     if wrong := misshapen(args[2], note):
         die(wrong)
     if args[2] in ("hold", "visual-concern"):
@@ -2681,16 +2681,16 @@ def verdict(args):
     kind, value = VERDICTS[args[2]]
     owner, name, n = parse_ref(args[0])
     if kind != "review" and (why := wrote_it(f"{owner}/{name}", n, sessions)):
-        refuse(f"session {session_key(sessions[0])} may not judge {args[0]}: {why}. Run bin/pr-judge, "
-               "whose judge is a session of its own")
+        refuse(f"session {session_key(sessions[0])} may not review {args[0]}: {why}. Run bin/pr-judge, "
+               "whose reviewer is a session of its own")
     url = f"https://github.com/{owner}/{name}/pull/{n}"
     # The ruling cards it could see: one made later asks for a new judgment.
     cards = [r.split("\t")[0] for r in carded_urls() or [] if links(url, r)] if kind == "judged" else []
     now = description_key(rest(f"repos/{owner}/{name}/pulls/{n}").get("body")) if kind != "review" and (value == "clear" or not read) else ""
     had = ledger("")[3].get(f"{owner}/{name}#{n}", {}).get((kind, args[1])) if value == "clear" else None
     if had and had[0] in ("hold", "unfinished", "concern") and not redescribed(had[4], now) and not set(cards) - set(had[2]):
-        refuse(f"this head was judged {had[0]} already ({had[1]}) and nothing it was judged on has changed: the PR is "
-               "judged again once its description answers that or a new ruling card names it"
+        refuse(f"this head's approval review said {had[0]} already ({had[1]}) and nothing it rested on has changed: the PR is "
+               "reviewed again once its description answers that or a new ruling card names it"
                + (", or a fixer's round has worked it" if had[0] == "unfinished" else ""))
     i, _ = ensure_item({"ref": args[0], "url": url}, f"{owner}/{name}")
     work_item("log", i, "prt", "verdict", f"kind={kind}", f"sha={args[1]}", f"value={value}",

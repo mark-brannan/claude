@@ -6,7 +6,8 @@ Usage: mixed-loops-screen.py <base-ref>
        mixed-loops-screen.py --diff -      (a unified diff on stdin)
 
 Design set: every CLAUDE.md, rules/, docs/, hooks/*-requirements.md, *.adr.md,
-and the curia and agora skills. Implementation set: .jq, .py, workflows,
+and the curia and agora skills, but not docs/jargon.md: a local term's entry
+lands with the code that first uses it. Implementation set: .jq, .py, workflows,
 hooks/, settings.json, and anything whose first two bytes are a shebang.
 Tests and everything else are neutral.
 
@@ -39,6 +40,7 @@ import sys
 
 DESIGN = ("CLAUDE.md", "*/CLAUDE.md", "rules/*", "docs/*", "hooks/*-requirements.md",
           "*.adr.md", "skills/curia/*", "skills/agora/*")
+NOT_DESIGN = ("docs/jargon.md",)  # definitions, not a design: the word rule has each new term add one
 TESTS = ("*.test.*", "*.examples.sh", "tests/*", "*/tests/*", "test_*.py", "*/test_*.py")
 IMPL = ("*.jq", "*.py", ".github/workflows/*", "hooks/*", "settings.json")
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf")
@@ -128,6 +130,8 @@ def parse_diff(text):
 
 def classify(path, shebang):
     """design, impl or None, tested in the guard's order."""
+    if path in NOT_DESIGN:
+        return None
     if any(fnmatch.fnmatchcase(path, p) for p in DESIGN):
         return "design"
     if any(fnmatch.fnmatchcase(path, p) for p in TESTS):

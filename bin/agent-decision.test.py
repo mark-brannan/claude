@@ -488,7 +488,7 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.stub_claude("echo '{\"subtype\": \"error_max_budget_usd\", \"is_error\": true}'\nexit 1\n")
         p = self.run_ad("a call with a record")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("the judge gave no verdict (error_max_budget_usd", p.stderr)
+        self.assertIn("the consistency check gave no answer (error_max_budget_usd", p.stderr)
         self.assertNotIn("could not read the record", p.stderr, "a spent budget is not an unreadable record")
         self.no_decisions_branch()
 
@@ -498,11 +498,11 @@ exec {sys.executable} {AD} --repo {other} "rival $(date +%N)"
         self.verdict("I think it is fine.")
         p = self.run_ad("a call with a record")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("the judge's reply was not a verdict", p.stderr)
+        self.assertIn("the consistency check's reply could not be read", p.stderr)
         self.verdict('["consistent"]')
         p = self.run_ad("a call with a record")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("the judge's reply was not a verdict", p.stderr)
+        self.assertIn("the consistency check's reply could not be read", p.stderr)
         self.no_decisions_branch()
 
     def test_every_judge_run_logs_its_cost_failed_ones_too(self):

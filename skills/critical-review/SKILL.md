@@ -175,7 +175,7 @@ A reversal already on the branch when you arrive — an earlier commit, a
 reply that says "that is the intent", a Pencil line that contradicts the
 issue — is the same line with a `[blocker]` asking to restore it; if the PR
 cannot be right without the reversal, it is a Decide line and the thread
-is its home. Plain words, no shorthand: I read this cold to see whether
+is its home. Technical terms as the field uses them, no shorthand: I read this cold to see whether
 we undid a decision on a bot's say-so.
 
 **Pencil** — the defaults you took that were judgment-shaped, mirrored

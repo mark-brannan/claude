@@ -89,7 +89,7 @@ already covers; this section doesn't override it.
   before the actual point, hedges stacked on hedges. Vary rhythm, use
   contractions, get to the point in sentence one.
 - Write for the actual reader. For a SignalK plugin that's often a boat
-  owner who isn't a programmer — plain and concrete beats technically
-  precise but generic.
+  owner who isn't a programmer: keep the technical term, and say in a few
+  words what it means.
 - When the brief is unclear, ask. A flagged gap beats a paragraph that
   reads like nobody wrote it.

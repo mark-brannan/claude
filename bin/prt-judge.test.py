@@ -227,7 +227,7 @@ class PrtJudgeTest(PrtBase):
         # a ruling card made since asks for a new look; one already seen, answered or not, never holds
         line = "- **risk** · A question? default: a · undo: b · risk: c\n"
         card = self.prt("decide", f"{REPO}#9", "-", stdin=line, env=env).strip()
-        self.assertEqual(step(), ("wait", "a ruling card is newer than its judgment: look for whether ruling card "
+        self.assertEqual(step(), ("wait", "a ruling card is newer than its approval review: look for whether ruling card "
                                           f"{card} is answered"))
         self.judge(9, env=env)
         self.assertEqual(step(), CLEAR)
@@ -568,7 +568,7 @@ class PrtJudgeTest(PrtBase):
                 if step.value == "park":
                     self.assertEqual(o.value, "queue", f"line {r.lineno}: a parked PR goes on the agents' queue")
         self.assertEqual(seen, set(mod.OWNERS), "an owner nothing names")
-        self.assertIn("fixer, reviewer or judge", mod.OWNERS["run"])
+        self.assertIn("fixer, reviewer or approval review", mod.OWNERS["run"])
         # 6,000 mixes of the signals next_step reads, the same ones every run
         signals = {"draft": (False,) * 7 + (True,), "fork": (False, False, True), "bot_author": (False, False, True),
                    "labels": ([], [], ["merge"], ["blocked"], ["fixup-hard"]),
