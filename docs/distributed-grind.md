@@ -58,8 +58,8 @@ PR's `updatedAt`.
 A child checks itself when taken: if what it was graded against has
 moved, it goes back to the survey instead of running. A file changed only
 by merges from the child's own plan has not moved: the plan's order
-allowed for them. A child a holder has started and not handed back is
-resumed (§3), not checked again: that holder's own pushes moved its
+allowed for them. A child whose branch already carries a holder's pushes
+is resumed (§3), not checked again: those pushes are what moved its
 source. The budget is no part of a plan: an order that admits a plan sets
 the share its own machine's children may spend from it.
 
@@ -95,9 +95,9 @@ two machines cannot both win. Because one claim holds one child, two
 drivers working the same plan from different machines is normal and safe;
 two holding the same child cannot happen.
 
-A lease can lapse under a holder still at work, so the holder reads it on
-origin before each push. Lapsed, it takes the lease again first; held by
-another, it stops the child and pushes nothing.
+A lease can lapse under a holder still at work, so the holder renews it on
+origin before each push. A renewal refused means another holds it: the
+holder stops the child and pushes nothing.
 
 ## Not here
 
