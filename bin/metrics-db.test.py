@@ -453,6 +453,17 @@ class TypingTest(FixtureTest):
                          [(None, 3, 18)])
         self.assertEqual(self.fx.q("select words, chars from typing where session_id='sess-untimed'"), [(3, 18)])
 
+    def test_a_database_counted_under_an_older_rule_is_recounted_once(self):
+        self.build("--quiet")
+        cx = sqlite3.connect(self.fx.db)
+        cx.execute("pragma user_version = 0")
+        cx.execute("update typing set words = 999")
+        cx.commit()
+        cx.close()
+        self.assertIn("2 of 2 transcripts rescanned", self.build().stdout)
+        self.assertEqual(self.fx.q("select count(*) from typing where words = 999"), [(0,)])
+        self.assertIn("0 of 2 transcripts rescanned", self.build().stdout)
+
     def test_no_typing_on_an_old_database_leaves_the_typing_rows_alone(self):
         self.build("--quiet")
         cx = sqlite3.connect(self.fx.db)

@@ -53,7 +53,7 @@
 #                (metrics/dashboard/workflow-verdicts.json): 162 calls cold for 49 repos, one
 #                per repo warm. Exit status is unchanged.
 #   --no-typing  skip the transcript scan (the one slow source on first run).
-#   --rescan-typing  rescan every transcript (after changing what counts as typed).
+#   --rescan-typing  rescan every transcript (a changed TYPED_RULE does it unasked).
 #   --no-input   leave the input tables as they were.
 #   --no-presence  leave the presence table as it was.
 # Exit 0 on success, 2 on usage, 3 when the state repo cannot be found, 4 when
@@ -471,6 +471,7 @@ def load_decision_flow(cx, sd, roots, fetch=False):
 # fixed opening prompt of a headless review run. The list is a heuristic and
 # grows as new machine prefixes show up in the length distribution. Pasted
 # blocks are counted apart: pasting is not typing.
+TYPED_RULE = 1  # raise it when what counts as typed changes: the next build recounts every file
 USER_LINE = '"role":"user","content":"'
 INJECTED = re.compile(r"^\s*(<|Another Claude session sent a message|Stop hook feedback:|"
                       r"Review this change for security vulnerabilities|"
@@ -847,6 +848,8 @@ def main():
     if not a.no_typing and cx.execute("select 1 from sqlite_master where name='typing'").fetchone() and \
        not cx.execute("select 1 from sqlite_master where name='typed_prompts'").fetchone():
         cx.execute("delete from typing")
+    # Rows counted under an older rule are forgotten the same way.
+    recount = not a.no_typing and cx.execute("pragma user_version").fetchone()[0] != TYPED_RULE
     # sessions is rebuilt on every run, so a table from before a new column
     # is dropped, not migrated.
     cols = {r[1] for r in cx.execute("pragma table_info(sessions)")}
@@ -866,10 +869,11 @@ def main():
               "decision_flow": load_decision_flow(cx, sd, clone_roots(os.environ.get("HOME", "")), fetch=a.github)}
     cx.commit()
     if not a.no_typing:
-        if a.rescan_typing:
+        if a.rescan_typing or recount:
             cx.execute("delete from typing")
             cx.execute("delete from typed_prompts")
         scanned, total, archived = load_typing(cx, a.projects, sd)
+        cx.execute(f"pragma user_version = {TYPED_RULE}")
         cx.commit()
         report["typing"] = f"{scanned} of {total} transcripts rescanned, {archived} sessions from the archive"
     if not a.no_input:
