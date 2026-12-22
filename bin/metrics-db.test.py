@@ -420,6 +420,16 @@ class TypingTest(FixtureTest):
         self.assertEqual((sum(r[1] for r in rows), sum(r[2] for r in rows), sum(r[3] for r in rows)),
                          (words, chars, pasted))
 
+    def test_a_compaction_summary_and_harness_notes_are_not_typed(self):
+        t = self.fx.projects / "-fixture-cwd" / "compacted.jsonl"
+        lines = [transcript_line("really typed", "2026-10-05T10:00:00Z", session="sess-compacted")]
+        for flag in ("isMeta", "isCompactSummary"):
+            row = json.loads(transcript_line("a machine wrote this", "2026-10-05T10:01:00Z", session="sess-compacted"))
+            lines.append(json.dumps({**row, flag: True}, separators=(",", ":")))
+        t.write_text("\n".join(lines) + "\n")
+        self.build("--quiet")
+        self.assertEqual(self.typing("sess-compacted")[:3], (1, 12, 2))
+
     def test_machine_prompts_leave_no_timed_rows(self):
         self.build("--quiet")
         self.assertEqual(self.fx.q("select count(*) from typed_prompts where session_id='sess-headless-2'"), [(0,)])
@@ -442,6 +452,17 @@ class TypingTest(FixtureTest):
         self.assertEqual(self.fx.q("select ts, words, chars from typed_prompts where session_id='sess-untimed'"),
                          [(None, 3, 18)])
         self.assertEqual(self.fx.q("select words, chars from typing where session_id='sess-untimed'"), [(3, 18)])
+
+    def test_a_database_counted_under_an_older_rule_is_recounted_once(self):
+        self.build("--quiet")
+        cx = sqlite3.connect(self.fx.db)
+        cx.execute("pragma user_version = 0")
+        cx.execute("update typing set words = 999")
+        cx.commit()
+        cx.close()
+        self.assertIn("2 of 2 transcripts rescanned", self.build().stdout)
+        self.assertEqual(self.fx.q("select count(*) from typing where words = 999"), [(0,)])
+        self.assertIn("0 of 2 transcripts rescanned", self.build().stdout)
 
     def test_no_typing_on_an_old_database_leaves_the_typing_rows_alone(self):
         self.build("--quiet")
@@ -504,6 +525,79 @@ class TypingCacheTest(FixtureTest):
         self.assertIn("2 of 2", self.build().stdout)
         self.assertEqual(self.fx.q("select count(*) from typing where session_id='old'"), [(0,)])
         self.assertEqual(self.fx.q("select name from pragma_table_info('typing') where pk=1"), [("path",)])
+
+
+class TypedArchiveTest(FixtureTest):
+    """Sessions with no transcript here are counted from the typed-words archive."""
+
+    def archive(self, sid, *texts, **extra):
+        d = self.fx.sd / "transcript-archive" / "typed"
+        d.mkdir(parents=True, exist_ok=True)
+        rows = [{"uuid": f"{sid}-{i}", "sessionId": sid, "timestamp": f"2026-10-04T10:0{i}:00Z",
+                 "cwd": "/Users/me/repo", "text": t, **extra} for i, t in enumerate(texts)]
+        with open(d / f"{sid}.jsonl", "a") as f:
+            f.writelines(json.dumps(r) + "\n" for r in rows)
+        return d / f"{sid}.jsonl"
+
+    def counts(self, sid):
+        return self.fx.q("select sum(prompts), sum(words), count(*) from typing where session_id=?", sid)[0]
+
+    def test_a_session_from_another_machine_is_counted(self):
+        self.archive("sess-mac", "two words", "three more words")
+        self.assertIn("1 sessions from the archive", self.build().stdout)
+        self.assertEqual(self.counts("sess-mac"), (2, 5, 1))
+        self.assertEqual(self.fx.q("select count(*) from typed_prompts where session_id='sess-mac'"), [(2,)])
+
+    def test_a_session_with_a_transcript_here_is_never_counted_twice(self):
+        self.build("--quiet")
+        before = self.counts("sess-typed-1")
+        self.archive("sess-typed-1", "the same prompt again")
+        self.build("--quiet")
+        self.assertEqual(self.counts("sess-typed-1"), before)
+
+    def test_what_the_transcript_scan_leaves_out_is_left_out_here_too(self):
+        self.archive("sess-mac", "<system-reminder>machine text</system-reminder>", "typed")
+        self.archive("sess-mac", "typed while it was busy", kind="queued")
+        self.archive("sess-mac", "a dialog answer", kind="dialog")
+        self.build("--quiet")
+        self.assertEqual(self.counts("sess-mac"), (1, 1, 1))
+
+    def test_typed_words_the_scan_does_not_count_leave_the_session_unknown_not_headless(self):
+        self.archive("sess-queued", "typed while it was busy", kind="queued")
+        self.archive("sess-command", "<command-message>go</command-message>\n<command-name>/go</command-name>")
+        self.build("--quiet")
+        for sid in ("sess-queued", "sess-command"):
+            self.assertEqual(self.fx.q("select prompts from typing where session_id=?", sid), [(None,)])
+        self.assertIn("2 sessions from the archive", self.build().stdout)
+
+    def test_a_prompt_with_an_image_counts_the_same_from_both(self):
+        def blocks(content, **extra):
+            row = json.loads(transcript_line(content, "2026-10-05T10:00:00Z", session="sess-image"))
+            return json.dumps({**row, **extra}, separators=(",", ":")) + "\n"
+        human = {"origin": {"kind": "human"}}
+        t = self.fx.projects / "-fixture-cwd" / "sess-image.jsonl"
+        t.write_text(blocks([{"type": "image"}, {"type": "text", "text": "look at this"}], **human)
+                     + blocks([{"type": "tool_result", "content": "machine output"}], **human)
+                     + blocks([{"type": "text", "text": "[Request interrupted by user]"}]))
+        self.archive("sess-image", "look at this")
+        self.build("--quiet")
+        self.assertEqual(self.counts("sess-image"), (1, 3, 1))
+        t.unlink()
+        self.build("--quiet")
+        self.assertEqual(self.counts("sess-image"), (1, 3, 1))
+
+    def test_a_deleted_transcript_falls_back_to_the_archive_and_back(self):
+        self.archive("sess-typed-1", "archived words")
+        t = self.fx.projects / "-fixture-cwd" / "sess-typed-1.jsonl"
+        text = t.read_text()
+        self.build("--quiet")
+        live = self.counts("sess-typed-1")
+        t.unlink()
+        self.build("--quiet")
+        self.assertEqual(self.counts("sess-typed-1"), (1, 2, 1))
+        t.write_text(text)
+        self.build("--quiet")
+        self.assertEqual(self.counts("sess-typed-1"), live)
 
 
 class PrivacyGuardTest(FixtureTest):

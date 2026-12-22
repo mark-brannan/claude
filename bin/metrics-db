@@ -22,6 +22,9 @@
 #   ~/.claude/projects/**/*.jsonl the user's own typed prompts         -> typing
 #                                 (local transcripts; incremental by mtime+size)
 #                                 and one row per typed prompt, with its timestamp -> typed_prompts
+#   transcript-archive/typed/*.jsonl the same prompts, archived nightly by every
+#                                 machine: a session with no transcript here (another
+#                                 machine's, or a deleted one) is counted from this
 #   metrics/input/<host>/*.jsonl  per-minute input counts, from bin/input-export
 #                                 on each host running ActivityWatch -> input, input_win, hosts;
 #                                 sessions.host is the host whose $HOME holds the session's cwd
@@ -50,7 +53,7 @@
 #                (metrics/dashboard/workflow-verdicts.json): 162 calls cold for 49 repos, one
 #                per repo warm. Exit status is unchanged.
 #   --no-typing  skip the transcript scan (the one slow source on first run).
-#   --rescan-typing  rescan every transcript (after changing what counts as typed).
+#   --rescan-typing  rescan every transcript (a changed TYPED_RULE does it unasked).
 #   --no-input   leave the input tables as they were.
 #   --no-presence  leave the presence table as it was.
 # Exit 0 on success, 2 on usage, 3 when the state repo cannot be found, 4 when
@@ -468,7 +471,9 @@ def load_decision_flow(cx, sd, roots, fetch=False):
 # fixed opening prompt of a headless review run. The list is a heuristic and
 # grows as new machine prefixes show up in the length distribution. Pasted
 # blocks are counted apart: pasting is not typing.
+TYPED_RULE = 1  # raise it when what counts as typed changes: the next build recounts every file
 USER_LINE = '"role":"user","content":"'
+USER_BLOCKS = '"role":"user","content":['
 INJECTED = re.compile(r"^\s*(<|Another Claude session sent a message|Stop hook feedback:|"
                       r"Review this change for security vulnerabilities|"
                       r"You previously flagged these candidate vulnerabilities)")
@@ -476,14 +481,63 @@ COMMAND = re.compile(r"^\s*<command-name>([^<]*)</command-name>")
 PASTED = re.compile(r"<pasted_content[^>]*>.*?</pasted_content[^>]*>", re.S)
 LEADING_PASTE = re.compile(r"^\s*(?:" + PASTED.pattern + r"\s*)+", re.S)
 
-def load_typing(cx, projects):
-    known = {r[0]: (r[1], r[2]) for r in cx.execute("select path, mtime, size from typing")}
-    paths = glob.glob(os.path.join(projects, "*", "*.jsonl"))
-    present = set(paths)
-    # A deleted transcript takes its row with it.
-    gone = [(p,) for p in known if p not in present]
-    cx.executemany("delete from typing where path = ?", gone)
-    cx.executemany("delete from typed_prompts where path = ?", gone)
+def typed_blocks(d, blocks):
+    """The text of a prompt stored as content blocks (one sent with an image), by the
+    archive's rule for what was typed; None for a tool result or an unmarked record."""
+    blocks = [b for b in blocks if isinstance(b, dict)]
+    origin = d.get("origin")
+    typed = origin.get("kind") == "human" if isinstance(origin, dict) else d.get("promptSource") is not None
+    if not typed or any(b.get("type") == "tool_result" for b in blocks):
+        return None
+    return "\n".join(b.get("text") or "" for b in blocks if b.get("type") == "text")
+
+def transcript_prompts(f):
+    """(session id, cwd, timestamp, text) of each main-line user record with text content.
+    A compaction summary and the harness's own notes (isMeta) are user records too,
+    but nobody typed them."""
+    for line in f:
+        blocks = USER_BLOCKS in line and ('"kind":"human"' in line or '"promptSource":' in line)
+        if not (blocks or USER_LINE in line) or '"isSidechain":true' in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        c = (d.get("message") or {}).get("content")
+        if isinstance(c, list):
+            c = typed_blocks(d, c)
+        if isinstance(c, str) and not d.get("isMeta") and not d.get("isCompactSummary"):
+            yield d.get("sessionId"), d.get("cwd"), d.get("timestamp"), c
+
+def archived_prompts(f):
+    """The same from a typed-words archive file. Its "queued" and "dialog" records
+    are left out: the transcript scan does not count them either, and a session
+    must count the same from both."""
+    for line in f:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if "kind" not in d and isinstance(d.get("text"), str):
+            yield d.get("sessionId"), d.get("cwd"), d.get("timestamp"), d["text"]
+
+def archive_holds_text(p):
+    """Whether an archive file has any record with text, counted or not."""
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and isinstance(d.get("text"), str) and d["text"].strip():
+                    return True
+    except OSError:
+        pass
+    return False
+
+def scan_typing(cx, paths, known, prompts_of):
+    """Refresh the rows of each file in paths that changed since it was last read."""
     scanned = 0
     for p in paths:
         try:
@@ -492,50 +546,57 @@ def load_typing(cx, projects):
             continue
         if known.get(p) == (st.st_mtime, st.st_size):
             continue
-        prompts = chars = words = pasted = 0
         first = last = cwd = sid = None
         per_prompt = []
         try:
             with open(p, encoding="utf-8", errors="replace") as f:
-                for line in f:
-                    if USER_LINE not in line or '"isSidechain":true' in line:
-                        continue
-                    try:
-                        d = json.loads(line)
-                    except ValueError:
-                        continue
-                    c = (d.get("message") or {}).get("content")
-                    if not isinstance(c, str):
-                        continue
+                for rec_sid, rec_cwd, ts, c in prompts_of(f):
                     cmd = COMMAND.match(c)
                     if cmd:
                         c = cmd.group(1)
                     elif INJECTED.match(LEADING_PASTE.sub("", c)):
                         continue
-                    sid = sid or d.get("sessionId") or os.path.basename(p)[:-6]
-                    cwd = cwd or d.get("cwd")
-                    ts = d.get("timestamp")
+                    sid = sid or rec_sid or os.path.basename(p)[:-6]
+                    cwd = cwd or rec_cwd
                     first = first or ts
                     last = ts or last
-                    pasted_len = sum(len(m) for m in PASTED.findall(c))
                     typed = PASTED.sub("", c)
-                    prompts += 1
-                    chars += len(typed)
-                    n = len(typed.split())
-                    words += n
-                    pasted += pasted_len
-                    per_prompt.append((ts, n, len(typed), pasted_len))
+                    per_prompt.append((ts, len(typed.split()), len(typed), sum(len(m) for m in PASTED.findall(c))))
         except OSError:
             continue
         scanned += 1
         sid = sid or os.path.basename(p)[:-6]
-        # The rows of a rescanned transcript are replaced whole, never added to.
+        # The rows of a rescanned file are replaced whole, never added to.
         cx.execute("delete from typed_prompts where path = ?", (p,))
         cx.executemany("insert into typed_prompts values (?,?,?,?,?,?)",
                        [(p, sid, *row) for row in per_prompt])
+        words, chars, pasted = (sum(r[i] for r in per_prompt) for i in (1, 2, 3))
+        n = len(per_prompt)
+        if n == 0 and prompts_of is archived_prompts and archive_holds_text(p):
+            # Counts to zero but holds words a person typed (commands, queued
+            # prompts, dialog answers): unknown, not headless. The row stays cached.
+            n = None
         cx.execute("insert or replace into typing values (?,?,?,?,?,?,?,?,?,?,?)",
-                   (p, sid, st.st_mtime, st.st_size, cwd, first, last, prompts, chars, words, pasted))
-    return scanned, len(paths)
+                   (p, sid, st.st_mtime, st.st_size, cwd, first, last, n, chars, words, pasted))
+    return scanned
+
+def load_typing(cx, projects, sd):
+    known = {r[0]: (r[1], r[2]) for r in cx.execute("select path, mtime, size from typing")}
+    paths = glob.glob(os.path.join(projects, "*", "*.jsonl"))
+    archive = os.path.join(sd, "transcript-archive", "typed", "")
+    scanned = scan_typing(cx, paths, known, transcript_prompts)
+    # A session with a transcript here is counted from it, never from both.
+    here = set(paths)
+    local = {sid for p, sid in cx.execute("select path, session_id from typing") if p in here}
+    local |= {os.path.basename(p)[:-6] for p in paths}
+    archived = [p for p in glob.glob(archive + "*.jsonl") if os.path.basename(p)[:-6] not in local]
+    scan_typing(cx, archived, known, archived_prompts)
+    # A deleted transcript takes its row with it, and so does an archive file
+    # whose session now has a transcript here.
+    gone = [(p,) for p in known if p not in here.union(archived)]
+    cx.executemany("delete from typing where path = ?", gone)
+    cx.executemany("delete from typed_prompts where path = ?", gone)
+    return scanned, len(paths), len(archived)
 
 def load_input(cx, sd):
     """Every host's per-minute files, reloaded whole: a month is ~40k rows
@@ -821,6 +882,8 @@ def main():
     if not a.no_typing and cx.execute("select 1 from sqlite_master where name='typing'").fetchone() and \
        not cx.execute("select 1 from sqlite_master where name='typed_prompts'").fetchone():
         cx.execute("delete from typing")
+    # Rows counted under an older rule are forgotten the same way.
+    recount = not a.no_typing and cx.execute("pragma user_version").fetchone()[0] != TYPED_RULE
     # sessions is rebuilt on every run, so a table from before a new column
     # is dropped, not migrated.
     cols = {r[1] for r in cx.execute("pragma table_info(sessions)")}
@@ -840,12 +903,13 @@ def main():
               "decision_flow": load_decision_flow(cx, sd, clone_roots(os.environ.get("HOME", "")), fetch=a.github)}
     cx.commit()
     if not a.no_typing:
-        if a.rescan_typing:
+        if a.rescan_typing or recount:
             cx.execute("delete from typing")
             cx.execute("delete from typed_prompts")
-        scanned, total = load_typing(cx, a.projects)
+        scanned, total, archived = load_typing(cx, a.projects, sd)
+        cx.execute(f"pragma user_version = {TYPED_RULE}")
         cx.commit()
-        report["typing"] = f"{scanned} of {total} transcripts rescanned"
+        report["typing"] = f"{scanned} of {total} transcripts rescanned, {archived} sessions from the archive"
     if not a.no_input:
         n, hosts = load_input(cx, sd)
         cx.commit()
