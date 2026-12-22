@@ -1562,3 +1562,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261222t232118z
 - The review by an agent that did not write a PR is named 'unattended-merge review', and driver-session is hyphenated where it is used. Undo: revert commit 305c3fbe ([#706](https://github.com/mark-brannan/claude/pull/706))
+
+### 20261222t232129z
+- docs/jargon.md keeps the format and rename-sync screens beside the new added-rows one. Undo: revert the hunk in bin/mixed-loops-screen.py ([#706](https://github.com/mark-brannan/claude/pull/706))
