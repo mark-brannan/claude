@@ -1559,3 +1559,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261222t221735z
 - code rules: the branch thresholds stay, compressed, because some repos don't require a PR Undo: revert ([#703](https://github.com/mark-brannan/claude/pull/703))
+
+### 20261222t232118z
+- The review by an agent that did not write a PR is named 'unattended-merge review', and driver-session is hyphenated where it is used. Undo: revert commit 305c3fbe ([#706](https://github.com/mark-brannan/claude/pull/706))
