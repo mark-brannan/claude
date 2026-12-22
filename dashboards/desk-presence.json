@@ -326,8 +326,12 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "text",
+                "color": "transparent",
                 "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
               }
             ]
           },
