@@ -103,14 +103,14 @@ class Jobs(Base):
         self.job("slow", exit=124, timed_out=True)
         self.assertEqual(self.texts(self.gather()), [("job slow", "timed out")])
 
-    def test_exit_10_is_one_item_per_line_of_the_last_run(self):
+    def test_exit_10_is_one_item_per_cause_of_the_last_run(self):
         self.job("clone-ff", exit=10)
         self.log("clone-ff", [(NOW - 3 * DAY, 10, ["claude: 58 behind"]),
                               (NOW - 2 * DAY, 10, ["claude: 61 behind", "x: dirty"]),
-                              (NOW - 60, 10, ["claude: 62 behind", "", "symphony: 4 behind"])])
+                              (NOW - 60, 10, ["claude: 62 behind", "", "symphony: dirty"])])
         items = self.gather()
         self.assertEqual(sorted(self.texts(items)), [("job clone-ff", "claude: 62 behind"),
-                                                     ("job clone-ff", "symphony: 4 behind")])
+                                                     ("job clone-ff", "symphony: dirty")])
         self.assertEqual(next(i for i in items if "claude" in i["text"])["age_days"], 3)
 
     def test_a_run_still_going_is_not_read(self):
@@ -158,6 +158,97 @@ class Jobs(Base):
 
     def test_no_jobs_file_is_nothing(self):
         self.assertEqual(self.gather(), [])
+
+
+AUTH = ("not scored, RuntimeError: no usable answer: Failed to authenticate: this login reached its "
+        "time limit and cannot be renewed. Run `claude auth login` to sign in again, or use `claude "
+        "setup-token` and set CLAUDE_CODE_OAUTH_TOKEN")
+UNSCORED = ([f"claude#{n}" for n in (663, 669, 670, *range(674, 685), 686)]
+            + ["dotfiles#632", "languette#471", "searoom#298", "searoom#335", "searoom#338",
+               "signalk-lint#51", "symphony#202", "workshop#48", "workshop#50"])
+UNSCORED = [f"mark-brannan/{r}: {AUTH}" for r in UNSCORED]
+# The ids those lines had, one line each, on the list of 2026-12-21.
+UNSCORED_IDS = (["69ad7659c937"] + [f"69ad7659c937-{n}" for n in range(2, 16)]
+                + ["332409f83963", "b86e54096c4e", "24501e982c8a", "24501e982c8a-2", "24501e982c8a-3"])
+
+
+class Fold(Base):
+    """Lines of one job that share a cause are one item."""
+
+    def found(self, lines, at=NOW - 60, now=NOW, name="pr-attention"):
+        self.job(name, ended=at, exit=10)
+        self.log(name, [(at, 10, lines)])
+        return self.gather(now=now)
+
+    def test_one_line_per_cause_with_a_count(self):
+        [it] = self.found(UNSCORED)
+        self.assertEqual(len(UNSCORED), 24)  # past LINES_PER_JOB: folded first, so no "and N more"
+        self.assertTrue(it["text"].startswith("24 alike, first mark-brannan/claude#663: not scored"), it["text"])
+        self.assertTrue(set(UNSCORED_IDS) <= set(it["ids"]))
+        self.assertEqual(it["ids"][0], it["id"])
+        self.assertEqual(nah.public(it)["ids"], it["ids"])
+        self.assertEqual(nah.cached(now=NOW)[0]["ids"], it["ids"])
+
+    def test_the_length_of_a_subject_does_not_split_a_cause(self):
+        [it] = self.found([f"a: {AUTH}", f"{'b' * 90}: {AUTH}"])
+        self.assertTrue(it["text"].startswith("2 alike"))
+
+    def test_other_causes_and_other_jobs_stay_apart(self):
+        self.job("other", exit=10)
+        self.log("other", [(NOW - 60, 10, ["x: HTTP error"])])
+        got = self.texts(self.found(["a: HTTP error", "b: disk full", "c: HTTP error"]))
+        self.assertEqual(sorted(got), [("job other", "x: HTTP error"), ("job pr-attention", "2 alike, first a: HTTP error"),
+                                       ("job pr-attention", "b: disk full")])
+
+    def test_lines_with_no_subject_fold_only_when_they_read_alike(self):
+        got = sorted(t for _, t in self.texts(self.found(["3 rows bad", "4 rows bad", "boom"])))
+        self.assertEqual(got, ["2 x 3 rows bad", "boom"])
+
+    def test_an_id_on_a_card_matches_as_the_group_grows_and_shrinks(self):
+        [one] = self.found(UNSCORED[:1])
+        self.assertEqual(one["id"], "69ad7659c937")  # alone, the line keeps its id
+        [many] = self.found(UNSCORED[:3], at=NOW + DAY, now=NOW + DAY)
+        self.assertIn(one["id"], many["ids"])
+        self.assertEqual(many["age_days"], 1)  # dated from the line's first sight, not the fold's
+        [left] = self.found(UNSCORED[1:2], at=NOW + 2 * DAY, now=NOW + 2 * DAY)
+        self.assertIn(many["id"], left["ids"])  # a card written on the fold still covers its last line
+        self.assertEqual(left["age_days"], 2)
+
+    def test_the_list_of_2026_12_21_is_12_items_for_32_lines(self):
+        for name, lines in (("pr-attention", UNSCORED),
+                            ("clone-ff", ["symphony: dirty-behind: tracked changes; 15 behind origin/main",
+                                          "workshop: ff-refused: error: untracked files would be overwritten"]),
+                            ("credential-health", ["credential some_token: probe failed (not decrypted here)"])):
+            self.job(name, exit=10)
+            self.log(name, [(NOW - 60, 10, lines)])
+        self.job("prune-worktrees", exit=1)
+        sr = self.home / "sr"
+        repo(sr)
+        os.environ["CLAUDE_STATE_REPO"] = str(sr)
+        git(sr, "branch", "rescue/merged")
+        repo(self.home / "kept")
+        git(self.home / "kept", "update-ref", "refs/clone-sync/20261218T000000", "HEAD")
+        self.cfg = {"clone_sync": {"clones": {"~/kept": "keep"}}}
+        red = {"claude": ["tests"], "xylarium": ["Release"], "space-weather": ["NOAA drift"],
+               "languette": ["Clean machine", "Secret scan"]}
+        (self.home / ".local/share").mkdir(parents=True)
+        (self.home / ".local/share/vended-repos.txt").write_text("".join(f"{r}\n" for r in red))
+        for r in red:
+            repo(self.home / r, origin=f"git@github.com:owner/{r}.git")
+
+        def run(args):
+            path = args[-1]
+            if "/actions/runs" in path:
+                flows = red[path.split("/")[2]]
+                return json.dumps({"workflow_runs": [
+                    {"workflow_id": n, "name": w, "status": "completed", "conclusion": "failure",
+                     "created_at": stamp(NOW - DAY)} for n, w in enumerate(flows)]})
+            if "/alerts" in path:
+                return ""
+            return json.dumps({"default_branch": "main"})
+
+        items = self.gather(github=True, run=run)
+        self.assertEqual(len(items), 12, self.texts(items))
 
 
 class Bridge(Base):

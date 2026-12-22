@@ -21,7 +21,10 @@ below reads one of those places and turns what it finds into items:
 A collector that breaks is an item of its own, never silence.
 
 Item: {"id", "source", "text", "first_seen", "last_seen", "age_days"}, and
-"url" where one helps. The id is drawn from the collector, the scope (one
+"url" where one helps. The lines of one job that share a cause (the text
+after the first ": ") are one item with a count; its "ids" names the cause's
+id and each line's own, so a card naming any of them still covers it. A line
+alone carries "ids" too: its own and its cause's. The id is drawn from the collector, the scope (one
 job, clone or repo) and a key that holds no number, so "61 behind" becoming
 "62 behind" is the same item.
 An item with a "grace" (seconds) is stored and dated like any other but
@@ -52,7 +55,7 @@ TEXT_CAP = 160            # chars per item text: these reach a session's context
 LOG_TAIL = 1 << 20        # bytes of a job log read: many runs' worth
 BRIDGE = "joplin-git-bridge"
 BRIDGE_QUIET = 15 * 60    # seconds without a bridge run before it counts as gone quiet
-LINES_PER_JOB = 20        # exit-10 lines listed per job before one "and N more"
+LINES_PER_JOB = 20        # exit-10 causes listed per job before one "and N more"
 HOOK_WINDOW = 86400
 GH_TIMEOUT = 30           # seconds per gh call
 GH_WORKERS = 6
@@ -281,26 +284,60 @@ def _one_job(d, name, cron, now, src):
     return out
 
 
+def _cause(line):
+    """(subject, error, cause) of a found line `subject: error`. The cause is
+    what lines share: the error, or the whole line where there is no subject
+    or the error holds no word. Read uncapped, so the length of a subject
+    never changes where the error is cut."""
+    full = clean(line, LOG_TAIL)
+    subject, _, error = full.partition(": ")
+    if not re.search("[A-Za-z]", error):
+        subject, error = "", full
+    return subject, error, norm(error)
+
+
+def _since(blocks, key, of):
+    """The oldest of the runs in a row, up to the last, with a line whose of() is key."""
+    since = None
+    for b in reversed(blocks):
+        if not any(of(x) == key for x in b["lines"]):
+            break
+        since = _epoch(b["ts"]) or since
+    return since
+
+
 def _found_lines(d, name, src, sc, ended):
-    """One item per line of the job's last run, which exited 10: each line is
-    one thing it found. A line dates from the oldest of the runs in a row,
-    up to the last, that printed it."""
+    """One item per cause in the job's last run, which exited 10: each line is
+    one thing it found, and lines sharing a cause are one item with a count."""
     blocks = log_blocks(os.path.join(d, f"{name}.log"), name)
     last = blocks[-1]["lines"] if blocks else []
     if not last:
         return [item("jobs", src, "exited 10 (found something) but its log names nothing", key="nolines",
                      scope=sc, since=ended)]
-    out = []
-    for ln in last[:LINES_PER_JOB]:
+    rows, groups = [], {}
+    for ln in last:
         k = norm(clean(ln))
-        since = None
-        for b in reversed(blocks):
-            if not any(norm(clean(x)) == k for x in b["lines"]):
-                break
-            since = _epoch(b["ts"]) or since
-        out.append(item("jobs", src, ln, key=f"line:{k}", scope=sc, since=since))
-    if len(last) > LINES_PER_JOB:
-        out.append(item("jobs", src, f"and {len(last) - LINES_PER_JOB} more lines in ~/.local/state/jobs/{name}.log",
+        rows.append(item("jobs", src, ln, key=f"line:{k}", scope=sc))
+        subject, error, cause = _cause(ln)
+        groups.setdefault(cause, []).append((rows[-1], ln, k, subject, error))
+    _suffix(rows)  # over every line, so each keeps the id it has when listed alone
+    out = []
+    for cause, members in list(groups.items())[:LINES_PER_JOB]:
+        it, ln, k, subject, error = members[0]
+        whole = item("jobs", src, ln, key=f"same:{cause}", scope=sc)["id"]
+        if len(members) == 1:
+            it["since"] = _since(blocks, k, lambda x: norm(clean(x)))
+            it["ids"] = [it["id"], whole]
+        else:
+            text = f"{len(members)} alike, first {subject}: {error}" if subject else f"{len(members)} x {error}"
+            ids = [whole] + [m[0]["id"] for m in members]
+            it = item("jobs", src, text, key=f"same:{cause}", scope=sc,
+                      since=_since(blocks, cause, lambda x: _cause(x)[2]))
+            it["ids"] = ids
+        out.append(it)
+    rest = sum(len(m) for m in list(groups.values())[LINES_PER_JOB:])
+    if rest:
+        out.append(item("jobs", src, f"and {rest} more lines in ~/.local/state/jobs/{name}.log",
                         key="more", scope=sc))
     return out
 
@@ -530,13 +567,18 @@ def collect(home=None, now=None, github=False, run=gh, cfg=None, host=None, gt=G
     if github:
         ran.add("github")
         found += _guard(lambda: github_items(home, run), "github", "github")
+    _suffix(found)
+    return found, ran
+
+
+def _suffix(items):
+    """Two items with one id: the later gets a suffix, in the order given."""
     seen = {}
-    for it in found:  # two items with one id: the later gets a suffix, in collector order
+    for it in items:
         n = seen.get(it["id"], 0)
         seen[it["id"]] = n + 1
         if n:
             it["id"] = f"{it['id']}-{n + 1}"
-    return found, ran
 
 
 def store_dir(home=None):
@@ -564,7 +606,11 @@ def _read_store(path, found=None):
 
 
 def _date(it, stored, now):
-    t = min(x for x in (_epoch((stored or {}).get("first_seen")), it.get("since"), now) if x is not None)
+    """Dated from the oldest of: the store's entry under any of the item's
+    ids (a line folded into its cause, or left alone by it, keeps its date),
+    its own since, now."""
+    seen = [_epoch(stored[k].get("first_seen")) for k in it.get("ids", [it["id"]]) if k in stored]
+    t = min(x for x in (*seen, it.get("since"), now) if x is not None)
     if it.get("grace"):
         it["held_until"] = when.stamp(t + it["grace"])
     it["first_seen"] = when.stamp(t)
@@ -585,12 +631,12 @@ def merge(found, ran, now, d, save=True, wait=2):
 
     def apply(stored):
         for it in found:
-            _date(it, stored.get(it["id"]), now)
+            _date(it, stored, now)
         keep = {k: v for k, v in stored.items()
                 if v.get("collector") not in ran or v.get("collector") in dead or v.get("scope") in broken}
         keep.update({i["id"]: {"collector": i["collector"], "scope": i["scope"], "source": i["source"],
                                "text": i["text"], "first_seen": i["first_seen"], "last_seen": i["last_seen"],
-                               **({"held_until": i["held_until"]} if "held_until" in i else {})}
+                               **{k: i[k] for k in ("held_until", "ids") if k in i}}
                      for i in found})
         return keep
 
@@ -639,13 +685,14 @@ def cached(home=None, now=None):
             continue
         out.append({"id": key, "collector": v.get("collector", ""), "source": str(v.get("source") or "needs-a-hand"),
                     "text": str(v["text"]), "first_seen": v["first_seen"],
-                    "age_days": max(0, int((now - first) // 86400))})
+                    "age_days": max(0, int((now - first) // 86400)),
+                    **({"ids": v["ids"]} if "ids" in v else {})})
     return sorted(out, key=lambda i: (i["first_seen"], i["source"], i["text"]))
 
 
 def public(it):
     """An item as the list prints it."""
-    return {k: it[k] for k in ("id", "source", "text", "first_seen", "last_seen", "age_days", "url") if k in it}
+    return {k: it[k] for k in ("id", "ids", "source", "text", "first_seen", "last_seen", "age_days", "url") if k in it}
 
 
 def headline(items, new=0, detail=False):
