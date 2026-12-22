@@ -96,8 +96,9 @@ drivers working the same plan from different machines is normal and safe;
 two holding the same child cannot happen.
 
 A lease can lapse under a holder still at work, so the holder renews it on
-origin before each push. A renewal refused means another holds it: the
-holder stops the child and pushes nothing.
+origin before each push, rebuilt on origin's tip as a take is. A renewal that
+finds the lease held by another means the child is no longer this holder's:
+it stops the child and pushes nothing.
 
 ## Not here
 
