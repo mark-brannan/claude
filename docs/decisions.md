@@ -5,6 +5,12 @@ is the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-22 — a half-done grind child taken over by another machine is
+  resumed from its branch, not sent back to the survey, which narrows the
+  2026-12-17 line on pre-built plans, because the first holder's own pushes
+  are what moved its source
+  ([claude#706](https://github.com/mark-brannan/claude/pull/706),
+  [distributed grind](distributed-grind.md)).
 - 2026-12-20 — a merge from a grind child's own plan does not count as its
   grading source moving, which narrows the 2026-12-17 line on pre-built
   plans, because the plan's order already allowed for it and a series on
