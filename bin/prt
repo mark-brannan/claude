@@ -4,7 +4,7 @@
 # next step and why, model and estimate, then the batch. The judgment half --
 # fixers, digests of what needs the user, the summary -- is the prt skill's.
 #
-#   prt [<scope>] [<ref>...] [--run <id>] [--cap N] [--budget USD] [--dry-run] [--json]
+#   prt [<scope>] [<ref>...] [--left] [--run <id>] [--cap N] [--budget USD] [--dry-run] [--json]
 #       the plan. Each PR gets one `next`, from its signals alone:
 #         merge  finished, and an agent that did not write it found nothing
 #                in it that waits for the user: no condition of
@@ -70,6 +70,13 @@
 #       project-<name>, read the way worklist reads it.
 #   <ref>: owner/repo#n or a PR URL. Named PRs are the whole scope: every
 #       other PR is left out of the plan.
+#   --left: of that scope, only the PRs with an open review thread whose
+#       last word is the CI fixer's hand-off ("Left for the author", "Not
+#       taken by the fixer"). The fixer never returns to a thread it has
+#       replied to, so these wait on a run: bin/prt-sweep starts one on a
+#       schedule. Such a PR is planned like any other; the state column
+#       says how many threads were left. A PR whose threads could not be
+#       read stays in.
 #   prt requests [<scope>] [<ref>...] [--dry-run]
 #       keep the repo owner's GitHub review requests true, so
 #       github.com/pulls/reviews lists the PRs that are theirs: request
@@ -505,7 +512,7 @@ def all_repos(owner):
 
 def parse_scope(args, flags=()):
     o = {"repos": [], "project": "", "all": False, "owner": "", "cap": None, "dry": False,
-         "json": False, "refs": [], "run": "", "budget": None}
+         "json": False, "refs": [], "run": "", "budget": None, "left": False}
     while args:
         a = args.pop(0)
         if "refs" in flags and ref_of(a):
@@ -538,6 +545,8 @@ def parse_scope(args, flags=()):
             o["cap"] = int(args.pop(0))
         elif a == "--json" and "json" in flags:
             o["json"] = True
+        elif a == "--left" and "left" in flags:
+            o["left"] = True
         else:
             die(f"unknown argument {a}")
     for r in o["repos"]:
@@ -625,7 +634,8 @@ PR_FIELDS = """
         files(first: 100) { totalCount nodes { path } }
         labels(first: 30) { totalCount nodes { name } }
         reviewThreads(first: 100) { totalCount nodes { isResolved
-          comments(first: 1) { nodes { url body author { login __typename } } } } }
+          comments(first: 1) { nodes { url body author { login __typename } } }
+          last: comments(last: 1) { nodes { body author { login } } } } }
         reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
         latestOpinionatedReviews(first: 20) { totalCount nodes { state commit { oid } author { login __typename } } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
@@ -704,11 +714,14 @@ def rest_pr(repo, number):
             latest[(r["user"] or {}).get("login")] = r
     threads = []
     for t in rest(f"repos/{repo}/pulls/{number}/ccr/review_threads"):
-        first = []
+        first, last = [], []
         if not t["resolved"] and t["comment_ids"]:
             c = rest(f"repos/{repo}/pulls/comments/{t['comment_ids'][0]}")
             first = [{"url": c["html_url"], "body": c.get("body") or "", "author": ghrest.actor(c["user"])}]
-        threads.append({"isResolved": t["resolved"], "comments": {"nodes": first}})
+            if len(t["comment_ids"]) > 1:
+                c = rest(f"repos/{repo}/pulls/comments/{t['comment_ids'][-1]}")
+            last = [{"body": c.get("body") or "", "author": ghrest.actor(c["user"])}]
+        threads.append({"isResolved": t["resolved"], "comments": {"nodes": first}, "last": {"nodes": last}})
     auto = pr.get("auto_merge")
     return {
         "number": number, "title": pr["title"], "url": pr["html_url"], "body": pr["body"] or "",
@@ -852,6 +865,25 @@ ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False
                   "label_event": "", "queued_head": "", "label_moved": False, "said_yes": False}
 
 
+# The CI fixer's hand-off, as its reply words it (mark-brannan/.github,
+# actions/easy-fixes/fixer.py, report()): a thread it replied to and left
+# open. It never takes a thread that has a reply, so while this is the
+# thread's last word nobody is working it.
+FIXER_LEFT = re.compile(r"\A\s*🤖 (?:Left for the author|Not taken by the fixer):.*^🤖 claude-fixer\b", re.S | re.M)
+
+
+FIXER_LOGIN = "github-actions"  # the workflow token, which the fixer replies under
+
+
+def fixer_left(threads):
+    """How many of these open threads end on the CI fixer's hand-off. The
+    words count only from the fixer's own login: anyone may comment on a
+    public pull request."""
+    lasts = [((t.get("last") or {}).get("nodes") or [{}])[-1] or {} for t in threads]
+    return sum(((c.get("author") or {}).get("login") or "").removesuffix("[bot]") == FIXER_LOGIN
+               and bool(FIXER_LEFT.search(c.get("body") or "")) for c in lasts)
+
+
 def facts(repo, pr):
     """One PR's signals and score; no judgment past the signals. Its `next`
     is next_step's, once pr-blockers and the store are read."""
@@ -895,6 +927,7 @@ def facts(repo, pr):
                                             if pr["files"]["totalCount"] > 3 else ""),
          "conflicting": pr["mergeable"] == "CONFLICTING", "ci": ci,
          "bot_threads": len(threads) - len(human), "human_threads": len(human),
+         "fixer_left": fixer_left(threads),
          "judgment_threads": sum(bool(JUDGMENT.search(c.get("body") or "")) for c in first),
          # Bot threads by their leading tags: a [blocker] or [should], or only [nit] or [easy].
          "severe_threads": sum(bool(t & SEVERE) and "judgment" not in t for t in bot_tags),
@@ -975,7 +1008,7 @@ def unread_facts(repo, pr, err):
     f = {"ref": f"{repo}#{n}", "repo": repo, "number": n, "url": f"https://github.com/{repo}/pull/{n}",
          "title": "?", "head": "?", "base": "?", "head_oid": "", "start_sha": "", "sid": None,
          "lines": 0, "files": 0, "updated": "", "touches": "", "conflicting": False, "ci": "unread", "bot_threads": 0,
-         "human_threads": 0, "judgment_threads": 0, "severe_threads": 0, "light_threads": 0,
+         "fixer_left": 0, "human_threads": 0, "judgment_threads": 0, "severe_threads": 0, "light_threads": 0,
          "threads_unread": True, "changes_requested": [], **ROUND_DEFAULTS,
          "human_asks": [], "asks_here": [], "pencils": 0, "depends_on": [], "desk": ["files unread"], "governing": [],
          "safety": [], "goldens_read": False, "goldens_only": False, "base_oid": "", "approved_at": [], "owner_yes": False, "yes_stale": "",
@@ -1599,6 +1632,8 @@ def state_of(f):
         parts.append("push-event red only: " + ",".join(f["ci_twins"]))
     if f["bot_threads"]:
         parts.append(f"{f['bot_threads']} bot thread(s)")
+    if f.get("fixer_left"):
+        parts.append(f"{f['fixer_left']} left by the CI fixer")
     if f["pencils"]:
         parts.append(f"{f['pencils']} pencil")
     if f["depends_on"]:
@@ -2011,9 +2046,10 @@ def read_all(f, cards):
 NEXTS = ("merge", "fix", "wait", "you", "park")
 
 
-def assess(repos, refs, run, um, pr_budget, pool):
+def assess(repos, refs, run, um, pr_budget, pool, left=False):
     """(PRs, spent_usd): every open PR in the repos, or the named refs alone,
-    each with its `next` and `why`. Reads only."""
+    each with its `next` and `why`; with `left`, only those with a thread the
+    CI fixer left, or whose threads went unread. Reads only."""
     named = {}
     for ref in refs:
         repo, _, n = ref.lower().partition("#")
@@ -2021,6 +2057,8 @@ def assess(repos, refs, run, um, pr_budget, pool):
     nodes = [(r, pr) for r in repos if not named or r.lower() in named
              for pr in open_prs(r, sorted(named.get(r.lower(), ())))]
     prs = list(pool.map(lambda rp: facts_or_unread(*rp), nodes))
+    if left:  # before the per-PR reads below, which the rest of the scope is spared
+        prs = [f for f in prs if f.get("fixer_left") or f.get("threads_unread")]
     cards = carded_urls()
     pr_blockers()  # load once, before the threads race on it
     list(pool.map(lambda f: read_all(f, cards), prs))
@@ -2043,19 +2081,21 @@ def assess(repos, refs, run, um, pr_budget, pool):
 
 
 def plan(args):
-    o = parse_scope(args, ("cap", "json", "refs", "run", "budget"))
+    o = parse_scope(args, ("cap", "json", "refs", "run", "budget", "left"))
     # Flags beat config, and config is read only without them; read before any gh call.
     cap = limit("pr_cap") if o["cap"] is None else o["cap"]
     budget = dollars("budget_usd", ", or pass --budget USD") if o["budget"] is None else o["budget"]
     pr_budget = dollars("pr_budget_usd")
     um = unattended_config()
     label, repos = resolve_scope(o)
+    if o["left"]:
+        label += ", left by the CI fixer only"
     dry = o["dry"]
     run = o["run"] or "prt-" + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     # Claim reads, pr-blockers and compares are each a network call per PR:
     # read them side by side.
     pool = ThreadPoolExecutor(8)
-    prs, spent_usd = assess(repos, o["refs"], run, um, pr_budget, pool)
+    prs, spent_usd = assess(repos, o["refs"], run, um, pr_budget, pool, o["left"])
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
         f["clone"] = str(clones[f["repo"]][0])

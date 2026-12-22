@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Tests for worklist. Run: bash bin/worklist.test.sh
+# limit: 150s, takes 61 to 77 s on GitHub (207 cases, each a run of worklist)
 # Set AWK_PATH to a directory whose `awk` is another implementation (mawk,
 # gawk, original-awk) to run the same cases under it.
 #
