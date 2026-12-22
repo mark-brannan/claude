@@ -21,7 +21,7 @@
 # STOP hard once each; wrapping is a wrap= or stop=hard line and no other
 # stop, so a tapered plan's running children still get their fix rounds.
 # What a watch has printed lives in the tool's own cache folder, a file per
-# parent and per driver-session; an id that is no file name is refused.
+# parent and per driver session; an id that is no file name is refused.
 # spend: only messages stamped inside the window count, a sub-agent's and a
 # Workflow agent's as their session's, and the batch is its own sessions and
 # its drivers, so another session's spend is never the batch's (the
