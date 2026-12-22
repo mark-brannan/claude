@@ -173,6 +173,7 @@ hooks/metrics-live.py
 hooks/metrics-rollup.py
 hooks/log-commit.py
 hooks/log-gh-writes.py
+hooks/pr-head-line.py
 hooks/permission-request-log.py
 hooks/subagent-permission-approve.py
 hooks/statusline-metrics.py
