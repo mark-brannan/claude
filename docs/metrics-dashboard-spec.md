@@ -31,12 +31,29 @@ READMEs say where things are and how to view them; they do not define.
 | Context tokens | Cache-read + cache-creation + uncached input tokens. |
 | Present | Seconds ActivityWatch's afk watcher did not call away, on any host that exports input. |
 | At desk | Seconds the desk radar's Home Assistant sensor read "on". Unknown or unavailable is no data. |
+| Standard repo | A repo on the vended-repos list, the one the shared files are sent to. |
+| Program file | A tracked file in a programming, shell, query or style language, by extension, or by its `#!` line when it has none. Data, configuration, workflows and images are not counted. |
+| Test file | A program file under a tests directory or named as a test, and every Gherkin `.feature` file. |
+| Code file | A program file that is not a test file. |
+| Generated file | A file under a `generated`, `dist`, `build` or `vendor` directory, or whose first five lines say it is generated and not to be edited. Left out of every count but its own. |
+| Code lines | Lines of program files that are not test files, neither blank nor comment. |
+| Comment lines | Lines of the same files holding only a comment or a docstring. |
+| Test lines | Lines of test files that are not blank. |
+| Markdown lines | Lines of `.md` files that are not blank. |
+| Blank lines | Blank lines of all the files counted above. |
+| Lines added | Lines at the end of the window minus lines at its start, so moved or rewritten lines count nothing and a cleanup goes below zero. |
+| Copy-paste share | Percentage of non-blank lines in a run of six such lines seen more than once in the repo, spaces collapsed. |
 
 ## Windows
 
 Daily series cover the last 56 days (`--days`, minimum 14). Weekly series
 cover the whole record. Every tile compares the last 7 days with the 7 before.
 Open-work tiles compare today with 7 days ago.
+Repo figures read `main` as it stood at the end of each week for weekly series, and as it
+stands now for the current week. Tiles and tables count back from now: 7 and 28 days
+means `main` as it stood exactly that long ago. "Code lines added" compares the last 7 days
+with the 7 before, like other tiles; the copy-paste and largest-file tiles compare today
+with 7 days ago.
 
 ## Overview
 
@@ -82,6 +99,9 @@ Delta colour: green when the change moves in the wanted direction.
 | hours with a budget 80% gone, 7d | clock hours with any reading at 80% or more | down | How often was it close? |
 | spent by something not seen on this machine, 7d | points in steps with no `gh` call here / all points | down | How much of the spend can't be traced? |
 | days with radar data, 7d | days with any radar minute | up | How much of the window does the radar cover? |
+| code lines added, 7d | code lines added, all standard repos | none | How fast is the code growing? |
+| copy-paste share of code, claude | copy-paste share of its code files, today | down | Is code being copied instead of shared? |
+| largest code file, lines | code, comment and blank lines of the largest code file in any standard repo, today | down | Is any one file getting too big to read? |
 
 ## Sections and charts
 
@@ -212,6 +232,29 @@ an hourly GraphQL one, shared by every machine. Points are GitHub's price for a 
 | Who spent it | points between two readings, split evenly over the `gh` calls this machine made between them; summed by caller | Which tool is expensive, and per call or by volume? |
 | Heaviest hours | the same points by clock hour, with the top callers | What was running when it spiked? |
 
+### Repos (tab: Repos)
+
+How big each standard repo is, and what it is growing in. Git keeps every past
+state of `main`, so these figures are worked out from the clones on this machine
+and cover each repo's whole history; nothing is collected on a schedule. Copy-paste
+share is measured for code files, comments included, and apart for test files. A repo
+with no clone here is listed as such, never as zero.
+
+claude and languette have charts of their own. Every standard repo is in the table.
+
+| Chart | Formula | Question |
+|---|---|---|
+| Lines added per week, by kind: claude | lines added, by week: code, comment, test, markdown | Is it growing, and in what? |
+| Lines added per week, by kind: languette | same | Is it still holding steady? |
+| Lines added per week, by kind: the other standard repos | same, summed | Is the growth somewhere I am not looking? |
+| Copy-paste share, weekly | copy-paste share, claude and languette, code files and test files | Is copying creeping back? |
+| Every standard repo, today | lines of each kind; code lines added, 7 and 28 days (sorted by 28); copy-paste share, code and tests | Which repo should I look at? |
+| Ten largest code files | repo, file, its lines today and 28 days ago | Which file should be split? |
+
+What these cannot show: the same job done twice in different words, the same
+prose repeated in markdown, and code that nothing calls. Those take a reading of
+the code, not a count.
+
 ## Colours
 
 A colour added for a model or a session statistic is the same in every chart, legend and key on the page: the series is coloured by what it is, never by its position in the chart. Today: fable orange, opus blue, sonnet green, haiku amber, other grey; max (p100) orange, p99.9 red, p99 purple, p95 green, p90 blue, avg dark grey, p25 teal, p10 grey. The table is `COLOR` in `bin/metrics-dashboard`.
@@ -228,3 +271,5 @@ A colour added for a model or a session statistic is the same in every chart, le
   counts no pencil call as seen; no `read-from` mark exists yet.
 - Are session questions decisions? They are what reaches the user, not what
   the user settled.
+- Does repo size earn a card on the Overview, and which way is wanted? Growth
+  is also what new features look like.
