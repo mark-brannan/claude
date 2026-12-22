@@ -65,16 +65,17 @@ def hand_line(now=None, live=True):
              else needs_a_hand.cached(now=now))
     if not items:
         return None
-    ids = {i["id"] for i in items}
+    # every id that names an item: a fold shrinking to one line changes its id
+    names = [{i["id"], *i.get("ids", ())} for i in items]
     stamp_path = os.path.join(needs_a_hand.store_dir(), "shown.json")
     stamp = read(stamp_path)
     shown = stamp.get("ids") if isinstance(stamp, dict) else None
     at = stamp.get("at") if isinstance(stamp, dict) else None
-    new = ids - set(shown) if isinstance(shown, list) else ids
+    new = [n for n in names if not n & set(shown)] if isinstance(shown, list) else names
     if not new and isinstance(at, (int, float)) and now - at < QUIET_SECS:
         return None
     try:
-        atomic.write(stamp_path, json.dumps({"at": now, "ids": sorted(ids)}) + "\n")
+        atomic.write(stamp_path, json.dumps({"at": now, "ids": sorted(set().union(*names))}) + "\n")
     except OSError:
         pass  # unstamped: shown again next session, never lost
     return needs_a_hand.headline(items, new=len(new), detail=True) + "; run `needs-a-hand`"
