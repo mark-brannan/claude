@@ -22,7 +22,7 @@
 # (GRIND_WATCH_INTERVAL seconds, for tests) until the Monitor ends them, one
 # stdout line per event, each line once ever. What a watch has printed is kept
 # in $XDG_CACHE_HOME/grind-watch (~/.cache without it), a file per parent and
-# per driver session, so a watch armed again prints only what is new. --once
+# per driver-session, so a watch armed again prints only what is new. --once
 # makes one pass and exits. Those files are all the tool writes.
 #
 # batch is the batch session's watch over its plans' parent cards, read where
@@ -65,7 +65,7 @@
 #                                the line prints; a PR gh cannot read is not
 #                                counted.
 #   STOP budget <total>          with --stop-usd: the cost_usd summed over every
-#                                driver session the parents log, predecessors
+#                                driver-session the parents log, predecessors
 #                                included, is at or over it. One budget for the
 #                                whole batch; a plan's share is a target only.
 #   METER <HH:MM>Z <total> [batch <usd> others <usd> [band <band>]]
@@ -260,7 +260,7 @@ def key(word, what):
 
 
 class Seen:
-    """The lines already printed for one parent or one driver session, kept
+    """The lines already printed for one parent or one driver-session, kept
     in a file so a watch armed again prints nothing twice."""
 
     def __init__(self, path):
@@ -412,7 +412,7 @@ def epoch_arg(text):
 
 
 def driver_job(sid):
-    """The driver session's job state.json as a dict, or None."""
+    """The driver-session's job state.json as a dict, or None."""
     d = os.environ.get("CLAUDE_JOBS_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "jobs")
     try:
         with open(os.path.join(d, sid[:8], "state.json"), encoding="utf-8") as f:
