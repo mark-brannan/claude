@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 # Tests for stop-sequence.py. Run: python3 hooks/stop-sequence.test.py
 #
-# Cost per push: about three seconds (one deliberate 2s timeout), a step in
+# Cost per push: about nine seconds (deliberate 2-3s timeouts), a step in
 # CI's existing tool-tests job, so no new job and nothing drawn from the
 # account's concurrent-job cap. stop-continuity.test.py runs the sequence
 # against the real hooks; these cases stub both hooks to pin the sequencing
 # itself: order, the STOP_VERDICT_SINCE handoff, whose stdout passes, and
 # fail-open on a hung first hook.
+import json
 import os
 import shutil
 import subprocess
@@ -22,12 +23,17 @@ HOOK = Path(__file__).resolve().parent / "stop-sequence.py"
 
 class StopSequenceTest(unittest.TestCase):
     def setUp(self):
-        self.dir = Path(tempfile.mkdtemp())
+        self.root = Path(tempfile.mkdtemp())
+        self.dir = self.root / "hooks"  # beside bin/, where the exporters are looked for
+        self.dir.mkdir()
+        (self.root / "bin").mkdir()
+        for name in ("input-export", "presence-export"):  # exit 0: no case traces into the live state repo
+            (self.root / "bin" / name).write_text("")
         shutil.copy(HOOK, self.dir / "stop-sequence.py")
         self.log = self.dir / "log"
 
     def tearDown(self):
-        shutil.rmtree(self.dir, ignore_errors=True)
+        shutil.rmtree(self.root, ignore_errors=True)
 
     def stub_py(self, name, body):
         (self.dir / name).write_text("import os, subprocess, sys\n" + body + "\n")
@@ -108,6 +114,51 @@ class StopSequenceTest(unittest.TestCase):
             return
         os.kill(child, 9)
         self.fail("the separate-session child outlived the timeout")
+
+    def stub_exporters(self, input_secs, presence_secs):
+        for name, secs in (("input-export", input_secs), ("presence-export", presence_secs)):
+            self.stub_py(f"../bin/{name}",
+                         "import time\n"
+                         f'open(os.environ["LOG"], "a").write("{name} start\\n")\n'
+                         f"time.sleep({secs})\n"
+                         f'open(os.environ["LOG"], "a").write("{name} end\\n")')
+
+    def test_presence_export_gets_only_what_input_export_left(self):
+        # 2.5s fits a cap of its own (3s), not the under-2s left of a shared one.
+        self.stub_exporters(1, 2.5)
+        self.assertEqual(self.run_seq(STOP_INPUT_SECS="3").returncode, 0)
+        self.assertEqual(self.log.read_text().splitlines(),
+                         ["input-export start", "input-export end", "presence-export start"])
+
+    def test_presence_export_is_skipped_with_under_a_second_left(self):
+        self.stub_exporters(0, 0)
+        self.assertEqual(self.run_seq(STOP_INPUT_SECS="1").returncode, 0)
+        self.assertEqual(self.log.read_text().splitlines(), ["input-export start", "input-export end"])
+
+    def test_a_failed_export_is_traced_where_the_next_session_reads_it(self):
+        shutil.copytree(HOOK.parent.parent / "lib", self.root / "lib")
+        state = self.root / "state-repo"
+        (state / ".git").mkdir(parents=True)
+        self.stub_py("../bin/input-export", "")
+        self.stub_py("../bin/presence-export",
+                     'print("presence-export: Home Assistant answered 401", file=sys.stderr)\nsys.exit(1)')
+        for _ in range(2):  # once a session, however many Stops
+            self.assertEqual(self.run_seq(CLAUDE_STATE_REPO=str(state)).returncode, 0)
+        rows = [json.loads(line) for f in (state / "state/global/metrics/hook-errors").rglob("*.jsonl")
+                for line in f.read_text().splitlines()]
+        self.assertEqual([(r["hook"], r["stage"], r["session_id"], r["error"]) for r in rows],
+                         [("stop-sequence", "presence-export", "s",
+                           "RuntimeError: exit 1: presence-export: Home Assistant answered 401")])
+
+    def test_an_exporter_that_is_not_installed_is_not_an_error(self):
+        shutil.copytree(HOOK.parent.parent / "lib", self.root / "lib")
+        state = self.root / "state-repo"
+        (state / ".git").mkdir(parents=True)
+        for name in ("input-export", "presence-export"):
+            (self.root / "bin" / name).unlink()
+        r = self.run_seq(CLAUDE_STATE_REPO=str(state))
+        self.assertEqual((r.returncode, r.stderr), (0, b""))
+        self.assertEqual(list(state.rglob("*.jsonl")), [])
 
     def test_missing_hooks_fail_open(self):
         r = self.run_seq()
