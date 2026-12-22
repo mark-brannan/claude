@@ -5,7 +5,7 @@ First, input-export writes this host's new input minutes into the state repo,
 and presence-export the desk radar's, so the commit stop-continuity.py makes
 carries them. Each answers in well under a second; input-export exits at once
 on a host with no ActivityWatch, presence-export at once with no Home
-Assistant token and within two seconds off the home network. The two share one
+Assistant address or token and within two seconds off the home network. The two share one
 STOP_INPUT_SECS cap: presence-export gets what input-export left of it, and is
 skipped when under a second remains. An exporter that exits non-zero is
 traced to metrics/hook-errors/ (lib/hooktrace.py), once a session, which the

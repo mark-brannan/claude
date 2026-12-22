@@ -8,7 +8,7 @@
 # What matters: on and off spans spread across the minutes they touch;
 # unknown and unavailable leave gaps, never zeros; the first state is clipped
 # to the window's start; the minute in progress is left out; a rerun writes
-# nothing new; no token, no HA or another device in its place exits 0 having
+# nothing new; no address (nothing is sent), no token, no HA or another device in its place exits 0 having
 # written nothing; a refused token, a server error, or a malformed address or
 # token exits 1, and no message holds the token.
 import http.server
@@ -144,6 +144,29 @@ class Export(unittest.TestCase):
         p = self.run_export()
         self.assertIn("0 files written", p.stdout)
         self.assertEqual(day.stat().st_mtime_ns, before)
+
+    def run_with_no_url_flag(self, url_file, **extra):
+        env = {k: v for k, v in os.environ.items() if k not in ("HA_URL", "PRESENCE_ENTITY")}
+        env.update(HOME_ASSISTANT_TOKEN=TOKEN, PRESENCE_ENV_FILE=str(url_file), **extra)
+        return subprocess.run([sys.executable, str(ENGINE), "--state", str(self.sd), "--days", "10000"],
+                              capture_output=True, text=True, timeout=30, env=env)
+
+    def test_with_a_token_and_no_address_nothing_is_sent(self):
+        # The laptop: the token is synced to it, the address file is not.
+        p = self.run_with_no_url_flag(self.sd / "no-such.env")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("no HA_URL", p.stdout)
+        self.assertFalse((self.sd / "metrics" / "presence").exists())
+
+    def test_the_address_is_read_from_the_file_and_the_environment_wins(self):
+        f = self.sd / "presence.env"
+        f.write_text(f"HA_URL={self.url}\n")
+        FakeHA.seen.clear()
+        self.assertIn("files written", self.run_with_no_url_flag(f).stdout)
+        self.assertEqual(len(FakeHA.seen), 1)
+        self.assertIn("no Home Assistant at http://127.0.0.1:9;",
+                      self.run_with_no_url_flag(f, HA_URL="http://127.0.0.1:9").stdout)
+        self.assertEqual(len(FakeHA.seen), 1)
 
     def test_no_token_exits_0_and_writes_nothing(self):
         p = self.run_export(token=None)

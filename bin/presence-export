@@ -5,10 +5,17 @@
 #
 # Reads the history of one binary_sensor (--entity, PRESENCE_ENTITY, default
 # binary_sensor.desk_presence_presence) from Home Assistant's REST API
-# (--url, HA_URL, default http://192.168.0.142) with the long-lived token in
-# HOME_ASSISTANT_TOKEN, else in ~/.config/secrets/home_assistant_token.env
-# (HA_TOKEN_ENV_FILE names another), so the Stop hook and a scheduled job
-# find it with no environment. Each state holds from its last_changed to the next.
+# with the long-lived token in HOME_ASSISTANT_TOKEN, else in
+# ~/.config/secrets/home_assistant_token.env (HA_TOKEN_ENV_FILE names another),
+# so the Stop hook and a scheduled job find it with no environment. Each state
+# holds from its last_changed to the next.
+#
+# The address is --url, HA_URL, else the HA_URL= line in
+# ~/.config/presence-export.env (PRESENCE_ENV_FILE names another). There is no
+# default: the token goes out over plain http, and on another network the home
+# address is someone else's device. The token is synced to every machine, so
+# that file is what turns the export on: write it by hand on a machine that
+# stays at home, and never sync it.
 #
 # Writes <state repo>/state/global/metrics/presence/<device>/YYYY-MM-DD.jsonl,
 # one file per UTC day, one line per minute the history knows a state for:
@@ -26,7 +33,7 @@
 #
 # Usage: presence-export [--days N] [--state DIR] [--url URL] [--entity ID] [--device NAME] [--quiet]
 # Run at every Stop by hooks/stop-sequence.py, beside input-export.
-# Exit 0 on success, when no token is set, and when HA is not there (a host
+# Exit 0 on success, when no address or token is set, and when HA is not there (a host
 # off the home network has nothing to export: no answer, or a captive portal or
 # other device answering in its place), 1 on 401, 403 or 500 (a refused token
 # or a broken HA) and on a malformed address or token, 3 when the state repo
@@ -45,18 +52,19 @@ except ImportError:
 
 KNOWN = {"on", "off"}
 TOKEN_FILE = os.environ.get("HA_TOKEN_ENV_FILE") or os.path.expanduser("~/.config/secrets/home_assistant_token.env")
+URL_FILE = os.environ.get("PRESENCE_ENV_FILE") or os.path.expanduser("~/.config/presence-export.env")
 TIMEOUT = 2  # seconds; Home Assistant is on the LAN and answers in ~0.15 s, and every Stop waits on this off it
 
-def token():
-    """The token from the environment, else from the secrets file; never printed."""
-    t = os.environ.get("HOME_ASSISTANT_TOKEN")
-    if t:
-        return t
+def setting(name, path):
+    """name from the environment, else from the NAME=value file at path, else ""."""
+    v = os.environ.get(name)
+    if v:
+        return v
     try:
-        with open(TOKEN_FILE, encoding="utf-8", errors="replace") as f:  # a bad byte makes a malformed token
+        with open(path, encoding="utf-8", errors="replace") as f:  # a bad byte makes a malformed token
             for line in f:
                 line = line.strip().removeprefix("export ").strip()
-                if line.startswith("HOME_ASSISTANT_TOKEN="):
+                if line.startswith(name + "="):
                     return line.split("=", 1)[1].strip().strip("'\"")
     except OSError:
         pass
@@ -169,7 +177,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=10, help="how far back the first run reaches")
     ap.add_argument("--state", help="state/global directory (default: found by lib/state.py)")
-    ap.add_argument("--url", default=os.environ.get("HA_URL", "http://192.168.0.142"))
+    ap.add_argument("--url", help=f"Home Assistant's address (default: HA_URL, else {URL_FILE})")
     ap.add_argument("--entity", default=os.environ.get("PRESENCE_ENTITY", "binary_sensor.desk_presence_presence"))
     ap.add_argument("--device", help="directory name (default: from the entity id)")
     ap.add_argument("--quiet", action="store_true")
@@ -178,7 +186,12 @@ def main():
     if not sd:
         print("presence-export: state repo not found", file=sys.stderr)
         return 3
-    tok = token()
+    a.url = a.url or setting("HA_URL", URL_FILE)
+    if not a.url:
+        if not a.quiet:
+            print(f"presence-export: no HA_URL (--url, env or {URL_FILE}); nothing to export")
+        return 0
+    tok = setting("HOME_ASSISTANT_TOKEN", TOKEN_FILE)
     if not tok:
         if not a.quiet:
             print(f"presence-export: no HOME_ASSISTANT_TOKEN (env or {TOKEN_FILE}); nothing to export")
