@@ -161,6 +161,17 @@ class PrHeadLineTest(unittest.TestCase):
                 for call in (self.gh / "calls").read_text().splitlines():
                     self.assertTrue(call.startswith(f"{self.repo} "), call)
 
+    def test_a_push_directory_held_in_a_variable_is_followed(self):
+        top = self.repo.parent
+        for command in (f"D={top}; cd $D/repo && git push origin feature", f'D={top}\ngit -C "${{D}}/repo" push',
+                        f"A={top}; D=$A/repo; cd $D && git push"):
+            with self.subTest(command):
+                (self.gh / "written").unlink(missing_ok=True)
+                (self.gh / "calls").unlink(missing_ok=True)
+                self.assertEqual(self.run_hook("Head: 6324f84\n", command=command, cwd=top), "Head: c0ec689\n")
+                for call in (self.gh / "calls").read_text().splitlines():
+                    self.assertTrue(call.startswith(f"{self.repo} "), call)
+
     def test_a_crlf_body_is_rewritten_in_place(self):
         body = "x\r\n\r\n<details>\r\n\r\nHead: 6324f84\r\n\r\n</details>\r\n"
         self.assertEqual(self.run_hook(body), body.replace("6324f84", "c0ec689"))
