@@ -11,7 +11,8 @@ try:
 except Exception:
     TZ = None
 
-BREAK = 5          # minutes: a gap over this ends a stretch of work
+BREAK = 5          # minutes: a gap over this ends a stretch, at the keyboard or in the chair
+THERE = 30         # seconds: a minute counts toward a stretch when you were there this much of it
 AWAY = 3 * 3600    # seconds: a gap this long is sleep or away
 RANGES = [("1 day", 86400, 300, "5 min"), ("3 days", 3 * 86400, 900, "15 min"),
           ("7 days", 7 * 86400, 3600, "1 hour"), ("30 days", 30 * 86400, 7200, "2 hours")]
@@ -69,6 +70,8 @@ def _load(db_path):
     try:
         act = cx.execute("select minute*60, sum(keys), sum(clicks), sum(scroll) from input "
                          "where afk=0 group by minute order by minute").fetchall()
+        # a partly-away minute counts as the radar's does; act keeps whole minutes, for the rates
+        keyed = [m for (m,) in cx.execute("select minute from input where afk=0 or seen-afk>=? group by minute order by minute", (THERE,))]
         sess = []
         for sa, ts, ea, cost in cx.execute(
                 "select started_at, ts, ended_at, (select sum(cost_usd) from session_cost c where c.session_id=s.session_id) from sessions s"):
@@ -85,29 +88,32 @@ def _load(db_path):
             return sorted(out)
         desk = []
         if cx.execute("select 1 from sqlite_master where name='presence'").fetchone():
-            desk = cx.execute("select minute, max(present) from presence group by minute order by minute").fetchall()
-        return act, desk, sess, ev("select ts from friction where retracted=0"), ev("select ts from decisions")
+            desk = cx.execute("select minute, max(coalesce(present, 0)) from presence group by minute order by minute").fetchall()
+        return act, keyed, desk, sess, ev("select ts from friction where retracted=0"), ev("select ts from decisions")
     finally:
         cx.close()
 
 
+def _stretches(minutes):
+    """Split sorted minutes wherever more than BREAK empty ones lie between two of them.
+    Returns ({minute: minutes since its stretch began, pauses included}, [(break start, end) in seconds])."""
+    since, breaks, first, prev = {}, [], None, None
+    for m in minutes:
+        if prev is None or m - prev - 1 > BREAK:
+            if prev is not None: breaks.append((prev * 60 + 60, m * 60))
+            first = m
+        since[m] = m - first + 1; prev = m
+    return since, breaks
+
+
 def lanes_html(db_path):
-    act, desk, sess, fts, dts = _load(db_path)
+    act, keyed, desk, sess, fts, dts = _load(db_path)
     if not act:
         return '<div class="lanes"><p class="note">No keyboard and mouse minutes recorded yet.</p></div>'
     end = max(act[-1][0], desk[-1][0] * 60 if desk else 0) + 60
-    # sitting = minutes since the radar last saw the chair empty for over BREAK
-    sitting, run, prev = {}, 0, None
-    for m, sec in desk:
-        if (sec or 0) < 30: continue
-        run = run + m - prev if prev is not None and m - prev <= BREAK + 1 else 1
-        sitting[m] = run; prev = m
-    # streak = minutes since the last gap over BREAK; gaps are shaded
-    streak, gaps, run, prev = {}, [], 0, None
-    for m in (r[0] // 60 for r in act):
-        run = run + m - prev if prev is not None and m - prev <= BREAK else 1
-        if prev is not None and m - prev > BREAK: gaps.append((prev * 60 + 60, m * 60))
-        streak[m] = run; prev = m
+    # one rule for both lines, so the space between them is time in the chair and off the keyboard
+    sitting, _ = _stretches(m for m, sec in desk if sec >= THERE)
+    streak, gaps = _stretches(keyed)  # gaps are shaded
     RES = sorted(m * 60 for m, v in streak.items() if v == 1)
 
     def saw(ev, start, bk, nb):  # events since the last break, at each bucket's end
@@ -134,7 +140,7 @@ def lanes_html(db_path):
         for m, sec in desk:
             b = bix(m * 60)
             if b is not None:
-                AT[b] += (sec or 0) / 60.0; SIT[b] = max(SIT[b], sitting.get(m, 0))
+                AT[b] += sec / 60.0; SIT[b] = max(SIT[b], sitting.get(m, 0))
         for arr, ev in ((FR, fts), (DE, dts)):
             for t in ev:
                 b = bix(t)
@@ -160,7 +166,7 @@ def lanes_html(db_path):
             for xt, _ in ticks: ch.p.append(f'<line x1="{ch.X(xt):.1f}" x2="{ch.X(xt):.1f}" y1="{T}" y2="{h-B}" class="g2"/>')
             for xt in nines: ch.p.append(f'<line x1="{ch.X(xt):.1f}" x2="{ch.X(xt):.1f}" y1="{T}" y2="{h-B}" class="nt"/>')
             for a, b2 in gaps:
-                if (b2 - a >= AWAY or (span < 7 * 86400 and b2 - a > BREAK * 60)) and b2 > start and a < end:
+                if (b2 - a >= AWAY or span < 7 * 86400) and b2 > start and a < end:
                     xa = ch.X(max(0, x(a))); xb = ch.X(min(nb, x(b2)))
                     ch.p.append(f'<rect x="{xa:.1f}" y="{T}" width="{max(1, xb-xa):.1f}" height="{h-T-B}" class="{"sl" if b2-a >= AWAY else "br"}"/>')
             ch.grid([0, ymax or 1], fmt)
