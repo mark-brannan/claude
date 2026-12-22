@@ -580,7 +580,8 @@ class WindowsAndBucketsTest(unittest.TestCase):
             cx.executemany("insert into presence values ('desk', ?, 60, 60)", [(m + i,) for i in range(120)])
         page = self.render("lanes-presence", setup)
         self.assertIn('class="desk"', page)
-        self.assertIn("minutes sitting (radar)", page)
+        self.assertIn('stroke="var(--s3)" stroke-width="1.8"', page)  # the sitting line
+        self.assertIn(">120m<", page)  # 120 minutes sitting tops the right axis
 
     def test_no_presence_rows_leave_the_radar_tiles_empty(self):
         page = self.render("noradar", lambda cx: None)
