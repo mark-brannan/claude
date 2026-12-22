@@ -6,6 +6,7 @@
 # four sections, the tiles with the right counts, and nothing that needs a
 # network or a script. Dates are relative to today because the tiles are
 # windows over the last 14 days. Nothing here is real data.
+import time
 import datetime as dt
 import importlib.machinery
 import importlib.util
@@ -555,7 +556,7 @@ class WindowsAndBucketsTest(unittest.TestCase):
                            [(now - i,) for i in (0, 1, 2, 30, 31)])
         page = self.render("lanes", setup)
         self.assertIn('id="lr3"', page)
-        self.assertIn("Keystrokes per minute", page)
+        self.assertIn("Keys per active minute", page)
 
     def test_radar_presence_is_its_own_series_and_tiles_and_leaves_present_alone(self):
         def setup(cx):
@@ -571,6 +572,87 @@ class WindowsAndBucketsTest(unittest.TestCase):
         self.assertRegex(page, rf"<title>{yday}\nkeyboard: [^\n]*\nactive input: [^\n]*\npresent: 1h\nat desk \(radar\): 1h")
         # a day the radar has no rows for is a gap, not a zero
         self.assertRegex(page, rf"<title>{(TODAY - dt.timedelta(days=2)).isoformat()}\n[^<]*at desk \(radar\): –")
+
+    def test_the_overview_keystroke_lane_carries_radar_presence(self):
+        def setup(cx):
+            m = int(time.time() // 60) - 200
+            cx.executemany("insert into input (host, minute, keys, clicks, scroll, afk, seen) values ('h', ?, 50, 1, 0, 0, 60)", [(m + i,) for i in range(60)])
+            cx.executemany("insert into presence values ('desk', ?, 60, 60)", [(m + i,) for i in range(120)])
+        page = self.render("lanes-presence", setup)
+        self.assertIn('class="desk"', page)
+        self.assertIn('stroke="var(--s3)" stroke-width="1.8"', page)  # the sitting line
+        self.assertIn(">120m<", page)  # 120 minutes sitting tops the right axis
+
+    def test_your_time_opens_on_the_radar_split_by_typing(self):
+        def setup(cx):
+            m = int(dt.datetime.combine(TODAY - dt.timedelta(days=1), dt.time(20), dt.timezone.utc).timestamp() // 60)
+            cx.executemany("insert into presence values ('desk', ?, 60, 60)", [(m + i,) for i in range(120)])
+            cx.executemany("insert into input(host, minute, keys, clicks, scroll, move, afk, seen) values ('h', ?, 50, 0, 0, 0, 0, 60)", [(m + i,) for i in range(60)])
+        page = self.render("desk", setup)
+        self.assertRegex(page, r"<title>[^<]*\ntyping: 1h\nnot typing: 1h\ntotal: 2h")
+        self.assertIn("at the desk 15 of 15 min, mostly not typing", page)
+        self.assertLess(page.index('id="desk"'), page.index('id="sessions"'))
+
+    def test_a_window_left_in_front_while_away_is_not_present_time(self):
+        def setup(cx):
+            m = int(dt.datetime.combine(TODAY - dt.timedelta(days=1), dt.time(12), dt.timezone.utc).timestamp() // 60)
+            cx.executemany("insert into input(host, minute, keys, clicks, scroll, move, afk, seen) values ('h', ?, 0, 0, 0, 0, ?, 60)", [(m + i, 0 if i < 60 else 60) for i in range(180)])
+            cx.executemany("insert into input_win values ('h', ?, 'browser', 60)", [(m + i,) for i in range(180)])
+        self.assertRegex(self.render("fg", setup), r"\nbrowser: 1h\n")
+
+    def test_the_grey_away_band_needs_an_empty_desk(self):
+        def bands(at_desk):
+            def setup(cx):
+                m = int(time.time() // 60) - 400
+                cx.executemany("insert into input(host, minute, keys, clicks, scroll, move, afk, seen) values ('h', ?, 50, 0, 0, 0, 0, 60)", [(m + i,) for i in (0, 1, 390, 391)])
+                if at_desk: cx.executemany("insert into presence values ('desk', ?, 60, 60)", [(m + i,) for i in range(392)])
+            return self.render(f"away{at_desk}", setup).count('class="sl"')
+        self.assertGreater(bands(0), 0)
+        self.assertEqual(bands(1), 0)
+
+    def lane_peaks(self, name, stretches, keys=None, friction=()):
+        """Render keyboard and radar over the same (start, length) minute stretches, and read back from
+        the 1 day chart the highest point of each: (keyboard streak, sitting), plus the panel itself."""
+        m0 = int(time.time() // 60) - 600
+        mins = [m0 + a + i for a, n in stretches for i in range(n)]
+        def setup(cx):
+            cx.executemany("insert into input(host, minute, keys, clicks, scroll, afk, seen) values ('h', ?, 50, 1, 0, ?, 60)",
+                           [(m, (keys or {}).get(m - m0, 0)) for m in mins])
+            cx.executemany("insert into presence values ('desk', ?, ?, 60)", [(m, 60 - (keys or {}).get(m - m0, 0)) for m in mins])
+            cx.executemany("insert into friction(session_id, ts, retracted) values ('s', ?, 0)",
+                           [(dt.datetime.fromtimestamp((m0 + f) * 60, dt.timezone.utc).isoformat(),) for f in friction])
+        page = self.render(name, setup)
+        panel = page.split('id="lp0"')[1].split('id="lp1"')[0]
+        top = float(re.search(r">([\d.]+)m</text>", panel.replace(">0m</text>", "")).group(1)) * 1.1
+        h = md.lanes.LH + 34 - md.lanes.T - md.lanes.B
+        def peak(rx):
+            ys = [float(y) for y in re.findall(r",([\d.]+)", re.search(rx, panel).group(1))]
+            return round(top * (1 - (min(ys) - md.lanes.T) / h))
+        return (peak(r'<path d="([^"]*)" fill="var\(--s2\)" opacity=".16"'),
+                peak(r'<path d="([^"]*)" fill="none" stroke="var\(--s3\)" stroke-width="1.8"'), panel)
+
+    def test_short_pauses_count_the_same_on_the_keyboard_and_sitting_lines(self):
+        # an hour at the desk with three 4-minute pauses is an hour on both
+        keyboard, sitting, _ = self.lane_peaks("lanes-hour", [(0, 12), (16, 12), (32, 12), (48, 12)])
+        self.assertEqual((keyboard, sitting), (60, 60))
+
+    def test_a_gap_over_the_break_length_ends_both_lines_and_draws_a_band(self):
+        brk = md.lanes.BREAK
+        for gap, whole in ((brk - 1, True), (brk, True), (brk + 1, False)):
+            with self.subTest(gap=gap):
+                # friction 5 minutes into each stretch: the bold count restarts only where the lines do
+                keyboard, sitting, panel = self.lane_peaks(f"lanes-gap-{gap}", [(0, 20), (20 + gap, 20)], friction=(5, 25 + gap))
+                want = 40 + gap if whole else 20
+                self.assertEqual((keyboard, sitting), (want, want))
+                self.assertEqual(panel.count('class="br"'), 0 if whole else 4)  # one band, in each of the four lanes
+                self.assertIn(f">{2 if whole else 1}</text>", panel)  # friction since the break tops the left axis
+
+    def test_a_minute_partly_away_counts_the_same_on_both_lines(self):
+        # 30 seconds there keeps a minute on both lines; 29 drops it from both, and five empty become six
+        for away, want in ((30, 45), (31, 20)):
+            with self.subTest(away=away):
+                keyboard, sitting, _ = self.lane_peaks(f"lanes-part-{away}", [(0, 20), (25, 20)], keys={19: away})
+                self.assertEqual((keyboard, sitting), (want, want))
 
     def test_no_presence_rows_leave_the_radar_tiles_empty(self):
         page = self.render("noradar", lambda cx: None)

@@ -8,8 +8,9 @@
 # What matters: on and off spans spread across the minutes they touch;
 # unknown and unavailable leave gaps, never zeros; the first state is clipped
 # to the window's start; the minute in progress is left out; a rerun writes
-# nothing new; no token or no HA exits 0 having written nothing; a refused
-# token exits 1.
+# nothing new; no address (nothing is sent), no token, no HA or another device in its place exits 0 having
+# written nothing; a refused token, a server error, or a malformed address or
+# token exits 1, and no message holds the token.
 import http.server
 import importlib.machinery
 import importlib.util
@@ -54,6 +55,11 @@ class FakeHA(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
         FakeHA.seen.append(u)
+        if u.path.startswith("/as/"):  # /as/<status>: what answers is not a working HA
+            self.send_response(int(u.path.split("/")[2]))
+            self.send_header("Location", "http://[bad"); self.end_headers()
+            self.wfile.write(b"<html>sign in</html>")
+            return
         if self.headers.get("Authorization") != f"Bearer {TOKEN}":
             self.send_response(401); self.end_headers(); return
         q = urllib.parse.parse_qs(u.query, keep_blank_values=True)
@@ -112,8 +118,9 @@ class Export(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_export(self, url=None, token=TOKEN, *extra):
+    def run_export(self, url=None, token=TOKEN, *extra, token_file=None):
         env = {k: v for k, v in os.environ.items() if k not in ("HOME_ASSISTANT_TOKEN", "HA_URL", "PRESENCE_ENTITY")}
+        env["HA_TOKEN_ENV_FILE"] = str(token_file or self.sd / "no-such.env")
         if token:
             env["HOME_ASSISTANT_TOKEN"] = token
         return subprocess.run([sys.executable, str(ENGINE), "--state", str(self.sd), "--url", url or self.url,
@@ -138,15 +145,76 @@ class Export(unittest.TestCase):
         self.assertIn("0 files written", p.stdout)
         self.assertEqual(day.stat().st_mtime_ns, before)
 
+    def run_with_no_url_flag(self, url_file, **extra):
+        env = {k: v for k, v in os.environ.items() if k not in ("HA_URL", "PRESENCE_ENTITY")}
+        env.update(HOME_ASSISTANT_TOKEN=TOKEN, PRESENCE_ENV_FILE=str(url_file), **extra)
+        return subprocess.run([sys.executable, str(ENGINE), "--state", str(self.sd), "--days", "10000"],
+                              capture_output=True, text=True, timeout=30, env=env)
+
+    def test_with_a_token_and_no_address_nothing_is_sent(self):
+        # The laptop: the token is synced to it, the address file is not.
+        p = self.run_with_no_url_flag(self.sd / "no-such.env")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertIn("no HA_URL", p.stdout)
+        self.assertFalse((self.sd / "metrics" / "presence").exists())
+
+    def test_the_address_is_read_from_the_file_and_the_environment_wins(self):
+        f = self.sd / "presence.env"
+        f.write_text(f"HA_URL={self.url}\n")
+        FakeHA.seen.clear()
+        self.assertIn("files written", self.run_with_no_url_flag(f).stdout)
+        self.assertEqual(len(FakeHA.seen), 1)
+        self.assertIn("no Home Assistant at http://127.0.0.1:9;",
+                      self.run_with_no_url_flag(f, HA_URL="http://127.0.0.1:9").stdout)
+        self.assertEqual(len(FakeHA.seen), 1)
+
     def test_no_token_exits_0_and_writes_nothing(self):
         p = self.run_export(token=None)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse((self.sd / "metrics" / "presence").exists())
 
+    def test_the_token_is_read_from_the_secrets_file_when_the_environment_has_none(self):
+        f = self.sd / "token.env"
+        f.write_text(f"# comment\nexport HOME_ASSISTANT_TOKEN='{TOKEN}'\n")
+        p = self.run_export(None, None, token_file=f)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertTrue((self.out / (pe.day_of(M) + ".jsonl")).exists())
+        self.assertNotIn(TOKEN, p.stdout + p.stderr)
+
     def test_no_home_assistant_exits_0_and_writes_nothing(self):
         p = self.run_export("http://127.0.0.1:9")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertFalse((self.sd / "metrics" / "presence").exists())
+
+    def test_another_device_at_the_address_exits_0_and_writes_nothing(self):
+        for status in (200, 302, 404):
+            p = self.run_export(f"{self.url}/as/{status}")
+            self.assertEqual((p.returncode, p.stderr), (0, ""), status)
+        self.assertFalse((self.sd / "metrics" / "presence").exists())
+
+    def assert_malformed(self, p):
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (1, "", "presence-export: HA_URL or HOME_ASSISTANT_TOKEN is malformed\n"))
+
+    def test_a_malformed_address_exits_1(self):
+        for url in ("192.168.0.142", "localhost:8123", "htp://127.0.0.1", "http://", "http://127.0.0.1:80x",
+                    "http://127.0.0.1:99999"):
+            with self.subTest(url=url):
+                self.assert_malformed(self.run_export(url))
+
+    def test_a_malformed_token_exits_1_and_is_never_printed(self):
+        # The whole of stderr is compared, so no part of the token can be in it.
+        for tok in ("made-up\ntoken", "made-up\r\ntoken", "\u201cmade-up-token\u201d"):
+            with self.subTest(tok=tok):
+                self.assert_malformed(self.run_export(token=tok))
+        f = self.sd / "token.env"
+        f.write_bytes(b"HOME_ASSISTANT_TOKEN=made-up\xfftoken\n")
+        self.assert_malformed(self.run_export(token=None, token_file=f))
+
+    def test_a_server_error_exits_1(self):
+        p = self.run_export(f"{self.url}/as/500")
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("500", p.stderr)
 
     def test_a_refused_token_exits_1_and_writes_nothing(self):
         p = self.run_export(token="wrong")

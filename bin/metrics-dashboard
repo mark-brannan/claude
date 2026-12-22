@@ -4,7 +4,7 @@
 # from file://, survives being mailed to a phone, and reads the same in the
 # dark. Seven tabs, switched by CSS radios: an overview of one number per aim, then
 # the charts behind each (your time, decisions and friction, work landed, cost, GitHub API),
-# and the board's cards by owner (lib/cards.py).
+# and the board's cards: decisions, click work, the agent's queue (lib/cards.py).
 # What each figure means: docs/metrics-dashboard-spec.md.
 #
 # Usage: metrics-dashboard [--db FILE] [--out FILE] [--days N]
@@ -286,6 +286,38 @@ INPUT_CATS = ["claude", "terminal", "github", "browser"]
 
 def minute_day(m):
     return dt.datetime.fromtimestamp(m * 60, dt.timezone.utc).date().isoformat()
+
+def desk_figs(pres, typed, ndays=14):
+    """The desk radar by local day: hours at the desk split by typing, and a strip of each day's
+    clock. pres: {minute: seconds present}; typed: the minutes of active input."""
+    if not pres:
+        return ['<p class="note">No desk radar data yet.</p>']
+    last = lanes._local(max(pres) * 60).date()
+    days = [(last - dt.timedelta(days=i)).isoformat() for i in range(ndays - 1, -1, -1)]
+    typing, still, slots, seen = defaultdict(float), defaultdict(float), defaultdict(lambda: [0.0, 0.0]), set()
+    for m, sec in pres.items():
+        t = lanes._local(m * 60); d = t.date().isoformat(); seen.add(d)
+        (typing if m in typed else still)[d] += sec / 3600.0
+        cell = slots[d, (t.hour * 60 + t.minute) // 15]
+        cell[0] += sec / 900.0; cell[1] += sec / 900.0 if m in typed else 0
+    r1 = lambda dd: {k: round(v, 1) for k, v in dd.items()}
+    hours = bars("Hours at the desk per day (radar)", days, [("typing", r1(typing)), ("not typing", r1(still))], every=2, unit="h")
+    pw, ph = W - ML - MR, H - MT - MB; rh, cw = ph / ndays, pw / 96
+    body = []
+    for i, d in enumerate(days):
+        y = MT + rh * i
+        body.append(f'<text class="ax" x="{ML-6}" y="{y+rh*.8:.1f}" text-anchor="end">{d[5:]}</text>')
+        if d not in seen:
+            body.append(f'<text class="ax" x="{ML+4}" y="{y+rh*.8:.1f}">no radar data</text>'); continue
+        body.append(f'<rect x="{ML}" y="{y+1:.1f}" width="{pw}" height="{rh-2:.1f}" fill="var(--grid)" opacity=".5"/>')
+        for q in range(96):
+            at, ty = slots.get((d, q), (0, 0))
+            if at < .1: continue
+            name = "typing" if ty >= at / 2 else "not typing"
+            body.append(f'<rect class="s{1 if name == "typing" else 2}" x="{ML+cw*q:.1f}" y="{y+1:.1f}" width="{cw:.1f}" height="{rh-2:.1f}" opacity="{.35+.65*min(at, 1):.2f}">'
+                        f'<title>{d} {q//4:02d}:{q%4*15:02d}\nat the desk {round(at*15)} of 15 min, mostly {name}</title></rect>')
+    body += [f'<text class="ax" x="{ML+pw*h/24:.1f}" y="{H-8}" text-anchor="middle">{h:02d}:00</text>' for h in range(0, 25, 4)]
+    return [hours, card("When you were at the desk (radar, Pacific time)", "".join(body), ["typing", "not typing"])]
 
 def epoch_min(iso):
     return int(when.epoch(iso) // 60)
@@ -717,7 +749,7 @@ def build(db, out, ndays):
     lo = epoch_min(start + "T00:00:00Z")
     has_input = bool(q("select 1 from sqlite_master where name='input'"))
     inp = q("select host, minute, keys, clicks, afk, seen from input where minute >= ?", lo) if has_input else []
-    wins = q("select category, minute, seconds from input_win where minute >= ?", lo) if has_input else []
+    wins = q("select host, category, minute, seconds from input_win where minute >= ?", lo) if has_input else []
     inside = session_minutes(q("select host, started_at, ended_at from sessions where host is not null and ended_at >= ?", start))
     present, active, keys_in, keys_out, keys_d, clicks_d = (defaultdict(float) for _ in range(6))
     for r in inp:
@@ -727,9 +759,10 @@ def build(db, out, ndays):
         (keys_in if r["minute"] in inside.get(r["host"], ()) else keys_out)[d] += r["keys"] or 0
         keys_d[d] += r["keys"] or 0; clicks_d[d] += r["clicks"] or 0
     fg = defaultdict(lambda: defaultdict(float))
-    for r in wins:
+    here = {(r["host"], r["minute"]): max((r["seen"] or 0) - (r["afk"] or 0), 0) / r["seen"] for r in inp if r["seen"]}
+    for r in wins:  # a window stays in front after you leave: count only the share of the minute you were present
         c = r["category"] if r["category"] in INPUT_CATS else "other"
-        fg[c][minute_day(r["minute"])] += (r["seconds"] or 0) / 3600.0
+        fg[c][minute_day(r["minute"])] += (r["seconds"] or 0) / 3600.0 * here.get((r["host"], r["minute"]), 0)
     cover = sorted({minute_day(r["minute"]) for r in inp})
     # presence: one row per device-minute a radar sensor knew on or off (presence-export)
     has_presence = bool(q("select 1 from sqlite_master where name='presence'"))
@@ -738,6 +771,7 @@ def build(db, out, ndays):
     for r in pres:
         at_desk[minute_day(r["minute"])] += (r["present"] or 0) / 3600.0
     radar_cover = sorted(set(at_desk))
+    radar_days = lambda a, b: sum(1 for d in radar_cover if dkeys[a] <= d <= dkeys[b])
     r1 = lambda dd: {k: round(v, 1) for k, v in dd.items()}
     def in7(dd, a, b): return sum(v for k, v in dd.items() if dkeys[a] <= k <= dkeys[b])
     r0 = lambda v: None if v is None else round(v)
@@ -771,7 +805,7 @@ def build(db, out, ndays):
         ("time", tile("chars to Claude per key, 7d", round(win(TH7, a7, b7) / in7(keys_in, a7, b7), 2) if in7(keys_in, a7, b7) else None,
              round(win(TH7, a14, b14) / in7(keys_in, a14, b14), 2) if in7(keys_in, a14, b14) else None, good="up")),
         ("time", tile("days with input data, 7d", sum(1 for d in cover if dkeys[a7] <= d <= dkeys[b7]), sum(1 for d in cover if dkeys[a14] <= d <= dkeys[b14]), good="up")),
-        ("time", tile("hours at desk (radar), 7d", round(in7(at_desk, a7, b7), 1) if any(dkeys[a7] <= d <= dkeys[b7] for d in radar_cover) else None, round(in7(at_desk, a14, b14), 1) if any(dkeys[a14] <= d <= dkeys[b14] for d in radar_cover) else None, good=None)),
+        ("time", tile("hours at desk (radar), 7d", round(in7(at_desk, a7, b7), 1) if any(dkeys[a7] <= d <= dkeys[b7] for d in radar_cover) else None, round(in7(at_desk, a14, b14), 1) if radar_days(a14, b14) == radar_days(a7, b7) else None, good=None)),
         ("time", tile("days with radar data, 7d", sum(1 for d in radar_cover if dkeys[a7] <= d <= dkeys[b7]), sum(1 for d in radar_cover if dkeys[a14] <= d <= dkeys[b14]), good="up")),
         ("work", tile("open issues", open_on("issue", dkeys[-1]), open_on("issue", dkeys[-8]), good="down")),
         ("work", tile("open PRs", open_on("pr", dkeys[-1]), open_on("pr", dkeys[-8]), good="down")),
@@ -859,6 +893,7 @@ def build(db, out, ndays):
             lines("Words per prompt, weekly mean", wkeys, [("words/prompt", {r["w"]: round(r["wd"] / r["p"], 1) for r in typing_w if r["p"]})], every=4),
             lines("Characters per prompt, daily mean", dkeys, [("chars/prompt", {r["d"]: round(r["c"] / r["p"]) for r in typing_d if r["p"]})]),
         ],
+        "desk": desk_figs({r["minute"]: r["present"] or 0 for r in pres}, {r["minute"] for r in inp if (r["keys"] or 0) >= ACTIVE_KEYS_PER_MIN}),
         "input": [
             lines("Hours per day: keyboard vs active input vs present vs at desk", dkeys, [("keyboard", series(daily, "d", "hh")), ("active input", r1(active)), ("present", r1(present)), ("at desk (radar)", r1(at_desk))], unit="h"),
             bars("Keys per day: inside a session vs outside", dkeys, [("inside a session", dict(keys_in)), ("outside", dict(keys_out))]),
@@ -923,18 +958,20 @@ def build(db, out, ndays):
                 "overpriced query. Points with no call here came from another machine, CI or an MCP server. This page is as old as its build time; "
                 "a budget running out right now is said at session start."),
     }
-    titles = {"open": "Open work", "sessions": "Sessions", "friction": "Friction", "decisions": "Decisions", "flow": "Decision flow",
+    notes["desk"] = (f"The radar sees you at the desk whichever computer you use. Typing is a minute with {ACTIVE_KEYS_PER_MIN}+ key presses on a computer "
+                     "that exports them; work on one that does not shows as not typing.")
+    titles = {"desk": "At the desk", "open": "Open work", "sessions": "Sessions", "friction": "Friction", "decisions": "Decisions", "flow": "Decision flow",
               "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks", "api": "GitHub API budgets"}
-    layout = {"time": ["sessions", "typing", "input", "estimates", "agent_estimates"], "friction": ["friction", "decisions", "flow"],
+    layout = {"time": ["desk", "sessions", "typing", "input", "estimates", "agent_estimates"], "friction": ["friction", "decisions", "flow"],
               "work": ["open", "agent"], "cost": ["cost", "ci"], "api": ["api"]}
     figs["cost"].insert(0, lanes.window_html(db, model_name))
-    section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid">{"".join(figs[k])}</div>'
+    section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid{" big" if k == "desk" else ""}">{"".join(figs[k])}</div>'
     win = lanes.window_html(db, model_name)
     panels = {"overview": (f'<div class="cols"><div>{lanes.lanes_html(db)}</div><div>{win}<div class="kpis">{"".join(kpis)}</div><p class="note">Each card is the last 7 days against the 7 before, '
                            'with twelve such windows as its trend; click one for its tab. Green moves the wanted way; '
                            'decisions and merged PRs have no wanted direction, so they stay grey.</p></div></div>')}
     user, err = cards.load()
-    panels["cards"] = (f'<p class="note">The board as of this build: every card, by owner, then by repo. Fresh any time: <code>cards-page</code>.'
+    panels["cards"] = (f'<p class="note">The board as of this build: what waits on a decision, what waits on your hands, what the agent has queued. Live at <code>localhost:8740/cards</code>, or from <code>cards-page</code>.'
                        f'{" Board not read: " + html.escape(err) if err else ""}</p>' + cards.fragment(user))
     for t, ks in layout.items():
         panels[t] = f'<div class="tiles">{"".join(x for tt, x in tiles if tt == t)}</div>' + "".join(section(k) for k in ks)
@@ -976,6 +1013,7 @@ svg.spark {{ width:100%; height:32px; margin-top:6px }} .spark path {{ fill:none
 h2 {{ font-size:16px; margin:24px 0 2px }} .note {{ margin:0 0 10px; font-size:12px }}
 .cols {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,560px),1fr)); gap:16px; align-items:start }}
 .grid {{ display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:12px }}
+.grid.big {{ grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr)) }}
 #p-cost .grid, #p-api .grid {{ grid-template-columns:repeat(auto-fill,minmax(min(100%,640px),1fr)) }}
 figure {{ margin:0; background:var(--surface); border:1px solid var(--grid); border-radius:6px; padding:10px 12px 8px }}
 figcaption {{ font-size:13px; color:var(--ink2); margin-bottom:4px }} svg {{ width:100%; height:auto; display:block; overflow:visible }}

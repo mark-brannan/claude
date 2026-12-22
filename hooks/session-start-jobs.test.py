@@ -87,6 +87,18 @@ class Jobs(unittest.TestCase):
         self.assertIn("2 items, oldest", msg)
         self.assertNotIn("new", msg)
 
+    def found(self, *lines):
+        self.last("finder", exit=10)
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        (self.jobs / "finder.log").write_text(
+            f"=== {now} finder\n" + "".join(f"{ln}\n" for ln in lines) + "--- finder: exit 10 (1s)\n")
+
+    def test_a_fold_shrinking_to_one_line_is_not_new(self):
+        self.found("a: disk full", "b: disk full")
+        self.assertIn("1 item, 1 new", self.run_hook())
+        self.found("b: disk full")
+        self.assertIsNone(self.run_hook())
+
     def test_a_hung_git_still_shows_the_held_line_inside_the_timeout(self):
         fake = self.home / "fakebin"
         fake.mkdir()

@@ -1,6 +1,6 @@
 """lanes_html(db_path): the metrics dashboard's multi-lane view on one time axis.
-Keystroke rate, clicks and scroll, decisions and friction against the unbroken
-stretch since your last break, and sessions with their API-equivalent cost, with a
+Keystroke rate over the desk radar's presence, clicks and scroll, decisions and
+friction against the unbroken stretch since your last break (keyboard and radar), and sessions with their API-equivalent cost, with a
 1 / 3 / 7 / 30 day range per CSS radio. Reads metrics.db read-only; stdlib only;
 returns an HTML fragment (inline SVG, no scripts) styled by the dashboard's CSS
 variables, every rule under .lanes."""
@@ -11,7 +11,8 @@ try:
 except Exception:
     TZ = None
 
-BREAK = 5          # minutes: a gap over this ends a stretch of work
+BREAK = 5          # minutes: a gap over this ends a stretch, at the keyboard or in the chair
+THERE = 30         # seconds: a minute counts toward a stretch when you were there this much of it
 AWAY = 3 * 3600    # seconds: a gap this long is sleep or away
 RANGES = [("1 day", 86400, 300, "5 min"), ("3 days", 3 * 86400, 900, "15 min"),
           ("7 days", 7 * 86400, 3600, "1 hour"), ("30 days", 30 * 86400, 7200, "2 hours")]
@@ -69,6 +70,8 @@ def _load(db_path):
     try:
         act = cx.execute("select minute*60, sum(keys), sum(clicks), sum(scroll) from input "
                          "where afk=0 group by minute order by minute").fetchall()
+        # a partly-away minute counts as the radar's does; act keeps whole minutes, for the rates
+        keyed = [m for (m,) in cx.execute("select minute from input where afk=0 or seen-afk>=? group by minute order by minute", (THERE,))]
         sess = []
         for sa, ts, ea, cost in cx.execute(
                 "select started_at, ts, ended_at, (select sum(cost_usd) from session_cost c where c.session_id=s.session_id) from sessions s"):
@@ -83,22 +86,37 @@ def _load(db_path):
                 try: out.append(_ts(t))
                 except Exception: pass
             return sorted(out)
-        return act, sess, ev("select ts from friction where retracted=0"), ev("select ts from decisions")
+        desk = []
+        if cx.execute("select 1 from sqlite_master where name='presence'").fetchone():
+            desk = cx.execute("select minute, max(coalesce(present, 0)) from presence group by minute order by minute").fetchall()
+        return act, keyed, desk, sess, ev("select ts from friction where retracted=0"), ev("select ts from decisions")
     finally:
         cx.close()
 
 
+def _stretches(minutes):
+    """Split sorted minutes wherever more than BREAK empty ones lie between two of them.
+    Returns ({minute: minutes since its stretch began, pauses included}, [(break start, end) in seconds])."""
+    since, breaks, first, prev = {}, [], None, None
+    for m in minutes:
+        if prev is None or m - prev - 1 > BREAK:
+            if prev is not None: breaks.append((prev * 60 + 60, m * 60))
+            first = m
+        since[m] = m - first + 1; prev = m
+    return since, breaks
+
+
 def lanes_html(db_path):
-    act, sess, fts, dts = _load(db_path)
+    act, keyed, desk, sess, fts, dts = _load(db_path)
     if not act:
         return '<div class="lanes"><p class="note">No keyboard and mouse minutes recorded yet.</p></div>'
-    end = act[-1][0] + 60
-    # streak = minutes since the last gap over BREAK; gaps are shaded
-    streak, gaps, run, prev = {}, [], 0, None
-    for m in (r[0] // 60 for r in act):
-        run = run + 1 if prev is not None and m - prev <= BREAK else 1
-        if prev is not None and m - prev > BREAK: gaps.append((prev * 60 + 60, m * 60))
-        streak[m] = run; prev = m
+    end = max(act[-1][0], desk[-1][0] * 60 if desk else 0) + 60
+    # one rule for both lines, so the space between them is time in the chair and off the keyboard
+    sitting, _ = _stretches(m for m, sec in desk if sec >= THERE)
+    streak, gaps = _stretches(keyed)  # gaps are shaded
+    # away = neither keyboard nor radar for AWAY; a long stretch at the desk without typing is not
+    seen = sorted({r[0] // 60 for r in act} | set(sitting))
+    gaps = [g for g in gaps if g[1] - g[0] < AWAY] + [(a * 60 + 60, b * 60) for a, b in zip(seen, seen[1:]) if (b - a) * 60 - 60 >= AWAY]
     RES = sorted(m * 60 for m, v in streak.items() if v == 1)
 
     def saw(ev, start, bk, nb):  # events since the last break, at each bucket's end
@@ -121,6 +139,11 @@ def lanes_html(db_path):
         for m, v in streak.items():
             b = bix(m * 60)
             if b is not None: WK[b] = max(WK[b], v)
+        AT = [0.0] * nb; SIT = [0] * nb
+        for m, sec in desk:
+            b = bix(m * 60)
+            if b is not None:
+                AT[b] += sec / 60.0; SIT[b] = max(SIT[b], sitting.get(m, 0))
         for arr, ev in ((FR, fts), (DE, dts)):
             for t in ev:
                 b = bix(t)
@@ -146,7 +169,7 @@ def lanes_html(db_path):
             for xt, _ in ticks: ch.p.append(f'<line x1="{ch.X(xt):.1f}" x2="{ch.X(xt):.1f}" y1="{T}" y2="{h-B}" class="g2"/>')
             for xt in nines: ch.p.append(f'<line x1="{ch.X(xt):.1f}" x2="{ch.X(xt):.1f}" y1="{T}" y2="{h-B}" class="nt"/>')
             for a, b2 in gaps:
-                if (b2 - a >= AWAY or (span < 7 * 86400 and b2 - a > BREAK * 60)) and b2 > start and a < end:
+                if (b2 - a >= AWAY or span < 7 * 86400) and b2 > start and a < end:
                     xa = ch.X(max(0, x(a))); xb = ch.X(min(nb, x(b2)))
                     ch.p.append(f'<rect x="{xa:.1f}" y="{T}" width="{max(1, xb-xa):.1f}" height="{h-T-B}" class="{"sl" if b2-a >= AWAY else "br"}"/>')
             ch.grid([0, ymax or 1], fmt)
@@ -157,21 +180,26 @@ def lanes_html(db_path):
         ctr = lambda arr: [(i + .5, v) for i, v in enumerate(arr)]
         bw = max(1.5, (W - L - R) / nb * .8)
         MX = [max(v) if v else 0 for v in KM]
-        def inp(ch, _):
+        def inp(ch, ch2):
+            for i, v in enumerate(AT):  # behind the lines: share of the bucket the radar saw you
+                if v:
+                    y = ch2.Y(min(100.0, 100.0 * v / (bk / 60)))
+                    ch.p.append(f'<rect class="desk" x="{ch.X(i):.1f}" y="{y:.1f}" width="{ch.X(i+1)-ch.X(i):.1f}" height="{ch2.Y(0)-y:.1f}" fill="var(--s3)" opacity=".2"/>')
             ch.line(ctr(MX), 0, 1.8)  # sawtooth: peak minute in each bucket
             ch.line(ctr([_pct(v, .9) if v else 0 for v in KM]), 4, 1.2)
             ch.line(ctr([sum(v) / len(v) if v else 0 for v in KM]), 1, 1.6)
             ch.line(ctr([_pct(v, .5) if v else 0 for v in KM]), 3, 1.2)
-        lane(1, "Keystrokes per minute, over active minutes in each bucket: max (blue, bold) · p90 (grey) · mean (orange) · p50 (teal)",
-             inp, max(MX) or 1, lambda v: f"{v:,.0f}/min")
+        lane(1, "Keys per active minute: max (blue) · p90 (grey) · mean (orange) · p50 (teal) · teal fill: % at desk (radar)",
+             inp, max(MX) or 1, lambda v: f"{v:,.0f}/min", 100, lambda v: f"{v:g}%")
         lane(2, "Clicks (orange) · scroll (teal)", lambda ch, _: (ch.line(ctr(C), 1, 1.5), ch.line(ctr(Sc), 3, 1.5)),
              max(max(C), max(Sc)) or 1, lambda v: f"{v:,.0f}")
-        DS, FS = saw(dts, start, bk, nb), saw(fts, start, bk, nb); wm = max(WK) or 1
+        DS, FS = saw(dts, start, bk, nb), saw(fts, start, bk, nb); wm = max(WK + SIT) or 1
         def df(ch, ch2):
             d = "M" + " L".join(f"{ch2.X(xx):.1f},{ch2.Y(y):.1f}" for xx, y in [(0, 0)] + ctr(WK) + [(nb, 0)]) + "Z"
             ch.p.insert(0, f'<path d="{d}" fill="var(--s2)" opacity=".16"/>')
+            if any(SIT): ch2.line(ctr(SIT), 3, 1.8)
             ch.line(ctr(DE), 6, 1, .35); ch.line(ctr(FR), 2, 1, .35); ch.line(ctr(DS), 6, 1.9); ch.line(ctr(FS), 2, 2.1)
-        lane(0, "Decisions (grey) · friction (red): bold = running count since your last break, thin = count in the bucket · orange fill: minutes since last break",
+        lane(0, "Decisions (grey) · friction (red) · orange: min since keyboard break · teal: min sitting (radar)",
              df, max(DS + FS + DE + FR) or 1, lambda v: f"{v:g}", wm, lambda v: f"{v:g}m")
         lane(3, "Sessions running (line, left axis) · API-equivalent $ (green bars, right axis, spread over each session's run)",
              lambda ch, ch2: (ch2.bars(ctr(CO), 5, bw), ch.line(ctr(A), 1, 1.8)),
@@ -183,7 +211,7 @@ def lanes_html(db_path):
     tabs = "".join(f'<label for="lr{i}">{n} <small>· {b}</small></label>' for i, (n, _, _, b) in enumerate(RANGES))
     panels = "".join(f'<div class="rp" id="lp{i}">{build(s, b)}</div>' for i, (_, s, b, _) in enumerate(RANGES))
     return (f'<div class="lanes"><style>{CSS}</style><p class="note">One time axis; each range sets its bucket size. Orange bands are breaks '
-            f'over {BREAK} minutes (1 and 3 day views); grey bands are gaps of {AWAY // 3600} hours or more, sleep or away. Dotted lines mark 9pm each day. Pacific time (PST/PDT), newest at the right.</p>'
+            f'over {BREAK} minutes (1 and 3 day views); grey bands are gaps of {AWAY // 3600} hours or more with no input and nobody at the desk, sleep or away. Dotted lines mark 9pm each day. Pacific time (PST/PDT), newest at the right.</p>'
             f'{radios}<div class="rt">{tabs}</div>{panels}</div>')
 
 
