@@ -88,7 +88,7 @@
     },
     {
       "type": "stat",
-      "title": "How long at the desk today?",
+      "title": "Time at desk?",
       "description": "Time the radar saw someone since local midnight: presence samples at the 30 s scrape.",
       "gridPos": {
         "x": 6,
@@ -133,7 +133,7 @@
     },
     {
       "type": "stat",
-      "title": "Longest sitting today?",
+      "title": "Longest sitting?",
       "description": "Peak of the sensor's sitting timer since local midnight. The timer pauses when you leave and clears after about 5 minutes away, so shorter breaks do not end a sitting. One begun before midnight counts in full.",
       "gridPos": {
         "x": 12,
@@ -413,7 +413,7 @@
     {
       "type": "timeseries",
       "title": "How far away am I?",
-      "description": "Distance the radar reports, by target kind.",
+      "description": "Distance the radar reports, by target kind. Shown only while someone is seen: the sensor holds its last reading after they leave.",
       "gridPos": {
         "x": 0,
         "y": 20,
@@ -431,7 +431,7 @@
             "type": "victoriametrics-metrics-datasource",
             "uid": "victoriametrics"
           },
-          "expr": "homeassistant_sensor_distance_in{entity=\"sensor.desk_presence_detection_distance\"}",
+          "expr": "homeassistant_sensor_distance_in{entity=\"sensor.desk_presence_detection_distance\"} and on() (homeassistant_binary_sensor_state{entity=\"binary_sensor.desk_presence_presence\"} == 1)",
           "legendFormat": "detection",
           "instant": false,
           "range": true
@@ -442,7 +442,7 @@
             "type": "victoriametrics-metrics-datasource",
             "uid": "victoriametrics"
           },
-          "expr": "homeassistant_sensor_distance_in{entity=\"sensor.desk_presence_moving_distance\"}",
+          "expr": "homeassistant_sensor_distance_in{entity=\"sensor.desk_presence_moving_distance\"} and on() (homeassistant_binary_sensor_state{entity=\"binary_sensor.desk_presence_presence\"} == 1)",
           "legendFormat": "moving",
           "instant": false,
           "range": true
@@ -453,7 +453,7 @@
             "type": "victoriametrics-metrics-datasource",
             "uid": "victoriametrics"
           },
-          "expr": "homeassistant_sensor_distance_in{entity=\"sensor.desk_presence_still_distance\"}",
+          "expr": "homeassistant_sensor_distance_in{entity=\"sensor.desk_presence_still_distance\"} and on() (homeassistant_binary_sensor_state{entity=\"binary_sensor.desk_presence_presence\"} == 1)",
           "legendFormat": "still",
           "instant": false,
           "range": true
@@ -489,7 +489,7 @@
     {
       "type": "timeseries",
       "title": "How strong is the radar return?",
-      "description": "Moving and still energy, 0 to 100.",
+      "description": "Moving and still energy, 0 to 100. Shown only while someone is seen: the sensor holds its last reading after they leave.",
       "gridPos": {
         "x": 12,
         "y": 20,
@@ -507,7 +507,7 @@
             "type": "victoriametrics-metrics-datasource",
             "uid": "victoriametrics"
           },
-          "expr": "homeassistant_sensor_unit_percent{entity=\"sensor.desk_presence_moving_energy\"}",
+          "expr": "homeassistant_sensor_unit_percent{entity=\"sensor.desk_presence_moving_energy\"} and on() (homeassistant_binary_sensor_state{entity=\"binary_sensor.desk_presence_presence\"} == 1)",
           "legendFormat": "moving energy",
           "instant": false,
           "range": true
@@ -518,7 +518,7 @@
             "type": "victoriametrics-metrics-datasource",
             "uid": "victoriametrics"
           },
-          "expr": "homeassistant_sensor_unit_percent{entity=\"sensor.desk_presence_still_energy\"}",
+          "expr": "homeassistant_sensor_unit_percent{entity=\"sensor.desk_presence_still_energy\"} and on() (homeassistant_binary_sensor_state{entity=\"binary_sensor.desk_presence_presence\"} == 1)",
           "legendFormat": "still energy",
           "instant": false,
           "range": true
