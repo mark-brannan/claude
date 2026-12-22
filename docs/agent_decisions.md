@@ -1550,3 +1550,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261222t013440z
 - A keyboard minute counts toward the streak with 30 seconds or more not away, matching the radar Undo: where afk=0 in _load, lib/lanes.py ([#698](https://github.com/mark-brannan/claude/pull/698))
+
+### 20261222t071705z
+- The mixed-loops exemption covers all of docs/jargon.md, not added rows alone. Undo: drop NOT_DESIGN from bin/mixed-loops-screen.py ([#701](https://github.com/mark-brannan/claude/pull/701))
