@@ -6,6 +6,7 @@
 # four sections, the tiles with the right counts, and nothing that needs a
 # network or a script. Dates are relative to today because the tiles are
 # windows over the last 14 days. Nothing here is real data.
+import time
 import datetime as dt
 import importlib.machinery
 import importlib.util
@@ -555,7 +556,7 @@ class WindowsAndBucketsTest(unittest.TestCase):
                            [(now - i,) for i in (0, 1, 2, 30, 31)])
         page = self.render("lanes", setup)
         self.assertIn('id="lr3"', page)
-        self.assertIn("Keystrokes per minute", page)
+        self.assertIn("Keys per active minute", page)
 
     def test_radar_presence_is_its_own_series_and_tiles_and_leaves_present_alone(self):
         def setup(cx):
@@ -571,6 +572,16 @@ class WindowsAndBucketsTest(unittest.TestCase):
         self.assertRegex(page, rf"<title>{yday}\nkeyboard: [^\n]*\nactive input: [^\n]*\npresent: 1h\nat desk \(radar\): 1h")
         # a day the radar has no rows for is a gap, not a zero
         self.assertRegex(page, rf"<title>{(TODAY - dt.timedelta(days=2)).isoformat()}\n[^<]*at desk \(radar\): –")
+
+    def test_the_overview_keystroke_lane_carries_radar_presence(self):
+        def setup(cx):
+            m = int(time.time() // 60) - 200
+            cx.executemany("insert into input (host, minute, keys, clicks, scroll, afk, seen) values ('h', ?, 50, 1, 0, 0, 60)", [(m + i,) for i in range(60)])
+            cx.executemany("insert into presence values ('desk', ?, 60, 60)", [(m + i,) for i in range(120)])
+        page = self.render("lanes-presence", setup)
+        self.assertIn('class="desk"', page)
+        self.assertIn('stroke="var(--s3)" stroke-width="1.8"', page)  # the sitting line
+        self.assertIn(">120m<", page)  # 120 minutes sitting tops the right axis
 
     def test_no_presence_rows_leave_the_radar_tiles_empty(self):
         page = self.render("noradar", lambda cx: None)

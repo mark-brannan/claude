@@ -61,6 +61,10 @@ The page opens on one card per aim, each the last 7 days against the 7 before, w
 such windows as a trend line. Each card opens the tab that holds its charts. A card with no
 wanted direction keeps its delta grey.
 
+Beside the cards, one time axis answers how long I sit at the computer and how much I toil
+there: keystrokes and time at the desk share a chart, and time sitting is drawn against time
+since the last break at the keyboard.
+
 | Aim | Card | Formula | Wanted | Tab |
 |---|---|---|---|---|
 | Your time | hours at the keyboard, 7d | sum `human_seconds` / 3600 | down | Your time |
