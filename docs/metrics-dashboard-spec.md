@@ -121,6 +121,15 @@ history is complete. Board cards start when the item store did.
 | PRs merged per week | merged PRs by week, split `claude/*` head branch vs other | How much lands from agent branches? |
 | Board cards in the agent's queue | open cards per day owned `agent` | What is queued for the agent? |
 
+### At the desk (tab: Your time)
+
+Days here are Pacific, not UTC. Typing is a minute at 20+ keys on a computer that exports them.
+
+| Chart | Formula | Question |
+|---|---|---|
+| Hours at the desk per day (radar) | at-desk seconds / 3600, split by typing or not | How long do I sit at the computer, and how much of it is toil? |
+| When you were at the desk | at-desk share of each quarter hour, last 14 days | When do I sit, and for how long at a stretch? |
+
 ### Sessions (tab: Your time)
 
 | Chart | Formula | Question |
@@ -171,7 +180,7 @@ look, not a verdict.
 |---|---|---|
 | Hours per day: keyboard vs active input vs present vs at desk | keyboard hours; minutes at 20+ keys; present / 3600; at desk / 3600 | How much of my time at the desk is at the keyboard? |
 | Keys per day: inside a session vs outside | key presses in minutes between a session's start and end on its host; the rest | How much of my typing goes to Claude? |
-| Present hours per day, by foreground app | window seconds per category / 3600; claude, terminal, github, browser, other | What is in front of me while I am there? |
+| Present hours per day, by foreground app | window seconds per category x present share of the minute / 3600; claude, terminal, github, browser, other | What is in front of me while I am there? |
 | Clicks per day | mouse clicks | How much pointing? |
 
 A day with no radar minute is a gap.

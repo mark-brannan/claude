@@ -108,6 +108,9 @@ def lanes_html(db_path):
         run = run + m - prev if prev is not None and m - prev <= BREAK else 1
         if prev is not None and m - prev > BREAK: gaps.append((prev * 60 + 60, m * 60))
         streak[m] = run; prev = m
+    # away = neither keyboard nor radar for AWAY; a long stretch at the desk without typing is not
+    seen = sorted({r[0] // 60 for r in act} | set(sitting))
+    gaps = [g for g in gaps if g[1] - g[0] < AWAY] + [(a * 60 + 60, b * 60) for a, b in zip(seen, seen[1:]) if (b - a) * 60 - 60 >= AWAY]
     RES = sorted(m * 60 for m, v in streak.items() if v == 1)
 
     def saw(ev, start, bk, nb):  # events since the last break, at each bucket's end
@@ -190,7 +193,7 @@ def lanes_html(db_path):
             ch.p.insert(0, f'<path d="{d}" fill="var(--s2)" opacity=".16"/>')
             if any(SIT): ch2.line(ctr(SIT), 3, 1.8)
             ch.line(ctr(DE), 6, 1, .35); ch.line(ctr(FR), 2, 1, .35); ch.line(ctr(DS), 6, 1.9); ch.line(ctr(FS), 2, 2.1)
-        lane(0, "Decisions (grey) · friction (red): bold since break, thin per bucket · orange fill: minutes since keyboard break · teal: minutes sitting (radar)",
+        lane(0, "Decisions (grey) · friction (red) · orange: min since keyboard break · teal: min sitting (radar)",
              df, max(DS + FS + DE + FR) or 1, lambda v: f"{v:g}", wm, lambda v: f"{v:g}m")
         lane(3, "Sessions running (line, left axis) · API-equivalent $ (green bars, right axis, spread over each session's run)",
              lambda ch, ch2: (ch2.bars(ctr(CO), 5, bw), ch.line(ctr(A), 1, 1.8)),
@@ -202,7 +205,7 @@ def lanes_html(db_path):
     tabs = "".join(f'<label for="lr{i}">{n} <small>· {b}</small></label>' for i, (n, _, _, b) in enumerate(RANGES))
     panels = "".join(f'<div class="rp" id="lp{i}">{build(s, b)}</div>' for i, (_, s, b, _) in enumerate(RANGES))
     return (f'<div class="lanes"><style>{CSS}</style><p class="note">One time axis; each range sets its bucket size. Orange bands are breaks '
-            f'over {BREAK} minutes (1 and 3 day views); grey bands are gaps of {AWAY // 3600} hours or more, sleep or away. Dotted lines mark 9pm each day. Pacific time (PST/PDT), newest at the right.</p>'
+            f'over {BREAK} minutes (1 and 3 day views); grey bands are gaps of {AWAY // 3600} hours or more with no input and nobody at the desk, sleep or away. Dotted lines mark 9pm each day. Pacific time (PST/PDT), newest at the right.</p>'
             f'{radios}<div class="rt">{tabs}</div>{panels}</div>')
 
 
