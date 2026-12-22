@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# cards-page -- print the board's cards, one section per owner (human-ruling,
-# human-click, agent), as one dark HTML page, read live from the board through work-item list (lib/cards.py).
+# cards-page -- print the board's cards as one dark HTML page, read live from the board through work-item list
+# (lib/cards.py): decisions that can be made now, click work quickest first, then the agent's queue by repo.
+# Each card shows its question, what happens unanswered, and its links named by what they point at.
 #
 # Usage: cards-page [--repo OWNER/NAME] [--fragment] [--refresh SECONDS]
 #   --repo      only cards homed in that repo
