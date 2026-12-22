@@ -48,7 +48,7 @@ Why random hex and not the clock's sub-second digits: back-to-back creates can
 share a clock tick, and on 2026-10-04, 2 of 38 sessions created two items in
 one second (card 17910992778f7c48ec).
 
-Out of scope: "FUCK the session ID. That was a bad idea." (roll.md#20261002t071042z)
+Out of scope: the roll entry that rejects "the session ID" (roll.md#20261002t071042z)
 is about the curia roll's stamp, not this id.
 
 ## Open questions

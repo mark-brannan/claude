@@ -57,7 +57,7 @@ maintainer's words.
   grading source has moved goes back to the survey, because claims synced
   on the end-of-turn push let two machines claim one card ([distributed grind](distributed-grind.md)).
 - 2026-12-17 — a card an agent wrote on its own is RED for grind until the
-  user confirms it, because the 12-17 test ran a card written from a
+  user confirms it, because the 2026-12-17 test ran a card written from a
   thread where the user had rejected its reasoning ([distributed grind](distributed-grind.md)).
 - 2026-12-17 — liveness across machines is read from the lease on origin,
   never from one machine's session list, and a successor starts only once

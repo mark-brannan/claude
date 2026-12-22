@@ -58,8 +58,10 @@ PR's `updatedAt`.
 A child checks itself when taken: if what it was graded against has
 moved, it goes back to the survey instead of running. A file changed only
 by merges from the child's own plan has not moved: the plan's order
-allowed for them. The budget is no part of a plan: an order sets each
-plan's share when it takes the plan.
+allowed for them. A child a holder has started and not handed back is
+resumed (§3), not checked again: that holder's own pushes moved its
+source. The budget is no part of a plan: an order that admits a plan sets
+the share its own machine's children may spend from it.
 
 ## 3. The shared queue
 
@@ -77,10 +79,11 @@ work through one plan together.
 
 ## 4. Provenance
 
-A card an agent wrote on its own, one that traces to no words or ruling
-of the user's, is graded RED until the user confirms it. The
-confirmation is a fact logged on the card in a turn the user drove.
-Grind never runs an unconfirmed agent-written card.
+A card no turn of the user's asked for, however many of the user's words
+it cites, is graded RED until the user confirms it. The confirmation is a
+`confirmed=<YYYY-MM-DD>` line on the card's log, written with
+`work-item log` in a turn the user drove. Grind never runs an unconfirmed
+one.
 
 ## 5. Liveness across machines
 
@@ -92,7 +95,11 @@ two machines cannot both win. Because one claim holds one child, two
 drivers working the same plan from different machines is normal and safe;
 two holding the same child cannot happen.
 
+A lease can lapse under a holder still at work, so the holder reads it on
+origin before each push. Lapsed, it takes the lease again first; held by
+another, it stops the child and pushes nothing.
+
 ## Not here
 
-Machine identifiers in the queue or the lease are left to the user: no
-agent acts on identifiers without them.
+Machine identifiers in the queue or the lease are the user's to
+introduce: no agent adds or acts on one without the user's word.

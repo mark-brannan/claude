@@ -363,8 +363,9 @@ Hooks handle the mechanics unprompted.
 
 - **A lesson about working with me is a rule, never a memory.** Auto-memory
   is one folder on one machine, read nowhere else. A lesson that holds
-  everywhere goes to the standing orders; one that holds in one repo goes
-  to its CLAUDE.md.
+  everywhere goes to the standing orders, or to the file in
+  `~/.claude/rules/` for its kind; one that holds in one repo goes to its
+  CLAUDE.md.
 - **Handing off the session is mine to ask for,** in any wording: `/handoff`, "hand
   off", "yes, hand off". Asked, do it in one turn, by the steps in
   `~/.claude/skills/handoff/SKILL.md`: end this session's work and start
