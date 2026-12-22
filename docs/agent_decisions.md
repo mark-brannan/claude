@@ -1547,3 +1547,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261221t214906z
 - Repo size: lines added is net, end minus start, not gross additions. Undo: edit the term in docs/metrics-dashboard-spec.md. Repo size: Gherkin .feature files count as tests. Undo: same term table. Repo size: comments and docstrings are their own kind, and the copy-paste share of code still includes them. Undo: same term table. Repo size: data, configuration and workflow files are not counted. Undo: same term table. ([#696](https://github.com/mark-brannan/claude/pull/696))
+
+### 20261222t013440z
+- A keyboard minute counts toward the streak with 30 seconds or more not away, matching the radar Undo: where afk=0 in _load, lib/lanes.py ([#698](https://github.com/mark-brannan/claude/pull/698))
