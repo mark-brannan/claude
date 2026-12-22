@@ -60,10 +60,10 @@ LABEL = {"project": "Projects", "corrective": "Corrective actions", "sharpening"
          "unreadable": "Unreadable", "one": "Loop one: the work", "two": "Loop two: the rules"}
 TOP = 5
 
-SYSTEM = """You keep a list of one person's workstreams. A workstream is a thing they are working on, named in a few plain words the way they would say it. You are given the list as it stands and ONE new session. Decide which workstream the session belongs to and reply with one JSON object, nothing else.
+SYSTEM = """You keep a list of one person's workstreams. A workstream is a thing they are working on, named in a few words, the way they would say it. You are given the list as it stands and ONE new session. Decide which workstream the session belongs to and reply with one JSON object, nothing else.
 
 Rules:
-- Give the id of an existing workstream when one fits. Otherwise "new", with a name in a few plain words. Prefer words from the names this person has used.
+- Give the id of an existing workstream when one fits. Otherwise "new", with a name in a few words. Prefer words from the names this person has used.
 - You never rename, merge, split, close or revive a workstream. If you think one of those is due, say so in "suggest", one short line; otherwise null.
 - A workstream marked closed has been split: use one of the workstreams opened from it. A workstream marked dead takes the session only if nothing else fits; say so in "suggest".
 - For a new workstream give "subject" (what the work is about; reuse a subject already in the list when one fits), "kind" and "loop".

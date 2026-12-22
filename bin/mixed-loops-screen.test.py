@@ -56,6 +56,13 @@ class Rules(unittest.TestCase):
         self.assertEqual(design, [])
         self.assertEqual(neutral, [("docs/flow.png", "image")])
 
+    def test_a_jargon_entry_beside_code_is_no_mix(self):
+        row = "| tide-gate | a | b | c |"
+        for diff in (added("docs/jargon.md", [row]), modified("docs/jargon.md", ["| x |"], ["| x |", row])):
+            self.assertEqual(run(diff + IMPL)[0], [])
+        for path in ("docs/jargon-rules.md", "docs/old/jargon.md", "CLAUDE.md"):
+            self.assertEqual(run(modified(path, ["a"], ["a", row]) + IMPL)[0], [path], "only that one file is exempt")
+
     def test_a_format_only_change_is_neutral(self):
         diff = modified("docs/guide.md",
                         ["* the widget  reads state", "| a | b |"],
