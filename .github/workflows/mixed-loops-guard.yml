@@ -12,8 +12,8 @@ name: Mixed loops guard
 # section of CLAUDE.md.
 #
 # Design set: every CLAUDE.md, rules/, docs/, hooks/*-requirements.md, any ADR path, and the curia
-# and agora skills -- the loop-two artifacts. Not docs/jargon.md: a local term's
-# entry lands with the code that first uses it.
+# and agora skills -- the loop-two artifacts. A row added to docs/jargon.md is
+# screened out: a local term's entry lands with the code that first uses it.
 # Implementation set: anything with a shebang (bin/), .jq and .py files, workflows,
 # hooks/ and settings.json.
 # Everything else -- README, runbooks, tests, the other skills -- is

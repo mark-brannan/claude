@@ -32,6 +32,12 @@ def added(path, lines):
             f"@@ -0,0 +1,{len(lines)} @@\n{body}")
 
 
+def inserted(path, context, lines):
+    body = "".join(f" {l}\n" for l in context) + "".join(f"+{l}\n" for l in lines)
+    return (f"diff --git a/{path} b/{path}\nindex 1111111..2222222 100644\n--- a/{path}\n+++ b/{path}\n"
+            f"@@ -1,{len(context)} +1,{len(context) + len(lines)} @@\n{body}")
+
+
 def deleted(path, lines):
     body = "".join(f"-{l}\n" for l in lines)
     return (f"diff --git a/{path} b/{path}\ndeleted file mode 100644\nindex 3333333..0000000\n--- a/{path}\n+++ /dev/null\n"
@@ -58,10 +64,22 @@ class Rules(unittest.TestCase):
 
     def test_a_jargon_entry_beside_code_is_no_mix(self):
         row = "| tide-gate | a | b | c |"
-        for diff in (added("docs/jargon.md", [row]), modified("docs/jargon.md", ["| x |"], ["| x |", row])):
-            self.assertEqual(run(diff + IMPL)[0], [])
+        for diff in (added("docs/jargon.md", [row]), inserted("docs/jargon.md", ["| x |"], [row])):
+            self.assertEqual(run(diff + IMPL)[::2], ([], [("docs/jargon.md", "new term")]))
         for path in ("docs/jargon-rules.md", "docs/old/jargon.md", "CLAUDE.md"):
             self.assertEqual(run(modified(path, ["a"], ["a", row]) + IMPL)[0], [path], "only that one file is exempt")
+
+    def test_any_other_jargon_change_beside_code_is_a_mix(self):
+        row = "| tide-gate | a | b | c |"
+        for name, diff in {
+            "a changed row": modified("docs/jargon.md", [row], ["| tide-gate | a | d | c |"]),
+            "a changed row beside a new one": modified("docs/jargon.md", [row], ["| tide-gate | a | d | c |", "| x-y | a | b | c |"]),
+            "the file removed": deleted("docs/jargon.md", [row]),
+            "an added rule line": inserted("docs/jargon.md", ["- **A rule.**"], ["- **Another rule.**", row]),
+            "a new file with its rules": added("docs/jargon.md", ["# Local terms", row]),
+        }.items():
+            with self.subTest(name):
+                self.assertEqual(run(diff + IMPL)[0], ["docs/jargon.md"])
 
     def test_a_format_only_change_is_neutral(self):
         diff = modified("docs/guide.md",
