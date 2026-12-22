@@ -200,8 +200,8 @@ def expand_dirs(toks, known):
     from the plain `VAR=value` segments before it, which `known` collects. A
     value only the shell could work out is forgotten, never guessed."""
     toks = [VAR.sub(lambda m: known.get(m[1] or m[2], m[0]), t)
-            if i and toks[i - 1] in ("cd", "-C") else t for i, t in enumerate(toks)]
-    plain = all(ASSIGN.match(t) for t in toks)
+            if i and OPENER.sub("", toks[i - 1]) in ("cd", "-C") else t for i, t in enumerate(toks)]
+    plain = all(ASSIGN.match(t) or t == "export" for t in toks)
     for t in toks:
         if ASSIGN.match(t):
             name, _, value = t.partition("=")
