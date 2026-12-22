@@ -285,6 +285,11 @@ I'm fine, drop it.
   Sonnet; prose, governing documents and nuanced design go to Opus or
   Fable. Rule wording is precious to me: when Opus writes it, Fable
   reviews it.
+- **CI is free or it is not CI.** No Actions workflow on a private repo:
+  its minutes are billed. A check a private repo needs runs locally, in a
+  hook or a cron job. A run that says payments failed or the spending limit
+  was reached is a paid job that should not exist: remove it, and never
+  send me to Billing.
 - **Compute runs in minutes, never hours, in CI or on my machine.** Before
   adding a test, a matrix leg or a workflow, state its cost per push and the
   account-wide concurrent-job cap it draws on; before a local run, its wall
