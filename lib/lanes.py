@@ -190,7 +190,7 @@ def lanes_html(db_path):
             ch.p.insert(0, f'<path d="{d}" fill="var(--s2)" opacity=".16"/>')
             if any(SIT): ch2.line(ctr(SIT), 3, 1.8)
             ch.line(ctr(DE), 6, 1, .35); ch.line(ctr(FR), 2, 1, .35); ch.line(ctr(DS), 6, 1.9); ch.line(ctr(FS), 2, 2.1)
-        lane(0, "Decisions (grey) · friction (red) · orange fill: minutes since keyboard break · teal: minutes sitting (radar)",
+        lane(0, "Decisions (grey) · friction (red): bold since break, thin per bucket · orange fill: minutes since keyboard break · teal: minutes sitting (radar)",
              df, max(DS + FS + DE + FR) or 1, lambda v: f"{v:g}", wm, lambda v: f"{v:g}m")
         lane(3, "Sessions running (line, left axis) · API-equivalent $ (green bars, right axis, spread over each session's run)",
              lambda ch, ch2: (ch2.bars(ctr(CO), 5, bw), ch.line(ctr(A), 1, 1.8)),
