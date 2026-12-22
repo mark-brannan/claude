@@ -610,6 +610,50 @@ class WindowsAndBucketsTest(unittest.TestCase):
         self.assertGreater(bands(0), 0)
         self.assertEqual(bands(1), 0)
 
+    def lane_peaks(self, name, stretches, keys=None, friction=()):
+        """Render keyboard and radar over the same (start, length) minute stretches, and read back from
+        the 1 day chart the highest point of each: (keyboard streak, sitting), plus the panel itself."""
+        m0 = int(time.time() // 60) - 600
+        mins = [m0 + a + i for a, n in stretches for i in range(n)]
+        def setup(cx):
+            cx.executemany("insert into input(host, minute, keys, clicks, scroll, afk, seen) values ('h', ?, 50, 1, 0, ?, 60)",
+                           [(m, (keys or {}).get(m - m0, 0)) for m in mins])
+            cx.executemany("insert into presence values ('desk', ?, ?, 60)", [(m, 60 - (keys or {}).get(m - m0, 0)) for m in mins])
+            cx.executemany("insert into friction(session_id, ts, retracted) values ('s', ?, 0)",
+                           [(dt.datetime.fromtimestamp((m0 + f) * 60, dt.timezone.utc).isoformat(),) for f in friction])
+        page = self.render(name, setup)
+        panel = page.split('id="lp0"')[1].split('id="lp1"')[0]
+        top = float(re.search(r">([\d.]+)m</text>", panel.replace(">0m</text>", "")).group(1)) * 1.1
+        h = md.lanes.LH + 34 - md.lanes.T - md.lanes.B
+        def peak(rx):
+            ys = [float(y) for y in re.findall(r",([\d.]+)", re.search(rx, panel).group(1))]
+            return round(top * (1 - (min(ys) - md.lanes.T) / h))
+        return (peak(r'<path d="([^"]*)" fill="var\(--s2\)" opacity=".16"'),
+                peak(r'<path d="([^"]*)" fill="none" stroke="var\(--s3\)" stroke-width="1.8"'), panel)
+
+    def test_short_pauses_count_the_same_on_the_keyboard_and_sitting_lines(self):
+        # an hour at the desk with three 4-minute pauses is an hour on both
+        keyboard, sitting, _ = self.lane_peaks("lanes-hour", [(0, 12), (16, 12), (32, 12), (48, 12)])
+        self.assertEqual((keyboard, sitting), (60, 60))
+
+    def test_a_gap_over_the_break_length_ends_both_lines_and_draws_a_band(self):
+        brk = md.lanes.BREAK
+        for gap, whole in ((brk - 1, True), (brk, True), (brk + 1, False)):
+            with self.subTest(gap=gap):
+                # friction 5 minutes into each stretch: the bold count restarts only where the lines do
+                keyboard, sitting, panel = self.lane_peaks(f"lanes-gap-{gap}", [(0, 20), (20 + gap, 20)], friction=(5, 25 + gap))
+                want = 40 + gap if whole else 20
+                self.assertEqual((keyboard, sitting), (want, want))
+                self.assertEqual(panel.count('class="br"'), 0 if whole else 4)  # one band, in each of the four lanes
+                self.assertIn(f">{2 if whole else 1}</text>", panel)  # friction since the break tops the left axis
+
+    def test_a_minute_partly_away_counts_the_same_on_both_lines(self):
+        # 30 seconds there keeps a minute on both lines; 29 drops it from both, and five empty become six
+        for away, want in ((30, 45), (31, 20)):
+            with self.subTest(away=away):
+                keyboard, sitting, _ = self.lane_peaks(f"lanes-part-{away}", [(0, 20), (25, 20)], keys={19: away})
+                self.assertEqual((keyboard, sitting), (want, want))
+
     def test_no_presence_rows_leave_the_radar_tiles_empty(self):
         page = self.render("noradar", lambda cx: None)
         self.assertIn("<span>hours at desk (radar), 7d</span>", page)
