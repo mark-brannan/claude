@@ -180,7 +180,7 @@ def lanes_html(db_path):
             ch.line(ctr([_pct(v, .9) if v else 0 for v in KM]), 4, 1.2)
             ch.line(ctr([sum(v) / len(v) if v else 0 for v in KM]), 1, 1.6)
             ch.line(ctr([_pct(v, .5) if v else 0 for v in KM]), 3, 1.2)
-        lane(1, "Keys per active minute: max (blue) · p90 (grey) · mean (orange) · p50 (teal) · green fill: % at desk (radar)",
+        lane(1, "Keys per active minute: max (blue) · p90 (grey) · mean (orange) · p50 (teal) · teal fill: % at desk (radar)",
              inp, max(MX) or 1, lambda v: f"{v:,.0f}/min", 100, lambda v: f"{v:g}%")
         lane(2, "Clicks (orange) · scroll (teal)", lambda ch, _: (ch.line(ctr(C), 1, 1.5), ch.line(ctr(Sc), 3, 1.5)),
              max(max(C), max(Sc)) or 1, lambda v: f"{v:,.0f}")
