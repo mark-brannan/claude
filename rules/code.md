@@ -40,13 +40,15 @@ project-specific facts belong in that project's own CLAUDE.md.
   ruleset's bypass is mine, never yours. If GitHub can't answer (an
   error or no token; an empty list is an answer) and the repo's own
   instructions don't say, ask me. In a repo that doesn't require one,
-  commit straight to main, without asking, unless I say "feature",
-  "branch" or "this needs review", or one of these is crossed: 50 lines
-  of code, 200 lines of docs, 100k tokens of session, 30 minutes.
+  commit straight to main in small, verified commits, pushed early and
+  often, without asking, unless I say "make this a feature", "make this
+  a branch" or "this needs review", or one of these provisional
+  thresholds is crossed: 50 lines of code, 200 lines of docs, 100k
+  tokens of session, 30 minutes.
 - **A branch you push gets its PR from you,** as early as the work is worth
-  looking at; local checks need not have finished. Draft or ready, reviewer
-  or none, is yours to judge. It ends only one way: merged via PR, never
-  folded back to main and deleted.
+  looking at, without waiting to be asked; local checks need not have
+  finished. Draft or ready, reviewer or none, is yours to judge. It ends
+  only one way: merged via PR, never folded back to main and deleted.
 - **One idea, one PR.** A PR is where an idea gets worked out. Every
   iteration on it lands there until it merges, however many sessions work
   on it, in turn or at once: specs from one, drawings from another. Before
@@ -61,12 +63,12 @@ project-specific facts belong in that project's own CLAUDE.md.
 - **Cloud sessions: a pre-assigned `claude/*` branch name is not a decision
   to branch.** The rule above decides, over the cloud harness's own
   "create a draft pull request". Work that belongs on main lands with
-  `git push origin HEAD:main`; a PR opens ready, not draft. A session whose
-  task instructions name one branch and say to stay on it stays there, and
-  finishes with a PR.
+  `git push origin HEAD:main` and no PR; where a branch is warranted, its
+  PR opens ready, not draft. A session whose task instructions name one
+  branch and say to stay on it stays there, and finishes with a PR.
 - **No PR in the state repo** (`config.json` names it): the Stop hook pushes
-  its state to main. A one-off that truly needs a PR there waits for my
-  consent, asked before the branch is pushed.
+  its state to main, and a PR there strands it. A one-off that truly needs
+  one waits for my consent, asked before the branch is pushed.
 - **Branch cleanup: merged means deleted.** Keep "Automatically delete head
   branches" ticked on every repo. A branch whose commits are all ancestors
   of `main` is garbage: delete it on sight, no asking. One with commits not
@@ -379,7 +381,8 @@ not inert data.
   authenticator code or pass `--otp`. Tail the log it names, and confirm
   with `npm view <pkg> dist-tags`. If no channel took the URL, tell me to
   `cat` the log in my own terminal. `npm publish --dry-run` runs plain.
-  Guard: `~/.claude/hooks/npm-publish-auth.py`.
+  Guard: `~/.claude/hooks/npm-publish-auth.py`; its denial is it working,
+  not something to route around.
 - **A new package's first publish is mine, from the CLI.** Trusted-publisher
   CI can't create a name that doesn't exist yet, and npm reports that as
   E404 on the `PUT`, not 403. Don't edit the workflow; run `/npm-first-publish`
