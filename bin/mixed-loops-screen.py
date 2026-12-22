@@ -6,7 +6,8 @@ Usage: mixed-loops-screen.py <base-ref>
        mixed-loops-screen.py --diff -      (a unified diff on stdin)
 
 Design set: every CLAUDE.md, rules/, docs/, hooks/*-requirements.md, *.adr.md,
-and the curia and agora skills. Implementation set: .jq, .py, workflows,
+and the curia and agora skills, but not docs/jargon.md: a local term's entry
+lands with the code that first uses it. Implementation set: .jq, .py, workflows,
 hooks/, settings.json, and anything whose first two bytes are a shebang.
 Tests and everything else are neutral.
 
@@ -19,10 +20,8 @@ A design file is screened out (neutral) when its change is mechanical:
                both identifier-like (a letter, and one of / . _ - or
                backticks; a number is a value, never a name), and the implementation files remove the old
                name and add the new one, by path, basename or changed line
-  new term     docs/jargon.md only: every changed line is an added table row,
-               since a new term's entry lands with the code that first uses it
 Each rule judges the whole file. An added, deleted or renamed design file is
-screened out by the last rule alone.
+never screened out.
 
 Prints one `neutral: <path> (<rule>)` line per screened-out file, then, when
 both sets remain non-empty, the design and implementation files.
@@ -41,7 +40,7 @@ import sys
 
 DESIGN = ("CLAUDE.md", "*/CLAUDE.md", "rules/*", "docs/*", "hooks/*-requirements.md",
           "*.adr.md", "skills/curia/*", "skills/agora/*")
-JARGON = "docs/jargon.md"
+NOT_DESIGN = ("docs/jargon.md",)  # definitions, not a design: the word rule has each new term add one
 TESTS = ("*.test.*", "*.examples.sh", "tests/*", "*/tests/*", "test_*.py", "*/test_*.py")
 IMPL = ("*.jq", "*.py", ".github/workflows/*", "hooks/*", "settings.json")
 IMAGE_EXT = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".pdf")
@@ -131,6 +130,8 @@ def parse_diff(text):
 
 def classify(path, shebang):
     """design, impl or None, tested in the guard's order."""
+    if path in NOT_DESIGN:
+        return None
     if any(fnmatch.fnmatchcase(path, p) for p in DESIGN):
         return "design"
     if any(fnmatch.fnmatchcase(path, p) for p in TESTS):
@@ -201,10 +202,6 @@ def screen(fd, code):
     """The rule that makes this design file's change mechanical, or None.
 
     code is (names the implementation files remove, names they add)."""
-    if fd.path == JARGON:
-        changed = [(sign, text) for h in fd.hunks for sign, text in h["lines"] if sign in "+-"]
-        if changed and all(sign == "+" and text.startswith("|") for sign, text in changed):
-            return "new term"
     if fd.status != "modified":
         return None
     if fd.path.lower().endswith(IMAGE_EXT):
