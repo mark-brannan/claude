@@ -203,7 +203,7 @@ def screen(fd, code):
     code is (names the implementation files remove, names they add)."""
     if fd.path == JARGON:
         changed = [(sign, text) for h in fd.hunks for sign, text in h["lines"] if sign in "+-"]
-        if changed and all(sign == "+" and text.startswith("|") for sign, text in changed):
+        if changed and all(sign == "+" and text.lstrip().startswith("|") for sign, text in changed):
             return "new term"
     if fd.status != "modified":
         return None
