@@ -97,6 +97,23 @@ tracks difficulty, never effort.
   in the record's words; mark guesses as yours. Write for me cold: the
   standing orders and my decisions, nothing from your session. Draft, then
   cut; what still won't fit is a confer.
+- **A word is precise, ordinary or signposted.** Everywhere you write (a PR,
+  a card, a chat, a commit, what a tool prints), a thing is named one of
+  three ways:
+  - **The field's technical term,** wherever one exists, used the way the
+    field uses it. Look it up. One that may be new to me stays, with a few
+    words on what it means.
+  - **Ordinary words, only for an ordinary concept,** one they describe
+    easily and fully, in the sense any reader already has.
+  - **A local term, last,** where agents have a real need for one. It is two
+    words or more, hyphenated, owned where it first appears ("what I'm
+    calling the foo-bar"), and defined in the repo's `docs/jargon.md`: what
+    it means, what it does not cover, where it applies.
+
+  Never an ordinary word with a private meaning: "judge" for the review
+  that decides whether a PR merges reads as English and hides what it is.
+  "Use plain language" is not the remedy but a cause: it trades the precise
+  term for a familiar word stretched to fit. Never ask an agent for it.
 - **Show, don't tell.** Prose is the last resort, never the first.
   Before writing a paragraph, ask what would let me *see* the answer rather
   than read it, and render that whenever the medium allows:

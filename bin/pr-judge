@@ -1,33 +1,34 @@
 #!/usr/bin/env python3
-# pr-judge: an agent that did not write a PR says whether it may merge unseen.
+# pr-judge: the approval review. An agent that did not write a PR decides
+# whether it may merge without the user.
 #
 #   pr-judge <o/r#n>... [--dry-run] [--full]
 #
-# For each PR `prt` finds finished and unjudged, one verdict on its head,
-# logged with `prt verdict` (rules/code.md, "PR ownership"). --dry-run judges
+# For each PR `prt` finds finished and not yet reviewed, one verdict on its head,
+# logged with `prt verdict` (rules/code.md, "PR ownership"). --dry-run reviews
 # whatever state the PR is in, prints the verdict and logs nothing; --full
 # skips the first pass.
 #
-# Two passes, each a fresh headless session of its own, so the judge is never
+# Two passes, each a fresh headless session of its own, so the reviewer is never
 # the session that wrote the PR:
 #   1. no tools, on the record bin/pr-attention's script gathers
 #   2. read-only tools, the repo before and after, and the state folder
 # The second runs whenever the first may not decide: the PR touches a file a
 # rule or a guard lives in (`answer_for`), the record was cut or could not be
-# read, the judge names a doubt, the answer has no usable shape, or pictures
+# read, the reviewer names a doubt, the answer has no usable shape, or pictures
 # need a look. Doubt never ends in `clear`; after the second pass it is
 # `unfinished`. A head that moved while it was read gets no verdict. A head is
-# judged once for what its description says; one that changes it after any
-# verdict but a clear is judged again, told what the last one found.
+# reviewed once for what its description says; one that changes it after any
+# verdict but a clear is reviewed again, told what the last one found.
 #
-# The test is the rule's alone: the judge is handed the section as it reads
+# The test is the rule's alone: the reviewer is handed the section as it reads
 # today, and lib/pr_judge.md points at it and restates none of it. Nothing is
 # held for what it is: a release and a dependency bump are read like any other
 # PR. A file a rule or a guard lives in gets its own answer, to the rule's
 # question: is a condition of it true of what the change to this file does.
 #
 # Shared with the scorer: what it reads, and the call that starts a session.
-# Not shared: its prompt, its marks and its answers. It audits this judge.
+# Not shared: its prompt, its marks and its answers. It audits this review.
 #
 # Cost is capped by config.json limits.pr_judge and logged in the state
 # folder's metrics/headless-runs/pr-judge.jsonl. Exit 1: a PR got no verdict.
@@ -110,10 +111,10 @@ def issues_named(pr, text):
 
 
 def handed(ref, f, words):
-    """(the record as the judge reads it, what of it could not be read, its head).
+    """(the record as the reviewer reads it, what of it could not be read, its head).
     The scorer scores a release and a bump by a rule of its own, unread; the
-    judge reads both. The scorer's gathering also holds back a first line it
-    knows as a claim: the judge gets that line back."""
+    reviewer reads both. The scorer's gathering also holds back a first line it
+    knows as a claim: the reviewer gets that line back."""
     row, pr, content, _ = record.gather(ref, words, PICTURES, False)
     text, first = content[0]["text"], row["claim"]
     due = [d for d in f.get("judge") or [] if "pictures" in d]
@@ -134,7 +135,7 @@ def head_now(ref):
 
 
 def prompt(full):
-    """lib/pr_judge.md, with the paragraph on what this judge can open and
+    """lib/pr_judge.md, with the paragraph on what this reviewer can open and
     the words `prt verdict` takes at the head of a hold's line."""
     text, without, tools = re.split(r"\n# With(?:out)? tools\n", prt.tool("lib/pr_judge.md").read_text())
     return text.replace("{{means}}", (tools if full else without).strip()).replace(
@@ -196,7 +197,7 @@ def settle(got, f, full):
 
 def looked(got):
     """(`prt verdict`'s words for the look at the pictures, "") or (None, why
-    it is no look); ([], "") where the judge reports none."""
+    it is no look); ([], "") where the reviewer reports none."""
     look = got.get("pictures") if isinstance(got.get("pictures"), dict) else {}
     if not isinstance(look.get("concern"), bool):
         return [], ""
@@ -208,12 +209,12 @@ def looked(got):
 
 
 def judge(ref, words, dry=False, full=False):
-    """Judge one PR and log it; the line to print, and whether it got a verdict."""
+    """Review one PR and log it; the line to print, and whether it got a verdict."""
     f = plan(ref)
     if not (f.get("judge") or dry):
-        return f"{ref}: nothing to judge: {f['next']}, {f['why']}", True
+        return f"{ref}: no approval review due: {f['next']}, {f['why']}", True
     if not dry and f["marks"].get("judged") == "clear" and all("Decide thread" in d for d in f["judge"]):
-        return f"{ref}: judged clear already: answer its Decide threads with their defaults", True
+        return f"{ref}: approval review already clear: answer its Decide threads with their defaults", True
     content, unread, head = handed(ref, f, words)
     if {head, head_now(ref)} != {f["head_oid"]}:
         return f"{ref}: no verdict: its head moved while the record was read", False
@@ -238,7 +239,7 @@ def judge(ref, words, dry=False, full=False):
         return f"{ref}: no verdict {tail}", False
     out = ([seen] if seen else []) + [said]
     if head_now(ref) != f["head_oid"]:
-        return f"{ref}: no verdict: its head moved while it was judged {tail}", False
+        return f"{ref}: no verdict: its head moved while it was reviewed {tail}", False
     refused = ""
     for v in [] if dry else out:
         try:
@@ -253,7 +254,7 @@ def main(argv):
     dry, full = "--dry-run" in argv, "--full" in argv
     refs = [prt.ref_of(a) for a in argv if a not in ("--dry-run", "--full")]
     if not refs or not all(refs):
-        print("\n".join(x[2:] for x in Path(__file__).read_text().splitlines()[1:9]), file=sys.stderr)
+        print("\n".join(x[2:] for x in Path(__file__).read_text().splitlines()[1:10]), file=sys.stderr)
         return 2
     words = record.Words(when.stamp(time.time() - 45 * 86400))
     missed = 0

@@ -294,8 +294,8 @@ paraphrase it into a second version that can drift from this one.
    thread lands minutes after the push that caused it. The report opens
    with what it prints, conversations first. Who merges it is
    `~/.claude/rules/code.md`, "PR ownership": a finished PR merges by
-   default, once an agent that did not write it has judged it, the
-   `judge` case of `/prt` §2. `~/.claude/bin/prt queue <ref> --merge`
+   default, once an agent that did not write it has reviewed whether it may merge without
+   the user, the `judge` case of `/prt` §2. `~/.claude/bin/prt queue <ref> --merge`
    queues it, or says what is in the way; the session merges no other way.
    One addition: a driver session whose parent card's log carries
    `lane=autonomous` adds `merge` and `mixed-loops-ok`

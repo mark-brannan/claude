@@ -234,13 +234,14 @@ A card is read cold, by someone who was not in the session and cannot ask it.
   invented is introduced with a clear statement that it is yours: "Along
   the X wall I've placed what I'm calling the cavelier-potatoes (since they
   look like potatoes dressed as knights with a shield raised)". It is two
-  words or more, never one, and hyphenated so it is visible.
+  words or more, never one, and hyphenated so it is visible. One used again
+  goes in the repo's `docs/jargon.md`, with what it does not cover.
 - **No repo-and-number reference in a title.** Not "colregs-engine#191" or
   "signalk-lint#47": the reader does not remember what those are, has no
   quick way to look them up, and the number would not tell them what they
   need to know if they did. Name the subject in words; the link lives in
   the brief. This holds for an `agent` card too: the user reads those
-  sometimes, and words an agent reads cold work best in plain language.
+  sometimes, and an agent reads it as cold as they do.
 
 ## Check it before you write it
 
