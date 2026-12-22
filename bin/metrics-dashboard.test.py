@@ -583,6 +583,33 @@ class WindowsAndBucketsTest(unittest.TestCase):
         self.assertIn('stroke="var(--s3)" stroke-width="1.8"', page)  # the sitting line
         self.assertIn(">120m<", page)  # 120 minutes sitting tops the right axis
 
+    def test_your_time_opens_on_the_radar_split_by_typing(self):
+        def setup(cx):
+            m = int(dt.datetime.combine(TODAY - dt.timedelta(days=1), dt.time(20), dt.timezone.utc).timestamp() // 60)
+            cx.executemany("insert into presence values ('desk', ?, 60, 60)", [(m + i,) for i in range(120)])
+            cx.executemany("insert into input(host, minute, keys, clicks, scroll, move, afk, seen) values ('h', ?, 50, 0, 0, 0, 0, 60)", [(m + i,) for i in range(60)])
+        page = self.render("desk", setup)
+        self.assertRegex(page, r"<title>[^<]*\ntyping: 1h\nnot typing: 1h\ntotal: 2h")
+        self.assertIn("at the desk 15 of 15 min, mostly not typing", page)
+        self.assertLess(page.index('id="desk"'), page.index('id="sessions"'))
+
+    def test_a_window_left_in_front_while_away_is_not_present_time(self):
+        def setup(cx):
+            m = int(dt.datetime.combine(TODAY - dt.timedelta(days=1), dt.time(12), dt.timezone.utc).timestamp() // 60)
+            cx.executemany("insert into input(host, minute, keys, clicks, scroll, move, afk, seen) values ('h', ?, 0, 0, 0, 0, ?, 60)", [(m + i, 0 if i < 60 else 60) for i in range(180)])
+            cx.executemany("insert into input_win values ('h', ?, 'browser', 60)", [(m + i,) for i in range(180)])
+        self.assertRegex(self.render("fg", setup), r"\nbrowser: 1h\n")
+
+    def test_the_grey_away_band_needs_an_empty_desk(self):
+        def bands(at_desk):
+            def setup(cx):
+                m = int(time.time() // 60) - 400
+                cx.executemany("insert into input(host, minute, keys, clicks, scroll, move, afk, seen) values ('h', ?, 50, 0, 0, 0, 0, 60)", [(m + i,) for i in (0, 1, 390, 391)])
+                if at_desk: cx.executemany("insert into presence values ('desk', ?, 60, 60)", [(m + i,) for i in range(392)])
+            return self.render(f"away{at_desk}", setup).count('class="sl"')
+        self.assertGreater(bands(0), 0)
+        self.assertEqual(bands(1), 0)
+
     def lane_peaks(self, name, stretches, keys=None, friction=()):
         """Render keyboard and radar over the same (start, length) minute stretches, and read back from
         the 1 day chart the highest point of each: (keyboard streak, sitting), plus the panel itself."""
