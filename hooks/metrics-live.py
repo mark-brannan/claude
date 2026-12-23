@@ -1315,7 +1315,9 @@ class Hook:
         buf = state.buffered_state(self.work_root)
         if buf:
             self.arch_lines.append(buf)
-        h = self.handed()
+        h = soft("handed", self.handed, default="unreadable")
+        if h == "unreadable":  # a hand-off is not asked for from tools that may not write one
+            return True, "📄 hand-off unreadable; the hook trace says why"
         if not h:
             return False, f"📄 no hand-off from {self.sid[:8]}"
         item, link, model, effort, saved = h

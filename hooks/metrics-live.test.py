@@ -1726,6 +1726,25 @@ class MetricsLiveTest(unittest.TestCase):
             h.git_state()
         self.assertEqual("abc123", h.start_sha)
 
+    def test_a_hand_off_module_that_will_not_load_does_not_end_the_stop(self):
+        """lib/handoff.py missing on a partial install: the Stop's other reads
+        stand, the failure is traced, and no hand-off is asked for."""
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("metrics_live_under_test", HOOK)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        tmp = tempfile.mkdtemp(prefix="metrics-live-test-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        h = mod.Hook.__new__(mod.Hook)
+        h.sid, h.sdir, h.work_root, h.work_branch, h.reasons, h.arch_lines = "aaaa0001-stop", tmp, tmp, "main", "", []
+        h.archivable = lambda: True
+        with mock.patch.dict(sys.modules, {"handoff": None}), mock.patch.object(mod, "trace") as traced:
+            written, line = h.stop_read()
+        self.assertTrue(written, "read as written, so the nag does not block")
+        self.assertIn("unreadable", line)
+        self.assertEqual("handed", traced.call_args[0][0])
+
     def test_compute_raises_on_a_vanished_transcript(self):
         """A transcript gone between run()'s check and compute() is no torn
         line: compute raises, so the event drops and the cache stays, rather
