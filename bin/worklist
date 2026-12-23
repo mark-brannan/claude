@@ -460,7 +460,7 @@ board_path() {
 
 count_lines() { [ -n "$1" ] || { echo 0; return; }; printf '%s\n' "$1" | grep -c '^'; }
 
-# resume_section -- the open pickup items, printed first because a session
+# resume_section -- the items waiting for a session, printed first because one
 # resuming work starts from one and never reads the rest of this view
 # (dotfiles#110). The listing is pickup-list's, not rebuilt here: one home
 # for the parsing and the view rules.

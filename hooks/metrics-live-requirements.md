@@ -210,7 +210,7 @@ context past the stop rung, the sitting clock, decision load, friction.
 The two are never concatenated into one string.
 
 ```
-additionalContext: Sitting 2h03 at this machine, past 2h00. Write the single next step as the body (below `---`) of this session's pickup item, <state>/pickup/*-<id>.md, without showing it. Standing orders: "At a sitting rung".
+additionalContext: Sitting 2h03 at this machine, past 2h00. Shape a good stop: reduce the stack to one open thread, write that single next step as this session's hand-off (`~/.claude/bin/pickup-list handoff`, on stdin the next step, then link:, model:, effort: and title: lines), without showing it, and end the turn where leaving is easy. Standing orders: "At a sitting rung".
 ```
 
 **One injection per rung crossed, and one deliberate repeat.** A model line
@@ -297,7 +297,7 @@ landing in the middle of something with a very clear pickup for tomorrow
 can be a good stopping point. Landing at a frustrating and confusing,
 entangled 'deep in a recursion stack' point produces a desire to overcome
 it." So at a rung the model-facing line asks for a landing: reduce the
-stack depth, name the single next step, write the pickup item, and leave
+stack depth, name the single next step, write the hand-off, and leave
 the turn where leaving is easy. It never asks whether to stop.
 
 **The screen line is a reading, never an order.** No imperative verb, no

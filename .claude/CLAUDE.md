@@ -18,7 +18,7 @@ Where each subsystem's design lives:
 
 - Layout and delivery: README "Layout"; RUNBOOK "Where things are" indexes every operation.
 - Metrics readouts: RUNBOOK "Change what the metrics readouts show"; `hooks/metrics-live-requirements.md`.
-- Stop hook, checkpoints and pickup items: `hooks/stop-continuity-requirements.md`.
+- Stop hook, checkpoints and hand-offs: `hooks/stop-continuity-requirements.md`.
 - Config sync across machines: `docs/config-sync-strategy.md`.
 - Work items: `docs/work-item-lifecycle.md`.
 - Review depth: `docs/review-depth.md`.

@@ -1,7 +1,7 @@
 ---
 name: handoff
 disable-model-invocation: true
-description: The user's /handoff, or a hand-off the user asks for in any wording — push the branch, write the hand-off into this session's pickup item and launch a background session that runs /pickup on it, all in one turn. Never run unasked: an agent starts no session and runs handoff-start only on the user's ask in the current turn. Not for a curia sitting (that is /lastword).
+description: The user's /handoff, or a hand-off the user asks for in any wording — push the branch, write the hand-off into this session's work item and launch a background session that runs /pickup on it, all in one turn. Never run unasked: an agent starts no session and runs handoff-start only on the user's ask in the current turn. Not for a curia sitting (that is /lastword).
 ---
 
 # Hand off
@@ -37,6 +37,11 @@ EOF
 `link` is the work's home: the PR if there is one, else the issue or card,
 else the branch. Write links, not state ("#42", not "#42, CI green"). A
 session with no home hands off the same way, with the branch as the link.
+
+The item is written before the launch: the one this session holds, or a new
+one. If the launch fails it stays `ready`, and `/pickup`, scoping and grind
+all find that same one. A second hand-off updates it, until another session
+has taken it.
 
 ## 3. Close
 

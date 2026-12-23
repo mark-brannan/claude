@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for cwhat. Run: python3 bin/cwhat.test.py
+# Tests for peek. Run: python3 bin/peek.test.py
 #
 # What matters: a card or a hand-off is found by any id form a human holds;
 # the model and effort shown are the recommendation (a hand-off's body, never
@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-CW = Path(__file__).resolve().parent / "cwhat"
+CW = Path(__file__).resolve().parent / "peek"
 PARENT, CHILD, DONE = "1793905381fff197bb", "1793905382406fcc69", "1793905383aaaaaaaa"
 ASK, ASKED = "1793905390bbbbbbbb", "1793905391cccccccc"
 WAIT = "1793905392dddddddd"
@@ -96,7 +96,14 @@ class Cwhat(unittest.TestCase):
         self.assertIn(CHILD, out)
         self.assertRegex(out, r"opus\s+high\s+ready")
 
-    def test_handoff_by_session_uses_body_model_not_header(self):
+    def test_a_sessions_hand_off_is_found_by_its_id_and_shown_as_waiting(self):
+        card(self.g / "items", "1793905500dddddddd", "Finish the parser",
+             "2026-11-05T19:03:01Z cafe1234 status=open owner=agent model=sonnet effort=low\n"
+             "2026-11-05T19:03:02Z cafe1234 status=ready handoff=command")
+        self.assertIn("sonnet · low", self.run_cw("cafe1234"))
+        self.assertIn("Hand-offs waiting (1)", self.run_cw())
+
+    def test_old_pickup_file_by_session_uses_body_model_not_header(self):
         out = self.run_cw("b26633aa")
         self.assertIn("opus · medium", out)
         self.assertNotIn("fable · ", out)
@@ -104,8 +111,10 @@ class Cwhat(unittest.TestCase):
     def test_search_is_live_only_unless_all(self):
         live = self.run_cw("zebra")
         self.assertNotIn(DONE, live)
-        self.assertIn("2026-11-05T19-24-b26633aa", live)
-        self.assertIn(DONE, self.run_cw("-a", "zebra"))
+        self.assertNotIn("2026-11-05T19-24-b26633aa", live)
+        everything = self.run_cw("-a", "zebra")
+        self.assertIn(DONE, everything)
+        self.assertIn("2026-11-05T19-24-b26633aa", everything)
 
     def test_board_and_tools_run_and_write_nothing(self):
         before = sorted((p, p.stat().st_mtime) for p in self.g.rglob("*"))
