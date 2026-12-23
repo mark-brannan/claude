@@ -405,18 +405,20 @@ def report(days, now=None):
         return (name, n["prompts"], n["no_enqueue"], "/".join(str(n["r_" + k]) for k in KINDS),
                 "/".join(str(n["s_" + k]) for k in KINDS), n["f1"], n["f2"], n["only_shadow"], n["only_regex"])
 
-    out, total = [line([c for c, _ in COLUMNS])], {}
+    out, total, unmatched = [line([c for c, _ in COLUMNS])], {}, 0
     for sid, rows in sorted(sessions.items(), key=lambda kv: min(str(r["ts"]) for r in kv[1])):
         path = state.state_shard_path(f"{sd}/metrics/friction", f"{sid}.jsonl", sid)
         events = {e.get("turn_index"): e.get("type") for e in (jsonl.read(path) if os.path.exists(path) else ())
                   if isinstance(e, dict) and e.get("type") in KINDS}
         n = compare(rows, events)
+        unmatched += len(set(events) - {r.get("turn_index") for r in rows if not r.get("machine")})
         total = {k: total.get(k, 0) + v for k, v in n.items()}
         out.append(line(cells(sid[:8], n)))
     out.append(line(cells("total", total)))
     out += ["", "c/o/r: corrections/overrides/rebukes. frus 1, frus 2: mild and strong frustration, shadow only.",
             "only shadow: a contradiction or frustration the regex has no event for; only regex: the reverse.",
-            "Labelled prompts only, without those the shadow says no human typed."]
+            "Labelled prompts only, without those the shadow says no human typed.",
+            f"In no column: {unmatched} regex events in these sessions, on a prompt with no such label in the window."]
     return "\n".join(out)
 
 

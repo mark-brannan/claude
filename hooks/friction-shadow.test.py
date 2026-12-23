@@ -375,13 +375,15 @@ class Report(Case):
                                                shadow(13, "rebuke", 2, machine=True),
                                                {**shadow(17, "rebuke"), "ts": "2025-01-01T00:00:00.000Z"}]),
                           ("friction", [{"turn_index": 1, "type": "override"}, {"turn_index": 9, "type": "rebuke"},
-                                        {"turn_index": 5, "type": "self_report"}])):
+                                        {"turn_index": 5, "type": "self_report"}, {"turn_index": 13, "type": "rebuke"},
+                                        {"turn_index": 21, "type": "override"}])):
             path = self.sd / "metrics" / sub / "ab" / f"{SID}.jsonl"
             path.parent.mkdir(parents=True)
             path.write_text("".join(json.dumps(r) + "\n" for r in rows))
         lines = fs.report(7, now=fs.when.epoch("2026-01-03T00:00:00Z")).splitlines()
         self.assertEqual(lines[1].split(), ["ab12cd34", "4", "1", "0/1/1", "0/1/1", "1", "1", "2", "1"])
         self.assertEqual(lines[2].split(), ["total", *lines[1].split()[1:]])
+        self.assertIn(" 2 regex events", lines[-1])  # one on a machine's text, one on a prompt never labelled
 
     def test_an_empty_window_says_so(self):
         self.assertIn("no prompt labelled", fs.report(7))
