@@ -191,7 +191,7 @@ def prompts(path):
     # An enqueue is a prompt's own only between the prompt before it (that one's
     # enqueue, where it has one: several can wait at once) and its own record; the
     # latest there, since a prompt taken back out of the queue is enqueued again;
-# but the oldest when the next prompt is the same text, as the queue drains in order.
+    # but the oldest when the next prompt is the same text, as the queue drains in order.
     last, floor = -1, -1
     for n, p in enumerate(found):
         want, at = flat(p["prompt"]), p["at"]
