@@ -7,7 +7,7 @@
 #                         and how big Claude's queue is
 #   cwhat <id>            one card or hand-off; a card's children too.
 #                         <id> may be a card id or its first 6+ characters,
-#                         a hand-off's file name, or a session's 8 hex
+#                         a session's 8 hex, or an old pickup file's name
 #   cwhat -s <word>...    the live cards and hand-offs matching every word;
 #                         bare words that are not a subcommand search too
 #   cwhat curia [<id>]    every curia, or one (a fuzzy id): its open questions
@@ -18,11 +18,12 @@
 #   cwhat tools           the ~/.claude/bin tools worth running yourself
 #
 #   -v, --verbose         the whole brief, every row
-#   -a, --all             include done, closed and taken
+#   -a, --all             include done, closed and taken, and old pickup files
 #   --no-pager            print straight through (a pipe never pages)
 #
 # The file formats have one home each: a card is folded by work-item's own
-# fold, a hand-off read by lib/state.py's pickup reader, a decision's
+# fold, and which one is a session's hand-off is lib/handoff.py's answer; an
+# old pickup file is read by lib/state.py's reader, a decision's
 # readiness by lib/state.py's ruling_readiness, a scoping lock by scoping-lock.
 import argparse
 import importlib.machinery
@@ -43,6 +44,7 @@ HERE = Path(os.path.realpath(__file__)).parent
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 try:
+    import handoff  # noqa: E402
     import state  # noqa: E402
     import when  # noqa: E402
 except ImportError:
@@ -69,7 +71,7 @@ OWNER = {"agent": "Claude's queue", "human-ruling": "needs your decision",
 LIVE_CARD = set(WI.STATUSES) - {"done", "closed"}
 TOOLS = [  # (command, what it answers, needs the network)
     ("worklist [project]", "the agents' board view; `worklist card <id>` for one card", True),
-    ("pickup-list find <word>", "hand-offs matching a word, any status", False),
+    ("pickup-list find <word>", "queued work matching a word, any status", False),
     ("work-item show <id>", "a card's raw file: brief and every log line", False),
     ("self-check", "is the live ~/.claude the one on main, and are the hooks firing", True),
     ("spend [--by repo|day|bot]", "what the sessions cost, by PR, repo, day or hour", False),
@@ -199,6 +201,12 @@ def all_cards(full=True):
     return [card(p, full) for p in sorted(items_dir().glob("*.md"))]
 
 
+def waiting(f):
+    """An item whose hand-off no session has taken: ready, set so by one."""
+    return f["owner"] == "agent" and f["status"] == "ready" and bool(re.search(
+        r"^\S+ [0-9a-f]{8} status=ready handoff( |$)", f["path"].read_text(errors="replace"), re.M))
+
+
 def all_pickups():
     d = pickup_dir()
     return [pickup(p) for p in sorted(list(d.glob("*.md")) + list(d.glob("*/*.md")))]
@@ -217,6 +225,9 @@ def find_one(key):
     hits = sorted(d.glob(f"{name}.md")) + sorted(d.glob(f"*/{name}.md"))
     if not hits and re.fullmatch(r"[0-9a-f]{8}([0-9a-f-]{28})?", key):
         sid8 = key.replace("-", "")[:8]
+        mine = handoff.own(items_dir(), sid8)
+        if mine:
+            return [items_dir() / f"{mine['id']}.md"]
         hits = sorted(d.glob(f"*-{sid8}.md")) + sorted(d.glob(f"*/*-{sid8}.md"))
     return hits
 
@@ -312,7 +323,7 @@ def board(o, verbose, everything):
         o.say()
         o.say(o.bold(f"{OWNER[owner].capitalize()} ({len(mine)})"))
         rows(o, mine, verbose, cap=8)
-    hand = [f for f in all_pickups() if keep(f, everything)]
+    hand = [dict(f, kind="hand-off") for f in cards if waiting(f)]
     o.say()
     o.say(o.bold(f"Hand-offs waiting ({len(hand)}), newest first"))
     rows(o, hand, verbose, cap=8)
@@ -324,13 +335,12 @@ def board(o, verbose, everything):
     o.say()
     o.say(o.dim("ids: a card is 10 digits (when it was made, Unix seconds) + 8 hex, "
                 "e.g. 1793905381fff197bb;"))
-    o.say(o.dim("     a hand-off is <date>T<time>-<the session's first 8 hex>. "
-                "cwhat <id> explains either."))
+    o.say(o.dim("     a hand-off is a card a session left for the next one. cwhat <id> explains either."))
 
 
 def search(o, words, verbose, everything):
     ws = [w.lower() for w in words]
-    hits = [f for f in all_cards() + all_pickups()
+    hits = [f for f in all_cards() + (all_pickups() if everything else [])
             if keep(f, everything) and all(w in f"{f['title']} {f['brief']} {f['id']}".lower() for w in ws)]
     o.say(o.bold(f"{len(hits)} match{'es' if len(hits) != 1 else ''} for {' '.join(words)}")
           + ("" if everything else o.dim(" (live only; -a for all)")))

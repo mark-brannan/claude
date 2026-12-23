@@ -1,16 +1,16 @@
 ---
 name: pickup
-description: "Pick up a session where an earlier one left it, from the pickup item the Stop hook wrote for that session. Use when the user says \"resume\", \"pick up\", \"/pickup\", \"/pickup\" with a branch, owner/repo#n or PR URL, \"fix up this PR\", \"pick up where we left off\", or opens a session meaning to continue work rather than choose new work. Not `/resume` — that name is claimed by Claude Code's own terminal-session resume."
+description: "Pick up a session where an earlier one left it, from the work item its hand-off was written into. Use when the user says \"resume\", \"pick up\", \"/pickup\", \"/pickup\" with a branch, owner/repo#n or PR URL, \"fix up this PR\", \"pick up where we left off\", or opens a session meaning to continue work rather than choose new work. Not `/resume` — that name is claimed by Claude Code's own terminal-session resume."
 argument-hint: "[<branch> | owner/repo#n | PR URL]"
 ---
 
 # Pickup
 
 Thin by design. `pickup-list` holds the parsing and the listing; this
-skill picks an item and starts. The Stop hook writes one pickup item per
-session under the state repo's `state/global/pickup/` — machine facts
-above the `---`, the hand-off body below it — so even a session that died
-mid-work left one.
+skill picks an item and starts. A hand-off is an agent-owned work item at
+`ready`, its brief what the next session does first, written the moment it
+is given. A session that died with no PR and no hand-off is not in the list;
+its checkpoint, and any `wip/` ref, remain.
 
 A session opened this way starts **from the item, not from `worklist`**.
 Don't run `worklist`, don't survey the project, don't re-derive what to do:
@@ -22,9 +22,9 @@ already-ruled check.
 ## 0. Which form was it
 
 `/pickup owner/repo#n`, or a pull request URL, is a **PR fixup**: a branch
-with more facts on it and a clearer finish line than a pickup item has. Skip
+with more facts on it and a clearer finish line than a work item has. Skip
 §1 and §4 entirely — there is no item to pick and none to take — and go to
-§2, §3, §6 in that order. Everything else is a pickup item: §1.
+§2, §3, §6 in that order. Everything else is a work item: §1.
 
 ## 1. Read the list
 
@@ -42,15 +42,16 @@ Run `~/.claude/bin/pickup-list`.
   `worklist` is the tool for choosing new work, and the user will ask for it.
 - **One item** — take it.
 - **Several** — if the user named a branch or an id, take that item; read the
-  candidates with `pickup-list show <id>` (the `branch:` field carries the
-  branch). Otherwise print the list and ask for a one-line pick. That is the
+  candidates with `pickup-list show <id>` (the brief's `link:` names the
+  branch or its PR). Otherwise print the list and ask for a one-line pick. That is the
   one question this skill is allowed to ask.
 
-A `◆` line is a card from the board's `## Claude's`, not a session's item: its
-id is its `id:` field (its link, on a card from before ids), it has no branch,
-and the card text is the whole hand-off. A hand-off that says `card <id>` names
-one: `pickup-list show <id>` prints it, `pickup-list take <id>` claims it.
-Skip §3's checkout; the link is where the work starts.
+Every line is a work item, marked `◆`, a session's hand-off and a card alike:
+its brief is the whole hand-off. `pickup-list show <id>` prints its file,
+`pickup-list take <id>` claims it. A hand-off that says `card <id>` names
+another. When the brief names no branch and no PR, skip §3's checkout; the
+link is where the work starts. An id that starts with a date is an old
+pickup file: `show` and `take` still read it, and `find` lists it, marked `●`.
 
 A batch parent, filed by `/scoping`, carries `driver=` in its log: its brief
 is the driver's whole prompt, and the session that takes it is the driver.
@@ -130,8 +131,8 @@ grows fastest.
 Before touching anything, three lines and no more:
 
 ```
-Resuming <branch> (<repo>) — <the body's next step, verbatim>
-<the link the body names, or the item's `pr:` / `where:`>
+Resuming <branch> (<repo>) — <the brief's next step, verbatim>
+<the link the brief names, or the item's `home=`>
 Model: <model> · Effort: <effort>
 ```
 
@@ -143,13 +144,13 @@ Fixing up <owner/repo#n> — <its title>
 Model: <model> · Effort: <effort>
 ```
 
-The body's `model` and `effort` lines are the *previous* session's
+The brief's `model` and `effort` lines are the *previous* session's
 recommendation (a PR fixup reads them off the PR's hand-off prompt); with
 none, the choice is this session's own to state. If the running session is
 on something else, say so in one line — never silently.
 
 Then read the link — the PR, issue or card — for live state. The item
-names where the work is (`pr:`, `where:`, the body's link); it does not
+names where the work is (the brief's link, `home=`); it does not
 carry its state, which is stale the moment it is written.
 
 ## 3. Take your own worktree
@@ -193,8 +194,9 @@ this is the one place the claim is asked for.
 Everything handed over is on the remote. What isn't pushed isn't handed over:
 work from the pushed state and say in one line what is missing.
 
-One exception, and it is not a hand-off: when the checkpoint the item's
-`where:` names has a `## Stop-commit`
+One exception, and it is not a hand-off: when the checkpoint of the session
+that handed off (`state/global/log/auto/<first two of id>/*-<id>.md`, the id
+from the log's `handoff` line) has a `## Stop-commit`
 section naming a `wip/<session-id>` ref, the previous session ended with a dirty
 tree and the Stop hook salvaged it to that ref rather than onto the branch
 (dotfiles#285). It is a machine's snapshot of work nobody chose to publish, so
@@ -238,15 +240,15 @@ item still listed open after two sessions took it is worse than none.
 ```
 
 `pickup-list` drops it from the default view from then on; the file keeps
-the record (`--closed` shows it). On a card, `take` is a claim through
-`claim-stamp.py`, keyed by the link: a second session reads it taken, and a
+the record (`--closed` shows it). `take` is a claim in the item's own log:
+a second session reads it taken, and a
 refusal names the session that holds it. Relay that and pick again.
 
 ## 5. Then work
 
 Nothing else belongs to this skill. An item leaves the view when a session
 takes it or marks it `done`; nothing is dropped for being uncheckable, so a
-reader who wants live state follows `pr:` or `where:`.
+reader who wants live state follows its link.
 
 ## 6. The fixup contract
 

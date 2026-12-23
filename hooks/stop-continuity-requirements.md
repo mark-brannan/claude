@@ -51,9 +51,9 @@ is under Interfaces.
 - The state repo clone's git dir: `claude-state-push.lock` (job 5;
   under `${TMPDIR:-/tmp}` when there is no state repo).
 - Files under `${TMPDIR:-/tmp}`: `claude-stop-home.<pid>` (the home line, job 6 to job 9),
-  `claude-branch-home.*` (the gate's own), `claude-pickup-pr-miss.*`
-  (job 9's 10-minute miss), `claude-pickup-last.*` (job 9's last write and
-  its own mark).
+  `claude-branch-home.*` (the gate's own), `claude-pr-miss.*` (job 9's
+  10-minute miss), `claude-stop-last.*` (the time of the session's last
+  Stop and its PR, job 9).
 - Scripts called: `branch-home-gate.py --check` prints `home:<…>` or
   `unverified:<…>`, else nothing; `claim-stamp.py refresh|release`;
   `metrics-rollup.sh`. The transcript's fields are whatever
@@ -61,8 +61,7 @@ is under Interfaces.
 - The push stamp is the literal `$SR/.git/claude-last-state-push` in the
   state repo, on purpose: a worktree's git dir would not do.
 - Writes: the checkpoint and the metrics files are truncated and rewritten
-  in place; the pickup item and the verdict line go through a temp file and
-  a rename.
+  in place; the verdict line goes through a temp file and a rename.
 
 ## 1. Read the Stop
 
@@ -188,26 +187,27 @@ card; anything else refreshes it. Failures are ignored, and a session that
 never claimed pays no network call. The store's claim replaces the stamp
 (question 16).
 
-## 9. Write the pickup item
+## 9. The hand-off and the PR lookup
 
-`pickup/<start-minute>-<id8>.md`, one per session, found again by every
-Stop. A header (`status`, `updated`, `session`, `model`, `branch`, `pr`,
-`where`, `until` when present, `prompt`), `---`, then a body.
+A hand-off is an agent-owned work item at `ready` whose brief is what the
+next session does first. A command writes it when it is given
+(`handoff-start`, `pickup-list handoff`), so none waits for a Stop. The
+hook writes no `pickup/` file; `pickup-list` still reads the old ones by id.
 
-- The body becomes the last prompt only when empty or still the hook's last
-  write; a body a model wrote survives every rewrite.
-- `status` is `open` on the first Stop and whenever the prompt changes,
-  unless the item is `taken` with a hand-off body (9.7); otherwise carried.
-- The hook sets `taken` itself when its last write's hand-off stood and the
-  session has since committed, not a merge, under that hand-off's link: the
-  branch's PR, the branch, or a path in the checkout the commit touches.
-  A hand-off written over that mark opens the item again.
-- `until` is carried, never written.
-- `pr` is looked up only while `none` and once nothing is ahead of origin;
+- It goes onto the item the session has, never a second one beside it: the
+  one it holds, else its last hand-off's, else the one its Stop minted, else
+  the one homed at the PR its link names. With none of these, a new one.
+- A hand-off the last reply gave only as a fenced block is written by the
+  hook, unless the session wrote one by command. It never rewrites an item
+  the session holds: such a block is often a prompt for other work.
+- The hook claims the item for the session itself when the hand-off stood at
+  its last Stop and the session has since committed, not a merge, under that
+  hand-off's link: the branch's PR, the branch, or a path in the checkout
+  the commit touches. A hand-off written over that claim sets the item
+  `ready` again.
+- The PR is looked up only while unknown and once nothing is ahead of origin;
   it reuses the verdict's home check, and a miss is not asked again for
   10 minutes.
-
-The session's item replaces this file (questions 14, 16).
 
 ## 10. Stamp the curia floor
 
@@ -271,8 +271,8 @@ tree. The stamp records the attempt, not the success. A cloud session
 (`CLAUDE_CODE_REMOTE=true`) whose verdict is archivable skips the window.
 Two attempts, each a fetch of origin's `main` (60 s) then a push (120 s)
 of a commit built on that tip off the tree (`merge-tree --write-tree`;
-both sides' appends to one `*.jsonl` log merge as a union of lines; a
-pickup item both sides wrote keeps one side by section 9's rule: a
+both sides' appends to one `*.jsonl` log merge as a union of lines; an
+old pickup file both sides wrote keeps one side: a
 changed status over one only carried (both changed, or no common base:
 done over taken over open), a new prompt since then reopening it unless
 handed off, else the later `updated:`, origin's on a tie, and a hand-off
@@ -286,10 +286,9 @@ becomes a verdict reason; locally the commit is the promise.
 
 The session's item is one work item in `state/global/items/`, written
 through `work-item`. It replaces the pickup item, the claim stamp, the
-checkpoint's `## Resume` carry and the curia floor (question 16); once the
-hook writes items, `pickup/` is retired (question 14). Until item 5
-retires them, the hook writes the pickup file, the stamp and the floor as
-well (scoping item 3).
+checkpoint's `## Resume` carry and the curia floor (question 16); `pickup/`
+is retired (question 14). Until item 5 retires them, the hook writes the
+stamp and the floor as well (scoping item 3).
 
 Session records are not work items: a record of a session with nothing
 continuing never becomes a card, and its trail is the checkpoint and log
@@ -302,30 +301,30 @@ one-entry-point curia's bias for not losing the trail).
   scoping item 3's reading, accepted at the yes).
 - A session that holds no claimed item touches the board only in two ways
   (easy-grind curia, 2026-11-06):
-  - **Through the PR's one item, when a PR exists**: the session's PR, or
-    the PR its hand-off links. The hook finds the item whose `home=` is
-    that PR (`work-item by-home --all`) and writes the session's line onto
+  - **Through the PR's one item, when a PR exists**: the hook finds the
+    item whose `home=` is the session's PR and writes the session's line onto
     it when it is open, nothing when it is done or closed; only when there
     is none does it mint one with that home. One item per PR, never a second.
-  - **When the session states that work continues**: it mints at the first
-    Stop that sees the statement. Today the statement is a hand-off the
-    session wrote over its pickup item's default body (the handoff skill),
-    the item open, or already taken by the session the launch started.
+  - **When the session states that work continues**: the statement is a
+    hand-off, and the hand-off is the item (section 9). The hook mints
+    nothing beside it, whether it still waits or another session holds it.
   - Neither: no item.
 - A later Stop of the session that writes writes onto the same item,
   never a new one; how often it writes is open (below). The hook's
   hand-off is the item's log entry (question 14, pen).
 - The item is created `open`, never `ready` (pen); the hook writes no
-  `ready` line on it (pencil, scoping item 3).
-- The hook never claims the item. A session that takes it up logs `ready`,
+  `ready` line on it (pencil, scoping item 3) unless it writes a hand-off
+  there (section 9).
+- The hook never claims the item, a session's own hand-off apart (section 9).
+  A session that takes it up logs `ready`,
   then `claimed` (`docs/work-item-lifecycle.md`): `open` never goes
   straight to `claimed`.
-- Its brief is written once, at the mint, from the hand-off's first line
-  where the session wrote one, else the prompt's (job 9's default body),
-  and never rewritten; its home is the session's PR,
+- Its brief is written once, at the mint, from the prompt's first line, and
+  only a hand-off rewrites it; its home is the session's PR,
   `home=<owner/repo#n>`, once there is one (pencil, question 13).
-- The brief carries one link; the store refuses a brief without one. Which
-  link, when the session has no PR yet, is open (below).
+- The brief carries one link; the store refuses a brief without one. A
+  mint's is the PR. A hand-off with no link the store accepts gets its
+  branch's page, else its repo's, else the session's checkpoint.
 - A second mint of the same id is refused by the store and never retried
   under a fresh id (pen).
 - The write lands before job 12, so the same Stop commits it.
@@ -341,10 +340,6 @@ on them.
 
 - What a failed transcript parse (job 1) should still do. Today it skips
   every later job, the state commit included.
-- Which link a minted item carries before the session has a PR. The store
-  accepts an http link, `owner/repo#n`, or a markdown link into `log/`, so
-  the session's checkpoint is available at the first Stop; item 3 takes a
-  default and names it in its PR.
 - How often the hook writes onto the item. Stop fires every turn.
 - Which item a session writes after it mints one and then claims another.
 - The owner of a minted item.
@@ -419,16 +414,22 @@ test asserts each. A Given with `or` is two fixtures sharing the Then.
 | 7.15 | `CLAUDE_STOP_COMMIT=off`, a dirty tree | Stop | no commit, no `## Stop-commit` note | code |
 | 8.1 | archivable, the session holds a stamp | Stop | `claim-stamp.py release` for this session | code |
 | 8.2 | not archivable, the session holds a stamp | Stop | `claim-stamp.py refresh` for this session | code |
-| 9.1 | a fresh session | Stop | one `pickup/<start-minute>-<id8>.md`, `status: open`, body the last prompt | test |
-| 9.2 | a body a model wrote | Stop again | the body survives | test |
-| 9.3 | an `until:` header; or none | Stop again | carried; or no `until:` line | test |
-| 9.4 | `status: done`, the prompt unchanged | Stop again | still `done` | test |
-| 9.5 | the hook's own body, a new prompt | Stop again | body is the new prompt, `status: open` | test |
-| 9.6 | `pr: none`, nothing ahead, a lookup missed under 10 minutes ago | Stop | no `gh` call | code |
-| 9.7 | `status: taken`, a hand-off body, a new prompt | Stop again | still `taken`, the body kept | test |
-| 9.8 | the last Stop's hand-off stood, a commit since under its link | Stop | `status: taken`, the checkpoint says why | test |
-| 9.9 | 9.8, then a new hand-off written over it | Stop again | `status: open` | test |
-| 9.10 | taken by `pickup-list take`, the body changes | Stop again | still `taken` | test |
+| ~~9.1~~ | ~~a fresh session~~ | ~~Stop~~ | ~~one `pickup/<start-minute>-<id8>.md`, `status: open`, body the last prompt~~ | 9.11 |
+| ~~9.2~~ | ~~a body a model wrote~~ | ~~Stop again~~ | ~~the body survives~~ | 9.12 |
+| ~~9.3~~ | ~~an `until:` header; or none~~ | ~~Stop again~~ | ~~carried; or no `until:` line~~ | 9.11 |
+| ~~9.4~~ | ~~`status: done`, the prompt unchanged~~ | ~~Stop again~~ | ~~still `done`~~ | 9.11 |
+| ~~9.5~~ | ~~the hook's own body, a new prompt~~ | ~~Stop again~~ | ~~body is the new prompt, `status: open`~~ | 9.11 |
+| 9.6 | no PR known, nothing ahead, a lookup missed under 10 minutes ago | Stop | no `gh` call | code |
+| ~~9.7~~ | ~~`status: taken`, a hand-off body, a new prompt~~ | ~~Stop again~~ | ~~still `taken`, the body kept~~ | 14.15 |
+| ~~9.8~~ | ~~the last Stop's hand-off stood, a commit since under its link~~ | ~~Stop~~ | ~~`status: taken`, the checkpoint says why~~ | 9.15 |
+| ~~9.9~~ | ~~9.8, then a new hand-off written over it~~ | ~~Stop again~~ | ~~`status: open`~~ | 9.16 |
+| ~~9.10~~ | ~~taken by `pickup-list take`, the body changes~~ | ~~Stop again~~ | ~~still `taken`~~ | 14.15 |
+| 9.11 | any session | Stop | no file written under `pickup/` | test |
+| 9.12 | a hand-off written by command in the session's first turn | Stop | its item keeps the brief and stays `ready`; nothing minted beside it | test |
+| 9.13 | a hand-off only in the last reply's fenced block | Stop | an item at `ready` with the block as its brief; the checkpoint names it | code |
+| 9.14 | 9.13, and the session holds an item | Stop | the held item is unchanged | test |
+| 9.15 | a hand-off that stood at the last Stop, a commit since under its link | Stop | this session claims its item; the checkpoint says why | code |
+| 9.16 | 9.15 | the session writes a new hand-off | the same item, `ready` | code |
 | 10.1 | a prompt naming `confer <id>`, its digest exists | Stop | one floor block closing `## Where this stands`; text above unchanged | test |
 | 10.2 | 10.1 | Stop again | one block, never two | test |
 | 10.3 | 10.1 | Stop again | the digest is byte-identical to after the first Stop | card 1790975613f676e0a7 |
@@ -453,14 +454,16 @@ test asserts each. A Given with `or` is two fixtures sharing the Then.
 | 14.1 | a session with no item, on a PR no open item is homed at | first Stop | one new item; its first log line `status=open` from this session | test |
 | 14.2 | 14.1 | a later Stop that writes | it writes the same item; no second item is minted | test |
 | 14.3 | a session that claimed an item with `work-item claim` | Stop | that item gets this session's line; nothing minted | test |
-| 14.4 | a minted item | any Stop | no `status=ready` line from the hook | test |
+| 14.4 | a minted item, no hand-off | any Stop | no `status=ready` line from the hook | test |
 | 14.5 | the session's branch has an open PR | Stop | the item carries `home=<owner/repo#n>` | test |
-| 14.6 | a fresh session | first Stop | the minted item's brief is the hand-off's first line where the session wrote one, else the prompt's; later Stops leave it unchanged | test |
+| 14.6 | a fresh session | first Stop | the minted item's brief is the prompt's first line; later Stops leave it unchanged | test |
 | 14.7 | the store refuses the write, or `work-item` crashes | Stop | the state commit is made; exit 0 | test |
 | 14.8 | a fresh session on a PR | first Stop | the item is in that Stop's state commit | test |
 | 14.9 | the hook writes items and the duplicates are retired | Stop | no `pickup/` file, no claim-stamp call, no floor block, no `## Resume` carry | item 5 |
-| 14.10 | an open item homed at the session's PR, or at the PR its hand-off links | Stop | that item gets this session's `stop` line; nothing minted | test |
+| 14.10 | an open item homed at the session's PR | Stop | that item gets this session's `stop` line; nothing minted | test |
 | 14.13 | the item homed at the session's PR is done or closed | Stop | nothing written, nothing minted | test |
 | 14.11 | no PR, no claimed item, no hand-off | Stop | no item; the checkpoint says why | test |
-| 14.12 | 14.11, then the session writes a hand-off into its pickup item | the next Stop | one new item, its brief linking the checkpoint | test |
-| 14.14 | a hand-off body and `status: taken`, as `handoff-start` leaves it | Stop | one new item, as 14.12 | test |
+| ~~14.12~~ | ~~14.11, then the session writes a hand-off into its pickup item~~ | ~~the next Stop~~ | ~~one new item, its brief linking the checkpoint~~ | 9.12 |
+| ~~14.14~~ | ~~a hand-off body and `status: taken`, as `handoff-start` leaves it~~ | ~~Stop~~ | ~~one new item, as 14.12~~ | 14.15 |
+| 14.15 | the next session holds the hand-off's item, as `handoff-start` leaves it | Stop | that item is unchanged; nothing minted | test |
+| 14.16 | an item homed at the PR a hand-off links | the hand-off is written | it goes onto that item; no second one | code |
