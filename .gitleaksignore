@@ -1,0 +1,2 @@
+# An invented value in a test, on a branch commit the scan still walks.
+f48ec9259802d3809af31301fbde08e35dcf5c64:hooks/friction-shadow.test.py:generic-api-key:214

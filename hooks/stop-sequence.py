@@ -18,6 +18,10 @@ same question two ways in one Stop. In sequence there is one verdict:
 stop-continuity.py writes it to the metrics record, and metrics-live.py reads
 it back, refusing one older than STOP_VERDICT_SINCE, the moment this started.
 
+Last, once the readout is out, friction-shadow.py is started and left to run
+on its own: it labels the turn's prompt with a model call no Stop waits for.
+What it writes rides the next Stop's commit.
+
 Fails open, like both hooks it runs: a timeout or crash in the first still
 lets the second speak, and the second then reports that no verdict came.
 Only metrics-live.py's stdout is passed through; it is the one that emits
@@ -98,6 +102,25 @@ def session_of(payload):
         return ""
 
 
+def shadow(payload):
+    path = os.path.join(HOOK_DIR, "friction-shadow.py")
+    if os.environ.get("FRICTION_SHADOW") == "off" or not os.path.exists(path):  # its own model call; a cloud VM
+        return
+    try:
+        event = json.loads(payload)
+        sid, transcript = event.get("session_id"), event.get("transcript_path")
+        if sid and transcript:
+            subprocess.Popen(["python3", path, "--session", str(sid), "--transcript", str(transcript)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+    except (OSError, ValueError, AttributeError) as e:
+        try:
+            import hooktrace
+            hooktrace.trace("stop-sequence", "friction-shadow", e, session_of(payload), "Stop", once=True)
+        except Exception:  # noqa: BLE001 -- nothing left to say it with
+            pass
+
+
 def main():
     payload = sys.stdin.buffer.read()
     since = str(int(time.time()))
@@ -113,6 +136,8 @@ def main():
     out = run(["python3", os.path.join(HOOK_DIR, "metrics-live.py"), "stop", "0", "show"],
               payload, READOUT_SECS, env=env, keep_stdout=True)
     sys.stdout.buffer.write(out or b"")
+    sys.stdout.flush()
+    shadow(payload)
     return 0
 
 

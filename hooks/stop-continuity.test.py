@@ -91,6 +91,7 @@ class World:
         self.base = dict(os.environ, HOME=str(self.HOME), TMPDIR=str(self.TMPDIR),
                          GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
                          CLAUDE_STOP_COMMIT="off",  # the salvage commit is not under test
+                         FRICTION_SHADOW="off",  # stop-sequence.py would start a real model call
                          # A state dir that is deliberately NOT a git repo:
                          # state_is_repo is false, so the hook stops before the
                          # commit-and-push section and the verdict written by the

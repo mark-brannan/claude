@@ -123,6 +123,7 @@ lib/thread_answer.py
 lib/sign_reply.py
 lib/when.py
 lib/jsonl.py
+lib/redaction.py
 lib/handoff.py
 lib/hookio.py
 lib/atomic.py
