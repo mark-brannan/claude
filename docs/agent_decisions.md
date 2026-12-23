@@ -1583,3 +1583,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261223t062606z
 - Four local redaction patterns stay beside gitleaks' rules Undo: delete them from EXTRA in lib/redaction.py ([#716](https://github.com/mark-brannan/claude/pull/716))
+
+### 20261223t062610z
+- Tokens cut short are no longer redacted Undo: add the short prefixes to EXTRA in lib/redaction.py ([#716](https://github.com/mark-brannan/claude/pull/716))
