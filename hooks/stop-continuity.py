@@ -7,7 +7,7 @@ only fires when someone says "wrap up" loses every session that ends any
 other way, which on an ephemeral cloud container is most of them. So this
 runs unconditionally on Stop and needs nothing from the conversation.
 
-It writes eight things, all derived from the transcript and from git:
+It writes seven things, all derived from the transcript and from git:
 (each <dir>/<id>.* below sits in <dir>/<first two of id>/; lib/state.py
 state_shard_path)
   metrics/sessions/<id>.json    cost and shape of the session
@@ -19,7 +19,6 @@ state_shard_path)
   metrics/critical-review/<id>.jsonl  each /critical-review typed, its cost
                                  and outcome, via lib/critical_review.py
   log/auto/<date>-<repo>-<id>.md  a resumable checkpoint the next session reads
-  pickup/<start>-<id>.md        this session's pickup item, which /pickup reads
   items/<id>.md                 this session's work item, via stop-item.py
   curia/<id>/digest.md          a floor stamped on any curia digest the
                                  session touched
@@ -523,11 +522,10 @@ class Stop:
         self.verdict = ""
         self.held_noted = False
         self.reasons = None  # archivable's answer, cached across set_verdict calls
-        self.home = None     # and the home line it read, for the pickup item
-        self.pi_branch_line = "none"
-        self.pi_pr = "none"
-        self.handoff = ""    # the hand-off a model wrote into the pickup item
-        self.until = ""      # and the until: its header carries
+        self.home = None     # and the home line it read, for the PR lookup
+        self.branch_line = "none"
+        self.pr = "none"
+        self.last = {}       # what this session's last Stop left: its time and the PR
 
     def s(self, *keys, default=""):
         """$(printf '%s' "$metrics" | jq -r '.session.<keys> // <default>')"""
@@ -669,7 +667,8 @@ class Stop:
             quiet([sys.executable, cs, verb, "-C", self.work_root, sid])
 
         self.work_home()
-        self.pickup_item()
+        self.branch_and_pr()
+        self.hand_off()
         self.session_item()
         self.curia_digests()
         self.state_repo_commit()
@@ -1122,7 +1121,7 @@ class Stop:
                  f"local only; `{work_branch}` is untouched")
 
     # ------------------------------------------------------- the work's home
-    # The repo the pickup item and the session's item name: a session that
+    # The repo the session's item and its hand-off name: a session that
     # ends in the state repo, having worked elsewhere, is recorded where it
     # last worked.
     def work_home(self):
@@ -1134,172 +1133,84 @@ class Stop:
                 self.pick_root, self.pick_repo = top, basename(top)
                 self.pick_branch = git("-C", top, "rev-parse", "--abbrev-ref", "HEAD")[1]
 
-    # ------------------------------------------------------- the pickup item
-    # One item per session in pickup/, which /pickup reads in place of the
-    # old checkpoint resume block (dotfiles#110). The resume block depended
-    # on a model remembering to write it, and a session that ends any other
-    # way -- context ceiling, a closed laptop, a reaped container -- hands
-    # off to nobody. This needs nothing from the model: status, branch
-    # state, PR, model and the first line of the last user prompt are all
-    # machine facts, and `pickup-list` shows them newest first. The body is
-    # the hand-off a model may write over the hook's default (the prompt
-    # line); on later Stops the hook only replaces a body that still reads
-    # exactly as it last set it, so an edited body survives every rewrite and
-    # the model never has to flag that it edited.
-    #
-    # The id is the session's start minute plus its short id, so every Stop
-    # of a session finds the same file and two sessions never share one.
-    # `pr:` is looked up only while empty and only once the branch is on
-    # origin (a PR cannot exist before that), and a miss is cached ten
-    # minutes so a pushed branch with no PR does not pay a gh call every turn.
-    def pickup_item(self):
-        sid, work_root, SR = self.sid, self.pick_root, state.state_repo()
-        d = f"{self.SD}/pickup"
+    # ---------------------------------------------- the branch line and the PR
+    # What the curia floor and the session's item name: the branch with its
+    # ahead and dirty state, and its PR. The PR is looked up only while
+    # unknown and only once the branch is on origin (a PR cannot exist before
+    # that), and a miss is cached ten minutes so a pushed branch with no PR
+    # does not pay a gh call every turn.
+    def branch_and_pr(self):
+        work_root = self.pick_root
+        self.last_path = f"{tmpdir()}/claude-stop-last.{tr_name(self.sid)}"
         try:
-            os.makedirs(d, exist_ok=True)
-        except OSError:
-            return
-        start = self.s("started_at") or self.now
-        stamp = re.sub(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}):([0-9]{2}).*", r"\1T\2-\3",
-                       start, flags=re.M)
-        f = f"{d}/{sub(stamp)}-{sid[:8]}.md"
-        prompt = self.s("last_prompt")
-
-        old_prompt = old_body = old_status = old_pr = old_until = old_updated = ""
-        if os.path.isfile(f):
-            try:
-                lines = records(read(f))
-            except OSError:
-                lines = []
-
-            def first(key):
-                return next((ln[len(key):] for ln in lines if ln.startswith(key)), "")
-            old_prompt, old_status, old_pr = first("prompt: "), first("status: "), first("pr: ")
-            old_updated = first("updated: ")
-            # Header only: a hand-off body may well hold a line starting "until: ".
-            for ln in lines:
-                if ln == "---":
-                    break
-                if ln.startswith("until: "):
-                    old_until = ln[len("until: "):]
-                    break
-            if "---" in lines:
-                old_body = sub("".join(ln + "\n" for ln in lines[lines.index("---") + 1:]))
-
-        # What the last Stop wrote, kept beside the item: whether the item is
-        # still as the hook left it, and whether its taken status is the
-        # hook's own mark (below) rather than a session's take.
-        last = f"{tmpdir()}/claude-pickup-last.{tr_name(sid)}"
-        try:
-            was = json.loads(read(last))
-            was = was if isinstance(was, dict) else {}
+            self.last = json.loads(read(self.last_path))
+            self.last = self.last if isinstance(self.last, dict) else {}
         except (OSError, ValueError):
-            was = {}
-        untouched = bool(old_updated) and was.get("updated") == old_updated
-        stood = untouched and str(was.get("body", "")).strip() == old_body.strip()
-        worked = old_status == "taken" and untouched and was.get("worked") is True
-
-        # A hand-off the last reply gave as a fence is the body while the body
-        # is still the hook's own write: the prompt, or the fence it last took.
-        took = f"{tmpdir()}/claude-pickup-fence.{tr_name(sid)}"
-        live = old_status != "taken" or worked
+            self.last = {}
+        self.pr = str(self.last.get("pr") or "none")
+        if not work_root:
+            return
+        ust = state.unpushed_state(work_root, self.pick_branch)
+        if ust.startswith("ahead "):
+            ust_desc = f"{ust[len('ahead '):]} ahead"
+        else:
+            ust_desc = {"never-pushed": "never pushed", "safe": "nothing ahead"}.get(ust, "ahead unknown")
+        dirty = "dirty" if state.dirty_paths(work_root).rstrip("\n") else "clean"
+        self.branch_line = f"{self.pick_repo} {self.pick_branch} ({ust_desc}, {dirty})"
+        miss = f"{tmpdir()}/claude-pr-miss.{tr_name(self.sid)}"
+        gate = f"{HOOK_DIR}/branch-home-gate.py"
         try:
-            mine = live and old_body.strip() and read(took).strip() == old_body.strip()
+            fresh_miss = time.time() - os.stat(miss).st_mtime < 600
         except OSError:
-            mine = False
-        body = old_body
-        if not body.translate({ord(c): None for c in WS_ASCII}) or body == old_prompt or mine:
-            body = prompt
-        fence = handoff_fence(last_reply(self.tp)) if live and body == prompt else ""
-        if fence:
-            body = fence
+            fresh_miss = False
+        if self.pr != "none" or ust != "ahead 0" or not os.access(gate, os.X_OK) or fresh_miss:
+            return
+        # The verdict's own home check (archivable, lib/state.py) kept its
+        # line; reuse it rather than paying the gh round trip twice in one Stop.
+        home = (self.home if work_root == self.work_root else "") \
+            or cap([sys.executable, gate, "--check", work_root])[1]
+        if home.startswith("home: https://"):
+            found = [m.group(0) for ln in home.split("\n")
+                     if (m := re.match(r"https://[^ ]+", ln.removeprefix("home: ")))]
+            self.pr = "\n".join(found) or "none"
+        else:
             try:
-                write(took, fence)
+                write(miss, "")
             except OSError:
                 pass
-        status = old_status
-        # A new prompt reopens a session's item: the last thing talked about
-        # is what the next session picks up, whatever the item said before.
-        # A taken hand-off stays taken: its next session already runs, and the
-        # turn that launched it is itself a new prompt.
-        handed_off = old_status == "taken" and old_body.strip() != old_prompt.strip()
-        if not status or (prompt != old_prompt and not handed_off):
-            status = "open"
-        # A hand-off written over one the hook marked taken (below) is a new
-        # one, and opens the item again.
-        if worked and body.strip() != str(was.get("body", "")).strip():
-            status, worked = "open", False
-        # A session states that work continues by writing a hand-off over the
-        # hook's default body (the handoff skill); the session's item reads it
-        # (requirements section 14).
-        self.handoff = body if status in ("open", "taken") and body.strip() != prompt.strip() else ""
 
-        self.pi_pr = old_pr or "none"
-        if work_root:
-            ust = state.unpushed_state(work_root, self.pick_branch)
-            if ust.startswith("ahead "):
-                ust_desc = f"{ust[len('ahead '):]} ahead"
-            else:
-                ust_desc = {"never-pushed": "never pushed", "safe": "nothing ahead"}.get(ust, "ahead unknown")
-            dirty = "dirty" if state.dirty_paths(work_root).rstrip("\n") else "clean"
-            self.pi_branch_line = f"{self.pick_repo} {self.pick_branch} ({ust_desc}, {dirty})"
-            miss = f"{tmpdir()}/claude-pickup-pr-miss.{tr_name(sid)}"
-            gate = f"{HOOK_DIR}/branch-home-gate.py"
-            try:
-                fresh_miss = time.time() - os.stat(miss).st_mtime < 600
-            except OSError:
-                fresh_miss = False
-            if self.pi_pr == "none" and ust == "ahead 0" and os.access(gate, os.X_OK) and not fresh_miss:
-                # The verdict's own home check (archivable, lib/state.py) kept
-                # its line; reuse it rather than paying the gh round trip
-                # twice in one Stop.
-                home = (self.home if work_root == self.work_root else "") \
-                    or cap([sys.executable, gate, "--check", work_root])[1]
-                if home.startswith("home: https://"):
-                    found = []
-                    for ln in home.split("\n"):
-                        mt = re.match(r"https://[^ ]+", ln[len("home: "):] if ln.startswith("home: ") else ln)
-                        if mt:
-                            found.append(mt.group(0))
-                    self.pi_pr = "\n".join(found)
-                else:
-                    try:
-                        write(miss, "")
-                    except OSError:
-                        pass
-                self.pi_pr = self.pi_pr or "none"
-
-        # A session that does its own hand-off's work takes the item, or a
-        # second session picks the same work up (card 179093046079e60170):
-        # the hand-off stood unchanged since the last Stop, and since then
-        # this checkout committed under its link. After the PR lookup, so a
-        # link to the branch's PR is known as this branch's.
-        if status == "open" and stood and body == old_body and body.strip() != prompt.strip() \
-                and self.committed_under(body, old_updated):
-            status, worked = "taken", True
-            append(self.ckpt, "\n## Pickup item\n\ntaken: this session committed under its own hand-off's link\n")
-
-        # From the state repo's root, so the path resolves in it as written.
-        base = (SR or self.SD).rstrip("/") + "/"
-        where = self.ckpt[len(base):] if self.ckpt.startswith(base) else self.ckpt
-        text = (f"status: {status}\nupdated: {self.now}\nsession: {sid}\nmodel: {self.s('model', default='?')}\n"
-                f"branch: {self.pi_branch_line}\npr: {self.pi_pr}\nwhere: {where}\n")
-        # until: is written by a model or the user (a date, an event or a
-        # PR/issue link); the hook only carries it across rewrites, and writes
-        # no empty line for an item that has none.
-        if old_until:
-            text += f"until: {old_until}\n"
-        self.until = old_until
-        text += f"prompt: {prompt}\n---\n{body}\n"
-        tmp = f"{f}.{os.getpid()}"
+    # ------------------------------------------------------------ the hand-off
+    # A hand-off is written by command (lib/handoff.py). Two things are left
+    # to the Stop, and each says what it did in the checkpoint:
+    #   - a hand-off the last reply gave only as a fence is written, unless
+    #     the session wrote one by command. It never rewrites the item the
+    #     session holds: a fence is often a prompt for some other work.
+    #   - a session that does its own hand-off's work claims the item, or a
+    #     second session picks the same work up (card 179093046079e60170):
+    #     the hand-off stood at the last Stop, and since then this checkout
+    #     committed under its link.
+    # It fails open: a refusal is a line in the checkpoint.
+    def hand_off(self):
+        import handoff as ho
+        items, sid8, since = f"{self.SD}/items", ho.sid8_of(self.sid), str(self.last.get("at") or "")
         try:
-            write(tmp, text)
-            os.replace(tmp, f)
-        except OSError:
-            rm_f(tmp)
-            return
+            last = ho.handed(items, sid8) if sid8 else None
+            said = ""
+            fence = handoff_fence(last_reply(self.tp)) if sid8 else ""
+            if fence and not (last and (last["by"] != "stop" or ho.brief_lines(fence) in last["brief"])):
+                item = ho.write(self.sid, items, fence, held=False, by="stop", root=self.pick_root,
+                                repo=self.pick_repo, model=self.s("model"))
+                said = f"{item}: written from the last reply"
+            elif last and last["status"] == "ready" and since and last["at"] <= since \
+                    and self.committed_under(last["brief"], since):
+                ho.work_item(ho.env_for(self.sid, items), "claim", last["id"])
+                said = f"{last['id']} claimed: this session committed under its own hand-off's link"
+        except Exception as e:  # noqa: BLE001 -- a crash here never fails the Stop
+            said = f"failed: {e if isinstance(e, ho.Failed) else f'{type(e).__name__}: {e}'}"
+        if said:
+            append(self.ckpt, f"\n## Hand-off\n\n{said}\n")
         try:
-            write(last, json.dumps({"updated": self.now, "body": body, "worked": worked and status == "taken"}))
+            write(self.last_path, json.dumps({"at": self.now, "pr": self.pr}))
         except OSError:
             pass
 
@@ -1352,7 +1263,7 @@ class Stop:
         if not link:
             return None
         pr = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)", link)
-        for u in self.pi_pr.split("\n"):
+        for u in self.pr.split("\n"):
             mine = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$", u.strip())
             if mine and (link == f"{mine.group(1)}#{mine.group(2)}"
                          or (pr and (pr.group(1).lower(), pr.group(2)) == (mine.group(1).lower(), mine.group(2)))):
@@ -1378,29 +1289,25 @@ class Stop:
 
     # ------------------------------------------------------- the session's item
     # The session's record as one work item in items/ (requirements section
-    # 14): written onto the item it claimed, or its PR's one item, or minted
-    # once the session states that work continues; a session with neither
-    # gets no item. Before the state commit below, so this Stop commits it. The deciding is
+    # 14): written onto the item it claimed or handed off, or its PR's one
+    # item; a session with none of them gets no item. Before the state commit below, so this Stop commits it. The deciding is
     # stop-item.py's; every write goes through bin/work-item. It fails open:
-    # its one outcome line, or why it did not run, goes in the checkpoint,
-    # and the pickup item above stands either way.
+    # its one outcome line, or why it did not run, goes in the checkpoint.
     # --name=value, not --name value: a prompt of one dash-led word ("-h")
     # would otherwise be read as a flag, and argparse refuses the whole call.
     def session_item(self):
         si_out = bounded(["python3", f"{HOOK_DIR}/stop-item.py", f"--session={self.sid}",
-                          f"--items={self.SD}/items", f"--pr={self.pi_pr}", f"--checkpoint={self.ckpt}",
+                          f"--items={self.SD}/items", f"--pr={self.pr}", f"--checkpoint={self.ckpt}",
                           f"--work-root={self.pick_root}", f"--repo={self.pick_repo}",
                           f"--prompt={self.s('last_prompt')}",
-                          f"--model={self.s('model')}", f"--handoff={self.handoff}",
-                          f"--until={self.until}"], 60, capture=True)[1]
+                          f"--model={self.s('model')}"], 60, capture=True)[1]
         append(self.ckpt, f"\n## Session item\n\n{si_out or 'failed: stop-item.py did not run'}\n")
 
     # ------------------------------------------------------- curia digests
     # A session that touched a curia -- a state/global/curia/<id> path, a
     # `/curia <id>` or `confer <id>` in the transcript -- leaves the machine
     # floor on that curia's digest.md, so a sitting that dies any way at all
-    # still hands off. One write per Stop, under the pickup item's
-    # body-ownership protocol: a floor block at the end of the file (last
+    # still hands off. One write per Stop: a floor block at the end of the file (last
     # touched, branch, PR), hook-owned by its markers, model text above it
     # untouched. The user's words are not written here: curia-roll.py
     # appends them to the curia's roll.md, and digest.md refers to them by
@@ -1423,7 +1330,7 @@ class Stop:
             out = "".join(ln + "\n" for ln in lines) + ("\n" if lines else "")
             out += ("<!-- floor: stop-continuity.py; text above survives, this block does not -->\n"
                     f"- last touched: {awk_v(self.now)} · session {awk_v(self.sid[:8])} · {awk_v(model)}\n"
-                    f"- branch: {awk_v(self.pi_branch_line)} · pr: {awk_v(self.pi_pr)}\n"
+                    f"- branch: {awk_v(self.branch_line)} · pr: {awk_v(self.pr)}\n"
                     "<!-- /floor -->\n")
             write(tmp, out)
             os.replace(tmp, t)

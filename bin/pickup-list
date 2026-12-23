@@ -1,38 +1,31 @@
 #!/bin/sh
-# pickup-list -- the pickup items across every session and the agent's ready
-# work items, newest first, plus the agora docket count.
+# pickup-list -- the agent's ready work items, a session's hand-off among
+# them, newest first, plus the agora docket count.
 #
 # Why: a hand-off that lives in a chat, a prose prompt or a block a model
 # had to remember to write is lost the moment the session ends any other
-# way. The Stop hook (stop-continuity.py) writes one pickup item per
-# session under state/global/pickup/, every Stop, from the transcript and
-# git alone; the body is the hand-off a model may write over the hook's
-# default, and an edited body survives every rewrite. This is the view
-# over those items. Questions for the user are the human-ruling items
-# (the agora's docket) and are only counted here; the user's words
-# live in each curia's roll.md, written by a hook, and are not listed.
+# way. A hand-off is a work item (docs/work-item-lifecycle.md), written by
+# lib/handoff.py, and this is the view over the ones that wait. Questions
+# for the user are the human-ruling items (the agora's docket) and are only
+# counted here; the user's words live in each curia's roll.md, written by a
+# hook, and are not listed.
 #
-#   pickup-list                 open items, newest first, top five
-#   pickup-list --all           every open item
+#   pickup-list                 ready items, newest first, top five
+#   pickup-list --all           every ready item
 #   pickup-list --oldest        oldest first
-#   pickup-list --closed        include taken and done items
-#   pickup-list find <word>     items whose text or fields match (any status)
-#   pickup-list own <sid8>      the id of the item a session's Stop hook wrote, no listing
-#   pickup-list show <id>       the item file
-#   pickup-list take <id>       mark an item taken (a session picked it up),
-#                               and every open item naming the same link
-#   pickup-list done|open <id>  set an item's status
-#   pickup-list handoff <id>    replace the body (below the first `---` line) with stdin,
-#                               the header kept byte for byte; refuses a card id, an empty
-#                               stdin, a file with no `---`
-#   pickup-list take|open <card> [<sid>]  claim or release a card by its id or link
-#                                         (an item in items/ through work-item)
-#   pickup-list show <card id>  the card, any section, and its claims
+#   pickup-list --closed        include taken items
+#   pickup-list find <word>     items whose text or fields match (any status), old pickup files too
+#   pickup-list own <sid8>      the id of a session's item: held, handed off or minted; no listing
+#   pickup-list show <id>       the item, its brief and its log
+#   pickup-list take|open <id> [<sid>]  claim an item, or release it
+#   pickup-list handoff [--new] [<id>]  write the hand-off on stdin into this session's item
+#                               and set it ready; prints the item's id. --new writes a
+#                               second item, <id> names one
+#   pickup-list show|take|done|open <old id>  the same on a pickup file of before the items
 #
-# One file per item, written by each session's own Stop hook, so parallel
-# sessions never conflict on push. Nothing here drops an item because it
-# could not be checked: liveness is what the writer recorded, and a reader
-# who wants the live state follows `where:` or `pr:`.
+# The old ids are the files under state/global/pickup/, one per session,
+# which nothing writes any more: read here by id or by `find`, never listed.
+# Taking one takes every open file naming the same link.
 #
 # CONVENIENCE: exit 0 on every read, except a store that cannot be read
 # (work-item or python3 failing): `Pickup: BROKEN STORE -- <cause>` on stdout
@@ -54,6 +47,7 @@ done
 [ -n "$state_py" ] || { printf 'pickup-list: lib/state.py not found\n' >&2; exit 1; }
 st() { python3 "$state_py" "$@"; }
 HOOK_DIR=$(dirname "$state_py")/../hooks; export HOOK_DIR
+HOFF=$(dirname "$state_py")/handoff.py
 
 # prime_rows -- list the store once into $ITEM_ROWS_FILE for every later
 # state.py call; when it cannot be read, $store_err is the cause and every
@@ -114,9 +108,10 @@ if [ "$card" = 1 ]; then
     prime_rows
     [ -z "$store_err" ] || { printf 'pickup-list %s: BROKEN STORE -- %s\n' "$cmd" "$store_err" >&2; exit 1; }
     if [ "$cmd" = show ] && [ "$is_id" = 1 ]; then
-      # any section: a ruling or click-work card is shown, never taken
-      c=$(st board_card "$handle") || { printf 'pickup-list: no item %s in the store\n' "$handle" >&2; exit 1; }
-      c=$(printf '%s\n' "$c" | cut -f3-)
+      # as written, whoever owns it: a hand-off's lines and its log's claims
+      f="$(st items_dir)/$handle.md"
+      [ -f "$f" ] || { printf 'pickup-list: no item %s in the store\n' "$handle" >&2; exit 1; }
+      cat "$f"; exit 0
     else
       c=$(card_text "$handle") || { printf 'pickup-list: no agent item with id or link %s\n' "$handle" >&2; exit 1; }
     fi
@@ -170,32 +165,16 @@ case "$cmd" in
     exit 0 ;;
   own)
     case "${2:-}" in ''|*[!0-9a-f]*) printf 'pickup-list own: want the first 8 hex of a session id\n' >&2; exit 1 ;; esac
-    for f in "$PICKUP"/*-"$2".md; do
-      [ -f "$f" ] && { basename "$f" .md; exit 0; }
-    done
-    printf 'pickup-list own: no item for session %s\n' "$2" >&2; exit 1 ;;
+    python3 "$HOFF" own "$2" || exit 1
+    exit 0 ;;
   show)
     f=$(item_path "${2:-}") || exit 1
     cat "$f"; exit 0 ;;
   handoff)
-    # The body is the hand-off a model writes over the hook's default; the Stop
-    # hook keeps an edited body across its rewrites. Nothing is committed here,
-    # as with take and done. Every refusal leaves the file as it was.
-    [ "$card" = 0 ] || { printf 'pickup-list handoff: %s is a card, not a pickup item\n' "$handle" >&2; exit 1; }
-    f=$(item_path "$handle") || exit 1
-    n=$(grep -n -m1 -x -e '---' "$f" | cut -d: -f1)
-    [ -n "$n" ] || { printf 'pickup-list handoff: %s has no --- line\n' "$handle" >&2; exit 1; }
-    tmp="$f.$$"
-    trap 'rm -f "$tmp" "$tmp.in"' EXIT
-    cat > "$tmp.in" || exit 1
-    grep -q '[^[:space:]]' "$tmp.in" || { printf 'pickup-list handoff: empty stdin, nothing written\n' >&2; exit 1; }
-    { head -n "$n" "$f"
-      # a head that ends without a newline would swallow the body's first byte
-      [ "$(wc -l < "$f")" -ge "$n" ] || printf '\n'
-      cat "$tmp.in"
-      [ -z "$(tail -c1 "$tmp.in")" ] || printf '\n'
-    } > "$tmp" && mv -f "$tmp" "$f" || { printf 'pickup-list handoff: write failed\n' >&2; exit 1; }
-    printf '%s\n' "$f"; exit 0 ;;
+    # Nothing is committed here, as with take and open: the next Stop does it.
+    shift
+    python3 "$HOFF" write "$@" || exit 1
+    exit 0 ;;
   -h|--help|help) usage; exit 0 ;;
 esac
 
@@ -256,11 +235,12 @@ docket() {
   printf '\nDocket: %s awaiting an agora -- human-ruling items\n' "$n"
 }
 
-# One record per unit of work, from work_records (lib/state.py): pickup items
-# and the agent's items alike, so both render in one line shape.
+# One record per unit of work, from work_records (lib/state.py). Old pickup
+# files are read only by find, in the same line shape.
 sep=$(printf '\037')
-set -- "$PICKUP"/*.md; [ -f "$1" ] || set --
+set --
 if [ -n "$find_word" ]; then
+  set -- "$PICKUP"/*.md; [ -f "$1" ] || set --
   for f; do shift; grep -qiF -- "$find_word" "$f" 2>/dev/null && set -- "$@" "$f"; done
 fi
 recs=$(st claude_cards | { if [ -n "$find_word" ]; then grep -iF -- "$find_word"; else cat; fi; } \

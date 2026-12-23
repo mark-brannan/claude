@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 # Tests for handoff-start. Run: python3 bin/handoff-start.test.py
 #
-# What matters: one background session per open item, Remote Control on,
-# `/pickup <id>` as its prompt, the hand-off's model and effort when named;
-# it runs in the repo's main worktree, never a linked one; the item taken
-# before the launch and reopened if it fails; a logged-out CLI starts nothing
-# and leaves the item open; an item that is not open is
-# refused and nothing starts. `claude` is driver-start's stub;
-# `pickup-list` is a stub beside a copy of the tool.
+# What matters: a session's first turn can hand off; one background session
+# per hand-off, Remote Control on, `/pickup <item>` as its prompt, with the
+# hand-off's model and effort; it runs in the repo's main worktree, never a
+# linked one; the new session holds the item, never the launching one; a
+# launch that fails, a logged-out CLI and a full box leave the item ready;
+# an item that is held starts nothing. `claude` is driver-start's stub; the
+# tools under test are copies beside the real lib/ and hooks/.
 import importlib.util
+import os
 import shutil
 import subprocess
 import sys
@@ -21,28 +22,10 @@ dst = importlib.util.module_from_spec(spec)
 dst.__file__ = str(HERE / "driver-start.test.py")
 exec((HERE / "driver-start.test.py").read_text(), dst.__dict__)
 
-ID = "2026-11-06T19-27-94e9fcb0"
-WHERE = "where: log/auto/e0/2026-11-06-reviewer-model-difficulty-3e94d0-e0ff1112.md\n"
-NAME = "Hand-off: reviewer-model-difficulty"
-# pickup-list stub: `show` prints $STUB_PICKUP; take and open log to $STUB_PICKUP.log.
-PICKUP_LIST = r'''#!/bin/sh
-case "$1" in
-  show) [ -f "$STUB_PICKUP" ] || { echo "no item" >&2; exit 1; }; cat "$STUB_PICKUP" ;;
-  take|open) echo "$*" >> "$STUB_PICKUP.log" ;;
-  own) [ "$2" = 94e9fcb0 ] && echo "$STUB_ID" || exit 1 ;;
-  handoff) body=$(cat); sed -i '/^---$/q' "$STUB_PICKUP"; printf '%s\n' "$body" >> "$STUB_PICKUP"
-           echo "handoff $2" >> "$STUB_PICKUP.log" ;;
-esac
-'''
-ITEM = """status: %s
-session: 94e9fcb0-c89a-43c1-bfb1-0248dc3cfc6e
-model: claude-opus-5-5
-branch: b HEAD (clean)
-where: log/auto/e0/2026-11-06-reviewer-model-difficulty-3e94d0-e0ff1112.md
----
-Run pr-blockers on the PR.
-link: https://github.com/o/r/pull/1
-%s"""
+ME = "94e9fcb0-c89a-43c1-bfb1-0248dc3cfc6e"
+NEXT = "3aa1df25"  # the session the stub starts
+OLD = "2026-11-06T19-27-0e1f2a3b"
+BODY = "Run pr-blockers on the PR.\nlink: https://github.com/o/r/pull/1\nmodel: sonnet\neffort: low\n"
 
 
 class HandoffStart(unittest.TestCase):
@@ -51,71 +34,159 @@ class HandoffStart(unittest.TestCase):
     def setUp(self):
         dst.DriverStart.setUp(self)
         tools = self.tmp / "tools"
-        shutil.copy(HERE / "handoff-start", tools / "handoff-start")
-        shutil.copy(HERE / "driver-start", tools / "driver-start")
-        (tools / "pickup-list").write_text(PICKUP_LIST)
-        for n in ("handoff-start", "pickup-list"):
+        for n in ("handoff-start", "driver-start", "pickup-list", "work-item"):
+            shutil.copy(HERE / n, tools / n)
             (tools / n).chmod(0o755)
+        (self.tmp / "hooks").symlink_to(HERE.parent / "hooks")
         self.tool = tools / "handoff-start"
-        self.pickup = self.tmp / "pickup.md"
-        self.env["STUB_PICKUP"] = str(self.pickup)
-        self.env["STUB_ID"] = ID
-        self.write("open", "model: sonnet\neffort: low\n")
-
-    def write(self, status, tail):
-        self.pickup.write_text(ITEM % (status, tail))
+        (self.tmp / "home").mkdir()
+        (self.tmp / "state" / ".git").mkdir(parents=True)
+        self.state = self.tmp / "state" / "state" / "global"
+        self.items = self.state / "items"
+        self.env.update(HOME=str(self.tmp / "home"), CLAUDE_STATE_REPO=str(self.tmp / "state"),
+                        CLAUDE_CODE_SESSION_ID=ME)
+        for k in ("WORK_ITEM_DIR", "WORK_ITEM_STALE_SECS"):
+            self.env.pop(k, None)
 
     def run_tool(self, *args, cwd=None, stdin=None):
         return subprocess.run([sys.executable, str(self.tool), "--wait", "0",
                                "--cwd", str(cwd or self.cwd), *args],
                               text=True, capture_output=True, env=self.env, input=stdin)
 
+    def start(self, body=BODY, *args, rc=0, **kw):
+        r = self.run_tool("--body", "-", *args, stdin=body, **kw)
+        self.assertEqual(r.returncode, rc, r.stderr)
+        return r
+
     def bg(self):
         return [c for c in self.calls() if c.startswith("--bg")]
 
     def name(self):
-        return self.bg()[0].split(" -n ")[1].split(" --model")[0]
+        return self.bg()[0].split(" -n ")[1].split(" --model")[0].split(" /pickup")[0]
+
+    def ids(self):
+        return sorted(p.stem for p in self.items.glob("*.md"))
+
+    def fold(self, item):
+        r = subprocess.run([sys.executable, str(self.tool.parent / "work-item"), "fold", item],
+                           text=True, capture_output=True, env=self.env)
+        return dict(ln.split("=", 1) for ln in r.stdout.splitlines())
+
+    def test_the_skills_command_hands_off_a_sessions_first_turn(self):
+        """No Stop has run: no pickup file, no item, no checkpoint."""
+        r = self.start()
+        item, = self.ids()
+        name = "Hand-off: Run pr-blockers on the PR."
+        self.assertEqual(self.bg(), ["--bg --remote-control %s -n %s --model sonnet --effort low /pickup %s"
+                                     % (name, name, item)])
+        f = self.fold(item)
+        self.assertEqual((f["status"], f["holder"]), ("claimed", NEXT), "the new session holds it")
+        self.assertIn("handoff_session=3aa1df25-b265", (self.items / f"{item}.md").read_text())
+        self.assertIn("claude.ai/code/session_", r.stdout)
+
+    def test_the_session_is_named_by_title(self):
+        self.start(BODY + "title: Check PR 415 CI\n")
+        self.assertEqual(self.name(), "Hand-off: Check PR 415 CI")
+
+    def test_a_title_argument_wins(self):
+        self.start(BODY + "title: Check PR 415 CI\n", "--title", "Reviewer model difficulty")
+        self.assertEqual(self.name(), "Hand-off: Reviewer model difficulty")
+
+    def test_no_model_line_passes_no_model(self):
+        self.start("Finish it.\nlink: https://github.com/o/r/pull/1\n")
+        self.assertNotIn("--model", self.bg()[0])
+
+    def test_a_held_item_starts_nothing(self):
+        self.start()
+        item, = self.ids()
+        before = (self.items / f"{item}.md").read_text()
+        for args, body in (((item,), None), ((), None), (("--body", "-"), "Other.\nlink: b\n")):
+            with self.subTest(args=args):
+                r = self.run_tool(*args, stdin=body)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("already has its session", r.stderr)
+        self.assertEqual((self.items / f"{item}.md").read_text(), before)
+        self.assertEqual(len(self.bg()), 1)
+
+    def test_new_starts_a_second_hand_off(self):
+        self.start()
+        self.start("Other.\nlink: https://github.com/o/r/pull/2\n", "--new")
+        self.assertEqual((len(self.bg()), len(self.ids())), (2, 2))
+
+    def still_ready(self):
+        item, = self.ids()
+        f = self.fold(item)
+        self.assertEqual((f["status"], f["holder"]), ("ready", ""))
+        self.assertIn("Run pr-blockers", (self.items / f"{item}.md").read_text())
+        return item
+
+    def test_a_failed_launch_leaves_it_ready_for_a_second_run(self):
+        self.env["STUB_BG_RC"] = "3"
+        self.start(rc=3)
+        item = self.still_ready()
+        del self.env["STUB_BG_RC"]
+        self.assertEqual(self.run_tool().returncode, 0, "a second run, no body, finds the same item")
+        self.assertTrue(self.bg()[-1].endswith("/pickup " + item))
+
+    def test_a_logged_out_cli_writes_it_and_starts_nothing(self):
+        self.env["STUB_LOGGED_OUT"] = "1"
+        self.assertIn("claude auth login", self.start(rc=1).stderr)
+        self.assertEqual(self.bg(), [])
+        self.still_ready()
+
+    def room(self, script):
+        (self.tool.parent / "dispatch-room").write_text("#!/bin/sh\n" + script)
+        (self.tool.parent / "dispatch-room").chmod(0o755)
+
+    def test_no_room_writes_it_and_starts_nothing(self):
+        self.room("echo 'no room: 1.0 GB available'; exit 1\n")
+        self.assertIn("no room: 1.0 GB available; the hand-off is written", self.start(rc=1).stderr)
+        self.assertEqual(self.bg(), [])
+        self.still_ready()
+
+    def test_a_crashed_room_check_refuses_nothing(self):
+        self.room("echo 'Traceback' >&2; exit 1\n")
+        self.start()
+
+    def test_a_session_whose_id_never_shows_is_stopped_and_the_item_stays_ready(self):
+        self.env["STUB_AGENTS"] = "[]"
+        self.start(rc=1)
+        self.assertIn("stop " + NEXT, self.calls())
+        self.still_ready()
+
+    def test_nothing_to_hand_off(self):
+        r = self.run_tool()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no item for session 94e9fcb0", r.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_bad_arguments(self):
+        for args in (("nope",), ("--new",), ("--new", "--body", "-", "1790836850aaaaaaaa")):
+            self.assertEqual(self.run_tool(*args, stdin="").returncode, 2, args)
+        self.assertEqual(self.calls(), [])
+
+    def old(self, status):
+        (self.state / "pickup").mkdir(parents=True)
+        f = self.state / "pickup" / (OLD + ".md")
+        f.write_text("status: %s\nupdated: x\nmodel: m\npr: none\nwhere: w\nprompt: p\n---\n%s" % (status, BODY))
+        return f
+
+    def test_an_old_pickup_id_moves_into_an_item(self):
+        f = self.old("open")
+        r = self.run_tool(OLD)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        item, = self.ids()
+        self.assertTrue(self.bg()[0].endswith("--model sonnet --effort low /pickup " + item))
+        self.assertIn("status: taken", f.read_text())
+
+    def test_a_taken_old_pickup_id_starts_nothing(self):
+        self.old("taken")
+        r = self.run_tool(OLD)
+        self.assertEqual((r.returncode, self.calls()), (1, []))
+        self.assertIn("not open", r.stderr)
 
     def bg_cwd(self):
         return Path(str(self.claude_log) + ".pwd").read_text().splitlines()[0]
-
-    def test_starts_one_pickup_with_the_hand_offs_model(self):
-        r = self.run_tool(ID)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.bg(), ["--bg --remote-control %s -n %s "
-                                     "--model sonnet --effort low /pickup %s" % (NAME, NAME, ID)])
-        self.assertIn("claude.ai/code/session_", r.stdout)
-
-    def test_a_title_line_in_the_body_names_the_session(self):
-        self.write("open", "model: sonnet\ntitle: Check PR 415 CI\n")
-        self.run_tool(ID)
-        self.assertEqual(self.name(), "Hand-off: Check PR 415 CI")
-
-    def test_a_title_argument_names_the_session(self):
-        self.write("open", "model: sonnet\ntitle: Check PR 415 CI\n")
-        self.run_tool(ID, "--title", "Reviewer model difficulty")
-        self.assertEqual(self.name(), "Hand-off: Reviewer model difficulty")
-
-    def test_no_log_names_the_session_by_id_alone(self):
-        self.pickup.write_text((ITEM % ("open", "model: sonnet\n")).replace(WHERE, ""))
-        self.run_tool(ID)
-        self.assertEqual(self.name(), "Hand-off %s" % ID)
-
-    def test_no_model_line_passes_no_model(self):
-        self.write("open", "")
-        self.run_tool(ID)
-        self.assertNotIn("--model", self.bg()[0])
-
-    def test_refuses_an_item_that_is_not_open(self):
-        self.write("taken", "")
-        r = self.run_tool(ID)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("not open", r.stderr)
-        self.assertEqual(self.calls(), [])
-
-    def test_refuses_a_card_id(self):
-        self.assertEqual(self.run_tool("1793993713b81a55a7").returncode, 2)
-        self.assertEqual(self.calls(), [])
 
     def test_runs_in_the_main_worktree_not_a_linked_one(self):
         repo = self.tmp / "repo"
@@ -124,85 +195,12 @@ class HandoffStart(unittest.TestCase):
         subprocess.run(git + ["-C", str(repo), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
         linked = self.tmp / "linked"
         subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(linked)], check=True)
-        self.assertEqual(self.run_tool(ID, cwd=linked).returncode, 0)
+        self.start(cwd=linked)
         self.assertEqual(self.bg_cwd(), str(repo.resolve()))
 
     def test_outside_git_runs_in_cwd(self):
-        self.run_tool(ID)
+        self.start()
         self.assertEqual(self.bg_cwd(), str(self.cwd.resolve()))
-
-    def marks(self):
-        p = Path(str(self.pickup) + ".log")
-        return p.read_text().splitlines() if p.exists() else []
-
-    def test_takes_the_item_before_the_launch(self):
-        self.run_tool(ID)
-        self.assertEqual(self.marks(), ["take %s" % ID])
-
-    def test_a_failing_start_reopens_and_passes_its_code(self):
-        self.env["STUB_BG_RC"] = "3"
-        self.assertEqual(self.run_tool(ID).returncode, 3)
-        self.assertEqual(self.marks(), ["take %s" % ID, "open %s" % ID])
-
-
-    def test_a_logged_out_cli_writes_the_body_and_leaves_the_item_open(self):
-        self.env["STUB_LOGGED_OUT"] = "1"
-        r = self.run_tool(ID, "--body", "-", stdin="Finish it.\nlink: b\n")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("claude auth login", r.stderr)
-        self.assertEqual(self.bg(), [])
-        self.assertEqual(self.marks(), ["handoff %s" % ID])
-        self.assertIn("Finish it.", self.pickup.read_text())
-
-    def room(self, script):
-        (self.tool.parent / "dispatch-room").write_text("#!/bin/sh\n" + script)
-        (self.tool.parent / "dispatch-room").chmod(0o755)
-
-    def test_no_room_writes_the_body_and_starts_nothing(self):
-        self.room("echo 'no room: 1.0 GB available'; exit 1\n")
-        r = self.run_tool(ID, "--body", "-", stdin="Finish it.\nlink: b\n")
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no room: 1.0 GB available; the hand-off is written", r.stderr)
-        self.assertEqual(self.bg(), [])
-        self.assertEqual(self.marks(), ["handoff %s" % ID])
-
-    def test_a_crashed_room_check_refuses_nothing(self):
-        self.room("echo 'Traceback' >&2; exit 1\n")
-        self.assertEqual(self.run_tool(ID).returncode, 0)
-        self.assertEqual(self.marks(), ["take %s" % ID])
-
-    def test_no_id_starts_this_sessions_own_item(self):
-        self.env["CLAUDE_CODE_SESSION_ID"] = "94e9fcb0-c89a-43c1-bfb1-0248dc3cfc6e"
-        self.assertEqual(self.run_tool().returncode, 0)
-        self.assertEqual(self.marks(), ["take %s" % ID])
-
-    def test_no_own_item_yet_is_refused_and_starts_nothing(self):
-        self.env["CLAUDE_CODE_SESSION_ID"] = "11112222-c89a-43c1-bfb1-0248dc3cfc6e"
-        r = self.run_tool()
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("no pickup item", r.stderr)
-        self.assertEqual(self.calls(), [])
-
-    def test_body_is_written_before_the_launch_and_read_for_model(self):
-        r = self.run_tool(ID, "--body", "-", stdin="Finish it.\nlink: b\nmodel: haiku\neffort: high\n")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.marks(), ["handoff %s" % ID, "take %s" % ID])
-        self.assertIn("--model haiku --effort high", self.bg()[0])
-
-    def test_the_skills_exact_command_finds_its_item_with_the_body_on_stdin(self):
-        self.env["CLAUDE_CODE_SESSION_ID"] = "94e9fcb0-c89a-43c1-bfb1-0248dc3cfc6e"
-        r = self.run_tool("--body", "-", stdin="Finish it.\nlink: b\nmodel: haiku\neffort: high\n")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(self.marks(), ["handoff %s" % ID, "take %s" % ID])
-        self.assertIn("--model haiku --effort high", self.bg()[0])
-
-    def test_a_refused_run_leaves_the_item_as_it_was(self):
-        self.pickup.write_text(ITEM % ("taken", ""))
-        before = self.pickup.read_text()
-        r = self.run_tool(ID, "--body", "-", stdin="Other.\nlink: b\n")
-        self.assertEqual(r.returncode, 1)
-        self.assertEqual(self.pickup.read_text(), before)
-        self.assertEqual(self.marks(), [])
 
 
 if __name__ == "__main__":
