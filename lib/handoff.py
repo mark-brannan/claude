@@ -12,7 +12,8 @@ Which item it writes (target()), in order:
      hook's, skips this and never picks a held item below either.)
   2. the item this session's last hand-off went to, while unfinished.
   3. the item this session's Stop minted (stop-item.py), while unfinished.
-  4. the item homed at the PR the hand-off links.
+  4. the item homed at the PR the hand-off links, unless a hand-off about
+     other work waits on it.
   5. a new one.
 A human-owned item is never written (its brief is the user's words), nor one
 with a `driver=` (its brief is the driver's prompt), nor one another live
@@ -20,7 +21,9 @@ session holds: at 2 that is a refusal, since the hand-off has its session.
 
 The log line is `status=ready handoff=<command|reply> [model=] [effort=]
 [home=] [until=]`; `reply` is one the Stop hook read out of the last reply.
-The `handoff` fact is what says whose hand-off an item carries: `briefed` cannot, since a session that files cards briefs each one.
+The `handoff` fact is what says whose hand-off an item carries: `briefed`
+cannot, since a session that files cards briefs each one. An item written
+over keeps the title in its file; work-item's fold shows the hand-off's.
 
 Reads fold the item files with bin/work-item's own fold; every write runs
 bin/work-item. As a command, for pickup-list:
@@ -88,8 +91,10 @@ def field(text, key):
 
 def fact(text, key):
     """The first word after `<key>:`, lowercased, else '': the `model: sonnet`
-    line, or `Model: opus · Effort: high` on one."""
-    m = re.search(rf"(?i)(?<![\w-]){key}:[ \t]*([\w.-]+)", text or "")
+    line, else mid-line, as in `Model: opus · Effort: high`. A line that opens
+    with the key wins, so prose that mentions one never does."""
+    m = re.search(rf"(?im)^[ \t]*{key}:[ \t]*([\w.-]+)", text or "") \
+        or re.search(rf"(?i)(?<![\w-]){key}:[ \t]*([\w.-]+)", text or "")
     return m[1].lower() if m else ""
 
 
@@ -233,9 +238,18 @@ def handed_of(mine, sid8):
 
 
 def minted_of(mine, sid8):
-    """The items the session's own Stop made: created by it, with its `stop` line."""
-    return [f for f in mine if f["log"] and f["log"][0][1] == sid8
-            and any(r[1] == sid8 and r[2] == "stop" for r in f["log"])]
+    """The items the session's own Stop made, by its `stop made=stop` line: a
+    card the session filed itself gets plain `stop` lines once claimed."""
+    return [f for f in mine if any(r[1] == sid8 and r[2] == "stop" and "made=stop" in r for r in f["log"])]
+
+
+def waits_on_other_work(f, home):
+    """Whether an unfinished item carries a hand-off whose `link:` names work
+    other than the PR <home>. A branch name may be that PR's, so it does not."""
+    link = field(f["brief"], "link").strip("<>")
+    if f["status"] in FINISHED or not link or not any("handoff=" in " ".join(r) for r in f["log"]):
+        return False
+    return home not in (link, pr_home(link)) and "/tree/" not in link and not re.fullmatch(r"[\w./+@-]+", link)
 
 
 def handed(items, sid8):
@@ -286,7 +300,7 @@ def target(items, sid8, home, held=True):
     if minted:
         return minted[-1]
     f = homed(items, home)
-    return f if f and writable(f) and holder(f) in free else None
+    return f if f and writable(f) and holder(f) in free and not waits_on_other_work(f, home) else None
 
 
 def write(session, items, text, item="", new=False, held=True, by="command", root="", repo="", model=""):
@@ -340,6 +354,8 @@ def write(session, items, text, item="", new=False, held=True, by="command", roo
     until = field(text, "until")
     if len(until.split()) == 1:
         words.append(f"until={until}")
+    elif f and f["until"] not in ("", "-"):
+        words.append("until=-")
     work_item(env, "log", item, *words)
     return item
 

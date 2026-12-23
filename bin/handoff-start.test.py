@@ -92,6 +92,23 @@ class HandoffStart(unittest.TestCase):
         self.start(BODY + "title: Check PR 415 CI\n", "--title", "Reviewer model difficulty")
         self.assertEqual(self.name(), "Hand-off: Reviewer model difficulty")
 
+    def test_the_model_line_wins_over_a_mention_in_the_prose(self):
+        self.start("Move the fixer off the old model: haiku misses nits.\nlink: https://github.com/o/r/pull/1\n"
+                   "model: opus\neffort: high\n")
+        self.assertIn(" --model opus --effort high ", self.bg()[0])
+
+    def test_model_and_effort_on_one_line_are_read(self):
+        self.start("Finish it.\nlink: https://github.com/o/r/pull/1\nModel: opus · Effort: high\n")
+        self.assertIn(" --model opus --effort high ", self.bg()[0])
+
+    def test_an_item_this_session_holds_says_so(self):
+        self.start()
+        item, = self.ids()
+        self.env["CLAUDE_CODE_SESSION_ID"] = NEXT + "-0000-0000-0000-000000000000"
+        r = self.run_tool(item)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("this session holds it", r.stderr)
+
     def test_no_model_line_passes_no_model(self):
         self.start("Finish it.\nlink: https://github.com/o/r/pull/1\n")
         self.assertNotIn("--model", self.bg()[0])

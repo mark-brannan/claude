@@ -99,8 +99,8 @@ def step(a):
         ho.work_item(env, "create", "--id", item, "--owner", "agent",
                      "--repo", ho.github_repo(a.work_root) or "-",
                      "--model", ho.short_model(a.model) or "-", "--brief", "-", "--", title, stdin=brief)
-        # The `stop` line is how later Stops find the mint (find_item).
-        ho.work_item(env, "log", item, "stop", f"home={home}")
+        # `made=stop` is how later Stops and a hand-off find the mint (lib/handoff.py minted_of).
+        ho.work_item(env, "log", item, "stop", "made=stop", f"home={home}")
         return f"{item}: minted, home={home}"
 
     item, had, words, due = f["id"], f["home"], [], False

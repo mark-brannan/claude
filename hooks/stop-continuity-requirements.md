@@ -196,7 +196,8 @@ hook writes no `pickup/` file; `pickup-list` still reads the old ones by id.
 
 - It goes onto the item the session has, never a second one beside it: the
   one it holds, else its last hand-off's, else the one its Stop minted, else
-  the one homed at the PR its link names. With none of these, a new one.
+  the one homed at the PR its link names, unless a hand-off about other work
+  waits there. With none of these, a new one.
   Its last hand-off's is refused once another session holds it; `--new`
   writes a second item.
 - A hand-off the last reply gave only as a fenced block is written by the
@@ -468,4 +469,6 @@ test asserts each. A Given with `or` is two fixtures sharing the Then.
 | ~~14.12~~ | ~~14.11, then the session writes a hand-off into its pickup item~~ | ~~the next Stop~~ | ~~one new item, its brief linking the checkpoint~~ | 9.12 |
 | ~~14.14~~ | ~~a hand-off body and `status: taken`, as `handoff-start` leaves it~~ | ~~Stop~~ | ~~one new item, as 14.12~~ | 14.15 |
 | 14.15 | the next session holds the hand-off's item, as `handoff-start` leaves it | Stop | that item is unchanged; nothing minted | test |
-| 14.16 | an item homed at the PR a hand-off links | the hand-off is written | it goes onto that item; no second one | code |
+| 14.16 | an item homed at the PR a hand-off links | the hand-off is written | it goes onto that item; no second one | test |
+| 14.17 | 14.16, and another session's hand-off about other work waits on that item | the hand-off is written | a new item; the waiting one is unchanged | test |
+| 14.18 | a card the session filed itself, claimed, stopped on and released | the session hands off | a new item; the card is unchanged | test |

@@ -246,9 +246,17 @@ refusal names the session that holds it. Relay that and pick again.
 
 ## 5. Then work
 
-Nothing else belongs to this skill. An item leaves the view when a session
-takes it or marks it `done`; nothing is dropped for being uncheckable, so a
-reader who wants live state follows its link.
+An item leaves the view while a session holds it, and for good once it is
+`done`; a claim whose session has ended reads as handed back. So end it. When
+the brief's step is finished:
+
+```
+~/.claude/bin/work-item log <id> status=done evidence=<link>
+```
+
+When it is not finished, hand off again: that rewrites the same item. Nothing
+is dropped for being uncheckable, so a reader who wants live state follows its
+link.
 
 ## 6. The fixup contract
 

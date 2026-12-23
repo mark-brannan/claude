@@ -124,6 +124,35 @@ class Handoff(unittest.TestCase):
                 self.assertEqual(self.fold(item)["status"], "ready")
                 (self.items / f"{item}.md").unlink()
 
+    def test_a_waiting_hand_off_about_other_work_is_not_overwritten(self):  # 14.17
+        theirs = self.make(B, home="o/r#7")
+        other = "Open the next sitting.\nlink: https://example.invalid/curia\n"
+        self.assertEqual(self.handoff(B, theirs, text=other), theirs)
+        mine = self.handoff(A)
+        self.assertNotEqual(mine, theirs)
+        self.assertEqual((self.brief(theirs), self.fold(mine)["home"]), (other.strip(), ""))
+
+    def test_a_card_the_session_filed_and_worked_on_is_not_overwritten(self):  # 14.18
+        card = self.make(A, "ready", "claimed")
+        self.wi(A, "log", card, "stop")
+        self.wi(A, "release", card)
+        before = self.brief(card)
+        self.assertNotEqual(self.handoff(A), card)
+        self.assertEqual(self.brief(card), before)
+
+    def test_the_item_this_sessions_stop_made_is_written(self):
+        made = self.make(A)
+        self.wi(A, "log", made, "stop", "made=stop", "home=o/r#9")
+        self.assertEqual(self.handoff(A), made)
+
+    def test_a_rewrite_shows_the_new_title_and_drops_the_old_until(self):
+        item = self.make(A, home="o/r#7")
+        self.assertEqual(self.handoff(A, item, text="Wait.\nlink: %s\nuntil: 2099-03-01\n" % PR), item)
+        self.assertEqual((self.fold(item)["title"], self.fold(item)["until"]), ("Wait.", "2099-03-01"))
+        self.handoff(A, text="Answer the threads.\nlink: %s\ntitle: Land the parser PR\n" % PR)
+        self.assertEqual((self.fold(item)["title"], self.fold(item)["until"]), ("Land the parser PR", "-"))
+        self.assertIn("Land the parser PR", self.pl(B, "--all").stdout)
+
     def test_an_item_another_session_holds_is_left_alone(self):
         theirs = self.make(B, "ready", "claimed", home="o/r#7")
         before = self.brief(theirs)
