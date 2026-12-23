@@ -19,13 +19,13 @@ READMEs say where things are and how to view them; they do not define.
 | Touch | One typed prompt. |
 | Typed-prompt series | One row per typed prompt: transcript, session, time and counts; same scan as the typing totals. |
 | Headless session | A session with zero typed prompts. |
-| Sitting | Minutes the desk radar saw you for 30 seconds or more, joined across gaps of up to 5 minutes. One under 5 minutes counts in the hours and is not drawn. |
+| Sitting | Radar minutes you were there 30 s or more, joined across gaps up to 5 min. Under 5 min: counted, not drawn. |
 | Desk day | 8am to 8am Pacific, so a late night stays whole. |
-| Keys | Key presses ActivityWatch counted, in every app on every computer that exports them. Session logs never add to them. |
+| Keys | Key presses ActivityWatch counted, in every app on every computer that exports them; none from session logs. |
 | Incomplete keys | A sitting in which three or more prompts were sent and no computer recorded a key near them. Shown as +?. |
 | Game time | Minutes with a game in front for 30 seconds or more. Counted in every total and drawn in its own colour. |
 | Friction | Friction events in the session logs, less the retracted ones. |
-| Keyboard hours | Sum of each session's `human_seconds`, as recorded by the Stop hook: the pause before each queued prompt, two minutes at most. Far below the hours at the desk. |
+| Keyboard hours | Sum of each session's `human_seconds` (Stop hook): the pause before each queued prompt, two minutes at most. |
 | Agent hours | Sum of each session's `agent_seconds`, as recorded by the Stop hook. |
 | Day of a session | The UTC date of its `started_at`. |
 | Day of a typed prompt | The date of the first typed prompt in its transcript; a transcript is never split across days. |

@@ -45,7 +45,7 @@ def state_dir():
 W, H, ML, MR, MT, MB = 560, 170, 44, 36, 10, 26
 
 # One colour per model and per session stat, wherever the name appears (spec: Colours). Values are palette slots: 1 blue, 2 orange, 3 green, 4 amber, 5 grey, 6 dark grey, 7 red, 8 purple, 9 teal.
-COLOR = {"fable": 2, "opus": 1, "sonnet": 3, "haiku": 4, "other": 5,
+COLOR = {"fable": 2, "opus": 1, "sonnet": 3, "haiku": 4, "other": 5, "game": 8,
          "max": 2, "p99.9": 7, "p99": 8, "p95": 3, "p90": 1, "avg": 6, "p25": 9, "p10": 5}
 def slot(name, i): return COLOR.get(name, i + 1)
 

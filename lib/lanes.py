@@ -122,8 +122,9 @@ class Desk:
         return out
 
     def recorded(self, lo, hi):
-        """Share of [lo, hi) since the first key any computer exported."""
-        return (hi - max(lo, min(self.keys, default=hi))) / (hi - lo)
+        """Share of the minutes the radar saw you in [lo, hi) that some computer exported a row for."""
+        seen = [m for m in range(lo, hi) if self.at.get(m, 0) >= THERE]
+        return sum(m in self.keys for m in seen) / len(seen) if seen else 0
 
     def per_hour(self, events):
         """A windows() function: events while the radar knew where you were, per hour at the desk outside games."""
@@ -245,7 +246,7 @@ def _month(desk):
         vals = []
         for d, a, b in days:
             b = min(b, desk.end + 1)
-            ok = desk.known(a, b) >= COVERED if c == "si" else a >= first
+            ok = desk.known(a, b) >= COVERED if c == "si" else desk.recorded(a, b) >= COVERED if c == "ke" else a >= first
             vals.append((d, fn(a, b, False), fn(a, b, True), ok))
         full = max([w for _, w, _, _ in vals] + ([w + g for _, w, g, _ in vals] if c == "si" else [])) or max(w + g for _, w, g, _ in vals) or 1
         out += [_text(0, base - 30, name, "start"), _line(70, base, VW, base)]
