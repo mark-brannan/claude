@@ -230,8 +230,9 @@ this head reasonable and within acceptable risk? It weighs whether the
 diff stays inside the plan's brief and has no reason to wait under "PR
 ownership" in `~/.claude/rules/code.md`, CI's review is clean on this
 head, and the guard's reason holds up (a split that would leave each
-half standing alone, a governing change that is more than form). Reasonable: it adds the label, posts one signed PR comment with
-the one-line reason and the parent's id, logs it with
+half standing alone, a governing change that is more than form).
+Reasonable: it adds the label, posts one signed PR comment with the
+one-line reason and the parent's id, logs it with
 `~/.claude/bin/agent-decision`, and runs the queue command again. Not
 reasonable, or it cannot tell: no label, and the child ends `left` with
 that reason. A guess made and recorded is the wanted outcome; a refusal

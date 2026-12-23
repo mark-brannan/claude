@@ -296,7 +296,8 @@ is not enough. Grade every item:
   no admin-site click, makes no values, direction or risk call, changes
   no governing document and sets no convention, and doing it gives no
   reason to wait under "PR ownership" in `~/.claude/rules/code.md` (read
-  that section first).
+  that section first). Mark one whose diff would touch a hook, a guard or
+  settings: its PR waits for the owner's yes.
 - AMBER: GREEN after one closed answer from the user. Write the question.
 - RED: the user's own: judgment, hardware, click work, governance.
 - DEAD: done, duplicate, superseded or stale. Say why; check cheaply.
