@@ -1027,7 +1027,7 @@ class MetricsLiveTest(unittest.TestCase):
         now = int(time.time())
         w.write(w.sitf, {"sitting_start": now - 60, "last_prompt": now - 60, "recent": {"old": now - 3601, "near": now - 3000}})
         human = S / "human.jsonl"
-        human.write_text(Path(tp9).read_text() + '{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"hi"}}\n')
+        human.write_text(Path(tp9).read_text() + '{"type":"user","timestamp":"2026-10-05T10:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"hi"}}\n')
         w.t("an hour-old session drops out, this one joins", ["me", "near"], count("me", human))
         w.t("a Stop keeps a session a person typed in", ["me", "near"], count("me", human, "Stop"))
         opener = S / "opener.jsonl"
