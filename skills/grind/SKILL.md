@@ -294,9 +294,9 @@ is not enough. Grade every item:
 - GREEN: an agent can do it start to finish. It is toil, has a clear
   done-when a test, CI or a diff can show, needs no hardware in hand and
   no admin-site click, makes no values, direction or risk call, changes
-  no governing document and sets no convention, and has no irreversible
-  step. Mark one whose diff would touch a hook, a guard or settings: its
-  PR waits for the owner's yes.
+  no governing document and sets no convention, and doing it gives no
+  reason to wait under "PR ownership" in `~/.claude/rules/code.md` (read
+  that section first).
 - AMBER: GREEN after one closed answer from the user. Write the question.
 - RED: the user's own: judgment, hardware, click work, governance.
 - DEAD: done, duplicate, superseded or stale. Say why; check cheaply.
