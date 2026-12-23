@@ -1565,3 +1565,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261222t232129z
 - docs/jargon.md keeps the format and rename-sync screens beside the new added-rows one. Undo: revert the hunk in bin/mixed-loops-screen.py ([#706](https://github.com/mark-brannan/claude/pull/706))
+
+### 20261223t033720z
+- A second hand-off from a session whose first is already held is refused, with --new for a second item. Undo: return None instead of raising in lib/handoff.py target ([#710](https://github.com/mark-brannan/claude/pull/710))
