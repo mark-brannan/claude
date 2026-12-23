@@ -124,13 +124,24 @@ class Handoff(unittest.TestCase):
                 self.assertEqual(self.fold(item)["status"], "ready")
                 (self.items / f"{item}.md").unlink()
 
-    def test_a_waiting_hand_off_about_other_work_is_not_overwritten(self):  # 14.17
-        theirs = self.make(B, home="o/r#7")
-        other = "Open the next sitting.\nlink: https://example.invalid/curia\n"
-        self.assertEqual(self.handoff(B, theirs, text=other), theirs)
-        mine = self.handoff(A)
-        self.assertNotEqual(mine, theirs)
-        self.assertEqual((self.brief(theirs), self.fold(mine)["home"]), (other.strip(), ""))
+    def test_a_waiting_hand_off_is_written_over_only_for_its_own_work(self):  # 14.16, 14.17
+        subprocess.run(["git", "init", "-q", "-b", "claude/parser", str(self.cwd)], check=True)
+        for link, same in ((PR, True), (PR + "/files", True), (PR + "#discussion_r1", True), ("claude/parser", True),
+                           ("https://github.com/o/r/tree/claude/parser", True), (PR + "1", False),
+                           ("claude/lexer", False), ("https://github.com/o/other/tree/claude/parser", False),
+                           ("https://example.invalid/curia", False), ("state/global/curia/naming/", False), ("", False)):
+            with self.subTest(link=link):
+                theirs = self.make(B, home="o/r#7")
+                other = "Their next step." + (f"\nlink: {link}" if link else "")
+                self.assertEqual(self.handoff(B, theirs, text=other + "\n"), theirs)
+                before = self.brief(theirs)
+                mine = self.handoff(A)
+                self.assertEqual(mine == theirs, same)
+                if not same:
+                    self.assertEqual((self.brief(theirs), self.fold(mine)["home"]), (before, ""))
+                for p in self.items.glob("*.md"):
+                    p.unlink()
+                self.n = 0  # make() has nine ids
 
     def test_a_card_the_session_filed_and_worked_on_is_not_overwritten(self):  # 14.18
         card = self.make(A, "ready", "claimed")
@@ -152,6 +163,9 @@ class Handoff(unittest.TestCase):
         self.handoff(A, text="Answer the threads.\nlink: %s\ntitle: Land the parser PR\n" % PR)
         self.assertEqual((self.fold(item)["title"], self.fold(item)["until"]), ("Land the parser PR", "-"))
         self.assertIn("Land the parser PR", self.pl(B, "--all").stdout)
+        self.wi(B, "claim", item)
+        self.wi(B, "release", item)
+        self.assertEqual(self.fold(item)["title"], "Land the parser PR", "a release keeps it")
 
     def test_an_item_another_session_holds_is_left_alone(self):
         theirs = self.make(B, "ready", "claimed", home="o/r#7")

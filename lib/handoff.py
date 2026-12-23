@@ -110,8 +110,8 @@ def short_model(m):
 
 
 def pr_home(url):
-    """https://github.com/o/r/pull/7 -> o/r#7; anything else -> ''."""
-    m = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)/?", url or "")
+    """https://github.com/o/r/pull/7, or a page or thread under it -> o/r#7; else ''."""
+    m = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)(?:[/?#].*)?", url or "")
     return f"{m[1]}/{m[2]}#{m[3]}" if m else ""
 
 
@@ -243,13 +243,15 @@ def minted_of(mine, sid8):
     return [f for f in mine if any(r[1] == sid8 and r[2] == "stop" and "made=stop" in r for r in f["log"])]
 
 
-def waits_on_other_work(f, home):
-    """Whether an unfinished item carries a hand-off whose `link:` names work
-    other than the PR <home>. A branch name may be that PR's, so it does not."""
-    link = field(f["brief"], "link").strip("<>")
-    if f["status"] in FINISHED or not link or not any("handoff=" in " ".join(r) for r in f["log"]):
+def waits_on_other_work(f, home, root):
+    """Whether an unfinished item carries a hand-off that does not name the PR
+    <home>, nor the branch checked out at root, where that PR's next hand-off
+    is written from. One that names neither counts: a second item loses nothing."""
+    if f["status"] in FINISHED or not any(w.startswith("handoff=") for r in f["log"] for w in r[2:]):
         return False
-    return home not in (link, pr_home(link)) and "/tree/" not in link and not re.fullmatch(r"[\w./+@-]+", link)
+    link, branch = field(f["brief"], "link").strip("<>"), git(root, "branch", "--show-current")
+    names = {home} | ({branch, f"https://github.com/{home.split('#')[0]}/tree/{branch}"} if branch else set())
+    return link not in names and pr_home(link) != home
 
 
 def handed(items, sid8):
@@ -284,7 +286,7 @@ def homed(items, home):
     return max(live or rows, key=lambda f: f["id"]) if rows else None
 
 
-def target(items, sid8, home, held=True):
+def target(items, sid8, home, held=True, root=""):
     """The item a hand-off goes to, or None for a new one (the order above)."""
     mine = [f for f in touched(items, sid8) if writable(f)]
     if held and (mine_held := held_of(mine, sid8)):
@@ -300,7 +302,7 @@ def target(items, sid8, home, held=True):
     if minted:
         return minted[-1]
     f = homed(items, home)
-    return f if f and writable(f) and holder(f) in free and not waits_on_other_work(f, home) else None
+    return f if f and writable(f) and holder(f) in free and not waits_on_other_work(f, home, root) else None
 
 
 def write(session, items, text, item="", new=False, held=True, by="command", root="", repo="", model=""):
@@ -324,7 +326,7 @@ def write(session, items, text, item="", new=False, held=True, by="command", roo
         if holder(f) not in ("", sid8):
             raise Failed(f"{item} is held by session {holder(f)}: it already has its session")
     else:
-        f = None if new else target(items, sid8, home, held)
+        f = None if new else target(items, sid8, home, held, root)
     brief = text if WI.LINK.search(text) else f"{text}\n{extra_link(text, root, items, sid8)}"
 
     if f:
