@@ -13,7 +13,7 @@ has a `docs/decisions.md`, a row cites its line there.
 
 | Rule | Code |
 |---|---|
-| There is one noun, the work item. Pickup file, hand-off and card are facets of it, and every loop-one path (pickup, grind, scoping and orchestrate, a free prompt) touches the same item | `work-item`; `state/global/pickup/` retires once the Stop hook writes items |
+| There is one noun, the work item. Pickup file, hand-off and card are facets of it, and every loop-one path (pickup, grind, scoping and orchestrate, a free prompt) touches the same item | `work-item`; nothing writes `state/global/pickup/`, and `pickup-list` still reads its old files |
 | A curia is a specialized work item: the item is the family, card and curia its facets, curia the one with its own interaction model and name | the curia skill keeps its own folder |
 | The item is a brief plus a log, one file per item, the id its filename, at `state/global/items/<id>.md` | `work-item create` |
 | The brief is the current "what to do next", rewritten rarely and only by the holder. On a human-owned item it carries the user's words verbatim; when the owner is an agent and the status is ready, the brief is the hand-off | `work-item brief` |
@@ -23,9 +23,9 @@ has a `docs/decisions.md`, a row cites its line there.
 | Card and brief are one thing seen two ways: the card is the one line a view shows, the brief its body and one home | views |
 | The item drives difficulty, never the run: `model=` and `effort=` are facts of the item, and the runner reads them | `work-item create` takes `--model` and `--effort` |
 | A hand-off is content a session leaves for its successor, in either loop, not a mechanism; the record must show whether it was taken up | the claim line on the log |
-| Every session creates its item at its first Stop, erring toward not losing the trail; the sweep that prunes old cards prunes the orphans too | the Stop hook |
-| The ad-hoc item for direct-prompt work that ends in a PR is written by the Stop hook at the first stop, reusing today's hand-off; its home is the PR, by `home=` | the Stop hook |
-| The Stop hook's move into the item store is incremental: the git-risky core stays (WIP salvage, push lock, debounced push, metrics); one `work-item` call replaces the pickup file, the claim stamp, the checkpoint copy and the curia floor block | the Stop hook |
+| Only a session with a PR or work left to do has an item; the sweep that prunes old cards prunes the orphans too | the Stop hook, `pickup-list handoff` |
+| The ad-hoc item for direct-prompt work that ends in a PR is written by the Stop hook at the first stop that finds the PR; its home is the PR, by `home=` | the Stop hook |
+| The Stop hook's move into the item store is incremental: the git-risky core stays (WIP salvage, push lock, debounced push, metrics); one `work-item` call replaces the claim stamp, the checkpoint copy and the curia floor block | the Stop hook |
 
 ## The identifier
 

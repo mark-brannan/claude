@@ -37,7 +37,7 @@ otherwise, with a `+N more` row past the cap. Needs ruling and Board stay
 plain bullets — they're prose cards, not tabular data:
 
 ```
-Pickup                    open pickup items, newest first, from
+Pickup                    ready work items, newest first, from
                           `pickup-list` — a session resuming work starts
                           there and reads no further
 Human's turn             PRs ready for the user: not draft, mergeable, checks

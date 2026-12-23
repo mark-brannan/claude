@@ -51,7 +51,7 @@
 # `driver_session=`; the newest line wins. If the successor cannot start,
 # the parent is claimed again, or, when that is refused, the claim command is
 # said on stderr. The old driver ends after it, with no hand-off to write.
-# confer-start reuses start() for the agora's confer sessions.
+# confer-start and handoff-start reuse start() for their sessions.
 #
 # The name, <name>, is "Driver <parent-id>: <slug> <date>", so the session list
 # says what the batch is about: <slug> is --about (what scoping planned, in
@@ -334,7 +334,7 @@ def start(item, text, name, prompt, key, facts, cwd, wait, relay=False, extra=""
                          % (os.path.basename(sys.argv[0]), key, item, w.stderr.strip()))
 
     link = remote_link(short, wait)
-    print("%s started: %s, session %s" % (name.split()[0].lower(), name, sid))
+    print("%s started: %s, session %s" % (name.split()[0].lower().rstrip(":"), name, sid))
     print("  Claude Desktop: the session list, \"%s\"" % name)
     print("  browser:        %s" % (link or "claude.ai/code, \"%s\" (no link yet)" % name))
     print("  this terminal:  claude attach %s" % short)

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Tests for pickup-list. Run: bash bin/pickup-list.test.sh
 # What matters: newest is on top and --oldest reverses it; a taken item
-# leaves the default view but stays findable, and takes its same-link
-# siblings with it; the docket count reads the
-# human-ruling items and nothing else; nothing is ever dropped for
-# being uncheckable.
+# leaves the default view; an old pickup file is never listed, still answers
+# to its id and to find, and takes its same-link siblings with it; the
+# docket count reads the human-ruling items and nothing else.
 set -uo pipefail
 [ -n "${AWK_PATH:-}" ] && PATH="$AWK_PATH:$PATH"
 PL="$(cd "$(dirname "$0")" && pwd)/pickup-list"
@@ -27,16 +26,14 @@ eq 'an empty dir says so' 'Pickup: none' "$(sh "$PL")"
 item 2026-09-01T10-00-aaaaaaaa 2026-09-01T10:00:00Z open "oldest work"
 item 2026-09-02T10-00-bbbbbbbb 2026-09-02T10:00:00Z open "middle work"
 item 2026-09-03T10-00-deadbeef 2026-09-03T10:00:00Z open "newest work"
-eq 'newest first' '2026-09-03T10-00-deadbeef' "$(ids | head -1)"
-eq '--oldest reverses' '2026-09-01T10-00-aaaaaaaa' "$(ids --oldest | head -1)"
+eq 'an old pickup file is not listed' 'Pickup: none' "$(sh "$PL" --all)"
+eq 'find reads it' '2026-09-02T10-00-bbbbbbbb' "$(ids find middle)"
 
 sh "$PL" take 2026-09-02T10-00-bbbbbbbb >/dev/null
-eq 'taken leaves the default view' '' "$(ids | grep bbbbbbbb || true)"
-eq 'taken is still there with --closed' '2026-09-02T10-00-bbbbbbbb' "$(ids --closed | grep bbbbbbbb)"
-eq 'taken is findable' '2026-09-02T10-00-bbbbbbbb' "$(ids find middle)"
+eq 'taken is still findable' '2026-09-02T10-00-bbbbbbbb' "$(ids find middle)"
 eq 'status is written' taken "$(sed -n 's/^status: //p' "$PICKUP/2026-09-02T10-00-bbbbbbbb.md")"
 sh "$PL" open 2026-09-02T10-00-bbbbbbbb >/dev/null
-eq 'open puts it back' '2026-09-02T10-00-bbbbbbbb' "$(ids | grep bbbbbbbb)"
+eq 'open puts it back' open "$(sed -n 's/^status: //p' "$PICKUP/2026-09-02T10-00-bbbbbbbb.md")"
 assert 'take of a missing id fails' bash -c "! sh '$PL' take nope 2>/dev/null"
 
 # Taking one hand-off takes every open item naming the same link -- the
@@ -64,10 +61,6 @@ eq 'its sibling stays taken' taken "$(st 2026-09-04T11-00-22222222)"
 rm -f "$PICKUP"/2026-09-04T1*.md
 sh "$PL" open 2026-09-01T10-00-aaaaaaaa >/dev/null
 
-for i in 1 2 3 4 5 6; do item "2026-09-1${i}T10-00-cccccc0$i" "2026-09-1${i}T10:00:00Z" open "filler $i"; done
-eq 'default shows five' 5 "$(ids | wc -l | tr -d ' ')"
-assert 'and says how many more' bash -c "sh '$PL' | grep -q ' more '"
-eq '--all shows every open item' 9 "$(ids --all | wc -l | tr -d ' ')"
 assert 'show prints the file' bash -c "sh '$PL' show 2026-09-03T10-00-deadbeef | grep -q '^prompt: newest work'"
 printf 'status: open\nupdated: 2026-09-20T10:00:00Z\nsession: x\nmodel: m\nbranch: b\npr: none\nwhere: w\nuntil: 2026-10-15\nprompt: waits\n---\nwaits\n' > "$PICKUP/2026-09-20T10-00-0a0a0a0a.md"
 assert 'show prints until:' bash -c "sh '$PL' show 2026-09-20T10-00-0a0a0a0a | grep -qx 'until: 2026-10-15'"
@@ -119,15 +112,25 @@ assert 'show reaches a ruling item' bash -c "sh '$PL' show 1790836851aaaaaaaa | 
 assert 'show reaches click work' bash -c "sh '$PL' show 1790836853aaaaaaaa | grep -q 'Click work'"
 assert 'show of an unknown item fails' bash -c "! sh '$PL' show 1790836859aaaaaaaa 2>/dev/null"
 
+for i in 1 2 3 4 5 6; do
+  witem "179083687${i}aaaaaaaa" "Filler $i" agent ready
+  printf '2099-10-1%sT05:00:00Z 1d68120b note\n' "$i" >> "$I/179083687${i}aaaaaaaa.md"
+done
+cards() { sh "$PL" "$@" | grep -oE '^ +[0-9]{10}[0-9a-f]{8}$' | tr -d ' '; }
+eq 'newest first' 1790836876aaaaaaaa "$(cards | head -1)"
+eq '--oldest reverses' 1790836876aaaaaaaa "$(cards --oldest --all | tail -1)"
+eq 'default shows five' 5 "$(cards | wc -l | tr -d ' ')"
+assert 'and says how many more' bash -c "sh '$PL' | grep -q ' more '"
+eq '--all shows every ready item' 7 "$(cards --all | wc -l | tr -d ' ')"
+
 # A store that cannot be read is named and exits 1, never "Pickup: none"
-# (card 179101773919cb0a62). The pickup items themselves still list.
+# (card 179101773919cb0a62).
 printf 'import sys\nprint("python exploded", file=sys.stderr)\nsys.exit(4)\n' > "$S/broken-work-item"
 out=$(WORK_ITEM_BIN="$S/broken-work-item" sh "$PL" --all); rc=$?
 eq 'a broken store exits 1' 1 "$rc"
 assert 'and names the cause' bash -c "printf '%s' '$out' | grep -q 'Pickup: BROKEN STORE -- work-item list failed (exit 4): python exploded'"
-assert 'and still lists the pickup items' bash -c "printf '%s' '$out' | grep -q 'newest work'"
-assert 'show on a broken store names it, not "no item"' bash -c "WORK_ITEM_BIN='$S/broken-work-item' sh '$PL' show 1790836851aaaaaaaa 2>&1 >/dev/null | grep -q 'pickup-list show: BROKEN STORE -- work-item list failed (exit 4)'"
-assert 'and fails' bash -c "! WORK_ITEM_BIN='$S/broken-work-item' sh '$PL' show 1790836851aaaaaaaa 2>/dev/null"
+assert 'take on a broken store names it, not "no item"' bash -c "WORK_ITEM_BIN='$S/broken-work-item' sh '$PL' take 1790836850aaaaaaaa 1111 2>&1 >/dev/null | grep -q 'pickup-list take: BROKEN STORE -- work-item list failed (exit 4)'"
+assert 'and fails' bash -c "! WORK_ITEM_BIN='$S/broken-work-item' sh '$PL' take 1790836850aaaaaaaa 1111 2>/dev/null"
 rm -rf "$I"
 out=$(WORK_ITEM_BIN="$S/broken-work-item" sh "$PL" --all); rc=$?
 eq 'no items/ at all is not a broken store' 0 "$rc"

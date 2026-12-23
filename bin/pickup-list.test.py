@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
-"""Tests for `pickup-list handoff <id>`. Run: python3 bin/pickup-list.test.py
+"""Tests for `pickup-list handoff` and `own`, over lib/handoff.py and the real
+work-item. Run: python3 bin/pickup-list.test.py
 
-What matters: the body below the first `---` line is replaced by stdin and
-the head is kept byte for byte; a body holding `---` lines is written whole;
-every refusal (unknown id, a card id, empty stdin, no `---`) leaves the file
-untouched and exits non-zero. A temp state repo and HOME; no network.
+What matters: a hand-off needs nothing written before it, a pickup file
+least of all; it lands on the item the session holds, else its last
+hand-off, else its PR's, else a new one, ready and with nobody holding it;
+the user's words, a batch's brief, a filed card and another session's work
+are never overwritten; a refusal writes nothing. A temp state repo and HOME;
+no network.
 """
 import os
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-PL = Path(__file__).resolve().parent / "pickup-list"
-ID = "2026-09-03T10-00-deadbeef"
-HEAD = (
-    "status: open\nupdated: 2026-09-03T10:00:00Z\nsession: x\nmodel: m\n"
-    "branch: r b (1 ahead, clean)\npr: none\nwhere: w\nuntil: 2026-10-15\n"
-    "prompt: café — tabs\there  \n---\n"
-)
+HERE = Path(__file__).resolve().parent
+A, B = "aaaaaaaa-0000-1111-2222-333333333333", "bbbbbbbb-0000-1111-2222-333333333333"
+PR = "https://github.com/o/r/pull/7"
+TEXT = "Finish the parser.\nlink: %s\nmodel: sonnet\neffort: high\ntitle: Parser work\n" % PR
 
 
 class Handoff(unittest.TestCase):
@@ -27,108 +29,216 @@ class Handoff(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         root = Path(self.tmp.name)
         (root / "home").mkdir()
-        self.pickup = root / "state" / "state" / "global" / "pickup"
-        self.pickup.mkdir(parents=True)
-        (root / "state" / ".git").mkdir()
-        self.env = {
-            **os.environ,
-            "HOME": str(root / "home"),
-            "CLAUDE_STATE_REPO": str(root / "state"),
-            "TMPDIR": self.tmp.name,
-        }
-        self.env.pop("CLAUDE_CODE_SESSION_ID", None)
+        (root / "state" / ".git").mkdir(parents=True)
+        self.items = root / "state" / "state" / "global" / "items"
+        self.cwd = root / "here"
+        self.cwd.mkdir()
+        self.env = dict(os.environ, HOME=str(root / "home"), CLAUDE_STATE_REPO=str(root / "state"),
+                        TMPDIR=self.tmp.name, CLAUDE_SESSIONS_DIR=str(root / "sessions"),
+                        GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1")
+        for k in ("CLAUDE_CODE_SESSION_ID", "WORK_ITEM_DIR", "WORK_ITEM_STALE_SECS"):
+            self.env.pop(k, None)
+        self.n = 0
 
-    def write(self, name, data: bytes):
-        p = self.pickup / f"{name}.md"
-        p.write_bytes(data)
-        return p
+    def run_as(self, sid, *argv, stdin="", **env):
+        return subprocess.run(argv, input=stdin, text=True, capture_output=True, cwd=self.cwd,
+                              env=dict(self.env, CLAUDE_CODE_SESSION_ID=sid, **env), timeout=60)
 
-    def run_pl(self, *args, stdin=b""):
-        return subprocess.run(
-            ["sh", str(PL), *args], input=stdin, capture_output=True, env=self.env, timeout=60
-        )
+    def pl(self, sid, *args, stdin="", **env):
+        return self.run_as(sid, "sh", str(HERE / "pickup-list"), *args, stdin=stdin, **env)
 
-    def test_replaces_body_keeps_head_byte_for_byte(self):
-        f = self.write(ID, (HEAD + "old body\nmore old\n").encode())
-        r = self.run_pl("handoff", ID, stdin=b"new line 1\nnew line 2\n")
+    def wi(self, sid, *args, stdin=""):
+        r = self.run_as(sid, sys.executable, str(HERE / "work-item"), *args, stdin=stdin)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(f.read_bytes(), (HEAD + "new line 1\nnew line 2\n").encode())
-        self.assertEqual(r.stdout.decode().strip(), str(f))
+        return r.stdout
 
-    def test_body_with_rule_lines_and_missing_final_newline(self):
-        f = self.write(ID, (HEAD + "old\n---\nolder\n").encode())
-        body = b"intro\n---\nmiddle\n---\nend"
-        r = self.run_pl("handoff", ID, stdin=body)
+    def handoff(self, sid, *args, text=TEXT):
+        r = self.pl(sid, "handoff", *args, stdin=text)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(f.read_bytes(), HEAD.encode() + body + b"\n")
+        return r.stdout.strip()
 
-    def test_only_first_rule_line_splits(self):
-        # the old body has its own --- lines; all of them go, the head stays
-        f = self.write(ID, (HEAD + "a\n---\nb\n---\nc\n").encode())
-        self.assertEqual(self.run_pl("handoff", ID, stdin=b"x\n").returncode, 0)
-        self.assertEqual(f.read_bytes(), (HEAD + "x\n").encode())
+    def refused(self, sid, *args, text=TEXT, why=""):
+        before = {p.name: p.read_text() for p in self.items.glob("*")} if self.items.is_dir() else {}
+        r = self.pl(sid, "handoff", *args, stdin=text)
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertRegex(r.stderr, why or ".")
+        after = {p.name: p.read_text() for p in self.items.glob("*")} if self.items.is_dir() else {}
+        self.assertEqual(after, before, "a refusal writes nothing")
 
-    def test_head_ending_at_rule_line_without_newline(self):
-        f = self.write(ID, (HEAD.rstrip("\n")).encode())
-        self.assertEqual(self.run_pl("handoff", ID, stdin=b"body\n").returncode, 0)
-        self.assertEqual(f.read_bytes(), (HEAD + "body\n").encode())
+    def make(self, sid, *status, owner="agent", home="", brief="Filed work, o/r#1.", facts=()):
+        self.n += 1
+        item = "179083685%dcccccccc" % self.n
+        self.wi(sid, "create", "--id", item, "--owner", owner, *(["--home", home] if home else []),
+                "--brief", brief, "Card %d" % self.n)
+        for s in status:
+            self.wi(sid, "claim", item) if s == "claimed" else self.wi(sid, "log", item, "status=" + s, *facts)
+        return item
 
-    def test_own_names_the_item_of_a_session_without_listing(self):
-        self.write(ID, (HEAD + "x\n").encode())
-        r = self.run_pl("own", "deadbeef")
-        self.assertEqual((r.returncode, r.stdout.decode().strip()), (0, ID))
-        self.assertEqual(self.run_pl("own", "00000000").returncode, 1)
-        self.assertEqual(self.run_pl("own", "../x").returncode, 1)
+    def fold(self, item):
+        return dict(ln.split("=", 1) for ln in self.wi(A, "fold", item).splitlines())
 
-    def test_show_reads_back_and_no_temp_left(self):
-        self.write(ID, (HEAD + "old\n").encode())
-        self.run_pl("handoff", ID, stdin=b"fresh\n")
-        shown = self.run_pl("show", ID).stdout.decode()
-        self.assertTrue(shown.endswith("---\nfresh\n"))
-        self.assertEqual([p.name for p in self.pickup.iterdir()], [f"{ID}.md"])
+    def brief(self, item):
+        return (self.items / f"{item}.md").read_text().split("## Brief\n")[1].split("\n## Log")[0].strip()
 
-    def refuses(self, args, stdin=b"body\n", name=ID, data=None):
-        f = self.write(name, data) if data is not None else None
-        before = f.read_bytes() if f else None
-        r = self.run_pl("handoff", *args, stdin=stdin)
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertTrue(r.stderr, "a refusal says why")
-        if f:
-            self.assertEqual(f.read_bytes(), before)
-        self.assertEqual(
-            sorted(p.name for p in self.pickup.iterdir()), [f.name] if f else []
-        )
+    def test_the_first_turn_of_a_session_makes_a_ready_item(self):
+        self.assertFalse(self.items.exists(), "nothing of the session is on disk yet")
+        item = self.handoff(A)
+        f = self.fold(item)
+        self.assertEqual((f["status"], f["holder"], f["owner"], f["title"]), ("ready", "", "agent", "Parser work"))
+        self.assertEqual((f["model"], f["effort"], f["home"], f["repo"]), ("sonnet", "high", "o/r#7", "o/r"))
+        self.assertEqual(self.brief(item), TEXT.strip())
+        self.assertIn(item, self.pl(B, "--all").stdout, "the next session finds it")
+        self.assertFalse((self.items.parent / "pickup").exists(), "no pickup file")
 
-    def test_unknown_id(self):
-        self.refuses(["2026-09-09T09-09-00000000"])
+    def test_a_second_hand_off_updates_the_first(self):
+        item = self.handoff(A)
+        self.assertEqual(self.handoff(A, text="Now the lexer.\nlink: %s\n" % PR), item)
+        self.assertIn("Now the lexer.", self.brief(item))
+        self.assertEqual(len(list(self.items.glob("*.md"))), 1)
 
-    def test_missing_id(self):
-        self.refuses([])
+    def test_new_writes_a_second_item_and_a_pr_keeps_one_home(self):
+        first = self.handoff(A)
+        second = self.handoff(A, "--new")
+        self.assertNotEqual(first, second)
+        self.assertEqual((self.fold(first)["home"], self.fold(second)["home"]), ("o/r#7", ""))
 
-    def test_path_in_id(self):
-        self.refuses(["../x"])
+    def test_the_held_item_is_written_and_handed_back(self):
+        held = self.make(A, "ready", "claimed")
+        self.assertEqual(self.handoff(A), held)
+        f = self.fold(held)
+        self.assertEqual((f["status"], f["holder"], f["home"]), ("ready", "", "o/r#7"))
 
-    def test_card_id(self):
-        card = "1790836850aaaaaaaa"
-        items = self.pickup.parent / "items"
-        items.mkdir()
-        (items / f"{card}.md").write_text("# T\n\n## Brief\nb\n\n## Log\n---\n")
-        r = self.run_pl("handoff", card, stdin=b"body\n")
-        self.assertNotEqual(r.returncode, 0)
-        self.assertIn("card", r.stderr.decode())
-        self.assertEqual((items / f"{card}.md").read_text(), "# T\n\n## Brief\nb\n\n## Log\n---\n")
+    def test_of_two_held_the_one_homed_at_the_link_is_written(self):
+        homed = self.make(A, "ready", "claimed", home="o/r#7")
+        self.make(A, "ready", "claimed")
+        self.assertEqual(self.handoff(A), homed)
 
-    def test_card_id_naming_a_pickup_file_is_still_a_card(self):
-        self.refuses(["1790836850aaaaaaaa"], name="1790836850aaaaaaaa", data=(HEAD + "o\n").encode())
+    def test_the_prs_item_is_reused_from_open_done_or_a_dead_claim(self):
+        for status in ((), ("ready", "claimed", "done")):
+            with self.subTest(status=status):
+                item = self.make(B, home="o/r#7")
+                for s in status:
+                    self.wi(B, "claim", item) if s == "claimed" else \
+                        self.wi(B, "log", item, "status=" + s, *(["evidence=x"] if s == "done" else []))
+                self.assertEqual(self.handoff(A), item)
+                self.assertEqual(self.fold(item)["status"], "ready")
+                (self.items / f"{item}.md").unlink()
 
-    def test_empty_stdin(self):
-        self.refuses([ID], stdin=b"", data=(HEAD + "keep me\n").encode())
+    def test_a_waiting_hand_off_is_written_over_only_for_its_own_work(self):  # 14.16, 14.17
+        subprocess.run(["git", "init", "-q", "-b", "claude/parser", str(self.cwd)], check=True)
+        for link, same in ((PR, True), (PR + "/files", True), (PR + "#discussion_r1", True), ("claude/parser", True),
+                           ("https://github.com/o/r/tree/claude/parser", True), (PR + "1", False),
+                           ("claude/lexer", False), ("https://github.com/o/other/tree/claude/parser", False),
+                           ("https://example.invalid/curia", False), ("state/global/curia/naming/", False), ("", False)):
+            with self.subTest(link=link):
+                theirs = self.make(B, home="o/r#7")
+                other = "Their next step." + (f"\nlink: {link}" if link else "")
+                self.assertEqual(self.handoff(B, theirs, text=other + "\n"), theirs)
+                before = self.brief(theirs)
+                mine = self.handoff(A)
+                self.assertEqual(mine == theirs, same)
+                if not same:
+                    self.assertEqual((self.brief(theirs), self.fold(mine)["home"]), (before, ""))
+                for p in self.items.glob("*.md"):
+                    p.unlink()
+                self.n = 0  # make() has nine ids
 
-    def test_whitespace_only_stdin(self):
-        self.refuses([ID], stdin=b" \n\n", data=(HEAD + "keep me\n").encode())
+    def test_a_card_the_session_filed_and_worked_on_is_not_overwritten(self):  # 14.18
+        card = self.make(A, "ready", "claimed")
+        self.wi(A, "log", card, "stop")
+        self.wi(A, "release", card)
+        before = self.brief(card)
+        self.assertNotEqual(self.handoff(A), card)
+        self.assertEqual(self.brief(card), before)
 
-    def test_no_rule_line(self):
-        self.refuses([ID], data=b"status: open\nprompt: p\nno rule here\n--- not exact\n")
+    def test_the_item_this_sessions_stop_made_is_written(self):
+        made = self.make(A)
+        self.wi(A, "log", made, "stop", "made=stop", "home=o/r#9")
+        self.assertEqual(self.handoff(A), made)
+
+    def test_a_rewrite_shows_the_new_title_and_drops_the_old_until(self):
+        item = self.make(A, home="o/r#7")
+        self.assertEqual(self.handoff(A, item, text="Wait.\nlink: %s\nuntil: 2099-03-01\n" % PR), item)
+        self.assertEqual((self.fold(item)["title"], self.fold(item)["until"]), ("Wait.", "2099-03-01"))
+        self.handoff(A, text="Answer the threads.\nlink: %s\ntitle: Land the parser PR\n" % PR)
+        self.assertEqual((self.fold(item)["title"], self.fold(item)["until"]), ("Land the parser PR", "-"))
+        self.assertIn("Land the parser PR", self.pl(B, "--all").stdout)
+        self.wi(B, "claim", item)
+        self.wi(B, "release", item)
+        self.assertEqual(self.fold(item)["title"], "Land the parser PR", "a release keeps it")
+
+    def test_an_item_another_session_holds_is_left_alone(self):
+        theirs = self.make(B, "ready", "claimed", home="o/r#7")
+        before = self.brief(theirs)
+        mine = self.handoff(A)
+        self.assertNotEqual(mine, theirs)
+        self.assertEqual((self.brief(theirs), self.fold(theirs)["holder"]), (before, "bbbbbbbb"))
+        self.assertEqual(self.fold(mine)["home"], "", "the PR's own item keeps the home")
+        self.refused(A, theirs, why="held by session bbbbbbbb")
+
+    def test_a_hand_off_its_next_session_holds_is_refused(self):
+        item = self.handoff(A)
+        self.wi(B, "claim", item)
+        self.refused(A, why="already has its session")
+        self.assertNotEqual(self.handoff(A, "--new"), item)
+
+    def test_the_users_words_and_a_batchs_brief_are_never_written(self):
+        ruling = self.make(A, "ready", "claimed", owner="human-ruling")
+        parent = self.make(B, "ready")
+        self.wi(B, "log", parent, "driver=workflow")
+        self.refused(A, ruling, why="human-ruling")
+        self.refused(A, parent, why="batch parent")
+        self.assertNotIn(self.handoff(A), (ruling, parent), "holding the ruling does not pick it")
+
+    def test_a_card_the_session_filed_is_not_its_hand_off(self):
+        filed = self.make(A, "ready")
+        self.assertNotEqual(self.handoff(A), filed)
+        self.assertEqual(self.brief(filed), "Filed work, o/r#1.")
+
+    def test_a_link_the_store_would_refuse_gets_one_it_takes(self):
+        item = self.handoff(A, text="Go on.\nlink: some-branch\n")
+        self.assertRegex(self.brief(item), r"\]\(\.\./log/auto/aa/\)$")
+        subprocess.run(["git", "init", "-q", str(self.cwd)], check=True, env=self.env)
+        subprocess.run(["git", "-C", str(self.cwd), "remote", "add", "origin", "git@github.com:o/r.git"], check=True)
+        item = self.handoff(B, text="Go on.\nlink: some-branch\n")
+        self.assertTrue(self.brief(item).endswith("Repo: https://github.com/o/r"))
+
+    def test_the_stop_hooks_write_never_touches_a_held_item(self):
+        """held=False: not the held item by its PR's link, nor by an earlier hand-off."""
+        held = self.make(A, "ready", "claimed", home="o/r#7")
+        self.handoff(A)
+        self.wi(A, "claim", held)
+        before = self.brief(held)
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import handoff as h; "
+                "print(h.write(sys.argv[2], sys.argv[3], 'Other.\\nlink: %s', held=False, by='reply'))" % PR)
+        r = self.run_as(A, sys.executable, "-c", code, str(HERE.parent / "lib"), A, str(self.items))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(r.stdout.strip(), held)
+        self.assertEqual((self.brief(held), self.fold(held)["holder"]), (before, "aaaaaaaa"))
+
+    def test_refusals(self):
+        self.refused(A, text=" \n\n", why="empty")
+        self.refused(A, "1790836850aaaaaaaa", why="no item")
+        self.refused(A, "2026-09-09T09-09-00000000", why="no item")
+        self.refused(A, "../x", why="no item")
+        self.refused("", why="no session id")
+
+    def test_section_lines_in_the_text_cannot_end_the_brief(self):
+        item = self.handoff(A, text=TEXT + "## Log\npoints: 3\n---\nlast\n")
+        self.assertTrue(self.brief(item).endswith("---\nlast"))
+        self.assertEqual(self.fold(item)["points"], "")
+
+    def test_own_names_a_sessions_item_without_listing(self):
+        self.assertEqual(self.pl("", "own", "aaaaaaaa").returncode, 1)
+        item = self.handoff(A)
+        self.assertEqual(self.pl("", "own", "aaaaaaaa").stdout.strip(), item)
+        held = self.make(A, "ready", "claimed")
+        self.assertEqual(self.pl("", "own", "aaaaaaaa").stdout.strip(), held, "a held item comes first")
+        self.assertEqual(self.pl("", "own", "../x").returncode, 1)
+
+    def test_show_prints_the_hand_off_as_written(self):
+        item = self.handoff(A)
+        self.assertIn(TEXT, self.pl(B, "show", item).stdout)
 
 
 if __name__ == "__main__":

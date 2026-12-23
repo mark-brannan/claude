@@ -53,7 +53,6 @@ import metrics_format  # noqa: E402
 
 try:
     import atomic  # noqa: E402
-    import cksum  # noqa: E402
     import gitrun  # noqa: E402
     import hookio  # noqa: E402
     import state  # noqa: E402
@@ -551,7 +550,6 @@ class Hook:
         # crossings have to outlive it.
         self.nagf = state.state_shard_path(self.live, f"{self.sid}.nag.json", self.sid)
         nag = obj(read_json(self.nagf, "nag"))
-        self.handoff_sum = text(nag.get("handoff_sum"))
         self.ctx_line = num(nag.get("context_line"))
         self.ctx_rungs = num(nag.get("context_rungs"))
         self.ctx_stop_line = num(nag.get("context_stop_line"))
@@ -562,7 +560,6 @@ class Hook:
         self.tl_sitting = num(nag.get("time_line_sitting"), -1)
         self.fric_tripped = bool(nag.get("friction_tripped"))
         self.since_nag = bool(nag.get("since_nag"))
-        self.resume_ts = num(nag.get("resume_ts"))
         self.nag_pending = bool(nag.get("nag_pending"))
         self.late_nagged = bool(nag.get("late_nagged"))
         self.m_ctx_at = num(nag.get("model_context_at"))
@@ -635,11 +632,11 @@ class Hook:
         try:
             os.makedirs(os.path.dirname(self.nagf), exist_ok=True)
             write_atomic(self.nagf, pretty({
-                "handoff_sum": self.handoff_sum, "context_line": self.ctx_line,
+                "context_line": self.ctx_line,
                 "context_rungs": self.ctx_rungs, "context_stop_line": self.ctx_stop_line,
                 "time_line": self.time_line, "time_line_sitting": self.tl_sitting,
                 "friction_tripped": self.fric_tripped, "since_nag": self.since_nag,
-                "resume_ts": self.resume_ts, "nag_pending": self.nag_pending,
+                "nag_pending": self.nag_pending,
                 "late_nagged": self.late_nagged, "model_context_at": self.m_ctx_at,
                 "model_sitting_at": self.m_sit_at, "model_sitting_said": self.m_sit_said,
                 "model_context_tools": self.m_ctx_tools, "model_context_hushed": self.m_ctx_hushed,
@@ -1209,12 +1206,13 @@ class Hook:
     @property
     def stop_shape(self):
         """The stop-shaping line: a landing, never a question about stopping.
-        The item is named by its suffix: the Stop hook keys it on the
-        session's short id, and a model that has to guess picks another's."""
+        It names the command, which finds this session's own item."""
         return ("Shape a good stop: reduce the stack to one open thread, write that single next "
-                f"step as the body (below `---`) of this session's pickup item, "
-                f"{self.sdir}/pickup/*-{self.sid[:8]}.md, without showing it, and end the turn "
+                f"step as this session's hand-off ({self.HANDOFF_CMD}), without showing it, and end the turn "
                 f"where leaving is easy. {self.SIT_ORDERS}")
+
+    HANDOFF_CMD = ("`~/.claude/bin/pickup-list handoff`, on stdin the next step, then link:, model:, "
+                   "effort: and title: lines")
 
     # A pointer, not a procedure: the orders say how to stop. The test checks
     # the lead still exists in the standing orders.
@@ -1328,28 +1326,23 @@ class Hook:
         self.reasons = reasons[len("not archivable: "):] if reasons.startswith("not archivable: ") else reasons
         return not self.reasons
 
-    def pickup_items(self):
-        """This session's pickup items as (path, written). A body still
-        exactly the prompt line is the hook's default, not a hand-off."""
-        items = []
-        for f in sorted(glob.glob(f"{self.sdir}/pickup/*-{self.sid[:8]}.md")):
-            if not os.path.isfile(f):
-                continue
-            head, body = split_item(f)
-            p = next((ln[len("prompt: "):] for ln in head + body if ln.startswith("prompt: ")), "")
-            b = "\n".join(body).rstrip("\n")
-            items.append((f, bool(b.strip()) and b != p))
-        return items
+    def handed(self):
+        """This session's hand-off as (item id, link, model, effort, time
+        written), or None. Imported here: only a Stop needs it, and it loads
+        bin/work-item."""
+        import handoff
+        sid8 = handoff.sid8_of(self.sid)
+        f = handoff.handed(f"{self.sdir}/items", sid8) if sid8 else None
+        return (f["id"], *(handoff.field(f["brief"], k) or "?" for k in ("link", "model", "effort")),
+                f["at"]) if f else None
 
     def stop_read(self):
         """The Stop's reads that touch no nag state: the verdict, the git
-        status behind its explanation and the buffered line, and the pickup
-        items. Run before the nag lock, never inside it: on a loaded machine
-        git status over the state repo takes seconds, and every run of this
-        session waiting on the lock gave up and skipped its save behind it.
-        Answers the items as (path, written, line): a written one's line is
-        its link, model and effort, and stop_nag prefixes the saved time under
-        the lock (that time is nag state); and the checksum of the written bodies."""
+        status behind its explanation and the buffered line, and this
+        session's hand-off. Run before the nag lock, never inside it: on a
+        loaded machine git status over the state repo takes seconds, and every
+        run of this session waiting on the lock gave up and skipped its save
+        behind it. Answers (whether it wrote a hand-off, the line that says so)."""
         self.archivable()
         slug = os.path.basename(self.work_root) if "/.claude/worktrees/" in self.work_root else ""
         tag = f"{self.work_branch}{'/' + slug if slug else ''} {self.sid[:8]}"
@@ -1363,35 +1356,21 @@ class Hook:
         buf = state.buffered_state(self.work_root)
         if buf:
             self.arch_lines.append(buf)
-        items = []
-        for f, w in self.pickup_items():
-            if w:
-                link = item_field(f, "link")
-                link = link[len("https://github.com/"):] if link.startswith("https://github.com/") else link
-                items.append((f, w, f"{link} · {item_field(f, 'model')} · {item_field(f, 'effort')}"))
-            else:
-                snip = next((ln for ln in split_item(f)[1] if ln.split()), "")[:60]
-                items.append((f, w, f"📄 {os.path.basename(f)} ({snip or 'empty'})"))
-        # The saved time is when the written body last changed: a checksum
-        # of the bodies is kept, and the time restamped when it differs.
-        # The item file is rewritten every Stop, so its mtime says nothing.
-        bodies = "".join(f"{ln}\n" for f, w, _ in items if w for ln in split_item(f)[1])
-        return items, str(cksum.cksum(bodies.encode("utf-8")))
+        h = soft("handed", self.handed, default="unreadable")
+        if h == "unreadable":  # a hand-off is not asked for from tools that may not write one
+            return True, "📄 hand-off unreadable; the hook trace says why"
+        if not h:
+            return False, f"📄 no hand-off from {self.sid[:8]}"
+        item, link, model, effort, saved = h
+        return True, (f"📄 {item} (saved {at(when.unstamp(saved)).strftime('%H:%M')}: "
+                      f"{link.removeprefix('https://github.com/')} · {model} · {effort})")
 
     def stop_nag(self, seen):
-        """Given stop_read()'s answer: the pickup item lines, and the Stop
-        block that asks for a hand-off once per arming. Answers the block
-        reason, or ""."""
-        items, body_sum = seen
-        if not items:
-            self.arch_lines.append(f"📄 no pickup item for {self.sid[:8]}")
-        else:
-            if any(w for _, w, _ in items) and (self.resume_ts <= 0 or body_sum != self.handoff_sum):
-                self.resume_ts, self.handoff_sum = self.now_ts, body_sum
-            for f, w, line in items:
-                self.arch_lines.append(
-                    f"📄 {os.path.basename(f)} (saved {at(self.resume_ts).strftime('%H:%M')}: {line})"
-                    if w else line)
+        """Given stop_read()'s answer: the hand-off line, and the Stop block
+        that asks for a hand-off once per arming. Answers the block reason,
+        or ""."""
+        written, line = seen
+        self.arch_lines.append(line)
 
         if self.nag_pending:
             # The block was answered. Whether the hand-off exists is a fact on
@@ -1399,8 +1378,8 @@ class Hook:
             self.nag_pending = self.since_nag = False
             self.save_nag()
             return ""
-        # Headless (claude -p, the SDK) is never asked: nobody reads a pickup
-        # item there, and the demanded turn buries the worker's final status.
+        # Headless (claude -p, the SDK) is never asked: nobody reads a hand-off
+        # there, and the demanded turn buries the worker's final status.
         if os.environ.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-") or self.reasons:
             return ""
         late = at(time.time()).hour >= self.k.stop_hour
@@ -1412,18 +1391,15 @@ class Hook:
             return ""
         if late:
             self.late_nagged = True
-        if any(w for _, w, _ in items):
+        if written:
             # The hand-off is on disk: the turn wrapped up by itself. Blocking
             # now would make the model, not the user, speak last (dotfiles#391).
             self.since_nag = False
             return ""
         self.nag_pending = True
         self.save_nag()
-        paths = ", ".join(f"`{f}`" for f, _, _ in items)
-        return ("Write the hand-off: replace the body (below `---`) of this session's pickup item with "
-                f"the next step, then link:, model: and effort: lines. Item: "
-                f"{paths or f'none exists yet in {self.sdir}/pickup/'}. Then answer with the body you "
-                "wrote, pasted as-is in a fenced block -- the user cannot open files outside the "
+        return (f"Write the hand-off: {self.HANDOFF_CMD}. Then answer with the lines you wrote, "
+                "pasted as-is in a fenced block -- the user cannot open files outside the "
                 "session's repo -- and nothing else: no summary, no question, nothing new.")
 
     # -- the event block -------------------------------------------------------
@@ -1580,26 +1556,6 @@ def first_field(path, sid):
         if f and f[0] == sid:
             return f[1] if len(f) > 1 else ""
     return ""
-
-
-def split_item(path):
-    """A pickup item's lines before and after its first `---`."""
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        lines = fh.read().split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    if "---" not in lines:
-        return lines, []
-    i = lines.index("---")
-    return lines[:i], lines[i + 1:]
-
-
-def item_field(path, key):
-    """That body line's value (link, model, effort), or ?."""
-    for ln in split_item(path)[1]:
-        if ln.startswith(f"{key}:"):
-            return re.sub(r"^[^:]*:[ \t]*", "", ln) or "?"
-    return "?"
 
 
 def fmt_lines(turns, tools, commits, dirty, unpushed, cost_usd=None):

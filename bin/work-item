@@ -431,6 +431,8 @@ def fold(path, cutoff=""):
     seen = {}
     sec = ""
     briefed = costs = 0
+    named = first = ""
+    handed = False
     ctok = cusd = 0.0
     log = []
     for line in path.read_text().splitlines():
@@ -449,6 +451,10 @@ def fold(path, cutoff=""):
         if sec == "brief" and line.startswith("points:"):
             points = line[len("points:"):].lstrip(" \t").rstrip(" \t\r")
             continue
+        if sec == "brief":
+            first = first or line.strip()
+            m = re.match(r"[ \t]*title:[ \t]*(.*\S)", line, re.I)
+            named = named or (m[1] if m else "")
         f = line.split()
         if sec == "log" and len(f) >= 3:
             log.append(f)
@@ -469,6 +475,8 @@ def fold(path, cutoff=""):
                     cusd += num(v)
             elif k == "status":
                 status = v
+                if v == "ready" and any(x.startswith("handoff=") for x in f[2:]):
+                    handed = True
                 if v == "claimed":
                     holder, since = s, t
                 elif v != "blocked":
@@ -477,6 +485,10 @@ def fold(path, cutoff=""):
                 fact[k] = v
         if f[2] == "cost":
             costs += 1
+    if handed and briefed > 1 and (named or first):
+        # a hand-off written over an earlier brief: the file's title names the old work
+        title = named or first
+        title = title if len(title) <= 72 else title[:71].rstrip() + "…"
     item_id = path.name[:-3] if path.name.endswith(".md") else path.name
     leased = item_id if is_grind(fact) else ""
     stale = "yes" if holder and cutoff and holder_gone(holder, seen.get(holder, ""), cutoff, leased) else "no"
