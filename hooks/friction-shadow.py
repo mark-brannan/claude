@@ -340,7 +340,7 @@ def run(sid, transcript):
             try:
                 got = label(p, system, lambda row: jsonl.append(f"{sd}/metrics/headless-runs/{NAME}.jsonl",
                                                                 {**row, "session_id": sid}))
-            except (CallFailed, BadAnswer) as e:
+            except Exception as e:
                 failed[p["uuid"]] = failed.get(p["uuid"], 0) + 1
                 hooktrace.trace(NAME, "model call", e, sid, "Stop", once=True)
                 if isinstance(e, CallFailed):
