@@ -154,6 +154,7 @@ create table if not exists typed_prompts(path text, session_id text, ts text, wo
 create index if not exists typed_prompts_path on typed_prompts(path);
 create table if not exists sent_prompts(path text, session_id text, line int, ts text);
 create index if not exists sent_prompts_path on sent_prompts(path);
+create index if not exists sent_prompts_session on sent_prompts(session_id, line);
 create table if not exists gh_repos(repo text primary key, topics text, archived int, private int);
 create table if not exists gh_items(repo text, number int, kind text, created_at text, closed_at text,
   merged_at text, state text, draft int, head_ref text, author text, title text,
@@ -594,9 +595,12 @@ def scan_typing(cx, paths, known, prompts_of):
                        [(p, sid, *row) for row in per_prompt])
         cx.execute("delete from sent_prompts where path = ?", (p,))
         if prompts_of is transcript_prompts:
-            with open(p, encoding="utf-8", errors="replace") as f:
-                cx.executemany("insert into sent_prompts values (?,?,?,?)",
-                               [(p, s or sid, i, ts) for i, s, ts in sent_prompts(f)])
+            try:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    cx.executemany("insert into sent_prompts values (?,?,?,?)",
+                                   [(p, s or sid, i, ts) for i, s, ts in sent_prompts(f)])
+            except OSError:
+                pass  # deleted since the first read; the next build drops its rows
         words, chars, pasted = (sum(r[i] for r in per_prompt) for i in (1, 2, 3))
         n = len(per_prompt)
         if n == 0 and prompts_of is archived_prompts and archive_holds_text(p):
