@@ -622,6 +622,15 @@ class DeskTest(unittest.TestCase):
             cx.commit(); cx.close()
             return md.lanes.Desk(db)
 
+    def test_each_prompt_counts_once_and_a_rebuke_marks_the_prompt_it_was_queued_as(self):
+        cx = sqlite3.connect(":memory:")
+        cx.executescript("create table friction(session_id, turn_index, type, retracted); create table sent_prompts(path, session_id, line, ts);")
+        self.assertEqual(md.lanes._sent(sqlite3.connect(":memory:")), [])  # a database from before the table
+        at = "2026-10-05T10:0%d:00Z"
+        cx.executemany("insert into sent_prompts values (?,?,?,?)", [("a", "a", 3, at % 0), ("a", "a", 9, at % 2), ("b", "b", 1, at % 1), ("fork", "f", 3, at % 0)])
+        cx.executemany("insert into friction values (?,?,?,?)", [("a", 7, "rebuke", 0), ("b", 1, "rebuke", 1), ("b", 1, "override", 0)])
+        self.assertEqual([(s, bad) for _, s, bad in md.lanes._sent(cx)], [("a", False), ("b", False), ("a", True)])
+
     def test_a_gap_over_the_break_length_ends_a_sitting(self):
         brk = md.lanes.BREAK
         for gap, want in ((brk, [40 + brk]), (brk + 1, [20, 20])):

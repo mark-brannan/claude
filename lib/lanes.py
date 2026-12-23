@@ -33,6 +33,7 @@ CSS = """.lanes svg.ch, .sit svg { width:100%; height:auto; display:block }
 .sit text { font-size:13px; fill:var(--ink) } .sit text.d { font-size:12.5px; fill:var(--muted) }
 .sit line { stroke:var(--grid); stroke-width:1 } .sit line.avg { stroke:var(--ink); stroke-width:1.5; stroke-dasharray:4 3 }
 figure.sit svg { max-width:1000px }
+.sit .hop { fill:none; stroke:var(--muted); stroke-width:.8; opacity:.55 }
 .sit .down { fill:var(--ink2); opacity:.13 }
 .sit .key i { display:inline-block; width:11px; height:11px; border-radius:2px; margin-right:5px; vertical-align:-1px } .sit .key span { margin-right:16px; white-space:nowrap }
 """ + "".join(f".sit .{c} {{ fill:var(--{v}); stroke:none }} .sit i.{c} {{ background:var(--{v}) }} .sit path.o{c} {{ fill:none; stroke:var(--{v}); stroke-width:2; stroke-linejoin:round }}\n"
@@ -75,6 +76,21 @@ def between(events, lo, hi):
 Sitting = collections.namedtuple("Sitting", "a n keys friction game incomplete")  # first minute, minutes, keys by minute, friction minutes, mostly a game, keys missing
 
 
+def _sent(cx):
+    """[(minute, session, rebuked)] for each prompt sent, in order. A forked chat repeats its
+    parent's prompts, so one time counts once. A rebuke names the transcript line it was queued
+    on; the prompt is the first one sent from there."""
+    if not cx.execute("select 1 from sqlite_master where name='sent_prompts'").fetchone(): return []
+    rebuked = set()
+    for sid, i in cx.execute("select session_id, turn_index from friction where type='rebuke' and retracted=0"):
+        rebuked.add((sid, cx.execute("select min(line) from sent_prompts where session_id=? and line>=?", (sid, i)).fetchone()[0]))
+    out = {}
+    for sid, line, ts in cx.execute("select session_id, line, ts from sent_prompts order by ts, path"):
+        try: out.setdefault(ts, (_ts(ts) / 60, sid, (sid, line) in rebuked))
+        except ValueError: pass
+    return sorted(out.values())
+
+
 class Desk:
     """The desk by UTC minute: at {minute: seconds the radar saw you}, for minutes it knew;
     keys {minute: presses, every app and computer that exports them}; games, the minutes
@@ -87,6 +103,7 @@ class Desk:
             self.games = {m for (m,) in cx.execute("select minute from input_win where category='game' group by minute having sum(seconds) >= ?", (THERE,))}
             self.friction = _minutes(cx, "select ts from friction where retracted=0")
             self.decisions = _minutes(cx, "select ts from decisions")
+            self.sent = _sent(cx)
             prompts = _minutes(cx, "select ts from typed_prompts")
         finally:
             cx.close()
@@ -208,6 +225,26 @@ def _today(desk):
     return _svg(230, "Today: time sitting, keys and friction since each time you sat down", out)
 
 
+def _hops(desk):
+    """Today's prompts, a row per session in the order you opened them, joined in the order you sent them."""
+    sent = [p for p in desk.sent if p[0] >= day_start(desk.end)]
+    if not sent: return '<p class="note">No prompts yet today.</p>'
+    lo, hi = int(sent[0][0]) // 60 * 60, -(-int(max(desk.end, sent[-1][0]) + 1) // 60) * 60
+    row = {s: i for i, s in enumerate(dict.fromkeys(s for _, s, _ in sent))}
+    gap = min(12, 240 / len(row)); base = 14 + gap * len(row)
+    x = lambda m: 20 + (m - lo) * 840 / (hi - lo)
+    y = lambda s: 10 + gap * row[s]
+    out, step = [], max(1, math.ceil((hi - lo) / 60 / 12)) * 60
+    for m in range(lo, hi + 1, step):
+        out += [_line(x(m), 4, x(m), base), _text(x(m), base + 18, _local(m * 60).strftime("%-I%p").lower(), cls="d")]
+    out.append(f'<path d="{_path([(x(m), y(s)) for m, s, _ in sent])}" class="hop"/>')
+    for m, s, bad in sorted(sent, key=lambda p: p[2]):  # rebukes on top
+        tip = f"<title>{_oclock(m)}, session {row[s] + 1} of {len(row)}{', a rebuke' if bad else ''}</title>"
+        out.append(f'<path d="M{x(m):.1f},{y(s) - 5:.1f}l5,5l-5,5l-5,-5Z" class="fr">{tip}</path>' if bad else
+                   f'<circle cx="{x(m):.1f}" cy="{y(s):.1f}" r="3" class="si">{tip}</circle>')
+    return _svg(round(base + 26), f"Today: {len(sent)} prompts across {len(row)} sessions", out)
+
+
 def _week(desk):
     days = _days(desk.end, 7); today = days[-1][0]; lo, hi = days[0][1], days[-1][2]
     x = lambda m: 70 + (m - lo) * 800 / (hi - lo)
@@ -281,6 +318,7 @@ def sittings_html(desk):
                f'<span><b>{kk(sum(s.keys))}{"+?" if s.incomplete else ""}</b>keys in it</span><span><b>{len(s.friction)}</b>friction in it</span>') + now
     return (f'<div class="sit"><style>{CSS}</style><div class="now">{now}</div>'
             f'<h2>Today: what each sitting costs</h2><p class="note key">{_key(("si", "time sitting"), ("ke", "keys"), ("fr", "friction"))}Each climbs from zero when you sit down, scaled to its own highest today.</p>{_today(desk)}'
+            f'<h2>Today: every hop between sessions</h2><p class="note key"><span><i class="si" style="border-radius:50%"></i>prompt</span><span><i class="fr" style="transform:rotate(45deg) scale(.8)"></i>rebuke</span>A row per session, in the order you opened them.</p>{_hops(desk)}'
             f'<h2>This week: one tooth per sitting</h2><p class="note key">{_key(("ga", "game time"))}Each day\'s tallest is labelled. ↑ runs off the scale; grey is the radar down; +? is typing on a computer that records no keys.</p>{_week(desk)}'
             f'<h2>Four weeks: better or worse?</h2><p class="note">A bar per day, 8am to 8am. Dashed is the average of each seven days.</p>{_month(desk)}</div>')
 

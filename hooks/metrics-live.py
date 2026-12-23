@@ -538,6 +538,8 @@ class Hook:
         sit = obj(read_json(self.sitf, "sitting"))
         self.sit_start = num(sit.get("sitting_start"))
         self.last_prompt = num(sit.get("last_prompt"))
+        # {session id: when you last typed in it}, the last hour's.
+        self.recent = {s: num(t) for s, t in obj(sit.get("recent")).items() if self.now_ts - num(t) < HOUR}
         self.quiet_until = num(sit.get("quiet_until"))
         # bed_asked_eve: the local date of the evening the question was put;
         # bed_at: the epoch it was answered with, 0 until then.
@@ -602,7 +604,7 @@ class Hook:
         write_atomic(self.sitf, pretty({
             "sitting_start": self.sit_start, "last_prompt": self.last_prompt,
             "quiet_until": self.quiet_until, "bed_asked_eve": self.bed_asked_eve,
-            "bed_at": self.bed_at,
+            "bed_at": self.bed_at, "recent": self.recent,
             "last_prompt_local": at(self.last_prompt, PACIFIC).strftime("%Y-%m-%d %H:%M %Z"),
             "last_session_id": self.sid, "last_repo": self.work_repo,
             "last_branch": self.work_branch, "last_worktree_slug": slug,
@@ -971,6 +973,7 @@ class Hook:
             soft("turn", self.count_turn)
             soft("wind", self.wind_clock)
         elif self.event == "stop":
+            soft("recent", self.drop_agent_session)
             self.stamp_time_last([self.crossf] if os.path.isfile(self.crossf) else [],
                                  self.last_prompt, self.sit_start)
         self.sit_quiet = self.quiet_until > self.now_ts
@@ -1022,6 +1025,14 @@ class Hook:
         if self.curia_live or re.match(r"\s*/curia\s+\S", self.prompt):
             self.sys_lines.append(f"🏛 turn {self.turns}")
 
+    def drop_agent_session(self):
+        """An agent's opening prompt reaches the hook looking typed. The transcript
+        says who sent it, so a session no person has typed in leaves the count at
+        its first Stop."""
+        if self.sid in self.recent and not sent_by_a_person(self.tp):
+            del self.recent[self.sid]
+            self.save_sitting()
+
     def wind_clock(self):
         """The sitting clock is wound by prompts and nothing else: a Stop fires
         on the agent's schedule, so a session whose first wired event is a
@@ -1034,6 +1045,8 @@ class Hook:
             self.sit_start = self.now_ts
             self.time_line = 0
         self.last_prompt = self.now_ts
+        if SYSTEM_NOTE.sub("", self.prompt).strip() or not self.prompt.strip():
+            self.recent[self.sid] = self.now_ts
         if self.sit_start <= 0:
             self.sit_start = self.now_ts
         self.tl_sitting = self.sit_start
@@ -1428,8 +1441,8 @@ class Hook:
             runs.append(f"{'⛔' * fib_rungs(blocked)}(x{blocked})")
         if runs:
             lines.append(" ".join(runs))
-        lines.append(fmt_lines(num(sess.get("user_turns")), num(sess.get("tool_calls")),
-                               self.ncommits, self.dirty, self.unpushed))
+        work = metrics_format.fmt_work(self.ncommits, self.dirty, self.unpushed)
+        lines.append(metrics_format.fmt_juggle(num(sess.get("user_turns")), len(self.recent)) + (f" {work}" if work else ""))
         return "\n".join(lines)
 
     def block_v1(self):
@@ -1482,6 +1495,19 @@ class Hook:
 
 # ------------------------------------------------------------------- helpers
 _PUNCT_SPACE = re.escape(string.punctuation) + r" \t\n\r\f\v"
+
+
+HOUR = 3600
+SYSTEM_NOTE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+
+
+def sent_by_a_person(transcript):
+    """True when the transcript holds a prompt the harness marks human, or can't be read."""
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as fh:
+            return any('"kind":"human"' in ln for ln in fh)
+    except OSError:
+        return True
 
 
 def typed(prompt):

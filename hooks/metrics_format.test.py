@@ -22,6 +22,11 @@ class FieldsTest(unittest.TestCase):
         self.assertEqual(mf.fmt_turns(0, 0), "⇢ 0 ⚙ 0")
         self.assertEqual(mf.fmt_turns(), "⇢ 0 ⚙ 0")
 
+    def test_juggle(self):
+        self.assertEqual(mf.fmt_juggle(12, 7), "turn 12 · 7 sessions this hour")
+        self.assertEqual(mf.fmt_juggle(1, 1), "turn 1 · 1 session this hour")
+        self.assertEqual(mf.fmt_juggle(), "turn 0 · 0 sessions this hour")
+
     def test_work(self):
         self.assertEqual(mf.fmt_work(0, 0, 0), "")
         self.assertEqual(mf.fmt_work(), "")

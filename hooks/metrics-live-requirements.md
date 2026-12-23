@@ -27,7 +27,7 @@ renders one block with four 💸 in it.
 💸😫🌌🧘⛔ $  2.39 ⛁  46k/155k ⏱1h33 🧘🌌😫💀
 ⏱️🫩😩😫
 💸💸💸💸 ⛔⛔(x2)
-⇢ 1 ⚙ 59
+turn 1 · 7 sessions this hour
 ```
 
 ## The block's shape
@@ -41,30 +41,30 @@ they have something on them; lines 1 and 4 are always there.
 ```
 day, 10 min, nothing crossed
 🪙⏳🌌🧘✅ $  0.42 ⛁   3k/ 12k ⏱0h10 🧘🌌⏳
-⇢ 1 ⚙ 4
+turn 1 · 7 sessions this hour
 
 night, 40 min, nothing else crossed
 🪙🌙🌌🧘✅ $  0.81 ⛁   9k/ 30k ⏱0h40 🧘🌌🌙
 🌙
-⇢ 2 ⚙ 12
+turn 2 · 7 sessions this hour
 
 day, 35 min, 4 decisions, friction at rung 2
 🪙⏱️⚡🤔✅ $  0.95 ⛁  12k/ 40k ⏱0h35 🤔🙄⏱️
 ⏱️
 ⚡⚡(x2) 🤔⚖⚖⚖(x4)
-⇢ 2 ⚙ 14
+turn 2 · 7 sessions this hour
 
 day, 50 min, friction at rung 3
 🪙🫩⚡🧘✅ $  1.10 ⛁  20k/ 60k ⏱0h50 🧘😠😩🥀
 ⏱️🫩
 ⚡⚡⚡(x3)
-⇢ 2 ⚙ 20
+turn 2 · 7 sessions this hour
 
 night, 3h05, everything maxed
 💸😵⚡🤔⛔ $123.00 ⛁ 650k/850k ⏱3h05 🤔🤬😵💀
 🌙🫩😩😫😵‍💫😵
 💸💸💸💸💸(x9) ⚡⚡⚡⚡⚡(x9) 🤔⚖⚖⚖⚖⚖(x12) ⛔⛔⛔(x4)
-⇢ 103 ⚙ 1310 ⎇ 12c14~3↑unpushed  ← not safe to kill
+turn 103 · 7 sessions this hour ⎇ 12c14~3↑unpushed  ← not safe to kill
 ```
 
 **The front is five slots, each good or bad.** A slot keeps its place and
@@ -128,7 +128,7 @@ included, from the live cache's `cost_usd`; a cache without it shows no dollars.
 💸😫🌌🧘✅ $  2.39 ⛁  46k/155k ⏱1h33 🧘🌌😫💀
 ⏱️🫩😩😫
 💸💸💸💸 ⚖⚖(x2)
-⇢ 3 ⚙ 31 ⎇ 2c1~3↑unpushed  ← not safe to kill
+turn 3 · 7 sessions this hour ⎇ 2c1~3↑unpushed  ← not safe to kill
 ```
 
 **A counted field never vanishes; zero is a state with a glyph.** 🧘
@@ -149,7 +149,7 @@ calm tail, and lines 1 and 4 only. See
 
 ```
 🪙⏳🌌🧘✅ $  0.12 ⛁  20k/ 41k ⏱0h05 🧘🌌⏳
-⇢ 3 ⚙ 0 ⎇ 1~
+turn 3 · 7 sessions this hour ⎇ 1~
 ```
 
 **Two glyph ladders, one for counts and one for times.** Each escalates
