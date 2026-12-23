@@ -7,6 +7,7 @@
 # against the real hooks; these cases stub both hooks to pin the sequencing
 # itself: order, the STOP_VERDICT_SINCE handoff, whose stdout passes, and
 # fail-open on a hung first hook.
+import importlib.util
 import json
 import os
 import shutil
@@ -16,6 +17,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HOOK = Path(__file__).resolve().parent / "stop-sequence.py"
@@ -160,30 +162,35 @@ class StopSequenceTest(unittest.TestCase):
         self.assertEqual((r.returncode, r.stderr), (0, b""))
         self.assertEqual(list(state.rglob("*.jsonl")), [])
 
-    def shadow_stub(self):
-        self.stub_py("friction-shadow.py",
-                     'import time\ntime.sleep(2)\n'
-                     'open(os.environ["LOG"], "a").write(" ".join(sys.argv[1:]) + "\\n")')
-        return b'{"session_id":"s","transcript_path":"/t.jsonl"}'
+    SHADOW_PAYLOAD = b'{"session_id":"s","transcript_path":"/t.jsonl"}'
 
     def test_the_shadow_outlives_the_stop_and_holds_nothing_of_it(self):
-        payload = self.shadow_stub()
-        t0 = time.time()
+        # The stub logs only once told to, which is after the Stop has returned; given up on, it ends silent.
+        go = self.dir / "go"
+        self.stub_py("friction-shadow.py",
+                     f'import time\nend = time.time() + 30\nwhile not os.path.exists({str(go)!r}):\n'
+                     '    if time.time() > end: sys.exit()\n    time.sleep(0.05)\n'
+                     'open(os.environ["LOG"], "a").write(" ".join(sys.argv[1:]) + "\\n")')
         # capture_output reads to end of file, so a child holding a pipe would be waited for
-        r = subprocess.run([sys.executable, str(self.dir / "stop-sequence.py")], input=payload, capture_output=True,
-                           env=dict(os.environ, LOG=str(self.log), FRICTION_SHADOW=""), timeout=30)
+        r = subprocess.run([sys.executable, str(self.dir / "stop-sequence.py")], input=self.SHADOW_PAYLOAD, capture_output=True,
+                           env=dict(os.environ, LOG=str(self.log), FRICTION_SHADOW=""), timeout=20)
         self.assertEqual((r.returncode, r.stdout), (0, b""))
-        self.assertFalse(self.log.exists(), "the Stop ended first")
+        go.write_text("")
+        t0 = time.time()
         while not (self.log.exists() and self.log.read_text()) and time.time() - t0 < 10:
             time.sleep(0.1)
         self.assertEqual(self.log.read_text(), "--session s --transcript /t.jsonl\n")
 
     def test_the_shadow_is_not_started_from_its_own_model_call(self):
-        payload = self.shadow_stub()
-        subprocess.run([sys.executable, str(self.dir / "stop-sequence.py")], input=payload, capture_output=True,
-                       env=dict(os.environ, LOG=str(self.log), FRICTION_SHADOW="off"), timeout=30, check=True)
-        time.sleep(2.5)
-        self.assertFalse(self.log.exists())
+        self.stub_py("friction-shadow.py", "")
+        spec = importlib.util.spec_from_file_location("stop_sequence", self.dir / "stop-sequence.py")
+        seq = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seq)
+        for value, starts in (("", 1), ("off", 0)):
+            with self.subTest(value), mock.patch.dict(os.environ, {"FRICTION_SHADOW": value}), \
+                    mock.patch.object(seq.subprocess, "Popen") as popen:
+                seq.shadow(self.SHADOW_PAYLOAD)
+                self.assertEqual(popen.call_count, starts)
 
     def test_missing_hooks_fail_open(self):
         r = self.run_seq()

@@ -6,16 +6,18 @@ in session-metrics.jq and never in place of it. No readout or nag reads this.
   friction-shadow.py --report [DAYS]                  regex against shadow, 7 days by default
 
 stop-sequence.py starts the first form detached, after the Stop's own work is
-done. One run labels at most CAP prompts, and one session has one run at a
-time. Records are one JSON line per prompt in the state repo's
-metrics/friction-shadow/, sharded as metrics/friction/ is. The labels and
-their rules are lib/friction_shadow.md; `guide` in a record is that file's
-hash, so a change of wording shows in the data.
+done. One run labels at most CAP prompts. This machine has one run at a time,
+and no call starts under the memory floor (lib/memfloor.py); a run turned away
+leaves its prompts to a later Stop. Records are one JSON line per prompt in
+the state repo's metrics/friction-shadow/, sharded as metrics/friction/ is.
+The labels and their rules are lib/friction_shadow.md; `guide` in a record is
+that file's hash, so a change of wording shows in the data.
 
-Off: friction_shadow.enabled in config.json; for one process tree,
-FRICTION_SHADOW=off. The model call carries that variable and loads no
-settings, so the headless session it starts runs no hook and could not start
-another if it did.
+Off: a file named `off` in ~/.local/state/friction-shadow/, for this machine
+from the next call on; friction_shadow.enabled in config.json, for every
+machine; FRICTION_SHADOW=off, for one process tree. The model call carries
+that variable and loads no settings, so the headless session it starts runs no
+hook and could not start another if it did.
 
 A failed or malformed answer writes no record. It is traced to
 metrics/hook-errors/ (lib/hooktrace.py) and tried again at a later Stop,
@@ -28,6 +30,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -40,6 +43,7 @@ import config  # noqa: E402
 import hooktrace  # noqa: E402
 import jsonl  # noqa: E402
 import lock  # noqa: E402
+import memfloor  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
 from redaction import redact  # noqa: E402
@@ -74,9 +78,14 @@ class BadAnswer(Exception):
     """It answered, and the answer is not a label."""
 
 
+def local(name):
+    """The path of one of the shadow's own files on this machine."""
+    return os.path.join(os.environ.get("FRICTION_SHADOW_DIR") or os.path.expanduser("~/.local/state/friction-shadow"), name)
+
+
 def enabled():
-    """The switch in config.json; absent or unreadable is off, since on spends."""
-    if os.environ.get(SWITCH) == "off":
+    """Every switch is on; config.json's absent or unreadable is off, since on spends."""
+    if os.environ.get(SWITCH) == "off" or os.path.exists(local("off")):
         return False
     try:
         return config.get("friction_shadow.enabled") is True
@@ -179,13 +188,14 @@ def prompts(path):
                 text = typed(rec)
                 if text and rec.get("uuid"):
                     found.append({"uuid": rec["uuid"], "ts": rec.get("timestamp"), "at": i, "prompt": text})
-    used, last = set(), -1
+    last = after = -1
     for n, p in enumerate(found):
         want, at = flat(p["prompt"]), p["at"]
-        free = [(abs(j - at), j) for j, t in enqueued if j not in used
-                and (t == want or (len(want) >= 40 and t[:120] == want[:120]))]
-        enq = min(free)[1] if free else None
-        used.add(enq)
+        # After the last prompt's enqueue, not its record: two typed in one turn are both enqueued before either's record.
+        own = [j for j, t in enqueued if after < j < at and (t == want or (len(want) >= 40 and t[:120] == want[:120]))]
+        twice = n + 1 < len(found) and flat(found[n + 1]["prompt"]) == want  # the later enqueue is the next prompt's
+        enq = own[0 if twice else -1] if own else None
+        after = at if enq is None else enq
         until = found[n + 1]["at"] if n + 1 < len(found) else i + 1
         came = at if enq is None else enq
         between = {m for j, m in marks if last < j < at}
@@ -252,18 +262,24 @@ def ask(p, system):
     cmd = [os.environ.get("FRICTION_SHADOW_CLAUDE", "claude"), "-p", "--model", MODEL, "--setting-sources", "",
            "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1",
            "--output-format", "json", "--system-prompt", system]
-    started = time.monotonic()
+    started, pipe = time.monotonic(), subprocess.PIPE
     try:
-        with tempfile.TemporaryDirectory() as d:
-            r = subprocess.run(cmd, input=message(p), capture_output=True, text=True, cwd=d, timeout=CALL_SECS,
-                               env={**os.environ, SWITCH: "off"})
-        out = json.loads(r.stdout)
+        with tempfile.TemporaryDirectory() as d, subprocess.Popen(
+                cmd, stdin=pipe, stdout=pipe, stderr=pipe, text=True, cwd=d, env={**os.environ, SWITCH: "off"},
+                start_new_session=True) as r:
+            try:
+                stdout, stderr = r.communicate(message(p), timeout=CALL_SECS)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.killpg(r.pid, signal.SIGKILL)  # what it started too, which r.kill() would leave running
+                raise
+        out = json.loads(stdout)
     except subprocess.TimeoutExpired:
         raise CallFailed(f"no answer in {CALL_SECS}s") from None
     except OSError as e:
         raise CallFailed(f"claude did not start: {e}") from None
     except ValueError:
-        raise CallFailed(f"claude exit {r.returncode}, no JSON: {redact(r.stderr.strip())[-200:]}") from None
+        raise CallFailed(f"claude exit {r.returncode}, no JSON: {redact(stderr.strip())[-200:]}") from None
     if not isinstance(out, dict) or out.get("is_error"):
         raise CallFailed(f"claude exit {r.returncode}: {redact(str(out.get('result') if isinstance(out, dict) else out))[:200]}")
     return out, round(time.monotonic() - started, 2)
@@ -292,9 +308,8 @@ def session_lock(sid):
     """The session's failed-call counts, held by one run at a time; None when
     another run has them. The file goes once no count is owed, so a holder
     checks that the file it locked is still the one at the path."""
-    d = os.environ.get("FRICTION_SHADOW_DIR") or os.path.expanduser("~/.local/state/friction-shadow")
-    os.makedirs(d, exist_ok=True)
-    path = os.path.join(d, f"{sid}.json")
+    path = local(f"{sid}.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
@@ -320,21 +335,40 @@ def session_lock(sid):
         os.close(fd)
 
 
+@contextlib.contextmanager
+def machine_slot():
+    """True for the one run that may call the model on this machine now, else False."""
+    fd = os.open(local("slot"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        yield lock.acquire(fd, 0)
+    finally:
+        os.close(fd)
+
+
+def shadows(sd):
+    """(session id, its records) for every session that has any."""
+    for d, _, names in os.walk(f"{sd}/metrics/{NAME}"):
+        for name in names:
+            if name.endswith(".jsonl"):
+                yield name[:-len(".jsonl")], [r for r in jsonl.read(f"{d}/{name}") if isinstance(r, dict)]
+
+
 def run(sid, transcript):
     """Label the session's unlabelled prompts, oldest first; how many it labelled."""
     sd = state.state_dir_or_none()
     if not enabled() or sd is None or not re.fullmatch(r"[A-Za-z0-9-]+", sid) or not os.path.isfile(transcript):
         return 0
-    with session_lock(sid) as failed:
-        if failed is None:
+    with session_lock(sid) as failed, machine_slot() as mine:
+        if failed is None or not mine:
             return 0
         path = state.state_shard_path(f"{sd}/metrics/{NAME}", f"{sid}.jsonl", sid)
-        done = {r.get("uuid") for r in jsonl.read(path) if isinstance(r, dict)} if os.path.exists(path) else set()
+        # Any session's: a resumed or forked one repeats the earlier prompts, uuids kept, under its own id.
+        done = {r.get("uuid") for _, rows in shadows(sd) for r in rows}
         system, tried, written = guide(), set(), 0
         while len(tried) < CAP:  # read again each time: a Stop during a call found the lock held
             p = next((p for p in prompts(transcript) if p["uuid"] not in done | tried
                       and failed.get(p["uuid"], 0) < TRIES), None)
-            if p is None:
+            if p is None or not enabled() or memfloor.refusal(room=False):
                 break
             tried.add(p["uuid"])
             try:
@@ -388,15 +422,14 @@ def report(days, now=None):
     if sd is None:
         return "friction-shadow: no state repo here"
     since = when.stamp((time.time() if now is None else now) - days * 86400)
-    root, sessions = f"{sd}/metrics/{NAME}", {}
-    for d, _, names in os.walk(root):
-        for name in names:
-            if name.endswith(".jsonl"):
-                rows = [r for r in jsonl.read(f"{d}/{name}") if isinstance(r, dict) and str(r.get("ts") or "") >= since]
-                if rows:
-                    sessions[name[:-len(".jsonl")]] = rows
+    sessions = {}
+    for sid, rows in shadows(sd):
+        rows = [r for r in rows if str(r.get("ts") or "") >= since]
+        if rows:
+            sessions[sid] = rows
+    off = [f"Off on this machine: {local('off')} exists."] if os.path.exists(local("off")) else []
     if not sessions:
-        return f"friction-shadow: no prompt labelled in the last {days} days"
+        return "\n".join([f"friction-shadow: no prompt labelled in the last {days} days", *off])
 
     def line(cells):
         return "  ".join(f"{c:<{w}}" if i == 0 else f"{c:>{w}}" for i, (c, (_, w)) in enumerate(zip(cells, COLUMNS)))
@@ -405,12 +438,16 @@ def report(days, now=None):
         return (name, n["prompts"], n["no_enqueue"], "/".join(str(n["r_" + k]) for k in KINDS),
                 "/".join(str(n["s_" + k]) for k in KINDS), n["f1"], n["f2"], n["only_shadow"], n["only_regex"])
 
-    out, total, unmatched = [line([c for c, _ in COLUMNS])], {}, 0
-    for sid, rows in sorted(sessions.items(), key=lambda kv: min(str(r["ts"]) for r in kv[1])):
+    out, total, unmatched, seen = [line([c for c, _ in COLUMNS])], {}, 0, set()
+    for sid, rows in sorted(sessions.items(), key=lambda kv: (min(str(r["ts"]) for r in kv[1]), kv[0])):
+        once = [r for r in rows if r.get("uuid") not in seen]  # two sessions can each hold a record of one prompt
+        seen |= {r.get("uuid") for r in rows}
+        if not once:
+            continue
         path = state.state_shard_path(f"{sd}/metrics/friction", f"{sid}.jsonl", sid)
         events = {e.get("turn_index"): e.get("type") for e in (jsonl.read(path) if os.path.exists(path) else ())
                   if isinstance(e, dict) and e.get("type") in KINDS}
-        n = compare(rows, events)
+        n = compare(once, events)
         unmatched += len(set(events) - {r.get("turn_index") for r in rows if not r.get("machine")})
         total = {k: total.get(k, 0) + v for k, v in n.items()}
         out.append(line(cells(sid[:8], n)))
@@ -418,7 +455,8 @@ def report(days, now=None):
     out += ["", "c/o/r: corrections/overrides/rebukes. frus 1, frus 2: mild and strong frustration, shadow only.",
             "only shadow: a contradiction or frustration the regex has no event for; only regex: the reverse.",
             "Labelled prompts only, without those the shadow says no human typed.",
-            f"In no column: {unmatched} regex events in these sessions, on a prompt with no such label in the window."]
+            f"In no column: {unmatched} regex events in these sessions, on a prompt with no such label"
+            " under the same session in the window.", *off]
     return "\n".join(out)
 
 
