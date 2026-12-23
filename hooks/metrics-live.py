@@ -1517,9 +1517,21 @@ def who_sent(transcript):
                 if '"kind":"human"' not in ln or '"isSidechain":true' in ln:
                     continue
                 try:
-                    sent.append(stamp_epoch(text(obj(json.loads(ln)).get("timestamp"))))
+                    d = json.loads(ln)
                 except ValueError:
-                    pass  # the last line, still being written
+                    continue  # the last line, still being written
+                if not isinstance(d, dict):
+                    continue
+                # Same filter as sent_prompts in bin/metrics-db.
+                rec = d.get("attachment") if d.get("type") == "attachment" else d
+                if not isinstance(rec, dict) or d.get("isMeta") or rec.get("type") not in ("user", "queued_command"):
+                    continue
+                origin = rec.get("origin")
+                if isinstance(origin, dict) and origin.get("kind") == "human" and d.get("timestamp"):
+                    try:
+                        sent.append(stamp_epoch(text(d.get("timestamp"))))
+                    except ValueError:
+                        pass
     except OSError:
         return None, False
     return sent, replied
