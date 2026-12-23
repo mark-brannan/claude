@@ -252,7 +252,8 @@ def subagents(transcript, spawned, agent=None):
     for d, _, files in os.walk(root):
         for f in files:
             path = os.path.join(d, f)
-            if f.startswith("agent-") and f.endswith(".jsonl") and f[:-len(".jsonl")] + ".meta.json" not in files:
+            if (f.startswith("agent-") and f.endswith(".jsonl") and agent_id(f) != agent
+                    and f[:-len(".jsonl")] + ".meta.json" not in files):
                 unread(f"no meta file for {path}, so what started it is unknown")
             if not f.endswith(".meta.json"):
                 continue
