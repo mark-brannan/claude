@@ -297,7 +297,7 @@ paraphrase it into a second version that can drift from this one.
    default, once an agent that did not write it has reviewed whether it may merge without
    the user, the `judge` case of `/prt` §2. `~/.claude/bin/prt queue <ref> --merge`
    queues it, or says what is in the way; the session merges no other way.
-   One addition: a driver session whose parent card's log carries
+   One addition: a driver-session whose parent card's log carries
    `lane=autonomous` adds `merge` and `mixed-loops-ok`
    itself, where the diff stays inside the parent's driver brief, once
    the final reviews are clean, and names that brief by the parent's id

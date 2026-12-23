@@ -372,7 +372,7 @@ def main():
         name += " relay %d" % (len(re.findall(r"\brelayed_from=", text)) + 1)
     prompt = "/pickup %s" % a.parent
     if lapsed:
-        print("driver session %s: its lease on origin has lapsed, or there is none and it let go; starting a successor" % held, flush=True)
+        print("driver-session %s: its lease on origin has lapsed, or there is none and it let go; starting a successor" % held, flush=True)
         extra = ("%s relayed_from=%s" % (extra, lapsed)).strip()
         return start(a.parent, text, name, prompt, "driver_session", facts, a.cwd, a.wait,
                      extra=extra, replace=True, claim=True)

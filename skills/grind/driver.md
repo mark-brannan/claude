@@ -104,7 +104,7 @@ filled, then `/pickup` §1's shell block:
 
 ```
 You are the worker for child <n> of batch <parent-id>, work item <id>,
-in <owner/repo>, main checkout <repo>. Driver session <sid8>.
+in <owner/repo>, main checkout <repo>. Driver-session <sid8>.
 
 Step 0, the stop check: <the line above>. `stopped:` and exit 1: do
 nothing else and return not-dispatched.
@@ -180,7 +180,7 @@ same for every plan:
 | `fix` | one fresh fixer, below, one push at most, then step 2 again; rounds and their cap are on-the-yes's "Reviews" |
 | `wait`, `own_review` true | the driver's own review, below, then step 2 again |
 | `wait` on checks pending or the CI review's fixer | step 2 again, however long CI takes: `pr-blockers --wait` is the wait |
-| `wait`, `judge` not empty: its approval review is due | `~/.claude/bin/pr-judge <ref>`, as `/prt` §2 says, then step 2 again; once per head, and once more when a round has worked an `unfinished` |
+| `wait`, `judge` not empty: its unattended-merge-review is due | `~/.claude/bin/pr-judge <ref>`, as `/prt` §2 says, then step 2 again; once per head, and once more when a round has worked an `unfinished` |
 | any other `wait` | the child ends `waiting`, the `why` kept whole: outside the batch, as `/prt` §2's Stop has it |
 | `you`, `park` | the child ends `left`, the `why` kept whole |
 
