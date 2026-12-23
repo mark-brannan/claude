@@ -91,6 +91,7 @@ class Desk:
         finally:
             cx.close()
         self.end = max([*self.at, *self.keys], default=None)
+        self.first_key = min((m for m, k in self.keys.items() if k), default=math.inf)
         unseen = [p for p in prompts if not any(self.keys.get(p - i) for i in range(4))]  # nothing recorded the typing
         self.sittings = []
         for a, b in runs(sorted(m for m, s in self.at.items() if s >= THERE), BREAK):
@@ -123,11 +124,12 @@ class Desk:
 
     def recorded(self, lo, hi):
         """Share of the minutes the radar saw you in [lo, hi) that some computer exported a row for.
-        Where it saw nobody, as before there was a radar: the share since the first row, if any row is that recent."""
+        Where it saw nobody, as before there was a radar: the share of the days that hold a row,
+        counted from the first key ever recorded (the rows are older than the key counter)."""
         seen = [m for m in range(lo, hi) if self.at.get(m, 0) >= THERE]
         if seen: return sum(m in self.keys for m in seen) / len(seen)
-        if not any(m in self.keys for m in range(lo, hi)): return 0
-        return (hi - max(lo, min(self.keys))) / (hi - lo)
+        days = [any(m in self.keys for m in range(d, min(d + 1440, hi)) if m >= self.first_key) for d in range(lo, hi, 1440)]
+        return sum(days) / len(days)
 
     def per_hour(self, events):
         """A windows() function: events while the radar knew where you were, per hour at the desk outside games."""
