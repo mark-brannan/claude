@@ -509,7 +509,7 @@ class Test(unittest.TestCase):
         self.assertEqual((code, out), (0, ""))
 
     def test_ci_review_on_a_reviewed_head_is_clean(self):
-        for outcome in ("default", "deep"):
+        for outcome in ("default", "deep", "followup"):
             code, out = self.run_tool(view(), page(commit("a")), runs=[triage(outcome, "reviewed")],
                                       flags=["--ci-review"])
             self.assertEqual((code, out), (0, ""), outcome)
