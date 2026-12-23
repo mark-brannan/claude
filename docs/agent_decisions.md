@@ -1577,3 +1577,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261223t034036z
 - A hand-off linking a PR whose item is finished writes onto that same item: done to ready, or closed to claimed to ready. Undo: skip FINISHED items in lib/handoff.py target ([#710](https://github.com/mark-brannan/claude/pull/710))
+
+### 20261223t052143z
+- A hand-off never overwrites a PR's item where a hand-off about other work waits; it gets a new item. Undo: drop waits_on_other_work in lib/handoff.py target ([#710](https://github.com/mark-brannan/claude/pull/710))
