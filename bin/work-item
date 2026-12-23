@@ -475,8 +475,8 @@ def fold(path, cutoff=""):
                     cusd += num(v)
             elif k == "status":
                 status = v
-                if v == "ready":
-                    handed = any(x.startswith("handoff=") for x in f[2:])
+                if v == "ready" and any(x.startswith("handoff=") for x in f[2:]):
+                    handed = True
                 if v == "claimed":
                     holder, since = s, t
                 elif v != "blocked":
