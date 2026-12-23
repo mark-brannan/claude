@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Tests for stop-sequence.py. Run: python3 hooks/stop-sequence.test.py
 #
-# Cost per push: about nine seconds (deliberate 2-3s timeouts), a step in
+# Cost per push: about 14 seconds (deliberate 2-3s timeouts), a step in
 # CI's existing tool-tests job, so no new job and nothing drawn from the
 # account's concurrent-job cap. stop-continuity.test.py runs the sequence
 # against the real hooks; these cases stub both hooks to pin the sequencing
@@ -159,6 +159,31 @@ class StopSequenceTest(unittest.TestCase):
         r = self.run_seq(CLAUDE_STATE_REPO=str(state))
         self.assertEqual((r.returncode, r.stderr), (0, b""))
         self.assertEqual(list(state.rglob("*.jsonl")), [])
+
+    def shadow_stub(self):
+        self.stub_py("friction-shadow.py",
+                     'import time\ntime.sleep(2)\n'
+                     'open(os.environ["LOG"], "a").write(" ".join(sys.argv[1:]) + "\\n")')
+        return b'{"session_id":"s","transcript_path":"/t.jsonl"}'
+
+    def test_the_shadow_outlives_the_stop_and_holds_nothing_of_it(self):
+        payload = self.shadow_stub()
+        t0 = time.time()
+        # capture_output reads to end of file, so a child holding a pipe would be waited for
+        r = subprocess.run([sys.executable, str(self.dir / "stop-sequence.py")], input=payload, capture_output=True,
+                           env=dict(os.environ, LOG=str(self.log), FRICTION_SHADOW=""), timeout=30)
+        self.assertEqual((r.returncode, r.stdout), (0, b""))
+        self.assertFalse(self.log.exists(), "the Stop ended first")
+        while not (self.log.exists() and self.log.read_text()) and time.time() - t0 < 10:
+            time.sleep(0.1)
+        self.assertEqual(self.log.read_text(), "--session s --transcript /t.jsonl\n")
+
+    def test_the_shadow_is_not_started_from_its_own_model_call(self):
+        payload = self.shadow_stub()
+        subprocess.run([sys.executable, str(self.dir / "stop-sequence.py")], input=payload, capture_output=True,
+                       env=dict(os.environ, LOG=str(self.log), FRICTION_SHADOW="off"), timeout=30, check=True)
+        time.sleep(2.5)
+        self.assertFalse(self.log.exists())
 
     def test_missing_hooks_fail_open(self):
         r = self.run_seq()

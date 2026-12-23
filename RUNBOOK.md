@@ -18,6 +18,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Work without an agent](#work-without-an-agent)
 - [Install the languette plugin](#install-the-languette-plugin)
 - [Change what the metrics readouts show](#change-what-the-metrics-readouts-show)
+- [Compare or turn off the friction shadow](#compare-or-turn-off-the-friction-shadow)
 - [Check a repo's prose budgets](#check-a-repos-prose-budgets)
 - [Prune stale Stop-hook salvage refs](#prune-stale-stop-hook-salvage-refs)
 - [Prune stale worktrees](#prune-stale-worktrees)
@@ -365,6 +366,23 @@ Widths worth knowing: the block's header pads to 30 columns, and the desktop
 UI prefixes **each line** with `PostToolUse:<tool> says:` — 50 characters on
 its own for a long MCP tool name — then wraps around 75. `--fields` shows which
 field is eating the budget when a line wraps.
+
+## Compare or turn off the friction shadow
+
+After each Stop, Haiku labels your new prompts for contradiction and
+frustration, beside the regex's count. No readout or nag reads the labels.
+
+```bash
+python3 ~/.claude/hooks/friction-shadow.py --report      # regex against shadow, last 7 days
+python3 ~/.claude/hooks/friction-shadow.py --report 30   # last 30
+```
+
+Off: set `friction_shadow.enabled` to `false` in `config.json`; live once it
+merges and `~/.claude` syncs. At once, for the sessions one terminal starts:
+`export FRICTION_SHADOW=off`.
+
+Verify: `python3 ~/.claude/lib/config.py get friction_shadow.enabled` prints
+`false`, and `--report 1` shows no new prompts after your next turn.
 
 ## Check a repo's prose budgets
 

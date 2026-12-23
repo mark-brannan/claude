@@ -18,6 +18,9 @@
       "mark-brannan/languette": {"git": ["-C", "~/languette"], "plugin": "languette@languette"}
     }
   },
+  "friction_shadow": {
+    "enabled": true
+  },
   "memory": {
     "floor_gb": 3.0
   },
