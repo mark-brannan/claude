@@ -1035,12 +1035,12 @@ class Hook:
         one, and at Stop one nobody typed in leaves it. Only the map is
         rewritten: a prompt elsewhere may have wound the clock since load_state
         read the file."""
-        if self.event != "stop" and self.turns >= 0 and self.sid in self.recent:
-            return
-        sent, _ = who_sent(self.tp)
+        if self.event != "stop" and self.turns >= 0:
+            return  # settled: a long transcript is not read again on every tool call
+        sent, replied = who_sent(self.tp)
         if sent is None:
             return
-        if self.turns < 0 and sent:
+        if self.turns < 0 and (sent or replied):
             self.turns = len(sent)
         if sent and self.sid not in self.recent and self.now_ts - sent[-1] < HOUR:
             self.recent[self.sid] = sent[-1]
