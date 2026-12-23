@@ -135,10 +135,14 @@ class Extraction(Case):
     def test_prompts_waiting_together_each_get_their_own_enqueue(self):
         got = self.found(user("start"), enqueue("yes"), enqueue("go"), queued("yes"), queued("go"))
         self.assertEqual([p["turn_index"] for p in got], [None, 1, 2])
+        got = self.found(enqueue("yes"), enqueue("go"), enqueue("yes"), queued("yes"), queued("go"), queued("yes"))
+        self.assertEqual([p["turn_index"] for p in got], [0, 1, 2])
 
     def test_a_prompt_queued_again_is_joined_to_the_later_enqueue(self):
         got = self.found(enqueue("use the other port"), enqueue("use the other port"), user("use the other port"))
         self.assertEqual([p["turn_index"] for p in got], [1])
+        got = self.found(enqueue("yes"), enqueue("yes"), user("yes"), enqueue("yes"), user("yes"))
+        self.assertEqual([p["turn_index"] for p in got], [1, 3])
 
     def test_a_reminder_ahead_of_typed_text_comes_off(self):
         got = self.found(user("<system-reminder>be brief</system-reminder>\nrename it"))
@@ -313,6 +317,23 @@ class Runs(Case):
         self.assertLess(time.monotonic() - t, 4)
         self.assertEqual(self.rows(), [])
 
+    def test_a_call_past_the_timeout_leaves_nothing_running(self):
+        self.write(user("one"))
+        pid = self.root / "pid"
+        os.environ["THEN"] = json.dumps(["sh", "-c", f"echo $$ > {pid}.new; mv {pid}.new {pid}; exec sleep 30"])
+        with mock.patch.object(fs, "CALL_SECS", 2):
+            self.run_it()
+        child = int(pid.read_text())
+        until = time.monotonic() + 5  # killed at once, gone when init has reaped it
+        while time.monotonic() < until:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        os.kill(child, 9)
+        self.fail("what the call started outlived it")
+
     def test_a_run_that_finds_the_session_locked_does_nothing(self):
         self.write(user("one"))
         with fs.session_lock(SID) as held:
@@ -385,6 +406,7 @@ class Switches(Case):
         off.touch()
         self.run_it()
         self.assertEqual(self.calls(), [])
+        self.assertIn(str(off), fs.report(7))
         off.unlink()
         os.environ["THEN"] = json.dumps(["touch", str(off)])
         self.run_it()

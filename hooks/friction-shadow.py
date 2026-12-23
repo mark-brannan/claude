@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -190,15 +191,19 @@ def prompts(path):
                     found.append({"uuid": rec["uuid"], "ts": rec.get("timestamp"), "at": i, "prompt": text})
     # An enqueue is a prompt's own only between the prompt before it (that one's
     # enqueue, where it has one: several can wait at once) and its own record; the
-    # latest there, since a prompt taken back out of the queue is enqueued again;
-    # but the oldest when the next prompt is the same text, as the queue drains in order.
+    # latest there, since a prompt taken back out of the queue is enqueued again,
+    # less one for each later repeat of it that was waiting too.
     last, floor = -1, -1
     for n, p in enumerate(found):
         want, at = flat(p["prompt"]), p["at"]
-        same_next = n + 1 < len(found) and flat(found[n + 1]["prompt"]) == want
-        order = enqueued if same_next else reversed(enqueued)
-        enq = next((j for j, t in order if floor < j < at
-                    and (t == want or (len(want) >= 40 and t[:120] == want[:120]))), None)
+
+        def same(t):
+            return t == want or (len(want) >= 40 and t[:120] == want[:120])
+
+        own = [j for j, t in enqueued if floor < j < at and same(t)]
+        waiting = sum(1 for q in found[n + 1:] if same(flat(q["prompt"]))
+                      and not any(at < j < q["at"] and same(t) for j, t in enqueued)) if own else 0
+        enq = own[max(0, len(own) - 1 - waiting)] if own else None
         until = found[n + 1]["at"] if n + 1 < len(found) else i + 1
         came = at if enq is None else enq
         between = {m for j, m in marks if last < j < at}
@@ -265,18 +270,24 @@ def ask(p, system):
     cmd = [os.environ.get("FRICTION_SHADOW_CLAUDE", "claude"), "-p", "--model", MODEL, "--setting-sources", "",
            "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1",
            "--output-format", "json", "--system-prompt", system]
-    started = time.monotonic()
+    started, pipe = time.monotonic(), subprocess.PIPE
     try:
-        with tempfile.TemporaryDirectory() as d:
-            r = subprocess.run(cmd, input=message(p), capture_output=True, text=True, cwd=d, timeout=CALL_SECS,
-                               env={**os.environ, SWITCH: "off"})
-        out = json.loads(r.stdout)
+        with tempfile.TemporaryDirectory() as d, subprocess.Popen(
+                cmd, stdin=pipe, stdout=pipe, stderr=pipe, text=True, cwd=d, env={**os.environ, SWITCH: "off"},
+                start_new_session=True) as r:
+            try:
+                stdout, stderr = r.communicate(message(p), timeout=CALL_SECS)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.killpg(r.pid, signal.SIGKILL)  # what it started too, which r.kill() would leave running
+                raise
+        out = json.loads(stdout)
     except subprocess.TimeoutExpired:
         raise CallFailed(f"no answer in {CALL_SECS}s") from None
     except OSError as e:
         raise CallFailed(f"claude did not start: {e}") from None
     except ValueError:
-        raise CallFailed(f"claude exit {r.returncode}, no JSON: {redact(r.stderr.strip())[-200:]}") from None
+        raise CallFailed(f"claude exit {r.returncode}, no JSON: {redact(stderr.strip())[-200:]}") from None
     if not isinstance(out, dict) or out.get("is_error"):
         raise CallFailed(f"claude exit {r.returncode}: {redact(str(out.get('result') if isinstance(out, dict) else out))[:200]}")
     return out, round(time.monotonic() - started, 2)
@@ -442,8 +453,10 @@ def report(days, now=None):
         seen |= {r.get("uuid") for r in rows}
         if rows:
             sessions[sid] = rows
+    off = os.path.join(local_dir(), "off")
+    off = [f"Off on this machine: {off} exists."] if os.path.exists(off) else []
     if not sessions:
-        return f"friction-shadow: no prompt labelled in the last {days} days"
+        return "\n".join([f"friction-shadow: no prompt labelled in the last {days} days", *off])
 
     def line(cells):
         return "  ".join(f"{c:<{w}}" if i == 0 else f"{c:>{w}}" for i, (c, (_, w)) in enumerate(zip(cells, COLUMNS)))
@@ -466,7 +479,7 @@ def report(days, now=None):
             "only shadow: a contradiction or frustration the regex has no event for; only regex: the reverse.",
             "Labelled prompts only, without those the shadow says no human typed.",
             f"In no column: {unmatched} regex events in these sessions, on a prompt with no such label in the window",
-            "or one labelled under the session it was resumed or forked from."]
+            "or one labelled under the session it was resumed or forked from.", *off]
     return "\n".join(out)
 
 

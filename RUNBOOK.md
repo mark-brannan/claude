@@ -387,7 +387,7 @@ A call already running ends within 14 seconds. Off everywhere: set
 `friction_shadow.enabled` to `false` in `config.json`; live once it merges
 and `~/.claude` syncs.
 
-Verify: `--report 1` shows no new prompts after your next turn.
+Verify: `--report` ends with `Off on this machine`.
 
 ## Check a repo's prose budgets
 

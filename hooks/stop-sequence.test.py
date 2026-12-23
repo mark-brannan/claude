@@ -164,19 +164,20 @@ class StopSequenceTest(unittest.TestCase):
 
     def shadow_stub(self):
         self.stub_py("friction-shadow.py",
-                     'import time\ntime.sleep(2)\n'
+                     f'import time\nend = time.time() + 30\nwhile not os.path.exists({str(self.dir / "go")!r}):\n'
+                     '    if time.time() > end: sys.exit()\n    time.sleep(0.05)\n'
                      'open(os.environ["LOG"], "a").write(" ".join(sys.argv[1:]) + "\\n")')
         return b'{"session_id":"s","transcript_path":"/t.jsonl"}'
 
     def test_the_shadow_outlives_the_stop_and_holds_nothing_of_it(self):
-        payload = self.shadow_stub()
-        t0 = time.time()
+        payload = self.shadow_stub()  # logs only once told to, after the Stop has returned
         # capture_output reads to end of file, so a child holding a pipe would be waited for
         r = subprocess.run([sys.executable, str(self.dir / "stop-sequence.py")], input=payload, capture_output=True,
                            env=dict(os.environ, LOG=str(self.log), FRICTION_SHADOW="",
-                                    FRICTION_SHADOW_DIR=str(self.root / "local")), timeout=30)
+                                    FRICTION_SHADOW_DIR=str(self.root / "local")), timeout=20)
         self.assertEqual((r.returncode, r.stdout), (0, b""))
-        self.assertFalse(self.log.exists(), "the Stop ended first")
+        (self.dir / "go").touch()
+        t0 = time.time()
         while not (self.log.exists() and self.log.read_text()) and time.time() - t0 < 10:
             time.sleep(0.1)
         self.assertEqual(self.log.read_text(), "--session s --transcript /t.jsonl\n")
