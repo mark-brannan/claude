@@ -233,6 +233,22 @@ class Runs(Case):
                 self.assertTrue(kept["excerpt"].startswith("use this"))
         self.assertEqual(len(self.calls()), 3)
 
+    def test_a_label_ahead_of_a_block_does_not_hide_the_block(self):
+        # The label's redaction takes the next word for the value, which here is the block's opening mark.
+        value = "hunter" + "2hunter2"
+        for name, block in {"paste": f'<pasted_content id="1">\n{value}\n</pasted_content>', "fence": f"```text\n{value}\n```",
+                            "fence holding a backtick": f"```text\n`{value}`\n```"}.items():
+            with self.subTest(name):
+                said = f"password:\n{block}\nthen restart"
+                self.write(says(said), user(said), says(said))
+                self.run_it()
+                sent, kept = self.calls()[-1]["stdin"], self.rows()[-1]
+                self.assertNotIn(value, sent)
+                self.assertNotIn(value, json.dumps(kept))
+                self.assertEqual(sent.count("then restart"), 3)
+                self.assertTrue(kept["excerpt"].endswith("then restart"))
+        self.assertEqual(len(self.calls()), 3)
+
     def test_a_failing_call_exits_0_writes_nothing_and_is_traced(self):
         self.write(user("one"), user("two"))
         os.environ["STUB_EXIT"] = "1"

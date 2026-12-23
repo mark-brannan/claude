@@ -48,7 +48,7 @@ NAME = "friction-shadow"
 SWITCH = "FRICTION_SHADOW"
 GUIDE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "friction_shadow.md")
 MODEL = "haiku"
-CALL_SECS = 13  # the slowest of 160 measured calls took 12.4 s
+CALL_SECS = 14  # the slowest of 240 measured calls took 13.1 s
 CAP = 5    # model calls in one run
 TRIES = 3  # calls one prompt may cost before it is left unlabelled
 PROMPT_CHARS, PRIOR_CHARS, NEXT_CHARS, EXCERPT_CHARS = 4000, 1500, 400, 300
@@ -91,6 +91,18 @@ def text_of(content):
     if isinstance(content, list):
         return "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
     return ""
+
+
+def unpasted(text, paste="", code=""):
+    """text without its paste blocks and code fences, each replaced as told.
+    Always before redact: "password:" ahead of a block makes redact take the
+    block's opening mark for the value, and then nothing finds the block."""
+    text = re.sub(r"<pasted_content[^>]*>.*?</pasted_content>", paste, text, flags=re.S)
+    return re.sub(r"(`{3,}).*?\1", code, text, flags=re.S)
+
+
+def for_model(text):
+    return redact(unpasted(text, "[a paste, left out]", "[a code block, left out]"))
 
 
 def typed(rec):
@@ -174,8 +186,8 @@ def prompts(path):
         came = at if enq is None else enq
         between = {m for j, m in marks if last < j < at}
         p.update(turn_index=enq, has_enqueue=enq is not None,
-                 prior=redact(next((t for j, t in reversed(said) if j < came), ""))[-PRIOR_CHARS:],
-                 next=redact(next((t for j, t in said if at < j < until), ""))[:NEXT_CHARS],
+                 prior=for_model(next((t for j, t in reversed(said) if j < came), ""))[-PRIOR_CHARS:],
+                 next=for_model(next((t for j, t in said if at < j < until), ""))[:NEXT_CHARS],
                  interrupt="interrupt" in between, declined="declined" in between)
         last = at
     return found
@@ -183,10 +195,8 @@ def prompts(path):
 
 def excerpt(text):
     """What is kept of a prompt: the user's own words, without what they pasted."""
-    text = re.sub(r"<pasted_content[^>]*>.*?</pasted_content>", "", redact(text), flags=re.S)
-    text = re.sub(r"```[^`]*```", "", text)
-    kept = [ln.strip() for ln in text.split("\n") if not re.match(r"\s*>|\s*Stop says:", ln)]
-    return redact("\n".join(kept).strip())[:EXCERPT_CHARS]
+    lines = redact(unpasted(text)).split("\n")  # redact before a line goes: a quoted key is known by its first
+    return "\n".join(ln.strip() for ln in lines if not re.match(r"\s*>|\s*Stop says:", ln)).strip()[:EXCERPT_CHARS]
 
 
 # ------------------------------------------------------------------ the model
@@ -200,7 +210,7 @@ def version(text):
 
 
 def message(p):
-    prompt = redact(p["prompt"])
+    prompt = for_model(p["prompt"])
     if len(prompt) > PROMPT_CHARS:
         prompt = f"{prompt[:PROMPT_CHARS]} [...cut, {len(prompt) - PROMPT_CHARS} more chars]"
     yes = {True: "yes", False: "no"}
