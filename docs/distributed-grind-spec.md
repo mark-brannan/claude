@@ -45,7 +45,8 @@ and kept in a shared queue".
 | Each child carries its brief, model, effort and `After:` order | `work-item create --model --effort`; the brief's `After:` line |
 | Each child records what it was graded against: a file's commit, or an issue's or PR's `updatedAt` | a fact on the child (*plans built ahead*) |
 | A child taken checks its source; if that has moved, it goes back to the survey instead of running | the take (*recheck at take*) |
-| The budget is no part of a plan: an order sets each plan's share when it takes the plan | the grind skill's order (*plans built ahead*) |
+| A child whose branch already carries a holder's pushes is resumed, not checked again | the take (*recheck at take*) |
+| The budget is no part of a plan: an order that admits one sets its own machine's children's share of it | the grind skill's order (*plans built ahead*) |
 
 ## 3. The shared queue
 
@@ -82,5 +83,7 @@ from the lease on origin".
 | No machine reads another's session as DEAD from its own list; one it does not know is not dead | `lib/sidlive.py` (*liveness on macOS*); its callers (*liveness from the lease*) |
 | A successor starts only once the lease has lapsed on origin, by the same atomic push | `driver-start` (*liveness from the lease*) |
 | Two drivers on one plan from two machines is normal; two holding one child cannot happen | the per-child lease (*lease on origin*) |
+| A holder renews the lease before each push to the child's branch, rebuilt on origin's tip as a take is | the shared lease, at the worker's push (*lease on origin*) |
+| A renewal that finds the lease held by another stops the child; nothing is pushed | the worker's push (*lease on origin*) |
 
 Open, and the user's: machine identifiers in the queue or the lease.

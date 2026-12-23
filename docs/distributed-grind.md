@@ -59,8 +59,8 @@ A child checks itself when taken: if what it was graded against has
 moved, it goes back to the survey instead of running. A file changed only
 by merges from the child's own plan has not moved: the plan's order
 allowed for them. A child whose branch already carries a holder's pushes
-is resumed (§3), not checked again: those pushes are what moved its
-source. The budget is no part of a plan: an order that admits a plan sets
+is resumed (§3), not checked again: a takeover continues the first
+holder's work, and the check belongs to a child's first take. The budget is no part of a plan: an order that admits a plan sets
 the share its own machine's children may spend from it.
 
 ## 3. The shared queue

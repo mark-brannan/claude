@@ -16,8 +16,8 @@ maintainer's words.
   [distributed grind](distributed-grind.md)).
 - 2026-12-22 — a half-done grind child taken over by another machine is
   resumed from its branch, not sent back to the survey, which narrows the
-  2026-12-17 line on pre-built plans, because the first holder's own pushes
-  are what moved its source
+  2026-12-17 line on pre-built plans, because a takeover continues the first
+  holder's work, which a recheck could orphan
   ([claude#706](https://github.com/mark-brannan/claude/pull/706),
   [distributed grind](distributed-grind.md)).
 - 2026-12-20 — a merge from a grind child's own plan does not count as its
