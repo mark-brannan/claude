@@ -124,6 +124,8 @@ lib/sign_reply.py
 lib/when.py
 lib/jsonl.py
 lib/redaction.py
+lib/gitleaks/gitleaks.toml
+lib/gitleaks/LICENSE
 lib/handoff.py
 lib/hookio.py
 lib/atomic.py
