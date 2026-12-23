@@ -8,7 +8,8 @@ through write(): bin/handoff-start, `pickup-list handoff` and the Stop hook
 
 Which item it writes (target()), in order:
   1. an item this session holds: the one homed at the PR the hand-off links,
-     else the newest claim. Writing it hands it back. (held=False skips this.)
+     else the newest claim. Writing it hands it back. (held=False, the Stop
+     hook's, skips this and never picks a held item below either.)
   2. the item this session's last hand-off went to, while unfinished.
   3. the item this session's Stop minted (stop-item.py), while unfinished.
   4. the item homed at the PR the hand-off links.
@@ -269,17 +270,18 @@ def target(items, sid8, home, held=True):
     mine = [f for f in touched(items, sid8) if writable(f)]
     if held and (mine_held := held_of(mine, sid8)):
         return next((f for f in mine_held if home and f["home"] == home), mine_held[-1])
+    free = ("", sid8) if held else ("",)
     last = handed_of(mine, sid8)
-    if last and last["status"] not in FINISHED:
-        if holder(last) not in ("", sid8):
+    if last and last["status"] not in FINISHED and (held or holder(last) != sid8):
+        if holder(last) not in free:
             raise Failed(f"{last['id']} is held by session {holder(last)}: it already has its session; "
                          "--new writes a second item")
         return last
-    free = [f for f in minted_of(mine, sid8) if f["status"] not in FINISHED and holder(f) in ("", sid8)]
-    if free:
-        return free[-1]
+    minted = [f for f in minted_of(mine, sid8) if f["status"] not in FINISHED and holder(f) in free]
+    if minted:
+        return minted[-1]
     f = homed(items, home)
-    return f if f and writable(f) and holder(f) in ("", sid8) else None
+    return f if f and writable(f) and holder(f) in free else None
 
 
 def write(session, items, text, item="", new=False, held=True, by="", root="", repo="", model=""):

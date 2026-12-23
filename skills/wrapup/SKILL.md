@@ -103,27 +103,25 @@ When you do write one, it must:
 Put it in the narrative log as well as the chat. The log survives; the chat
 does not.
 
-## 2b. Write the hand-off into the pickup item — always
+## 2b. Write the hand-off into the work item — always
 
 `/pickup` reads nothing from the log and nothing from the chat. It reads one
-thing: the body of this session's own pickup item
-(`state/global/pickup/<start>-<sid8>.md`, written by the Stop hook; an
-edited body survives every rewrite). A hand-off prompt that is
+thing: the brief of this session's own work item. A hand-off prompt that is
 not also there is a hand-off to nobody — the next session runs
-`pickup-list`, sees only the hook's default prompt line, and truthfully
+`pickup-list`, does not find it, and truthfully
 reports nothing was handed off. That is the amnesia this step exists to
 prevent.
 
 So every wrap-up that produced a hand-off in step 2 — the one-line
-`continue <link>` form included — also edits the body, before the closing
+`continue <link>` form included — also writes the item, before the closing
 message. **Push the branch first** (`git push -u origin <branch>`): the item
 points at a branch, and a `/pickup` on another machine fetches a branch
 that is not on origin and finds nothing. Same five lines as `/pickup`'s
 spec; `title:` names the session the user's `/handoff` later launches. `link` is the home
 step 2 found and the first line is the prompt's first action — one derivation, not a second one that can drift from the
-prose. Replace everything below the `---` with
-`~/.claude/bin/pickup-list handoff <id>`, the five lines on stdin; one
-hand-off per item, never two:
+prose. Write it with
+`~/.claude/bin/pickup-list handoff`, the five lines on stdin, which prints
+the item's id; one hand-off per item, never two:
 
 ```
 <one sentence, imperative — the prompt's first action>
@@ -139,9 +137,9 @@ Then check it landed:
 ~/.claude/bin/pickup-list
 ```
 
-Your item must be in the list with the first line above as its text. If it
-is not, the hand-off is missing,
-malformed or the item was already marked taken — fix that before you close. Don't wait
+Your item must be in the list by its id, and `pickup-list show <id>` must
+print the lines above. If it is not, the hand-off is missing,
+malformed or the item is already claimed — fix that before you close. Don't wait
 for the Stop nag: it arms on a context, clock or friction crossing, not on a
 wrap-up, and a session that wraps up cleanly is exactly the one it never
 asks.
@@ -186,7 +184,7 @@ naming where it landed. A session that archived in step 0 has no log yet:
 write one holding only that section. Not the checkpoint — the Stop hook
 rewrites it every Stop. No summary, no
 new item, no question, no second hand-off. If the words change the next
-action, update the pickup item's first body line and say so inside that same
+action, write the hand-off again with its new first line and say so inside that same
 one line. Then stop, and stay stopped: a Stop-hook block that fires after
 this point is answered with the block it asks for and the same one line,
 nothing more.

@@ -1,15 +1,14 @@
 ## Writing the hand-off
 
-The other half, for a session that is *leaving* work: the Stop hook already
-wrote **your own** pickup item — `state/global/pickup/<start>-<sid8>.md`,
-body defaulted to the last prompt line — and it keeps any edit you make to
-the body, forever. the user's `/handoff` writes it (and `/wrapup` step 2b), as does a
+The other half, for a session that is *leaving* work: the hand-off goes into
+**your own** work item — the one this session holds, or a new one — the
+moment you write it, with no Stop to wait for. The user's `/handoff` writes it (and `/wrapup` step 2b), as does a
 session when the Stop nag blocks once, or when the user says "update
 the hand-off". The nag is a backstop, not the trigger: it arms on a
 context, clock or friction crossing, and a session that ends cleanly never
-sees it. Replace everything below the `---` with five lines, house hand-off
-spec, through `~/.claude/bin/pickup-list handoff <id>` with the lines on
-stdin:
+sees it. Five lines, house hand-off
+spec, through `~/.claude/bin/pickup-list handoff` with the lines on
+stdin; it finds the item and prints its id:
 
 ```
 <one sentence, imperative — what the next session does first>
@@ -25,7 +24,7 @@ only exists in your worktree hands over nothing. A session that is *finished*
 whoever picks it up; one that is pausing mid-work keeps it, and the branch
 stays claimed until it comes back.
 
-One item per session; the newest edit replaces. The first line is a step,
+One item per session; a second hand-off updates it. The first line is a step,
 not a status — "add the fixture for a taken item", never "pickup-list is
 half done". No state adjectives: the link carries state, live, at the other
 end.

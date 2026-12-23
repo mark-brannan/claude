@@ -160,6 +160,19 @@ class Handoff(unittest.TestCase):
         item = self.handoff(B, text="Go on.\nlink: some-branch\n")
         self.assertTrue(self.brief(item).endswith("Repo: https://github.com/o/r"))
 
+    def test_the_stop_hooks_write_never_touches_a_held_item(self):
+        """held=False: not the held item by its PR's link, nor by an earlier hand-off."""
+        held = self.make(A, "ready", "claimed", home="o/r#7")
+        self.handoff(A)
+        self.wi(A, "claim", held)
+        before = self.brief(held)
+        code = ("import sys; sys.path.insert(0, sys.argv[1]); import handoff as h; "
+                "print(h.write(sys.argv[2], sys.argv[3], 'Other.\\nlink: %s', held=False, by='stop'))" % PR)
+        r = self.run_as(A, sys.executable, "-c", code, str(HERE.parent / "lib"), A, str(self.items))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotEqual(r.stdout.strip(), held)
+        self.assertEqual((self.brief(held), self.fold(held)["holder"]), (before, "aaaaaaaa"))
+
     def test_refusals(self):
         self.refused(A, text=" \n\n", why="empty")
         self.refused(A, "1790836850aaaaaaaa", why="no item")
