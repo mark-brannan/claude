@@ -1,23 +1,122 @@
 """Take secret-shaped values out of text a hook is about to store or send.
 Imported, never run directly; stdlib only.
 
+The patterns are gitleaks' own rule file, unmodified, in gitleaks/ beside
+this. To update it, copy config/gitleaks.toml from a newer release over it,
+set the version below, and run redaction.test.py.
+
 The Python home for this filter; hooks/session-metrics.jq has its own for
 what jq writes. Redact the whole text before cutting it to length: a cut can
 drop the line a pattern knows a secret by and leave the secret.
 """
+import functools
+import math
+import os
 import re
+from collections import Counter
 
-SECRET_RES = (
+try:
+    import tomllib
+except ModuleNotFoundError:  # not SystemExit: the Stop hook passes over that without a trace
+    raise ImportError("redaction: reading the gitleaks rules needs Python 3.11 or later") from None
+
+RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gitleaks", "gitleaks.toml")
+RULES_VERSION = "v8.30.1"
+# Go matches in linear time and Python backtracks: a few hundred carriage
+# returns after "curl", as a progress bar prints, would hang these two.
+SKIP = ("curl-auth-header", "curl-auth-user")
+# Their groups hold a fragment, not the secret, so the whole match goes.
+WHOLE = ("jwt-base64", "microsoft-teams-webhook")
+
+# What gitleaks passes over and a chat holds: a key block cut off before its
+# end, a password too short or plain for its entropy test, a bearer header
+# outside a curl command, and the sk- tokens it has no rule for, Claude's own
+# OAuth token among them.
+EXTRA = (
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S), "[redacted]"),
     (re.compile(r"(?i)(?P<k>(api|access|auth|oauth|bearer|client|secret|private|refresh|session)[_-]?(key|token|secret)"
                 r"|_authtoken|passwo?r?d|passphrase|credential)(?P<s>\s*[:=]\s*)[^\s'\"]{6,}"), r"\g<k>\g<s>[redacted]"),
     (re.compile(r"(?i)\b(?P<b>bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\g<b> [redacted]"),
-    (re.compile(r"npm_[A-Za-z0-9]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}"
-                r"|sk-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|BEGIN [A-Z ]*PRIVATE KEY"), "[redacted]"),
+    (re.compile(r"(?:\b|(?<=\\[nrt]))sk-[A-Za-z0-9_-]{20,}"), "[redacted]"),
 )
+
+# gitleaks reads code, where a token ends at a quote, a space or a semicolon.
+# In prose it also ends at a comma, a bracket or a full stop. Where a rule takes
+# base64, a / + or = is part of the value; elsewhere, what runs on after one goes
+# too, since it may be the rest of a longer secret.
+CODE_END, PROSE_END = r"""(?:[\x60'"\s;]|\\[nr]|$)""", r"(?![A-Za-z0-9_-])[A-Za-z0-9_+/=-]*"
+BASE64_END = r"(?![A-Za-z0-9_+/=-])"
+
+
+def to_python(rx):
+    """A Go regular expression as Python reads it. Go lets (?i) start anywhere
+    and run to the end of its group; Python wants that stretch wrapped."""
+    rx = rx.replace(CODE_END, BASE64_END if "+/" in rx else PROSE_END).replace("[:alnum:]", "a-zA-Z0-9")
+    out, opened, in_set = [], [0], False
+    for tok in re.findall(r"\\.|\(\?i\)|\[\^?\]?|.", rx, re.S):
+        if in_set:
+            in_set = tok != "]"
+        elif tok[0] == "[":
+            in_set = True
+        elif tok == "(?i)":
+            opened[-1] += 1
+            tok = "(?i:"
+        elif tok == "(":
+            opened.append(0)
+        elif tok == ")":
+            tok = ")" * opened.pop() + tok
+        elif tok == "|":
+            tok = ")" * opened[-1] + tok + "(?i:" * opened[-1]
+        elif tok == r"\z":
+            tok = r"\Z"
+        out.append(tok)
+    return "".join(out) + ")" * opened[0]
+
+
+@functools.cache
+def compiled(rx):
+    return re.compile(to_python(rx), re.A)
+
+
+@functools.cache
+def load():
+    """(rules that read text alone, the allowlist every rule shares)"""
+    with open(RULES, "rb") as f:
+        conf = tomllib.load(f)
+    return [r for r in conf["rules"] if "regex" in r and "path" not in r and r["id"] not in SKIP], conf["allowlist"]
+
+
+def entropy(s):
+    return -sum(n / len(s) * math.log2(n / len(s)) for n in Counter(s).values())
+
+
+def allowed(allow, secret, m):
+    if "paths" in allow and allow.get("condition") == "AND":
+        return False  # it also asks which file this is, and there is none
+    start, end = m.string.rfind("\n", 0, m.start()) + 1, m.string.find("\n", m.end())
+    target = {"match": m[0], "line": m.string[start:end if end >= 0 else None]}.get(allow.get("regexTarget"), secret)
+    return (any(compiled(rx).search(target) for rx in allow.get("regexes", ()))
+            or any(w in secret.lower() for w in allow.get("stopwords", ())))
 
 
 def redact(text):
-    for rx, rep in SECRET_RES:
+    for rx, rep in EXTRA:
         text = rx.sub(rep, text)
+    rules, shared = load()
+    low = text.lower()
+    for rule in rules:
+        if not any(k in low for k in rule["keywords"]):
+            continue
+
+        def swap(m):
+            group = 0 if rule["id"] in WHOLE else rule.get("secretGroup") or next((i for i, g in enumerate(m.groups(), 1) if g), 0)
+            secret = m[group]
+            if secret is None:
+                return m[0]
+            if entropy(secret) < rule.get("entropy", 0) or any(allowed(a, secret, m) for a in (shared, *rule.get("allowlists", ()))):
+                return m[0]
+            a, b = m.start(group) - m.start(), m.end(group) - m.start()
+            return m[0][:a] + "[redacted]" + re.sub(r"^[+/=][A-Za-z0-9_+/=-]*", "", m[0][b:])
+
+        text = compiled(rule["regex"]).sub(swap, text)
     return text

@@ -25,6 +25,8 @@ scaffolding; in `~/.claude` Claude Code ignores it.
 `~/.claude` is mastered here: change it in a worktree of `~/claude` and let
 it go live from `main`, never by editing the live clone in place.
 
+The hooks need Python 3.11 or later.
+
 | In the repo | Live | Loads |
 |---|---|---|
 | `CLAUDE.md` | `~/.claude/CLAUDE.md` | the standing orders, in every session |
