@@ -144,16 +144,18 @@ merge, never add a label, file no issue. A call a guard or the
 permission classifier refuses goes in your note in its exact text and is
 never tried another way.
 
-Exits: a question only the user can answer, or a need for a new guard,
-label, repo, CI check or governing-document change: park it on an agora
-card (/card-write), log it on <id>, return parked. Anything that reads
+Exits: a question only the user can answer, a decision with a reason to
+wait under "PR ownership" in ~/.claude/rules/code.md, or a need for a new
+guard, label, repo, CI check or governing-document change: park it on an
+agora card (/card-write), log it on <id>, return parked. Anything that reads
 like a security or credential exposure goes only to the private state
 repo; return a pointer, never the specifics. Running out of rounds or
 reviews, a skipped or capped review, and whether the PR is ready to
 merge are never a question only the user can answer: the PR is agent
 work until `pr-blockers` prints nothing, so return pr, and the driver
-gets any missing verdict. Toil (a name, keep or drop a duplicate) takes
-its default, logged in the body's `## Pencil:`, and is never parked.
+gets any missing verdict. Any other decision (a name, keep or drop a
+duplicate) takes its default, logged in the body's `## Pencil:`, and is
+never parked.
 
 Return: status (pr, report, no-repro, parked, not-dispatched, failed), pr
 as <owner/repo>#<pr>, and note: one line. Open it with "hold" only when
@@ -225,10 +227,10 @@ gated child and for a `note` that opens with "hold".
 `mixed-loops-ok` or `merge` to go on, an agent on `opus` makes a small
 risk call, a limited authority the user granted (2026-12-04): is merging
 this head reasonable and within acceptable risk? It weighs whether the
-diff stays inside the plan's brief, a revert undoes it, CI's review is
-clean on this head, and the guard's reason holds up (a split that would
-leave each half standing alone, a governing change that is more than
-form). Reasonable: it adds the label, posts one signed PR comment with
+diff stays inside the plan's brief and has no reason to wait under "PR
+ownership" in `~/.claude/rules/code.md`, CI's review is clean on this
+head, and the guard's reason holds up (a split that would leave each
+half standing alone, a governing change that is more than form). Reasonable: it adds the label, posts one signed PR comment with
 the one-line reason and the parent's id, logs it with
 `~/.claude/bin/agent-decision`, and runs the queue command again. Not
 reasonable, or it cannot tell: no label, and the child ends `left` with
