@@ -1035,7 +1035,14 @@ class MetricsLiveTest(unittest.TestCase):
         w.t("an agent's opener counts while nothing says who sent it", ["agent", "me", "near"], count("agent", opener))
         w.t("and leaves at its first Stop", ["me", "near"], count("agent", tp9, "Stop"))
         w.t("and its next prompt does not bring it back", ["me", "near"], count("agent", tp9))
-        w.t("an app notice is not typing", ["me", "near"], count("note", human, prompt="<system-reminder>\nmerged</system-reminder>"))
+        turn = w.nag_field("me", "turns")
+        for tail in ("", "\n<side-sessions-event>\nIt finished.</side-sessions-event>"):
+            notice = "<system-reminder>\nmerged</system-reminder>" + tail
+            w.t("an app notice is not typing", ["me", "near"], count("note", human, prompt=notice))
+            count("me", human, prompt=notice)
+            w.t("nor is it a turn", turn, w.nag_field("me", "turns"))
+        count("me", human, prompt=notice + "\nand this")
+        w.t("typing beside a notice is", turn + 1, w.nag_field("me", "turns"))
 
         # --- 9c. a desktop chat's opener fires before its transcript exists.
         desk = S / "desk.jsonl"
