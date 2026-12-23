@@ -570,7 +570,8 @@ class Hook:
         self.m_sit_said = num(nag.get("model_sitting_said"), self.m_sit_at)
         self.m_ctx_tools = num(nag.get("model_context_tools"))
         self.m_ctx_hushed = num(nag.get("model_context_hushed"))
-        # -1: a nag file from before the count existed, seeded by count_turn.
+        # -1: a nag file from before the count existed, or a desktop
+        # chat whose opener came before its transcript; settle_prompts or count_turn seeds it.
         self.turns = num(nag.get("turns"), -1)
         self.bed_warn_at = num(nag.get("bed_warn_at"))
         self.bed_past_at = num(nag.get("bed_past_at"))
@@ -973,9 +974,10 @@ class Hook:
             soft("turn", self.count_turn)
             soft("wind", self.wind_clock)
         elif self.event == "stop":
-            soft("recent", self.drop_agent_session)
             self.stamp_time_last([self.crossf] if os.path.isfile(self.crossf) else [],
                                  self.last_prompt, self.sit_start)
+        if self.event in ("stop", "subagentstop", "posttooluse"):
+            soft("recent", self.settle_prompts)
         self.sit_quiet = self.quiet_until > self.now_ts
 
         sess = obj(self.metrics.get("session"))
@@ -1025,16 +1027,39 @@ class Hook:
         if self.curia_live or re.match(r"\s*/curia\s+\S", self.prompt):
             self.sys_lines.append(f"🏛 turn {self.turns}")
 
-    def drop_agent_session(self):
-        """An agent's opening prompt reaches the hook looking typed. The transcript
-        says who sent it, so a session no person has typed in leaves the count at
-        its first Stop. Only the map is rewritten: a prompt elsewhere may have
-        wound the clock since load_state read the file."""
-        if self.sid in self.recent and not sent_by_a_person(self.tp):
+    def settle_prompts(self):
+        """The prompt event can't say who sent an opener, and for a desktop chat's
+        it comes before the transcript exists, so nothing is counted then. The
+        transcript settles both: the turn number starts from the prompts a person
+        sent, a chat a person typed in joins the count at the time of the last
+        one, and at Stop one nobody typed in leaves it. Only the map is
+        rewritten: a prompt elsewhere may have wound the clock since load_state
+        read the file."""
+        if self.event != "stop" and self.turns >= 0 and self.sid in self.recent:
+            return
+        sent, _ = who_sent(self.tp)
+        if sent is None:
+            return
+        if self.turns < 0 and sent:
+            self.turns = len(sent)
+        if sent and self.sid not in self.recent and self.now_ts - sent[-1] < HOUR:
+            self.recent[self.sid] = sent[-1]
+        elif not sent and self.event == "stop" and self.sid in self.recent:
             del self.recent[self.sid]
-            sit = obj(read_json(self.sitf, "sitting"))
-            sit["recent"] = {s: t for s, t in obj(sit.get("recent")).items() if s != self.sid}
-            write_atomic(self.sitf, pretty(sit))
+        else:
+            return
+        sit = obj(read_json(self.sitf, "sitting"))
+        recent = sit["recent"] = obj(sit.get("recent"))
+        recent.pop(self.sid, None)
+        if self.sid in self.recent:
+            recent[self.sid] = self.recent[self.sid]
+        os.makedirs(os.path.dirname(self.sitf), exist_ok=True)
+        write_atomic(self.sitf, pretty(sit))
+
+    def agent_driven(self):
+        """True once the model has replied in a transcript no person has typed in."""
+        sent, replied = who_sent(self.tp)
+        return replied and not sent
 
     def wind_clock(self):
         """The sitting clock is wound by prompts and nothing else: a Stop fires
@@ -1048,7 +1073,7 @@ class Hook:
             self.sit_start = self.now_ts
             self.time_line = 0
         self.last_prompt = self.now_ts
-        if SYSTEM_NOTE.sub("", self.prompt).strip() or not self.prompt.strip():
+        if (SYSTEM_NOTE.sub("", self.prompt).strip() or not self.prompt.strip()) and not self.agent_driven():
             self.recent[self.sid] = self.now_ts
         if self.sit_start <= 0:
             self.sit_start = self.now_ts
@@ -1445,7 +1470,8 @@ class Hook:
         if runs:
             lines.append(" ".join(runs))
         work = metrics_format.fmt_work(self.ncommits, self.dirty, self.unpushed)
-        lines.append(metrics_format.fmt_juggle(num(sess.get("user_turns")), len(self.recent)) + (f" {work}" if work else ""))
+        turns = self.turns if self.turns >= 0 else num(sess.get("user_turns"))
+        lines.append(metrics_format.fmt_juggle(turns, len(self.recent)) + (f" {work}" if work else ""))
         return "\n".join(lines)
 
     def block_v1(self):
@@ -1504,13 +1530,23 @@ HOUR = 3600
 SYSTEM_NOTE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 
 
-def sent_by_a_person(transcript):
-    """True when the transcript holds a prompt the harness marks human, or can't be read."""
+def who_sent(transcript):
+    """([the epoch of each prompt the harness marks human], whether the model has
+    replied); (None, False) when the transcript can't be read."""
+    sent, replied = [], False
     try:
         with open(transcript, encoding="utf-8", errors="replace") as fh:
-            return any('"kind":"human"' in ln for ln in fh)
+            for ln in fh:
+                replied = replied or '"type":"assistant"' in ln
+                if '"kind":"human"' not in ln or '"isSidechain":true' in ln:
+                    continue
+                try:
+                    sent.append(stamp_epoch(text(obj(json.loads(ln)).get("timestamp"))))
+                except ValueError:
+                    pass  # the last line, still being written
     except OSError:
-        return True
+        return None, False
+    return sent, replied
 
 
 def typed(prompt):

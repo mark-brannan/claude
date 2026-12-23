@@ -1025,9 +1025,32 @@ class MetricsLiveTest(unittest.TestCase):
         human.write_text(Path(tp9).read_text() + '{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"hi"}}\n')
         w.t("an hour-old session drops out, this one joins", ["me", "near"], count("me", human))
         w.t("a Stop keeps a session a person typed in", ["me", "near"], count("me", human, "Stop"))
-        w.t("an agent's opener counts until its transcript exists", ["agent", "me", "near"], count("agent", tp9))
+        opener = S / "opener.jsonl"
+        opener.write_text('{"type":"user","message":{"role":"user","content":"hello"}}\n')
+        w.t("an agent's opener counts while nothing says who sent it", ["agent", "me", "near"], count("agent", opener))
         w.t("and leaves at its first Stop", ["me", "near"], count("agent", tp9, "Stop"))
+        w.t("and its next prompt does not bring it back", ["me", "near"], count("agent", tp9))
         w.t("an app notice is not typing", ["me", "near"], count("note", human, prompt="<system-reminder>\nmerged</system-reminder>"))
+
+        # --- 9c. a desktop chat's opener fires before its transcript exists.
+        desk = S / "desk.jsonl"
+        w.t("an opener with no transcript yet records nothing", ["me", "near"], count("desk", desk))
+
+        def person(ago):
+            return json.dumps({"type": "user", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - ago)),
+                               "origin": {"kind": "human"}, "message": {"role": "user", "content": "hi"}},
+                              separators=(",", ":")) + "\n"
+
+        desk.write_text(person(4000) + Path(tp9).read_text())
+        w.t("a prompt over an hour old does not join at Stop", ["me", "near"], count("late", desk, "Stop"))
+        desk.write_text(person(120) + Path(tp9).read_text())
+        for ev, arg in (("PostToolUse", "posttooluse"), ("Stop", "stop")):
+            m = w.msg(w.hook(w.payload(desk, f"desk{arg}", repo9, ev), arg, show=True, env=stop24))
+            w.has(f"the first turn's {ev} counts the opener", "(?m)^turn 1 · [34] sessions this hour", m)
+            w.t(f"{ev} joins at the prompt's time, not its own", now - 120, w.read(w.sitf)["recent"].get(f"desk{arg}"))
+        m = w.msg(w.hook(w.payload(desk, "deskstop", repo9, "UserPromptSubmit", prompt="/curia x"), "prompt", show=True, env=stop24))
+        w.has("a curia's turn is numbered from the opener", "(?m)^🏛 turn 2$", m)
+        w.has("and the last line gives the same number", "(?m)^turn 2 · ", m)
         return self.done(w)
 
     # --- 10. the block survives $OUT being deleted mid-run -----------------------
