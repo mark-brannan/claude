@@ -5,6 +5,15 @@ is the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-22 — agent-written cards in a grind (current thinking): a card
+  an agent wrote runs in a grind like any other, and a card or a worker's
+  decision is held only for one of the six reasons a finished PR waits,
+  which replaces the 2026-12-17 line on agent-written cards, because that
+  run went wrong on an id taken for a choice a revert undoes, whoever
+  wrote the card
+  ([claude#706](https://github.com/mark-brannan/claude/pull/706),
+  [PR ownership](../rules/code.md#pr-ownership),
+  [distributed grind](distributed-grind.md)).
 - 2026-12-22 — a half-done grind child taken over by another machine is
   resumed from its branch, not sent back to the survey, which narrows the
   2026-12-17 line on pre-built plans, because the first holder's own pushes

@@ -14,7 +14,7 @@ lands, that row is unenforced.
 | *lease on origin* | `scoping-lock`'s atomic push and lease as a shared library, keyed by any state-repo path |
 | *liveness from the lease* | every holder-is-dead check reads the lease on origin |
 | *batch spend* | the bands read the batch's own dollars |
-| *provenance gate* | the survey's RED for an unconfirmed agent-written card; its card waits on the fact's name, open below |
+| *what waits for the user* | the survey and the worker read a card and a decision against the six reasons a finished PR waits |
 | *plans built ahead* | a survey that runs before any order and keeps its plans |
 | *recheck at take* | a child taken compares what it was graded against with now |
 | *two-machine trial* | a 1% run on two machines from one queue, against the design's "Why" table |
@@ -59,16 +59,17 @@ Same decisions line as §2.
 | A claim is a lease the holder renews on origin; one not renewed in time lapses, and the lapse is the release | the shared lease (*lease on origin*) |
 | A stale claim goes to the next machine to want it; the branch and PR stay, and the new holder resumes them | the shared lease's take-over (*lease on origin*) |
 
-## 4. Provenance
+## 4. What waits for the user
 
-[Decisions](decisions.md), 2026-12-17: "a card an agent wrote on its own is
-RED for grind until the user confirms it".
+[Decisions](decisions.md), 2026-12-22: "a card an agent wrote runs in a
+grind like any other".
 
 | Rule | Code |
 |---|---|
-| A card an agent wrote on its own, tracing to no words or ruling of the user's, is graded RED | the grind survey's grade (*provenance gate*) |
-| The confirmation is a fact logged on the card, in a turn the user drove | `work-item log` (*provenance gate*) |
-| Grind never runs an unconfirmed agent-written card | the survey and the driver's take (*provenance gate*) |
+| A card an agent wrote runs like any other; who wrote it holds nothing | the grind survey's grade (*what waits for the user*) |
+| The survey reads each card, and a worker each decision it meets, against the six reasons a finished PR waits | the survey's grade and the worker's exits (*what waits for the user*) |
+| An unknown the agent can settle by looking is settled first | the survey and the worker (*what waits for the user*) |
+| A held decision stops its own child; the batch runs on | the driver's walk (*what waits for the user*) |
 
 ## 5. Liveness across machines
 
@@ -82,5 +83,4 @@ from the lease on origin".
 | A successor starts only once the lease has lapsed on origin, by the same atomic push | `driver-start` (*liveness from the lease*) |
 | Two drivers on one plan from two machines is normal; two holding one child cannot happen | the per-child lease (*lease on origin*) |
 
-Open, and the user's: machine identifiers in the queue or the lease, and the
-name of §4's confirmation fact.
+Open, and the user's: machine identifiers in the queue or the lease.

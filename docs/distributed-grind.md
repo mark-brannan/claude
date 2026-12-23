@@ -17,7 +17,7 @@ machines:
 | two machines could claim the same card | card claims sync only on the end-of-turn push |
 | the plan lock was atomic, but it guarded nothing once work started | it is released before any work starts |
 | a live driver was read as DEAD | liveness is read from this machine's own session list |
-| the test ran a card an agent wrote from a thread where the user had rejected its reasoning | the survey graded one-line briefs and never asked who wrote them |
+| the test ran a card an agent wrote from a thread where the user had rejected its reasoning | an id's makeup was taken for a choice a revert undoes; the survey never read what doing a card would cause |
 
 ## 1. What a budget spends
 
@@ -77,12 +77,14 @@ work through one plan together.
 - **A stale claim** is taken over by the next machine to want it. The
   branch and PR stay, so the new holder resumes from them.
 
-## 4. Provenance
+## 4. What waits for the user
 
-A card an agent wrote is graded RED until its log carries
-`confirmed=<YYYY-MM-DD>`, written with `work-item log` in a turn the user
-drove; how many of the user's words its brief cites changes nothing. Grind
-never runs an unconfirmed one.
+A card an agent wrote runs like any other. Work is held for what doing it
+would cause, never for who wrote the card: the survey reads each card, and
+a worker each decision it meets, against the six reasons a finished PR
+waits ([PR ownership](../rules/code.md#pr-ownership)). An unknown the
+agent can settle by looking is settled first. A held decision stops its
+own child; the batch runs on.
 
 ## 5. Liveness across machines
 
