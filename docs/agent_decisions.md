@@ -1568,3 +1568,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261223t033720z
 - A second hand-off from a session whose first is already held is refused, with --new for a second item. Undo: return None instead of raising in lib/handoff.py target ([#710](https://github.com/mark-brannan/claude/pull/710))
+
+### 20261223t033747z
+- bin/workstreams is left as it is: it reads old pickup files only and has no data directory here. Undo: none needed ([#710](https://github.com/mark-brannan/claude/pull/710))
