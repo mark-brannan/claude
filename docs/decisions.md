@@ -5,6 +5,21 @@ is the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-22 — agent-written cards in a grind (current thinking): a card
+  an agent wrote runs in a grind like any other, and a card or a worker's
+  decision is held only for one of the six reasons a finished PR waits,
+  which replaces the 2026-12-17 line on agent-written cards, because that
+  run went wrong on an id taken for a choice a revert undoes, whoever
+  wrote the card
+  ([claude#706](https://github.com/mark-brannan/claude/pull/706),
+  [PR ownership](../rules/code.md#pr-ownership),
+  [distributed grind](distributed-grind.md)).
+- 2026-12-22 — a half-done grind child taken over by another machine is
+  resumed from its branch, not sent back to the survey, which narrows the
+  2026-12-17 line on pre-built plans, because a takeover continues the first
+  holder's work, which a recheck could orphan
+  ([claude#706](https://github.com/mark-brannan/claude/pull/706),
+  [distributed grind](distributed-grind.md)).
 - 2026-12-20 — a merge from a grind child's own plan does not count as its
   grading source moving, which narrows the 2026-12-17 line on pre-built
   plans, because the plan's order already allowed for it and a series on
@@ -57,7 +72,7 @@ maintainer's words.
   grading source has moved goes back to the survey, because claims synced
   on the end-of-turn push let two machines claim one card ([distributed grind](distributed-grind.md)).
 - 2026-12-17 — a card an agent wrote on its own is RED for grind until the
-  user confirms it, because the 12-17 test ran a card written from a
+  user confirms it, because the 2026-12-17 test ran a card written from a
   thread where the user had rejected its reasoning ([distributed grind](distributed-grind.md)).
 - 2026-12-17 — liveness across machines is read from the lease on origin,
   never from one machine's session list, and a successor starts only once

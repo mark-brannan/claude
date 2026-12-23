@@ -17,7 +17,7 @@ machines:
 | two machines could claim the same card | card claims sync only on the end-of-turn push |
 | the plan lock was atomic, but it guarded nothing once work started | it is released before any work starts |
 | a live driver was read as DEAD | liveness is read from this machine's own session list |
-| the test ran a card an agent wrote from a thread where the user had rejected its reasoning | the survey graded one-line briefs and never asked who wrote them |
+| the test ran a card an agent wrote from a thread where the user had rejected its reasoning | an id's makeup was taken for a choice a revert undoes; the survey never read what doing a card would cause |
 
 ## 1. What a budget spends
 
@@ -58,8 +58,11 @@ PR's `updatedAt`.
 A child checks itself when taken: if what it was graded against has
 moved, it goes back to the survey instead of running. A file changed only
 by merges from the child's own plan has not moved: the plan's order
-allowed for them. The budget is no part of a plan: an order sets each
-plan's share when it takes the plan.
+allowed for them. A child whose branch already carries a holder's pushes
+is resumed (§3), not checked again: a takeover continues the first
+holder's work, and the check belongs to a child's first take. The budget
+is no part of a plan: an order that admits a plan sets the share its own
+machine's children may spend from it.
 
 ## 3. The shared queue
 
@@ -75,12 +78,14 @@ work through one plan together.
 - **A stale claim** is taken over by the next machine to want it. The
   branch and PR stay, so the new holder resumes from them.
 
-## 4. Provenance
+## 4. What waits for the user
 
-A card an agent wrote on its own, one that traces to no words or ruling
-of the user's, is graded RED until the user confirms it. The
-confirmation is a fact logged on the card in a turn the user drove.
-Grind never runs an unconfirmed agent-written card.
+A card an agent wrote runs like any other. Work is held for what doing it
+would cause, never for who wrote the card: the survey reads each card, and
+a worker each decision it meets, against the six reasons a finished PR
+waits ([PR ownership](../rules/code.md#pr-ownership)). An unknown the
+agent can settle by looking is settled first. A held decision stops its
+own child; the batch runs on.
 
 ## 5. Liveness across machines
 
@@ -92,7 +97,12 @@ two machines cannot both win. Because one claim holds one child, two
 drivers working the same plan from different machines is normal and safe;
 two holding the same child cannot happen.
 
+A lease can lapse under a holder still at work, so the holder renews it on
+origin before each push to the child's branch, rebuilt on origin's tip as a
+take is. A renewal that finds the lease held by another means the child is
+no longer this holder's: it stops the child and pushes nothing.
+
 ## Not here
 
-Machine identifiers in the queue or the lease are left to the user: no
-agent acts on identifiers without them.
+Machine identifiers in the queue or the lease are the user's to
+introduce: no agent adds or acts on one without the user's word.
