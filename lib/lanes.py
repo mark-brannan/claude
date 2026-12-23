@@ -1,9 +1,11 @@
-"""lanes_html(db_path): the metrics dashboard's multi-lane view on one time axis.
-Keystroke rate over the desk radar's presence, clicks and scroll, decisions and
-friction against the unbroken stretch since your last break (keyboard and radar), and sessions with their API-equivalent cost, with a
-1 / 3 / 7 / 30 day range per CSS radio. Reads metrics.db read-only; stdlib only;
-returns an HTML fragment (inline SVG, no scripts) styled by the dashboard's CSS
-variables, every rule under .lanes."""
+"""The metrics dashboard's first page: what a day at the desk costs.
+Desk: sittings from the desk radar, keys from ActivityWatch, friction from the
+session logs, each day running 8am to 8am so a late night stays whole.
+sittings_html draws today, the week and four weeks, each in the shape that
+answers its own question; hours_html lines the days up by the clock; agents_html
+and window_html are the machine's side: sessions running, dollars spent. Reads
+metrics.db read-only; stdlib only; returns HTML fragments (inline SVG, no
+scripts) coloured by the dashboard's CSS variables."""
 import bisect, collections, datetime as dt, html, math, sqlite3, time
 try:
     from zoneinfo import ZoneInfo
@@ -11,208 +13,332 @@ try:
 except Exception:
     TZ = None
 
-BREAK = 5          # minutes: a gap over this ends a stretch, at the keyboard or in the chair
-THERE = 30         # seconds: a minute counts toward a stretch when you were there this much of it
-AWAY = 3 * 3600    # seconds: a gap this long is sleep or away
-RANGES = [("1 day", 86400, 300, "5 min"), ("3 days", 3 * 86400, 900, "15 min"),
-          ("7 days", 7 * 86400, 3600, "1 hour"), ("30 days", 30 * 86400, 7200, "2 hours")]
+BREAK = 5          # minutes: a gap over this ends a sitting
+THERE = 30         # seconds: a minute counts toward a sitting when you were there this much of it
+SHORT = 5          # minutes: a sitting under this counts in the hours and is not drawn
+DAY_AT = 8         # the hour a day starts
+COVERED = 0.8      # share of a window the radar must know before it is compared with another
+UNSEEN = 3         # prompts sent with no key recorded before a sitting's keys are called incomplete
+WEEK = 7 * 1440    # minutes
 CAP = 2000.0       # API-priced dollars the weekly limit buys (measured with /usage, 2026-11-05)
 RESET = (1, 14)    # the limit resets Tuesdays 14:00 UTC (weekday, hour)
-W, L, R, T, B, LH = 900, 44, 44, 10, 4, 96
-PAL = ["--s1", "--s2", "--bad", "--s3", "--ink2", "--good", "--muted"]
+W, L, R, T = 900, 44, 44, 10  # window_html's chart
+VW = 880           # the width the other charts are drawn at
 
-CSS = """.lanes .rg { position:absolute; opacity:0; pointer-events:none }
-.lanes .rt { display:flex; flex-wrap:wrap; gap:6px; margin:8px 0 }
-.lanes .rt label { padding:5px 12px; border-radius:99px; background:var(--surface); border:1px solid var(--grid); cursor:pointer; font-size:13px }
-.lanes .rp { display:none } .lanes svg.ch { width:100%; height:auto; display:block }
+CSS = """.lanes svg.ch, .sit svg { width:100%; height:auto; display:block }
 .lanes .g { stroke:var(--grid); stroke-width:1 } .lanes .g2 { stroke:var(--grid); stroke-width:1; opacity:.5 }
-.lanes .t, .lanes .t2 { font-size:12px; fill:var(--muted) } .lanes .ln { font-size:13px; fill:var(--ink); font-weight:600 }
-.lanes .nt { stroke:var(--muted); stroke-width:1; stroke-dasharray:1 4; opacity:.7 }
-.lanes .br { fill:var(--s2); opacity:.14 } .lanes .sl { fill:var(--ink2); opacity:.22 }
-""" + "".join(f".lanes #lr{i}:checked ~ .rt label[for=lr{i}] {{ border-color:var(--s1); color:var(--ink) }} "
-               f".lanes #lr{i}:checked ~ #lp{i} {{ display:block }}\n" for i in range(len(RANGES)))
+.lanes .t { font-size:12px; fill:var(--muted) } .lanes .ln { font-size:13px; fill:var(--ink); font-weight:600 }
+.sit h2 { font-size:15px; margin:22px 0 2px } .sit .now { display:flex; flex-wrap:wrap; gap:4px 28px; align-items:baseline }
+.sit .now b { font-size:32px; font-weight:600; margin-right:6px } .sit .now small { color:var(--muted) }
+.sit text { font-size:13px; fill:var(--ink) } .sit text.d { font-size:12.5px; fill:var(--muted) }
+.sit line { stroke:var(--grid); stroke-width:1 } .sit line.avg { stroke:var(--ink); stroke-width:1.5; stroke-dasharray:4 3 }
+figure.sit svg { max-width:1000px }
+.sit .down { fill:var(--ink2); opacity:.13 }
+.sit .key i { display:inline-block; width:11px; height:11px; border-radius:2px; margin-right:5px; vertical-align:-1px } .sit .key span { margin-right:16px; white-space:nowrap }
+""" + "".join(f".sit .{c} {{ fill:var(--{v}); stroke:none }} .sit i.{c} {{ background:var(--{v}) }} .sit path.o{c} {{ fill:none; stroke:var(--{v}); stroke-width:2; stroke-linejoin:round }}\n"
+               for c, v in (("si", "s1"), ("ke", "key"), ("fr", "fr"), ("ga", "s8")))
 
 
 def _local(t):
     return dt.datetime.fromtimestamp(t, TZ)
 
 
-def _pct(v, q):
-    v = sorted(v); i = (len(v) - 1) * q; lo = int(i); hi = min(lo + 1, len(v) - 1)
-    return v[lo] + (v[hi] - v[lo]) * (i - lo)
-
-
 def _ts(s):
     return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
 
 
-class _Ch:
-    def __init__(s, n, ymax, h, ymax2=None):
-        s.n, s.y1, s.h, s.p = n, (ymax or 1) * 1.1, h, []
-    def X(s, x): return L + (W - L - R) * x / (s.n or 1)
-    def Y(s, y): return T + (s.h - T - B) * (1 - y / s.y1)
-    def grid(s, vals, fmt):
-        for v in vals:
-            s.p.append(f'<line x1="{L}" x2="{W-R}" y1="{s.Y(v):.1f}" y2="{s.Y(v):.1f}" class="g"/>'
-                       f'<text x="{L-5}" y="{s.Y(v)+3:.1f}" class="t" text-anchor="end">{fmt(v)}</text>')
-    def line(s, pts, i, w=1.8, op=1):
-        if len(pts) < 2: return
-        d = "M" + " L".join(f"{s.X(x):.1f},{s.Y(y):.1f}" for x, y in pts)
-        s.p.append(f'<path d="{d}" fill="none" stroke="var({PAL[i]})" stroke-width="{w}" stroke-linejoin="round" opacity="{op}"/>')
-    def bars(s, pts, i, bw):
-        b = s.Y(0)
-        for x, y in pts:
-            s.p.append(f'<rect x="{s.X(x)-bw/2:.1f}" y="{min(s.Y(y), b):.1f}" width="{bw:.1f}" height="{abs(b-s.Y(y)):.1f}" fill="var({PAL[i]})" opacity=".55"/>')
+def _minutes(cx, sql):
+    """The minute of every readable timestamp the query returns, sorted."""
+    out = []
+    for (t,) in cx.execute(sql):
+        try:
+            out.append(int(_ts(t) // 60))
+        except (AttributeError, TypeError, ValueError):
+            pass
+    return sorted(out)
 
 
-def _load(db_path):
-    cx = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    try:
-        act = cx.execute("select minute*60, sum(keys), sum(clicks), sum(scroll) from input "
-                         "where afk=0 group by minute order by minute").fetchall()
-        # a partly-away minute counts as the radar's does; act keeps whole minutes, for the rates
-        keyed = [m for (m,) in cx.execute("select minute from input where afk=0 or seen-afk>=? group by minute order by minute", (THERE,))]
-        sess = []
-        for sa, ts, ea, cost in cx.execute(
-                "select started_at, ts, ended_at, (select sum(cost_usd) from session_cost c where c.session_id=s.session_id) from sessions s"):
-            try:
-                a = _ts(sa or ts); b = _ts(ea) if ea else a + 60
-            except Exception:
-                continue
-            sess.append((a, max(b, a + 60), cost or 0))
-        def ev(sql):
-            out = []
-            for (t,) in cx.execute(sql):
-                try: out.append(_ts(t))
-                except Exception: pass
-            return sorted(out)
-        desk = []
-        if cx.execute("select 1 from sqlite_master where name='presence'").fetchone():
-            desk = cx.execute("select minute, max(coalesce(present, 0)) from presence group by minute order by minute").fetchall()
-        return act, keyed, desk, sess, ev("select ts from friction where retracted=0"), ev("select ts from decisions")
-    finally:
-        cx.close()
-
-
-def _stretches(minutes):
-    """Split sorted minutes wherever more than BREAK empty ones lie between two of them.
-    Returns ({minute: minutes since its stretch began, pauses included}, [(break start, end) in seconds])."""
-    since, breaks, first, prev = {}, [], None, None
+def runs(minutes, gap=0):
+    """Join sorted minutes into [first, last] wherever at most gap empty ones lie between two of them."""
+    out = []
     for m in minutes:
-        if prev is None or m - prev - 1 > BREAK:
-            if prev is not None: breaks.append((prev * 60 + 60, m * 60))
-            first = m
-        since[m] = m - first + 1; prev = m
-    return since, breaks
+        if out and m - out[-1][1] - 1 <= gap: out[-1][1] = m
+        else: out.append([m, m])
+    return out
 
 
-def lanes_html(db_path):
-    act, keyed, desk, sess, fts, dts = _load(db_path)
-    if not act:
-        return '<div class="lanes"><p class="note">No keyboard and mouse minutes recorded yet.</p></div>'
-    end = max(keyed[-1] * 60, desk[-1][0] * 60 if desk else 0) + 60
-    # one rule for both lines, so the space between them is time in the chair and off the keyboard
-    sitting, _ = _stretches(m for m, sec in desk if sec >= THERE)
-    streak, gaps = _stretches(keyed)  # gaps are shaded
-    # away = neither keyboard nor radar for AWAY; a long stretch at the desk without typing is not
-    seen = sorted(set(keyed) | set(sitting))
-    gaps = [g for g in gaps if g[1] - g[0] < AWAY] + [(a * 60 + 60, b * 60) for a, b in zip(seen, seen[1:]) if (b - a) * 60 - 60 >= AWAY]
-    RES = sorted(m * 60 for m, v in streak.items() if v == 1)
+def between(events, lo, hi):
+    """The sorted events in [lo, hi)."""
+    return events[bisect.bisect_left(events, lo):bisect.bisect_left(events, hi)]
 
-    def saw(ev, start, bk, nb):  # events since the last break, at each bucket's end
+
+Sitting = collections.namedtuple("Sitting", "a n keys friction game incomplete")  # first minute, minutes, keys by minute, friction minutes, mostly a game, keys missing
+
+
+class Desk:
+    """The desk by UTC minute: at {minute: seconds the radar saw you}, for minutes it knew;
+    keys {minute: presses, every app and computer that exports them}; games, the minutes
+    with a game in front; friction and decisions, sorted minutes."""
+    def __init__(self, db_path):
+        cx = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            self.at = dict(cx.execute("select minute, max(coalesce(present, 0)) from presence group by minute having max(coalesce(seen, 0)) >= ?", (THERE,)))
+            self.keys = dict(cx.execute("select minute, sum(coalesce(keys, 0)) from input group by minute"))
+            self.games = {m for (m,) in cx.execute("select minute from input_win where category='game' group by minute having sum(seconds) >= ?", (THERE,))}
+            self.friction = _minutes(cx, "select ts from friction where retracted=0")
+            self.decisions = _minutes(cx, "select ts from decisions")
+            prompts = _minutes(cx, "select ts from typed_prompts")
+        finally:
+            cx.close()
+        self.end = max([*self.at, *self.keys], default=None)
+        unseen = [p for p in prompts if not any(self.keys.get(p - i) for i in range(4))]  # nothing recorded the typing
+        self.sittings = []
+        for a, b in runs(sorted(m for m, s in self.at.items() if s >= THERE), BREAK):
+            if b - a + 1 < SHORT: continue
+            r = range(a, b + 1)
+            self.sittings.append(Sitting(a, b - a + 1, [self.keys.get(m, 0) for m in r], between(self.friction, a, b + 1),
+                                         2 * sum(m in self.games for m in r) > b - a + 1, len(between(unseen, a, b + 1)) >= UNSEEN))
+
+    def known(self, lo, hi):
+        """Share of the minutes in [lo, hi) the radar knew a state for."""
+        return sum(m in self.at for m in range(lo, hi)) / max(hi - lo, 1)
+
+    def hours(self, lo, hi, game=None):
+        return sum(self.at.get(m, 0) for m in range(lo, hi) if game is None or (m in self.games) == game) / 3600
+
+    def typed(self, lo, hi, game=None):
+        return sum(self.keys.get(m, 0) for m in range(lo, hi) if game is None or (m in self.games) == game)
+
+    def windows(self, fn, weeks=12, share=None):
+        """fn(lo, hi) over the last weeks 7-day windows, oldest first. share(lo, hi) is how much of
+        a window was recorded, by the radar unless given: None where nothing was, or, in an
+        earlier window, too little to compare."""
+        if self.end is None: return [None] * weeks
+        share = share or self.known
         out = []
-        for i in range(nb):
-            te = start + (i + 1) * bk; k = bisect.bisect_right(RES, te) - 1; lr = RES[k] if k >= 0 else 0
-            out.append(bisect.bisect_right(ev, te) - bisect.bisect_left(ev, lr))
+        for k in range(weeks - 1, -1, -1):
+            hi = self.end + 1 - k * WEEK; got = share(hi - WEEK, hi)
+            out.append(fn(hi - WEEK, hi) if got >= COVERED or (k == 0 and got) else None)
         return out
 
-    def build(span, bk):
-        start = end - span; nb = span // bk; x = lambda t: (t - start) / bk
-        bix = lambda t: int((t - start) // bk) if start <= t < end else None
-        KM = [[] for _ in range(nb)]; C = [0] * nb; Sc = [0] * nb; WK = [0] * nb
-        A = [0] * nb; CO = [0.0] * nb; DE = [0] * nb; FR = [0] * nb
-        for t, k, cl, sc in act:
-            b = bix(t)
-            if b is not None:
-                C[b] += cl; Sc[b] += sc
-                if k > 0: KM[b].append(k)  # keys in one active minute = a per-minute rate
-        for m, v in streak.items():
-            b = bix(m * 60)
-            if b is not None: WK[b] = max(WK[b], v)
-        AT = [0.0] * nb; SIT = [0] * nb
-        for m, sec in desk:
-            b = bix(m * 60)
-            if b is not None:
-                AT[b] += sec / 60.0; SIT[b] = max(SIT[b], sitting.get(m, 0))
-        for arr, ev in ((FR, fts), (DE, dts)):
-            for t in ev:
-                b = bix(t)
-                if b is not None: arr[b] += 1
-        for a, b2, usd in sess:  # cost is spread evenly over each session's run (an assumption)
-            lo, hi = max(a, start), min(b2, end)
-            for b in range(int((lo - start) // bk), min(nb, int((hi - start) // bk) + 1)) if hi > lo else ():
-                bs = start + b * bk; ov = min(hi, bs + bk) - max(lo, bs)
-                if ov > 0: A[b] += 1; CO[b] += usd * ov / (b2 - a)
-        HS = [LH + 34, LH + 34, LH, LH + 10]; YS = [sum(HS[:i]) for i in range(4)]; Ht = sum(HS) + 22
-        out = [f'<svg viewBox="0 0 {W} {Ht}" class="ch">']
-        step = {86400: 3 * 3600, 3 * 86400: 12 * 3600, 7 * 86400: 86400, 30 * 86400: 5 * 86400}[span]
-        ticks, t = [], math.ceil(start / step) * step
-        while t < end:
-            d = _local(t)
-            ticks.append((x(t), d.strftime("%a %-d %H:%M") if step < 86400 else d.strftime("%b %-d"))); t += step
-        nines, d0 = [], _local(start).replace(hour=21, minute=0, second=0, microsecond=0)
-        for k in range(span // 86400 + 2):
-            tn = (d0 + dt.timedelta(days=k)).timestamp()
-            if start <= tn < end: nines.append(x(tn))
-        def lane(i, name, fn, ymax, fmt, ymax2=None, fmt2=None):
-            h = HS[i]; ch = _Ch(nb, ymax, h); ch2 = _Ch(nb, ymax2, h)
-            for xt, _ in ticks: ch.p.append(f'<line x1="{ch.X(xt):.1f}" x2="{ch.X(xt):.1f}" y1="{T}" y2="{h-B}" class="g2"/>')
-            for xt in nines: ch.p.append(f'<line x1="{ch.X(xt):.1f}" x2="{ch.X(xt):.1f}" y1="{T}" y2="{h-B}" class="nt"/>')
-            for a, b2 in gaps:
-                if (b2 - a >= AWAY or span < 7 * 86400) and b2 > start and a < end:
-                    xa = ch.X(max(0, x(a))); xb = ch.X(min(nb, x(b2)))
-                    ch.p.append(f'<rect x="{xa:.1f}" y="{T}" width="{max(1, xb-xa):.1f}" height="{h-T-B}" class="{"sl" if b2-a >= AWAY else "br"}"/>')
-            ch.grid([0, ymax or 1], fmt)
-            if ymax2:
-                for v in (0, ymax2): ch.p.append(f'<text x="{W-R+2}" y="{ch2.Y(v)+3:.1f}" class="t2">{fmt2(v)}</text>')
-            fn(ch, ch2)
-            out.append(f'<g transform="translate(0,{YS[i]})"><text x="{L}" y="9" class="ln">{name}</text>{"".join(ch.p)}{"".join(ch2.p)}</g>')
-        ctr = lambda arr: [(i + .5, v) for i, v in enumerate(arr)]
-        bw = max(1.5, (W - L - R) / nb * .8)
-        MX = [max(v) if v else 0 for v in KM]
-        def inp(ch, ch2):
-            for i, v in enumerate(AT):  # behind the lines: share of the bucket the radar saw you
-                if v:
-                    y = ch2.Y(min(100.0, 100.0 * v / (bk / 60)))
-                    ch.p.append(f'<rect class="desk" x="{ch.X(i):.1f}" y="{y:.1f}" width="{ch.X(i+1)-ch.X(i):.1f}" height="{ch2.Y(0)-y:.1f}" fill="var(--s3)" opacity=".2"/>')
-            ch.line(ctr(MX), 0, 1.8)  # sawtooth: peak minute in each bucket
-            ch.line(ctr([_pct(v, .9) if v else 0 for v in KM]), 4, 1.2)
-            ch.line(ctr([sum(v) / len(v) if v else 0 for v in KM]), 1, 1.6)
-            ch.line(ctr([_pct(v, .5) if v else 0 for v in KM]), 3, 1.2)
-        lane(1, "Keys per active minute: max (blue) · p90 (grey) · mean (orange) · p50 (teal) · teal fill: % at desk (radar)",
-             inp, max(MX) or 1, lambda v: f"{v:,.0f}/min", 100, lambda v: f"{v:g}%")
-        lane(2, "Clicks (orange) · scroll (teal)", lambda ch, _: (ch.line(ctr(C), 1, 1.5), ch.line(ctr(Sc), 3, 1.5)),
-             max(max(C), max(Sc)) or 1, lambda v: f"{v:,.0f}")
-        DS, FS = saw(dts, start, bk, nb), saw(fts, start, bk, nb); wm = max(WK + SIT) or 1
-        def df(ch, ch2):
-            d = "M" + " L".join(f"{ch2.X(xx):.1f},{ch2.Y(y):.1f}" for xx, y in [(0, 0)] + ctr(WK) + [(nb, 0)]) + "Z"
-            ch.p.insert(0, f'<path d="{d}" fill="var(--s2)" opacity=".16"/>')
-            if any(SIT): ch2.line(ctr(SIT), 3, 1.8)
-            ch.line(ctr(DE), 6, 1, .35); ch.line(ctr(FR), 2, 1, .35); ch.line(ctr(DS), 6, 1.9); ch.line(ctr(FS), 2, 2.1)
-        lane(0, "Decisions (grey) · friction (red) · orange: min since keyboard break · teal: min sitting (radar)",
-             df, max(DS + FS + DE + FR) or 1, lambda v: f"{v:g}", wm, lambda v: f"{v:g}m")
-        lane(3, "Sessions running (line, left axis) · API-equivalent $ (green bars, right axis, spread over each session's run)",
-             lambda ch, ch2: (ch2.bars(ctr(CO), 5, bw), ch.line(ctr(A), 1, 1.8)),
-             max(A) or 1, lambda v: f"{v:g}", max(CO) or 1, lambda v: f"${v:,.0f}")
-        for xt, lab in ticks: out.append(f'<text x="{L + (W-L-R)*xt/nb:.1f}" y="{Ht-6}" class="t" text-anchor="middle">{lab}</text>')
-        return "".join(out) + "</svg>"
+    def recorded(self, lo, hi):
+        """Share of the minutes the radar saw you in [lo, hi) that some computer exported a row for."""
+        seen = [m for m in range(lo, hi) if self.at.get(m, 0) >= THERE]
+        return sum(m in self.keys for m in seen) / len(seen) if seen else 0
 
-    radios = "".join(f'<input type="radio" class="rg" name="lanes-range" id="lr{i}"{" checked" if i == 1 else ""}>' for i in range(len(RANGES)))
-    tabs = "".join(f'<label for="lr{i}">{n} <small>· {b}</small></label>' for i, (n, _, _, b) in enumerate(RANGES))
-    panels = "".join(f'<div class="rp" id="lp{i}">{build(s, b)}</div>' for i, (_, s, b, _) in enumerate(RANGES))
-    return (f'<div class="lanes"><style>{CSS}</style><p class="note">One time axis; each range sets its bucket size. Orange bands are breaks '
-            f'over {BREAK} minutes (1 and 3 day views); grey bands are gaps of {AWAY // 3600} hours or more with no input and nobody at the desk, sleep or away. Dotted lines mark 9pm each day. Pacific time (PST/PDT), newest at the right.</p>'
-            f'{radios}<div class="rt">{tabs}</div>{panels}</div>')
+    def per_hour(self, events):
+        """A windows() function: events while the radar knew where you were, per hour at the desk outside games."""
+        def rate(lo, hi):
+            h = self.hours(lo, hi, game=False)
+            return sum(m in self.at for m in between(events, lo, hi)) / h if h >= 1 else None
+        return rate
+
+
+def day_start(minute):
+    """The minute the 8am-to-8am day holding this one began."""
+    d = (_local(minute * 60).replace(tzinfo=None) - dt.timedelta(hours=DAY_AT)).date()
+    return _start(d)
+
+
+def _start(d):
+    return int(dt.datetime(d.year, d.month, d.day, DAY_AT, tzinfo=TZ).timestamp() // 60)
+
+
+def _days(end, n):
+    """[(date, first minute, minute after the last)] for the n days ending with the one that holds end."""
+    last = _local(day_start(end) * 60).date()
+    return [(d, _start(d), _start(d + dt.timedelta(days=1))) for d in (last - dt.timedelta(days=i) for i in range(n - 1, -1, -1))]
+
+
+def hm(n): return f"{n // 60}h{n % 60:02d}" if n >= 60 else f"{n}m"
+def kk(n): return f"{n:.0f}" if n < 1000 else f"{n / 1000:.1f}k" if n < 10000 else f"{n / 1000:.0f}k"
+def _name(d, today): return "Today" if d == today else d.strftime("%a %-d")
+def _oclock(m): return _local(m * 60).strftime("%-I:%M %p").lower()
+
+def _text(x, y, s, anchor="middle", cls=""):
+    return f'<text x="{x:.1f}" y="{y:.1f}" text-anchor="{anchor}"{f' class="{cls}"' if cls else ""}>{html.escape(str(s))}</text>'
+
+def _rect(x, y, w, h, cls, title="", extra=""):
+    return f'<rect x="{x:.1f}" y="{y:.1f}" width="{w:.1f}" height="{max(h, 0):.1f}" class="{cls}"{extra}>{f"<title>{html.escape(title)}</title>" if title else ""}</rect>'
+
+def _line(x1, y1, x2, y2, cls=""):
+    return f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"{f' class="{cls}"' if cls else ""}/>'
+
+def _path(points): return "M" + "L".join(f"{x:.1f},{y:.1f}" for x, y in points)
+def _svg(h, label, parts): return f'<svg viewBox="0 0 {VW} {h}" role="img" aria-label="{html.escape(label)}">{"".join(parts)}</svg>'
+def _key(*pairs): return "".join(f'<span><i class="{c}"></i>{n}</span>' for c, n in pairs)
+
+def _climb(s):
+    """A sitting's three lines, each climbing from zero: {class: [(minutes in, value so far)]}."""
+    keys, n = [(0, 0)], 0
+    for i, k in enumerate(s.keys, 1):
+        n += k
+        if i % 5 == 0 or i == s.n: keys.append((i, n))
+    fr = [(0, 0)]
+    for i, m in enumerate(s.friction): fr += [(m - s.a, i), (m - s.a, i + 1)]
+    return {"si": [(0, 0), (s.n, s.n)], "ke": keys, "fr": fr + [(s.n, len(s.friction))]}
+
+def _says(s):
+    return (f"{_local(s.a * 60):%a} {_oclock(s.a)} to {_oclock(s.a + s.n)}\nsitting: {hm(s.n)}{', mostly a game' if s.game else ''}\n"
+            f"keys: {kk(sum(s.keys))}{', and more on a computer that records none' if s.incomplete else ''}\nfriction: {len(s.friction)}")
+
+
+def _today(desk):
+    first = day_start(desk.end)
+    sits = [s for s in desk.sittings if s.a + s.n > first]
+    if not sits: return '<p class="note">No sitting yet today.</p>'
+    lo, hi = sits[0].a // 60 * 60, -(-(desk.end + 1) // 60) * 60
+    x = lambda m: 20 + (m - lo) * 840 / (hi - lo)
+    base, top = 204, 140
+    tops = {c: max(max(_climb(s)[c][-1][1] for s in sits), 1) for c in ("si", "ke", "fr")}
+    out, step = [_line(20, base, 860, base)], max(1, math.ceil((hi - lo) / 60 / 12)) * 60
+    for m in range(lo, hi + 1, step):
+        out += [_line(x(m), 54, x(m), base), _text(x(m), base + 18, _local(m * 60).strftime("%-I%p").lower(), cls="d")]
+    for s in sits:
+        at = lambda c: [(x(s.a + m), base - v / tops[c] * top) for m, v in _climb(s)[c]]
+        out.append(f'<path d="{_path(at("si"))}L{x(s.a + s.n):.1f},{base}Z" class="si" opacity=".28"><title>{html.escape(_says(s))}</title></path>')
+        out += [f'<path d="{_path(at(c))}" class="o{c}"/>' for c in ("si", "ke", "fr")]
+    placed = []  # labels go to the longest sittings first, and only where they fit
+    for s in sorted(sits, key=lambda s: -s.n):
+        e = max(x(s.a + s.n), 70)
+        if s.n < 15 or any(abs(e - p) < 64 for p in placed): continue
+        placed.append(e)
+        for i, (c, v) in enumerate((("si", hm(s.n)), ("ke", kk(sum(s.keys)) + ("+?" if s.incomplete else "")), ("fr", len(s.friction)))):
+            out += [_rect(e - 50, 8 + i * 15, 9, 9, c), _text(e - 36, 17 + i * 15, v, "start")]
+    return _svg(230, "Today: time sitting, keys and friction since each time you sat down", out)
+
+
+def _week(desk):
+    days = _days(desk.end, 7); today = days[-1][0]; lo, hi = days[0][1], days[-1][2]
+    x = lambda m: 70 + (m - lo) * 800 / (hi - lo)
+    sits = [s for s in desk.sittings if s.a >= lo]
+    out = [_line(x(a), 14, x(a), 344) for _, a, _ in days] + [_line(870, 14, 870, 344)]
+    out += [_text(x((a + b) / 2), 364, _name(d, today)) for d, a, b in days]
+    down = [(a, b) for a, b in runs([m for m in range(lo, desk.end + 1) if m not in desk.at]) if b - a >= 20]
+    for i, (name, c, fmt, least) in enumerate((("Sitting", "si", hm, 45), ("Keys", "ke", kk, 3000), ("Friction", "fr", str, 2))):
+        base, top = 106 + i * 118, 78
+        ends = [(s, _climb(s)[c]) for s in sits]
+        # a game runs off the top of the keys lane rather than flatten everything typed
+        full = max([p[-1][1] for s, p in ends if not (c == "ke" and s.game)], default=0) or max([p[-1][1] for _, p in ends], default=0) or 1
+        out += [_text(0, base - 32, name, "start"), _line(70, base, VW, base)]
+        out += [_rect(x(a), base - top, x(b + 1) - x(a), top, "down", "radar down") for a, b in down]
+        for s, p in ends:
+            v = p[-1][1]
+            if not v: continue
+            y = lambda v: base - min(v / full, 1) * top
+            out.append(f'<path d="{_path([(x(s.a + m), y(n)) for m, n in p])}L{x(s.a + s.n):.1f},{base}Z" class="{"ga" if s.game and c != "fr" else c}" opacity=".85"><title>{html.escape(_says(s))}</title></path>')
+            peers = [q[-1][1] for z, q in ends if day_start(z.a) == day_start(s.a)]
+            if v >= least and v == max(peers):
+                out.append(_text(min(x(s.a + s.n), 850), y(v) - 5, ("↑ " if v > full else "") + fmt(v) + ("+?" if c == "ke" and s.incomplete else "")))
+    return _svg(372, "The last seven days: time sitting, keys and friction, one tooth per sitting", out)
+
+
+def _month(desk):
+    days = _days(desk.end, 28); today = days[-1][0]
+    x = lambda i: 74 + i * 28.7
+    out = []
+    first = min(min(desk.keys, default=desk.end), min(desk.friction, default=desk.end))
+    rows = (("Sitting", "si", lambda a, b, g: desk.hours(a, b, g), "{:.1f}h".format),
+            ("Keys", "ke", lambda a, b, g: desk.typed(a, b, g), kk),
+            ("Friction", "fr", lambda a, b, g: 0 if g else len(between(desk.friction, a, b)), "{:.0f}".format))
+    for i, (name, c, fn, fmt) in enumerate(rows):
+        base, top = 90 + i * 112, 70
+        vals = []
+        for d, a, b in days:
+            b = min(b, desk.end + 1)
+            ok = desk.known(a, b) >= COVERED if c == "si" else desk.recorded(a, b) >= COVERED if c == "ke" else a >= first
+            vals.append((d, fn(a, b, False), fn(a, b, True), ok))
+        full = max([w for _, w, _, _ in vals] + ([w + g for _, w, g, _ in vals] if c == "si" else [])) or max(w + g for _, w, g, _ in vals) or 1
+        out += [_text(0, base - 30, name, "start"), _line(70, base, VW, base)]
+        for j, (d, w, g, ok) in enumerate(vals):
+            if not ok: out.append(_rect(x(j), base - top, 24, top, "down", f"{_name(d, today)}\n" + ("radar down for much of it" if c == "si" else "not recorded")))
+            hw, hg = min(w / full, 1) * top, min((w + g) / full, 1) * top
+            tip = f"{_name(d, today)}\n{name.lower()}: {fmt(w + g)}" + (f", {fmt(g)} in games" if g else "")
+            out += [_rect(x(j), base - hw, 24, hw, c, tip), _rect(x(j), base - hg, 24, hg - hw, "ga", tip)]
+        placed = []  # the tallest first; a neighbour's label would run into it
+        for v, j in sorted(((w + g, j) for j, (_, w, g, _) in enumerate(vals) if w + g > full), reverse=True):
+            if all(abs(j - k) > 2 for k in placed):
+                placed.append(j); out.append(_text(x(j) + 12, base - top - 3, "↑ " + fmt(v)))
+        for k in range(4):  # each block of seven: its average, over the days that were recorded
+            got = [w + g for _, w, g, ok in vals[k * 7:k * 7 + 7] if ok]
+            if len(got) < 4: continue
+            avg = sum(got) / len(got); y = base - min(avg / full, 1) * top
+            out += [_line(x(k * 7) - 1, y, x(k * 7 + 6) + 25, y, "avg"), _text(x(k * 7 + 3) + 12, base + 15, f"average {fmt(avg)}", cls="d")]
+    out += [_text(x(j) + 12, 350, _name(d, today) if d == today else d.strftime("%b %-d"), cls="d") for j, (d, _, _) in enumerate(days) if (27 - j) % 7 == 0]
+    return _svg(358, "The last four weeks: hours sitting, keys and friction each day", out)
+
+
+def sittings_html(desk):
+    """The first page's left side: this sitting, today, the week, four weeks."""
+    if desk.end is None or not desk.at:
+        return f'<div class="sit"><style>{CSS}</style><p class="note">No desk radar data yet.</p></div>'
+    seen = max(desk.at); s = desk.sittings[-1] if desk.sittings else None
+    head = f"as of {_oclock(seen)}" if time.time() / 60 - seen < 30 else f"radar silent since {_local(seen * 60):%a} {_oclock(seen)}"
+    now = f"<small>{head}</small>"
+    if s:
+        live = seen - (s.a + s.n - 1) <= BREAK
+        now = (f'<span><b>{hm(s.n)}</b>{"sitting now" if live else f"last sitting, until {_oclock(s.a + s.n)}"}</span>'
+               f'<span><b>{kk(sum(s.keys))}{"+?" if s.incomplete else ""}</b>keys in it</span><span><b>{len(s.friction)}</b>friction in it</span>') + now
+    return (f'<div class="sit"><style>{CSS}</style><div class="now">{now}</div>'
+            f'<h2>Today: what each sitting costs</h2><p class="note key">{_key(("si", "time sitting"), ("ke", "keys"), ("fr", "friction"))}Each climbs from zero when you sit down, scaled to its own highest today.</p>{_today(desk)}'
+            f'<h2>This week: one tooth per sitting</h2><p class="note key">{_key(("ga", "game time"))}Each day\'s tallest is labelled. ↑ runs off the scale; grey is the radar down; +? is typing on a computer that records no keys.</p>{_week(desk)}'
+            f'<h2>Four weeks: better or worse?</h2><p class="note">A bar per day, 8am to 8am. Dashed is the average of each seven days.</p>{_month(desk)}</div>')
+
+
+def hours_html(desk, n=14):
+    """The days lined up by the clock, so habits show: sittings, keys each half hour, friction."""
+    if desk.end is None or not desk.at: return '<p class="note">No desk radar data yet.</p>'
+    days = _days(desk.end, n); today = days[-1][0]; pitch, tall = 48, 30
+    x = lambda m: 62 + m * 590 / 1440
+    out = [_line(x(h * 60), 22, x(h * 60), 22 + n * pitch) for h in range(0, 25, 4)]
+    out += [_text(x(h * 60), 14, l, cls="d") for h, l in zip(range(0, 25, 4), ("8am", "noon", "4pm", "8pm", "midnight", "4am", "8am"))]
+    out += [_text(728, 14, "sitting", "end", "d"), _text(800, 14, "keys", "end", "d"), _text(876, 14, "friction", "end", "d")]
+    full = max([desk.typed(m, m + 30) for _, a, b in days for m in range(a, b, 30)], default=0) or 1
+    for j, (d, a, b) in enumerate(days):
+        base, stop = 62 + j * pitch, min(b, desk.end + 1); wide = 590 / 1440
+        out.append(_text(0, base - 10, _name(d, today), "start"))
+        out += [_rect(x(p - a), base - tall, (q - p + 1) * wide, tall, "down", "radar down") for p, q in runs([m for m in range(a, stop) if m not in desk.at]) if q - p >= 20]
+        for game in (False, True):
+            here = [m for m in range(a, stop) if desk.at.get(m, 0) >= THERE and (m in desk.games) == game]
+            out += [_rect(x(p - a), base - tall, (q - p + 1) * wide, tall, "ga" if game else "si", extra=' opacity=".4" rx="2"') for p, q in runs(here, BREAK)]
+        for m in range(a, stop, 30):
+            w, g = desk.typed(m, m + 30, False) / full * tall, desk.typed(m, m + 30, True) / full * tall
+            tip = f"{_name(d, today)} {_oclock(m)}\n{kk(desk.typed(m, m + 30))} keys in 30 min"
+            if w: out.append(_rect(x(m - a) + 1, base - w, 10.3, w, "ke", tip))
+            if g: out.append(_rect(x(m - a) + 1, base - w - g, 10.3, g, "ga", tip))
+        fr = between(desk.friction, a, stop)
+        out += [f'<circle cx="{x(m - a):.1f}" cy="{base - tall - 5}" r="2.6" class="fr"/>' for m in fr]
+        more = "+?" if any(s.incomplete for s in desk.sittings if a <= s.a < b) else ""
+        out += [_text(728, base - 10, f"{desk.hours(a, stop):.1f}h", "end") if desk.known(a, stop) else _text(728, base - 10, "–", "end"),
+                _text(800, base - 10, kk(desk.typed(a, stop)) + more, "end"), _text(876, base - 10, len(fr), "end")]
+    return (f'<figure class="wide sit"><figcaption>When you were at the desk, Pacific time</figcaption><p class="note key">{_key(("si", "sitting"), ("ke", "keys, each half hour"), ("ga", "game time"), ("fr", "friction"))}</p>'
+            + _svg(30 + n * pitch, "Each day by the clock: sittings, keys and friction", out) + "</figure>")
+
+
+def agents_html(db_path, end):
+    """Sessions running at once over the last seven days, the most in each hour."""
+    if end is None: return ""
+    days = _days(end, 7); lo, hi = days[0][1], days[-1][2]; step = [0] * (hi - lo + 1)
+    cx = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    try:
+        rows = cx.execute("select coalesce(started_at, ts), ended_at from sessions").fetchall()
+    finally:
+        cx.close()
+    for a, b in rows:
+        try:
+            a = int(_ts(a) // 60); b = max(int(_ts(b) // 60) if b else a, a)
+        except (AttributeError, TypeError, ValueError):
+            continue
+        if b >= lo and a < hi: step[max(a, lo) - lo] += 1; step[min(b + 1, hi) - lo] -= 1
+    on, n = [], 0
+    for s in step[:-1]: n += s; on.append(n)
+    most = [max(on[i:i + 60]) for i in range(0, len(on), 60)]; full = max(most) or 1
+    w = 800 / len(most); out = [_line(70, 92, VW, 92), _text(62, 26, full, "end", "d"), _text(62, 96, 0, "end", "d")]
+    for i, v in enumerate(most):
+        t = lo + i * 60
+        if v: out.append(_rect(70 + i * w, 92 - v / full * 70, max(w - .6, .5), v / full * 70, "si", f"{_local(t * 60):%a} {_oclock(t)}\n{v} running"))
+    out += [_text(70 + ((a + b) / 2 - lo) * 800 / (hi - lo), 110, _name(d, days[-1][0]), cls="d") for d, a, b in days]
+    return f'<figure class="wide sit"><figcaption>Agent sessions running at once, this week</figcaption>{_svg(116, "Agent sessions running at once", out)}</figure>'
 
 
 def window_html(db_path, name=lambda m: m, now=None):
@@ -267,7 +393,7 @@ def window_html(db_path, name=lambda m: m, now=None):
     for k in range(8):
         t = start + k * 86400; d = _local(t)
         g.append(f'<line x1="{X(t):.1f}" x2="{X(t):.1f}" y1="{T}" y2="{Hd-34}" class="g2"/>'
-                 f'<text x="{X(t)+(0 if k < 7 else -2):.1f}" y="{Hd-18}" class="t" text-anchor="{"start" if k < 7 else "end"}">{d.strftime("%a %-d %H:%M")}</text>')
+                 f'<text x="{X(t)+(0 if k < 7 else -2):.1f}" y="{Hd-18}" class="t" text-anchor="{"start" if k < 7 else "end"}">{d.strftime("%a %-d")}</text>')
     base = [0.0] * nu
     for si, m in enumerate(order):
         up = [base[i] + cum[m][i] for i in range(nu)]
