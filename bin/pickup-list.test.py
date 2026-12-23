@@ -167,7 +167,7 @@ class Handoff(unittest.TestCase):
         self.wi(A, "claim", held)
         before = self.brief(held)
         code = ("import sys; sys.path.insert(0, sys.argv[1]); import handoff as h; "
-                "print(h.write(sys.argv[2], sys.argv[3], 'Other.\\nlink: %s', held=False, by='stop'))" % PR)
+                "print(h.write(sys.argv[2], sys.argv[3], 'Other.\\nlink: %s', held=False, by='reply'))" % PR)
         r = self.run_as(A, sys.executable, "-c", code, str(HERE.parent / "lib"), A, str(self.items))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotEqual(r.stdout.strip(), held)

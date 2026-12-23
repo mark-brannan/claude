@@ -204,7 +204,7 @@ def all_cards(full=True):
 def waiting(f):
     """An item whose hand-off no session has taken: ready, set so by one."""
     return f["owner"] == "agent" and f["status"] == "ready" and bool(re.search(
-        r"^\S+ [0-9a-f]{8} status=ready handoff( |$)", f["path"].read_text(errors="replace"), re.M))
+        r"^\S+ [0-9a-f]{8} status=ready handoff=", f["path"].read_text(errors="replace"), re.M))
 
 
 def all_pickups():

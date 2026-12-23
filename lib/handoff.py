@@ -18,9 +18,9 @@ A human-owned item is never written (its brief is the user's words), nor one
 with a `driver=` (its brief is the driver's prompt), nor one another live
 session holds: at 2 that is a refusal, since the hand-off has its session.
 
-The log line is `status=ready handoff [by=stop] [model=] [effort=] [home=]
-[until=]`. The bare word `handoff` is what says whose hand-off an item
-carries: `briefed` cannot, since a session that files cards briefs each one.
+The log line is `status=ready handoff=<command|reply> [model=] [effort=]
+[home=] [until=]`; `reply` is one the Stop hook read out of the last reply.
+The `handoff` fact is what says whose hand-off an item carries: `briefed` cannot, since a session that files cards briefs each one.
 
 Reads fold the item files with bin/work-item's own fold; every write runs
 bin/work-item. As a command, for pickup-list:
@@ -208,7 +208,7 @@ def writable(f):
 
 def handed_line(f, sid8):
     """The item's newest hand-off line when it is this session's, else None."""
-    rows = [r for r in f["log"] if "handoff" in r[2:]]
+    rows = [r for r in f["log"] if any(w.startswith("handoff=") for w in r[2:])]
     return rows[-1] if rows and rows[-1][1] == sid8 else None
 
 
@@ -224,7 +224,7 @@ def handed_of(mine, sid8):
     if not rows:
         return None
     at, _, f, line = max(rows, key=lambda r: r[:2])
-    return dict(f, at=at, by="stop" if "by=stop" in line else "")
+    return dict(f, at=at, by="reply" if "handoff=reply" in line else "command")
 
 
 def minted_of(mine, sid8):
@@ -284,7 +284,7 @@ def target(items, sid8, home, held=True):
     return f if f and writable(f) and holder(f) in free else None
 
 
-def write(session, items, text, item="", new=False, held=True, by="", root="", repo="", model=""):
+def write(session, items, text, item="", new=False, held=True, by="command", root="", repo="", model=""):
     """Write the hand-off <text> of <session> onto its item and set it ready;
     the item's id. root is the checkout the work is in; repo names it where a
     title needs one; model stands in when the text names none."""
@@ -325,7 +325,7 @@ def write(session, items, text, item="", new=False, held=True, by="", root="", r
                   "--repo", (m[1] if m else github_repo(root)) or "-",
                   "--model", short_model(fact(text, "model")) or short_model(model) or "-",
                   "--effort", effort_of(text) or "-", "--brief", "-", "--", name, stdin=brief)
-    words = ["status=ready", "handoff"] + (["by=" + by] if by else [])
+    words = ["status=ready", f"handoff={by}"]
     words += [f"{k}={v}" for k, v in (("model", short_model(fact(text, "model"))), ("effort", effort_of(text))) if v]
     # One item per PR: a second hand-off beside a held one names the PR in its brief only.
     if home and not (f and f["home"] not in ("", "-")):

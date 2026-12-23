@@ -99,7 +99,7 @@ class Cwhat(unittest.TestCase):
     def test_a_sessions_hand_off_is_found_by_its_id_and_shown_as_waiting(self):
         card(self.g / "items", "1793905500dddddddd", "Finish the parser",
              "2026-11-05T19:03:01Z cafe1234 status=open owner=agent model=sonnet effort=low\n"
-             "2026-11-05T19:03:02Z cafe1234 status=ready handoff")
+             "2026-11-05T19:03:02Z cafe1234 status=ready handoff=command")
         self.assertIn("sonnet · low", self.run_cw("cafe1234"))
         self.assertIn("Hand-offs waiting (1)", self.run_cw())
 

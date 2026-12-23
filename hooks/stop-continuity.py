@@ -1197,8 +1197,8 @@ class Stop:
             last = ho.handed(items, sid8) if sid8 else None
             said = ""
             fence = handoff_fence(last_reply(self.tp)) if sid8 else ""
-            if fence and not (last and (last["by"] != "stop" or ho.brief_lines(fence) in last["brief"])):
-                item = ho.write(self.sid, items, fence, held=False, by="stop", root=self.pick_root,
+            if fence and not (last and (last["by"] != "reply" or ho.brief_lines(fence) in last["brief"])):
+                item = ho.write(self.sid, items, fence, held=False, by="reply", root=self.pick_root,
                                 repo=self.pick_repo, model=self.s("model"))
                 said = f"{item}: written from the last reply"
             elif last and last["status"] == "ready" and since and last["at"] <= since \

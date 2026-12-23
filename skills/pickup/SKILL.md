@@ -196,7 +196,7 @@ work from the pushed state and say in one line what is missing.
 
 One exception, and it is not a hand-off: when the checkpoint of the session
 that handed off (`state/global/log/auto/<first two of id>/*-<id>.md`, the id
-from the log's `handoff` line) has a `## Stop-commit`
+from the log's `handoff=` line) has a `## Stop-commit`
 section naming a `wip/<session-id>` ref, the previous session ended with a dirty
 tree and the Stop hook salvaged it to that ref rather than onto the branch
 (dotfiles#285). It is a machine's snapshot of work nobody chose to publish, so
