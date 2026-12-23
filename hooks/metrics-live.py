@@ -1018,6 +1018,8 @@ class Hook:
         here as it arrives, since the transcript may not hold it yet. Shown in
         a curia sitting, and on the `/curia` prompt that opens one, which
         arrives before the skill writes LIVE."""
+        if self.prompt.strip() and not SYSTEM_NOTE.sub("", self.prompt).strip():
+            return  # an app notice, not typing
         if self.turns < 0:
             self.turns = num(obj(self.metrics.get("session")).get("user_turns")) if os.path.isfile(self.nagf) else 0
         self.turns += 1
@@ -1503,7 +1505,7 @@ _PUNCT_SPACE = re.escape(string.punctuation) + r" \t\n\r\f\v"
 
 
 HOUR = 3600
-SYSTEM_NOTE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+SYSTEM_NOTE = re.compile(r"<(system-reminder|side-sessions-event)>.*?</\1>", re.S)
 
 
 def who_sent(transcript):
