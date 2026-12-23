@@ -35,8 +35,9 @@ turn 1 · 7 sessions this hour
 **Four lines, each with one job.** Line 1 is the steady one: five state
 slots, the numbers, and a tail saying how the user is likely to feel. Line 2
 is the time ladder. Line 3 is the glyph runs, the messy part that grows as
-things get worse. Line 4 is turns and git. Lines 2 and 3 appear only once
-they have something on them; lines 1 and 4 are always there.
+things get worse. Line 4 is the turn, the sessions typed in this hour,
+and git. Lines 2 and 3 appear only once they have something on them; lines 1
+and 4 are always there.
 
 ```
 day, 10 min, nothing crossed

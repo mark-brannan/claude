@@ -299,16 +299,17 @@ plugin; `plugin ABSENT` or an error from `sh` means it is not installed.
 ## Change what the metrics readouts show
 
 Two readouts print session metrics: the **statusline row**, always on, and the
-**event block**, shown at a question, a git event and session end. They share
-one vocabulary and one set of layouts in `.claude/hooks/lib-metrics-fmt.jq`.
-Edit that file, not the scripts.
+**event block**, shown at a question, a git event and session end. Each has its
+own home: edit `lib-metrics-fmt.jq` for the row, `metrics_format.py` and
+`metrics-live.py` for the block. An edit to the jq changes nothing in the block.
 
 | File | What it owns |
 | --- | --- |
 | `session-metrics.jq` | the measurement — tokens, turns, decisions, time |
-| `metrics-live.py` | writes the cache; prints the two-line event block |
+| `metrics-live.py` | writes the cache; prints the event block, up to four lines (`block()` sets their order) |
 | `statusline-metrics.py` | prints the one-line statusline row |
-| `lib-metrics-fmt.jq` | **every field and both layouts** |
+| `lib-metrics-fmt.jq` | **the statusline row**: its fields and their order |
+| `metrics_format.py` | **the event block's text fields**: dollars, tokens, the turn and sessions count, git state |
 
 The decision count is measured, never alarmed: `metrics-live.py` has no
 decision line on screen or to the model. The decisions-per-session-hour ratio
@@ -324,9 +325,11 @@ friction record lands within 30 transcript entries after it
 `totals.junk`, `totals.junk_rate` and `totals.junk_by_day` (by session start
 date). Test: `bash hooks/metrics-junk.test.sh`.
 
-Fields are `env`, `cost`, `time`, `dec`, `turns`, `work` (plus `split`, unused).
-Layouts are `row` and `block`. Both draw from one `fields` list, so field order
-cannot drift between them.
+The row's fields are `env`, `cost`, `usd`, `dec`, `fric`, `blk`, `time`, `turns`
+and `work` (plus `split`, unused). The block's last line is the turn, the
+sessions typed in this hour, and git state; the row shows turns and tool calls
+instead. Where both files define a field (`usd`, `turns`, `work`),
+`metrics_format.test.py` holds the two to the same text.
 
 **Hooks load from `$HOME/.claude/hooks/`, not from a clone.** Edit the file
 under `$HOME`, or copy it there afterwards — a change made only in another
