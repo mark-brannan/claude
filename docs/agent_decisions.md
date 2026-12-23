@@ -1574,3 +1574,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261223t034028z
 - A hand-off item is known by a handoff=command or handoff=reply fact on its log, since a session that files cards briefs each one and the last briefed line cannot tell them apart. Undo: match briefed in lib/handoff.py handed_line ([#710](https://github.com/mark-brannan/claude/pull/710))
+
+### 20261223t034036z
+- A hand-off linking a PR whose item is finished writes onto that same item: done to ready, or closed to claimed to ready. Undo: skip FINISHED items in lib/handoff.py target ([#710](https://github.com/mark-brannan/claude/pull/710))
