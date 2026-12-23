@@ -376,7 +376,8 @@ not inert data.
 ## Publishing
 
 - **Run `npm-publish-bg`, not `npm publish`:** same arguments, same
-  directory. It sends the browser-approval URL to me; you never see it.
+  directory. It sends the browser-approval URL to me by browser,
+  notification and terminal; you never see it.
   Don't ask me for it or try to print it, and never ask me for an
   authenticator code or pass `--otp`. Tail the log it names, and confirm
   with `npm view <pkg> dist-tags`. If no channel took the URL, tell me to
