@@ -1207,7 +1207,7 @@ class Stop:
                 ho.work_item(ho.env_for(self.sid, items), "claim", last["id"])
                 said = f"{last['id']} claimed: this session committed under its own hand-off's link"
         except Exception as e:  # noqa: BLE001 -- a crash here never fails the Stop
-            said = f"failed: {e if isinstance(e, getattr(ho, "Failed", ())) else f'{type(e).__name__}: {e}'}"
+            said = f"failed: {e if isinstance(e, getattr(ho, 'Failed', ())) else f'{type(e).__name__}: {e}'}"
         if said:
             append(self.ckpt, f"\n## Hand-off\n\n{said}\n")
         try:
