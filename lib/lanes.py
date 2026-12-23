@@ -87,7 +87,7 @@ def _sent(cx):
     out = {}
     for sid, line, ts in cx.execute("select session_id, line, ts from sent_prompts order by ts, path"):
         try: out.setdefault(ts, (_ts(ts) / 60, sid, (sid, line) in rebuked))
-        except ValueError: pass
+        except (AttributeError, TypeError, ValueError): pass
     return sorted(out.values())
 
 

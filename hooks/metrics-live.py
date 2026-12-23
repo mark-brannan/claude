@@ -1028,10 +1028,13 @@ class Hook:
     def drop_agent_session(self):
         """An agent's opening prompt reaches the hook looking typed. The transcript
         says who sent it, so a session no person has typed in leaves the count at
-        its first Stop."""
+        its first Stop. Only the map is rewritten: a prompt elsewhere may have
+        wound the clock since load_state read the file."""
         if self.sid in self.recent and not sent_by_a_person(self.tp):
             del self.recent[self.sid]
-            self.save_sitting()
+            sit = obj(read_json(self.sitf, "sitting"))
+            sit["recent"] = {s: t for s, t in obj(sit.get("recent")).items() if s != self.sid}
+            write_atomic(self.sitf, pretty(sit))
 
     def wind_clock(self):
         """The sitting clock is wound by prompts and nothing else: a Stop fires
