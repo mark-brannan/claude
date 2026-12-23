@@ -13,8 +13,12 @@ import functools
 import math
 import os
 import re
-import tomllib
 from collections import Counter
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # not SystemExit: the Stop hook passes over that without a trace
+    raise ImportError("redaction: reading the gitleaks rules needs Python 3.11 or later") from None
 
 RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gitleaks", "gitleaks.toml")
 RULES_VERSION = "v8.30.1"
@@ -37,15 +41,16 @@ EXTRA = (
 )
 
 # gitleaks reads code, where a token ends at a quote, a space or a semicolon.
-# In prose it also ends at a comma, a bracket or a full stop, but never at a
-# character base64 uses: that would redact the front of a secret and keep the rest.
-CODE_END, PROSE_END = r"""(?:[\x60'"\s;]|\\[nr]|$)""", r"(?![A-Za-z0-9_+/=-])"
+# In prose it also ends at a comma, a bracket or a full stop. Where a rule takes
+# base64, a / + or = is part of the value: ending there would keep the rest of it.
+CODE_END, PROSE_END = r"""(?:[\x60'"\s;]|\\[nr]|$)""", r"(?![A-Za-z0-9_-])"
+BASE64_END = r"(?![A-Za-z0-9_+/=-])"
 
 
 def to_python(rx):
     """A Go regular expression as Python reads it. Go lets (?i) start anywhere
     and run to the end of its group; Python wants that stretch wrapped."""
-    rx = rx.replace(CODE_END, PROSE_END).replace("[:alnum:]", "a-zA-Z0-9")
+    rx = rx.replace(CODE_END, BASE64_END if "+/" in rx else PROSE_END).replace("[:alnum:]", "a-zA-Z0-9")
     out, opened, in_set = [], [0], False
     for tok in re.findall(r"\\.|\(\?i\)|\[\^?\]?|.", rx, re.S):
         if in_set:

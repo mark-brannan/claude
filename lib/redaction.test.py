@@ -32,7 +32,7 @@ class Redact(unittest.TestCase):
     def test_a_token_gitleaks_knows_goes_wherever_it_sits_in_a_sentence(self):
         run = "k3Zq9XvB7mWf2LrT8sNc4HpD6yGj1QaE5uRo0iVx"
         for token in ("gh" + "p_" + run[:36], "npm" + "_" + run[:36], "gl" + "pat-" + run[:20], "sk" + "_live_" + run[:30]):
-            for text in ("%s", "it is %s.", "use (%s), then stop", 'token "%s"; done'):
+            for text in ("%s", "it is %s.", "use (%s), then stop", "https://example.com/%s/get", 'token "%s"; done'):
                 with self.subTest(text % token[:6]):
                     self.assertEqual(redact(text % token), text % "[redacted]")
 
