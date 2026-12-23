@@ -42,8 +42,9 @@ EXTRA = (
 
 # gitleaks reads code, where a token ends at a quote, a space or a semicolon.
 # In prose it also ends at a comma, a bracket or a full stop. Where a rule takes
-# base64, a / + or = is part of the value: ending there would keep the rest of it.
-CODE_END, PROSE_END = r"""(?:[\x60'"\s;]|\\[nr]|$)""", r"(?![A-Za-z0-9_-])"
+# base64, a / + or = is part of the value; elsewhere, what runs on after one goes
+# too, since it may be the rest of a longer secret.
+CODE_END, PROSE_END = r"""(?:[\x60'"\s;]|\\[nr]|$)""", r"(?![A-Za-z0-9_-])[A-Za-z0-9_+/=-]*"
 BASE64_END = r"(?![A-Za-z0-9_+/=-])"
 
 
@@ -113,7 +114,7 @@ def redact(text):
             if entropy(secret) <= rule.get("entropy", -1) or any(allowed(a, secret, m) for a in (shared, *rule.get("allowlists", ()))):
                 return m[0]
             a, b = m.start(group) - m.start(), m.end(group) - m.start()
-            return m[0][:a] + "[redacted]" + m[0][b:]
+            return m[0][:a] + "[redacted]" + re.sub(r"^[+/=][A-Za-z0-9_+/=-]*", "", m[0][b:])
 
         text = compiled(rule["regex"]).sub(swap, text)
     return text

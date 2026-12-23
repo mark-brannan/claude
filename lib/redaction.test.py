@@ -32,7 +32,7 @@ class Redact(unittest.TestCase):
     def test_a_token_gitleaks_knows_goes_wherever_it_sits_in_a_sentence(self):
         run = "k3Zq9XvB7mWf2LrT8sNc4HpD6yGj1QaE5uRo0iVx"
         for token in ("gh" + "p_" + run[:36], "npm" + "_" + run[:36], "gl" + "pat-" + run[:20], "sk" + "_live_" + run[:30]):
-            for text in ("%s", "it is %s.", "use (%s), then stop", "https://example.com/%s/get", 'token "%s"; done'):
+            for text in ("%s", "it is %s.", "use (%s), then stop", "https://example.com/%s?get", 'token "%s"; done'):
                 with self.subTest(text % token[:6]):
                     self.assertEqual(redact(text % token), text % "[redacted]")
 
@@ -41,6 +41,11 @@ class Redact(unittest.TestCase):
             for text in ('aws_secret = "%s"', "the signing key: %s, ok"):
                 with self.subTest(text % value[:9]):
                     self.assertEqual(redact(text % value), text % "[redacted]")
+
+    def test_what_runs_on_after_a_slash_goes_too(self):
+        first, rest = "k3Zq9XvB7mWf2LrT", "8sNc4HpD6yGj1QaE5uRo0iVx+w2Kd7"
+        self.assertEqual(redact(f"confluent secret: {first}/{rest} ok"), "confluent secret: [redacted] ok")
+        self.assertEqual(redact("https://example.com/npm" + f"_{first}{first}abcd/get"), "https://example.com/[redacted]")
 
     def test_a_rule_whose_group_is_a_fragment_takes_the_whole_match(self):
         guid = "a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6"
