@@ -40,7 +40,7 @@ from importlib.machinery import SourceFileLoader
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
-from handoff import field  # noqa: E402
+from handoff import effort_of, fact, field, short_model  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 PICKUP_LIST = os.path.join(HERE, "pickup-list")
@@ -77,7 +77,8 @@ def read_item(item):
 def launch_facts(text, fold):
     """The model and effort to launch with: the hand-off's lines, else the item's."""
     brief = text.split("\n## Log", 1)[0]
-    facts = {k: field(brief, k) or fold.get(k, "") for k in ("model", "effort")}
+    facts = {"model": short_model(fact(brief, "model")) or fold.get("model", ""),
+             "effort": effort_of(brief) or fold.get("effort", "")}
     return {k: v for k, v in facts.items() if v not in ("", "-")}
 
 
@@ -132,7 +133,10 @@ def main():
     # a claim its session let go of reads as handed back (work-item list)
     let_go = fold.get("status") == "claimed" and fold.get("holder_stale") == "yes"
     if fold.get("status") != "ready" and not let_go:
+        sid8 = ds.sid8(os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+        own = bool(sid8) and fold.get("holder") == sid8
         die("%s is %s, not ready%s" % (item, fold.get("status") or "unmarked",
+            ": this session holds it; --body writes the hand-off and hands it back" if own else
             ": it already has its session, %s" % fold["holder"] if fold.get("holder") else ""))
     try:  # bin/dispatch-room, the shared launch check; absent or crashed (no line), it refuses nothing
         room = subprocess.run([os.path.join(HERE, "dispatch-room")], capture_output=True, text=True)
