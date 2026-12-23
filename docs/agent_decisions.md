@@ -1571,3 +1571,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261223t033747z
 - bin/workstreams is left as it is: it reads old pickup files only and has no data directory here. Undo: none needed ([#710](https://github.com/mark-brannan/claude/pull/710))
+
+### 20261223t034028z
+- A hand-off item is known by a handoff=command or handoff=reply fact on its log, since a session that files cards briefs each one and the last briefed line cannot tell them apart. Undo: match briefed in lib/handoff.py handed_line ([#710](https://github.com/mark-brannan/claude/pull/710))
