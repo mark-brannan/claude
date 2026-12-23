@@ -123,11 +123,11 @@ class Desk:
 
     def recorded(self, lo, hi):
         """Share of the minutes the radar saw you in [lo, hi) that some computer exported a row for.
-        Where it saw nobody, as before there was a radar: the share since the first row, if any row is that recent."""
+        Where it saw nobody, as before there was a radar: the share of its days that hold any row."""
         seen = [m for m in range(lo, hi) if self.at.get(m, 0) >= THERE]
         if seen: return sum(m in self.keys for m in seen) / len(seen)
         if not any(m in self.keys for m in range(lo, hi)): return 0
-        return (hi - max(lo, min(self.keys))) / (hi - lo)
+        return sum(any(m in self.keys for m in range(a, min(a + 1440, hi))) for a in range(lo, hi, 1440)) / len(range(lo, hi, 1440))
 
     def per_hour(self, events):
         """A windows() function: events while the radar knew where you were, per hour at the desk outside games."""

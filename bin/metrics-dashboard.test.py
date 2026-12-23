@@ -656,8 +656,10 @@ class DeskTest(unittest.TestCase):
 
     def test_keys_from_before_the_radar_are_still_a_record(self):
         week = md.lanes.WEEK
-        d = self.desk([(-60, 60)], keys=[(m, 10) for m in range(-3 * week, 0, 30)] + [(m, 10) for m in range(-60, 0)])
-        self.assertEqual([v is not None for v in d.windows(d.typed, 4, share=d.recorded)], [False, True, True, True])
+        for first, want in ((-3 * week, [False, True, True, True]), (-5 * week // 2, [False, False, True, True])):  # rows for half a window are too few
+            with self.subTest(first=first):
+                d = self.desk([(-60, 60)], keys=[(m, 10) for m in range(first, 0, 30)] + [(m, 10) for m in range(-60, 0)])
+                self.assertEqual([v is not None for v in d.windows(d.typed, 4, share=d.recorded)], want)
 
     def test_the_page_says_when_the_radar_went_silent(self):
         self.assertIn("sitting now", md.lanes.sittings_html(self.desk([(-60, 60)])))
