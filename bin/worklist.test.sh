@@ -483,16 +483,15 @@ run
 has 'the board'"'"'s Claude cards are pickup candidates' '^Pickup, newest first$'
 eq 'pickup is the first bucket' 'Pickup, newest first' \
   "$(printf '%s\n' "$OUT" | grep -nE '^(Pickup|Needs decision|Human|Queued|Ready|Blocked|Untriaged|Stranded)' | head -1 | cut -d: -f2-)"
-mkdir -p "$S/state/state/global/pickup"
-printf 'status: open\nupdated: 2026-09-09T10:00:00Z\nsession: abcd1234\nmodel: claude-opus-5-5\nbranch: alpha claude/x (1 ahead, clean)\npr: none\nwhere: w\nprompt: p\n---\nFinish the thing\nlink: o/alpha#10\nmodel: opus\neffort: high\n' \
-  > "$S/state/state/global/pickup/2026-09-09T10-00-abcd1234.md"
+hid=$(printf 'Finish the thing\nlink: o/alpha#10\nmodel: opus\neffort: high\n' \
+  | CLAUDE_CODE_SESSION_ID=abcd1234-0000 WORK_ITEM_DIR="$I" python3 "$(dirname "$WL")/../lib/handoff.py" write)
 run
-has 'a real item shows in worklist' 'Finish the thing'
+has 'a hand-off shows in worklist' 'Finish the thing'
 # One line shape for both kinds: marker, title, age, model, effort, until, link.
 shape() { printf '%s\n' "$OUT" | grep -E "$1" | head -1 | sed -E 's/^  (.) .{56}  (.{4})  (.{6})  (.{6})  (.{12})  [^ ]+.*$/ok/'; }
-eq 'a pickup item renders in the shared shape' ok "$(shape 'Finish the thing')"
+eq 'a hand-off renders in the shared shape' ok "$(shape 'Finish the thing')"
 eq 'a card renders in the same shape' ok "$(shape '^  ◆ ')"
-rm -rf "$S/state/state/global/pickup"
+rm -f "$I/$hid.md"
 
 # --- the background refresh warms the ruling-link cache --brief reads ------------
 printf '## Needs ruling\n### global\n- [ ] **Linked** — wait on it ([o/r#7](https://github.com/o/r/issues/7)) default: a undo: revert until: o/r#7 risk: low judgment: direction\n' > "$S/linked.md"
