@@ -1586,3 +1586,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261223t062610z
 - Tokens cut short are no longer redacted Undo: add the short prefixes to EXTRA in lib/redaction.py ([#716](https://github.com/mark-brannan/claude/pull/716))
+
+### 20261223t063113z
+- friction shadow: one run at a time on the machine, not two; a session ending while it is taken keeps its last prompts unlabelled Undo: a second lock file in machine_lock() ([#717](https://github.com/mark-brannan/claude/pull/717))
