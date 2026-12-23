@@ -1210,7 +1210,8 @@ class Stop:
         if said:
             append(self.ckpt, f"\n## Hand-off\n\n{said}\n")
         try:
-            write(self.last_path, json.dumps({"at": self.now, "pr": self.pr}))
+            # now, not self.now: a hand-off written above stood at this Stop
+            write(self.last_path, json.dumps({"at": when.stamp(time.time()), "pr": self.pr}))
         except OSError:
             pass
 

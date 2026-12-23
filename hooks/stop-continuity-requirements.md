@@ -428,10 +428,10 @@ test asserts each. A Given with `or` is two fixtures sharing the Then.
 | ~~9.10~~ | ~~taken by `pickup-list take`, the body changes~~ | ~~Stop again~~ | ~~still `taken`~~ | 14.15 |
 | 9.11 | any session | Stop | no file written under `pickup/` | test |
 | 9.12 | a hand-off written by command in the session's first turn | Stop | its item keeps the brief and stays `ready`; nothing minted beside it | test |
-| 9.13 | a hand-off only in the last reply's fenced block | Stop | an item at `ready` with the block as its brief; the checkpoint names it | code |
+| 9.13 | a hand-off only in the last reply's fenced block | Stop | an item at `ready` with the block as its brief; the checkpoint names it | test |
 | 9.14 | 9.13, and the session holds an item | Stop | the held item is unchanged | test |
-| 9.15 | a hand-off that stood at the last Stop, a commit since under its link | Stop | this session claims its item; the checkpoint says why | code |
-| 9.16 | 9.15 | the session writes a new hand-off | the same item, `ready` | code |
+| 9.15 | a hand-off that stood at the last Stop, a commit since under its link | Stop | this session claims its item; the checkpoint says why | test |
+| 9.16 | 9.15 | the session writes a new hand-off | the same item, `ready` | test |
 | 10.1 | a prompt naming `confer <id>`, its digest exists | Stop | one floor block closing `## Where this stands`; text above unchanged | test |
 | 10.2 | 10.1 | Stop again | one block, never two | test |
 | 10.3 | 10.1 | Stop again | the digest is byte-identical to after the first Stop | card 1790975613f676e0a7 |

@@ -26,6 +26,7 @@
 # assertion and the others carry on.
 import calendar
 import concurrent.futures
+import datetime
 import glob
 import json
 import os
@@ -56,8 +57,10 @@ def utc(ts, fmt):
 
 def tzfmt(ts, tz, fmt):
     import zoneinfo
-    import datetime
     return datetime.datetime.fromtimestamp(ts, zoneinfo.ZoneInfo(tz)).strftime(fmt)
+
+
+HAND_OFF = "next: x\nlink: https://github.com/o/r/pull/7\nmodel: sonnet\neffort: medium\n"
 
 
 class World:
@@ -180,6 +183,23 @@ class World:
     def reason(self, out):
         return self.field(out, "reason")
 
+    # -- hand-offs ----------------------------------------------------------------
+    def tool(self, script, sid, *args, text=None):
+        """Run a repo tool as session sid, on this world's items; its stdout."""
+        return subprocess.run([sys.executable, str(HOOK.parent.parent / script), *args], input=text,
+                              env=dict(self.env, CLAUDE_CODE_SESSION_ID=sid, WORK_ITEM_DIR=str(self.state / "items")),
+                              cwd=self.scratch, check=True, capture_output=True, text=True).stdout.strip()
+
+    def hand_off(self, sid, *args, text=HAND_OFF):
+        """Write a hand-off by command, as the session does; its item id."""
+        return self.tool("lib/handoff.py", sid, "write", *args, text=text)
+
+    def saved(self, item, tz):
+        """When the item's newest hand-off was written, as the notice shows it."""
+        at = [ln.split()[0] for ln in (self.state / "items" / f"{item}.md").read_text().split("\n")
+              if " handoff" in ln][-1]
+        return tzfmt(datetime.datetime.fromisoformat(at).timestamp(), tz, "%H:%M")
+
     # -- state --------------------------------------------------------------------
     def shard(self, d, sid, suffix):
         return self.state / "metrics" / d / sid[:2] / f"{sid}{suffix}"
@@ -212,7 +232,7 @@ class World:
         shared clock that far in."""
         self.write(self.shard("live", sid, ".nag.json"),
                    {"context_line": 200000, "time_line": 0, "time_line_sitting": 0,
-                    "friction_tripped": False, "since_nag": False, "resume_ts": 0, "nag_pending": False})
+                    "friction_tripped": False, "since_nag": False, "nag_pending": False})
         self.clock(since_start, since_prompt)
 
     def sit_start(self):
@@ -464,77 +484,65 @@ class MetricsLiveTest(unittest.TestCase):
         o = stop("stop1h", {"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
         w.t("a headless Stop is not asked for a hand-off", "", w.decision(o))
 
-        o1 = stop("stop1")
+        S0, S1, SN, SM = "aaaa0000-stop", "aaaa0001-stop", "aaaa000a-stop", "aaaa000b-stop"
+        o1 = stop(S1)
         w.t("the first Stop blocks", "block", w.decision(o1))
-        w.has("saying what the body holds",
-              "^Write the hand-off: replace the body .* next step, then link:, model: and effort: lines",
+        w.has("naming the command and what it takes",
+              "^Write the hand-off: .*pickup-list handoff.* next step, then link:, model:, effort: and title: lines",
               w.reason(o1))
         w.hasnt("without leaning on a skill", "/wrapup", w.reason(o1))
         w.hasnt("and nothing about the session ending", "last of the session", w.reason(o1))
 
-        pk = w.state / "pickup"
-        pk.mkdir(parents=True)
-
-        def handoff(sid):
-            (pk / f"2026-09-09T10-00-{sid}.md").write_text(
-                f"status: open\nupdated: x\nsession: {sid}\nmodel: m\nbranch: b\npr: none\nwhere: w\nprompt: p\n"
-                "---\nnext: x\nlink: https://github.com/o/r/pull/7\nmodel: sonnet\neffort: medium\n")
-
-        # An unedited item (body still the prompt line) is no hand-off.
-        (pk / "2026-09-09T09-00-stopn.md").write_text(
-            "status: open\nupdated: x\nsession: stopn\nmodel: m\nbranch: b\npr: none\nwhere: w\nprompt: p\n---\np\n")
-        o = stop("stopn")
-        w.t("an unedited pickup item still blocks", "block", w.decision(o))
-        w.has("the notice names the item, without its directory, as unwritten",
-              r"^📄 2026-09-09T09-00-stopn\.md \(p\)$", w.msg(o))
+        # An item the session holds, with no hand-off of its own, is no hand-off.
+        CARD = w.tool("bin/work-item", "99990000-x", "create", "--id", "178557840199990000",
+                      "--brief", "see https://example.invalid/1", "a card")
+        w.tool("bin/work-item", "99990000-x", "log", CARD, "status=ready")
+        w.tool("bin/work-item", SN, "claim", CARD)
+        o = stop(SN)
+        w.t("a claimed item with no hand-off still blocks", "block", w.decision(o))
+        w.has("the notice says there is no hand-off", "^📄 no hand-off from aaaa000a$", w.msg(o))
         w.has("the notice still carries the metrics block", "^🪙", w.msg(o))
-        w.has("the reason gives the model the full path",
-              r"Item: `/.*/pickup/2026-09-09T09-00-stopn\.md`\. Then answer with the body you wrote", w.reason(o))
         w.hasnt("and no item lines in the reason", "📄", w.reason(o))
         w.has("and keeps the last word the user's", r"no summary, no question, nothing new\.$", w.reason(o))
-        (pk / "2026-09-09T11-00-stopm.md").write_text("status: open\nprompt: p\n---\nnext: x\n")
-        (pk / "2026-09-09T12-00-stopm.md").write_text("status: open\nprompt: p\n---\np\n")
-        o = stop("stopm")
-        w.t("two items for one session are each listed with their state",
-            "📄 2026-09-09T11-00-stopm.md (saved HH:MM: ? · ? · ?)|📄 2026-09-09T12-00-stopm.md (p)",
+        w.has("a session with no item at all has none either", "^📄 no hand-off from aaaa0001$", w.msg(o1))
+
+        # Two hand-offs from one session: the newest is the one named.
+        w.hand_off(SM, text="next: x\nlink: https://github.com/o/r/pull/9\n")
+        time.sleep(1.1)  # the log is stamped to the second
+        newest = w.hand_off(SM, "--new", text="next: y\n")
+        o = stop(SM)
+        w.t("the newest hand-off is listed, a ? for each line it lacks", f"📄 {newest} (saved HH:MM: ? · ? · ?)",
             "|".join(re.sub(r"saved [0-9]{2}:[0-9]{2}", "saved HH:MM", ln)
                      for ln in w.msg(o).split("\n") if ln.startswith("📄")))
-        w.has("an item-less Stop says there is none", "^📄 no pickup item for stop1$", w.msg(o1))
-        w.has("and tells the model where a new one goes", r"none exists yet in /.*/pickup/\.", w.reason(o1))
 
         # A wrap-up that already wrote its hand-off is never blocked (dotfiles#391).
-        handoff("stop0")
-        o = stop("stop0")
-        o1s = o
-        w.t("an armed Stop with the block on disk does not block", "", w.decision(o))
+        w.env["TZ"] = "America/New_York"
+        item = w.hand_off(S0)
+
+        def line(when):
+            return rf"^📄 {item} \(saved {when}: o/r/pull/7 · sonnet · medium\)$"
+        o = stop(S0)
+        w.t("an armed Stop with the hand-off on disk does not block", "", w.decision(o))
         w.has("and lists the item with its saved time, link, model and effort",
-              r"^📄 2026-09-09T10-00-stop0\.md \(saved [0-9]{2}:[0-9]{2}: o/r/pull/7 · sonnet · medium\)$", w.msg(o))
+              line(w.saved(item, "America/New_York")), w.msg(o))
         w.hasnt("and no longer says the hand-off was found", "Hand-off already written|Next time", w.msg(o))
-        o = stop("stop0")
+        # The saved time is when the hand-off was written, not when a Stop saw it.
+        itemf = w.state / "items" / f"{item}.md"
+        itemf.write_text(re.sub(r"(?m)^\d{4}-\S+Z(?= aaaa0000 )", "2026-09-09T10:00:00Z", itemf.read_text()))
+        o = stop(S0)
         w.t("the next Stop does not block either", "", w.decision(o))
         w.hasnt("and carries no age line", "Hand-off .* old", w.msg(o))
-        saved = re.compile(r"saved [0-9:]*")
-        w.t("and the saved time does not move between Stops",
-            saved.search(w.msg(o1s)).group(0), saved.search(w.msg(o)).group(0))
-        # The saved time follows the body.
-        nf0 = w.shard("live", "stop0", ".nag.json")
-        w.update(nf0, resume_ts=1000000000)
-        stop("stop0")
-        w.t("an unchanged body keeps its saved time", "yes",
-            "yes" if w.nag_field("stop0", "resume_ts") == 1000000000 else "no")
-        with open(pk / "2026-09-09T10-00-stop0.md", "a") as fh:
-            fh.write("later: edited\n")
-        stop("stop0")
-        w.t("an edited body restamps its saved time", "yes",
-            "yes" if w.nag_field("stop0", "resume_ts") > 1000000000 else "no")
+        w.has("and the saved time is the hand-off's own", line("06:00"), w.msg(o))
+        w.t("a new hand-off goes to the same item", item, w.hand_off(S0))
+        w.has("and restamps its saved time", line(w.saved(item, "America/New_York")), w.msg(stop(S0)))
 
-        # The model answers the block by editing its pickup item's body; the
-        # hook must find it on disk, not assume it from having asked.
-        handoff("stop1")
-        o2 = stop("stop1")
+        # The model answers the block by writing its hand-off; the hook must
+        # find it on disk, not assume it from having asked.
+        item1 = w.hand_off(S1)
+        o2 = stop(S1)
         w.t("the second Stop does not block", "", w.decision(o2))
-        w.has("and lists the item as saved", r"^📄 2026-09-09T10-00-stop1\.md \(saved [0-9]{2}:[0-9]{2}: ", w.msg(o2))
-        o3 = stop("stop1")
+        w.has("and lists the item as saved", rf"^📄 {item1} \(saved [0-9]{{2}}:[0-9]{{2}}: ", w.msg(o2))
+        o3 = stop(S1)
         w.t("a later Stop does not block", "", w.decision(o3))
         w.hasnt("and carries no age line", "Hand-off .* old|Next time", w.msg(o3))
 
@@ -543,7 +551,7 @@ class MetricsLiveTest(unittest.TestCase):
         w.t("blocks once", "block", w.decision(o))
         o = stop("stop3")
         w.t("an unanswered block does not re-block", "", w.decision(o))
-        w.has("and the item line says there is none", "^📄 no pickup item for stop3$", w.msg(o))
+        w.has("and the item line says there is none", "^📄 no hand-off from stop3$", w.msg(o))
         w.hasnt("never claims it was saved", "saved ", w.msg(o))
         o = stop("stop3")
         w.t("and stays quiet after", "", w.decision(o))
@@ -569,17 +577,15 @@ class MetricsLiveTest(unittest.TestCase):
         repoo = w.repo("repoo", "feat/order", origin=True)
         w.gh(GH_ONE)
         tpo = w.turn(S / "order.jsonl", 103000)
-        w.plant("orderx")
-        oO1 = w.hook(w.payload(tpo, "orderx", repoo, "Stop"), "stop", show=True, env={"METRICS_STOP_HOUR": "24"})
+        sid = "0bde0000-order"
+        w.plant(sid)
+        oO1 = w.hook(w.payload(tpo, sid, repoo, "Stop"), "stop", show=True, env={"METRICS_STOP_HOUR": "24"})
         w.t("order setup: the first Stop blocks", "block", w.decision(oO1))
-        (w.state / "pickup").mkdir(parents=True)
-        (w.state / "pickup" / "2026-09-09T10-00-orderx.md").write_text(
-            "status: open\nupdated: x\nsession: orderx\nmodel: m\nbranch: b\npr: none\nwhere: w\nprompt: p\n"
-            "---\nnext: x\nlink: https://github.com/o/r/pull/7\nmodel: sonnet\neffort: medium\n")
+        w.hand_off(sid)
         # The second Stop also crosses 150k while confirming the hand-off.
         w.turn(tpo, 152000)
-        w.plant("orderx")
-        oO2 = w.hook(w.payload(tpo, "orderx", repoo, "Stop"), "stop", show=True, env={"METRICS_STOP_HOUR": "24"})
+        w.plant(sid)
+        oO2 = w.hook(w.payload(tpo, sid, repoo, "Stop"), "stop", show=True, env={"METRICS_STOP_HOUR": "24"})
         w.t("order: the confirming Stop does not re-block", "", w.decision(oO2))
         lines = w.msg(oO2).split("\n")
 
@@ -690,12 +696,11 @@ class MetricsLiveTest(unittest.TestCase):
         w.t("and the Stop hand-off stays unarmed below its own threshold", "false", json.dumps(w.nag_field(sid, "since_nag")))
         w.clock(91, 10)
         out6f = P()
-        w.has("past the hot rung the stop is shaped: a landing, the pickup and a pointer",
-              r'^Sitting 1h31 at this machine, past 1h30\. Shape a good stop: reduce the stack .*pickup item.*'
+        w.has("past the hot rung the stop is shaped: a landing, the hand-off and a pointer",
+              r'^Sitting 1h31 at this machine, past 1h30\. Shape a good stop: reduce the stack .*pickup-list handoff.*'
               r'without showing it, and end the turn where leaving is easy\. Standing orders: "At a sitting rung"\.$',
               out6f)
         w.t("and the hot rung does not arm the Stop hand-off: it has its own 2h00 threshold", "false", json.dumps(w.nag_field(sid, "since_nag")))
-        w.has("and names the pickup item by this session's short id", rf"pickup/\*-{sid[:8]}\.md", out6f)
         # The pointer is only as good as its target.
         anchor = re.search(r'Standing orders: "([^"]*)"', out6f).group(1)
         w.t("and the standing orders still carry that bold lead", 1,
@@ -1565,22 +1570,6 @@ class MetricsLiveTest(unittest.TestCase):
         w.t("and is traced once", 1, sum(1 for ln in w.errors() if '"stage":"zone"' in ln))
         return w.checks
 
-    def section_shell_checksum(self):
-        """A hand-off's saved time, stamped by the shell hook against cksum(1),
-        does not move on the first Stop after the port."""
-        w = self.world()
-        S = w.scratch
-        tp = w.turn(S / "ck.jsonl", 1000)
-        body = "next: x\nlink: https://github.com/o/r/pull/7\nmodel: sonnet\neffort: medium\n"
-        (w.state / "pickup").mkdir(parents=True)
-        (w.state / "pickup" / "2026-09-09T10-00-cksum1.md").write_text(f"status: open\nprompt: p\n---\n{body}")
-        shell_sum = subprocess.run(["cksum"], input=body, capture_output=True, text=True).stdout.split()[0]
-        w.write(w.shard("live", "cksum1", ".nag.json"), {"handoff_sum": shell_sum, "resume_ts": 1000000000})
-        w.plant("cksum1")
-        w.hook(w.payload(tp, "cksum1", S, "Stop"), "stop", show=True)
-        w.t("a body the shell hook summed keeps its saved time", 1000000000, w.nag_field("cksum1", "resume_ts"))
-        return self.done(w)
-
     def section_git_filter(self):
         """The git event recomputes only on a call that changed git state."""
         w = self.world()
@@ -1610,13 +1599,12 @@ class MetricsLiveTest(unittest.TestCase):
         time.sleep(1.5)
         w.t("a run waits while another holds the session's nag lock", "None", p.poll())
         w.t("and has written no nag file yet", "no", "yes" if nagf.exists() else "no")
-        planted = {"context_line": 200000, "context_rungs": 3, "handoff_sum": "planted",
-                   "resume_ts": 1234, "nag_pending": True}
+        planted = {"context_line": 200000, "context_rungs": 3, "nag_pending": True}
         w.write(nagf, planted)
         shutil.rmtree(lock)
         _, err = p.communicate(timeout=60)
         w.t("the waiting run wrote nothing to stderr", "", err)
-        w.t("its read came after the other run's write", "planted", w.nag_field(sid, "handoff_sum"))
+        w.t("its read came after the other run's write", "3", w.nag_field(sid, "context_rungs"))
         w.t("so a pending nag stays pending", "True", w.nag_field(sid, "nag_pending"))
         w.t("and the spent rung stays spent", "200000", w.nag_field(sid, "context_line"))
         w.t("the run releases the lock", "no", "yes" if lock.exists() else "no")
