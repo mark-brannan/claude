@@ -231,30 +231,57 @@ def tool_ids(evs):
             if isinstance(b, dict) and b.get("type") == "tool_use"}
 
 
-def subagents(transcript, spawned):
-    """[(path, events)] of every sub-agent transcript a tool call in `spawned`
-    started, and the ones those started in turn. A meta file names the call."""
+def agent_id(path):
+    """The id in an `agent-<id>.jsonl` transcript's name."""
+    return os.path.basename(path)[:-len(".jsonl")].removeprefix("agent-")
+
+
+def unread(what):
+    print(f"critical_review: {what}; the cost may read low", file=sys.stderr)
+
+
+def subagents(transcript, spawned, agent=None):
+    """[(path, events)] of every sub-agent transcript under the session's
+    `transcript` that a tool call in `spawned` started or whose parent is
+    `agent`, and the ones those started in turn, each once. A meta file names
+    the call (toolUseId) or, for an agent an agent started, that agent
+    (parentAgentId). What cannot be read is said on stderr."""
     base = transcript[:-len(".jsonl")] if transcript.endswith(".jsonl") else transcript
     root = os.path.join(base, "subagents")
-    metas = {}
+    by_call, by_parent = {}, {}
     for d, _, files in os.walk(root):
         for f in files:
-            if f.endswith(".meta.json"):
-                try:
-                    with open(os.path.join(d, f)) as fh:
-                        tid = json.load(fh).get("toolUseId")
-                except (OSError, ValueError, AttributeError):
-                    continue
-                metas.setdefault(tid, []).append(os.path.join(d, f[:-len(".meta.json")] + ".jsonl"))
-    found, todo = [], list(spawned)
+            path = os.path.join(d, f)
+            if f.startswith("agent-") and f.endswith(".jsonl") and f[:-len(".jsonl")] + ".meta.json" not in files:
+                unread(f"no meta file for {path}, so what started it is unknown")
+            if not f.endswith(".meta.json"):
+                continue
+            try:
+                with open(path) as fh:
+                    meta = json.load(fh)
+                call, parent = meta.get("toolUseId"), meta.get("parentAgentId")
+            except (OSError, ValueError, AttributeError):
+                unread(f"unreadable meta file {path}")
+                continue
+            child = path[:-len(".meta.json")] + ".jsonl"
+            if call:
+                by_call.setdefault(call, []).append(child)
+            if parent:
+                by_parent.setdefault(parent, []).append(child)
+    found, seen, todo = [], {agent}, [(spawned, agent)]
     while todo:
-        for p in metas.pop(todo.pop(), []):
+        calls, parent = todo.pop()
+        for p in [p for c in calls for p in by_call.get(c, [])] + by_parent.get(parent, []):
+            if agent_id(p) in seen:
+                continue
+            seen.add(agent_id(p))
             try:
                 evs = events(p)
             except OSError:
+                unread(f"no readable transcript {p}")
                 continue
             found.append((p, evs))
-            todo.extend(tool_ids(evs))
+            todo.append((tool_ids(evs), agent_id(p)))
     return found
 
 
@@ -318,7 +345,8 @@ def session_rows(sid, transcript, cwd):
 
 
 def agent_row(transcript, pr, run, sid=""):
-    """The row for one review prt dispatched: the agent's whole transcript."""
+    """The row for one review prt dispatched: the agent's whole transcript,
+    and those of every agent it started."""
     evs = events(transcript)
     name = os.path.basename(transcript)[:-len(".jsonl")]
     parent = transcript.split(os.sep + "subagents" + os.sep)[0]
@@ -327,7 +355,7 @@ def agent_row(transcript, pr, run, sid=""):
     meta = {"ts": next((e.get("timestamp") for e in evs if e.get("timestamp")), None),
             "session_id": sid, "review_id": name, "pr": pr, "pr_guessed": False,
             "by": "prt", "run": run}
-    subs = subagents(parent + ".jsonl", tool_ids(evs)) if parent != transcript else []
+    subs = subagents(parent + ".jsonl", tool_ids(evs), agent_id(transcript)) if parent != transcript else []
     return {**meta, **chosen(evs), **measure(evs, subs), **last_summary(evs)}
 
 
