@@ -192,9 +192,13 @@ def prompts(path):
     for n, p in enumerate(found):
         want, at = flat(p["prompt"]), p["at"]
         # After the last prompt's enqueue, not its record: two typed in one turn are both enqueued before either's record.
-        own = [j for j, t in enqueued if after < j < at and (t == want or (len(want) >= 40 and t[:120] == want[:120]))]
-        twice = n + 1 < len(found) and flat(found[n + 1]["prompt"]) == want  # the later enqueue is the next prompt's
-        enq = own[0 if twice else -1] if own else None
+        def same(t):
+            return t == want or (len(want) >= 40 and t[:120] == want[:120])
+        own = [j for j, t in enqueued if after < j < at and same(t)]
+        # Later repeats of this prompt in the same turn (no enqueue of it between the records) take the later enqueues.
+        later = sum(1 for q in found[n + 1:] if same(flat(q["prompt"]))
+                    and not any(at < j < q["at"] and same(t) for j, t in enqueued))
+        enq = own[max(0, len(own) - 1 - later)] if own else None
         after = at if enq is None else enq
         until = found[n + 1]["at"] if n + 1 < len(found) else i + 1
         came = at if enq is None else enq
