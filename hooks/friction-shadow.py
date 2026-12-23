@@ -42,6 +42,7 @@ import jsonl  # noqa: E402
 import lock  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
+from redaction import redact  # noqa: E402
 
 NAME = "friction-shadow"
 SWITCH = "FRICTION_SHADOW"
@@ -63,15 +64,6 @@ MACHINE = re.compile(
     r"|This session is being continued|\[Request interrupted)")
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 DECLINED = ("The user doesn't want to proceed", "The user declined")
-
-# session-metrics.jq's redact, in Python.
-SECRETS = (
-    (re.compile(r"(?i)(?P<k>(?:api|access|auth|oauth|bearer|client|secret|private|refresh|session)[_-]?(?:key|token|secret)"
-                r"|_authtoken|passwo?r?d|passphrase|credential)(?P<s>\s*[:=]\s*)[^\s'\"]{6,}"), r"\g<k>\g<s>[redacted]"),
-    (re.compile(r"(?i)\b(?P<b>bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\g<b> [redacted]"),
-    (re.compile(r"npm_[A-Za-z0-9]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}"
-                r"|sk-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|BEGIN [A-Z ]*PRIVATE KEY"), "[redacted]"),
-)
 
 
 class CallFailed(Exception):
@@ -99,12 +91,6 @@ def text_of(content):
     if isinstance(content, list):
         return "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict) and b.get("type") == "text")
     return ""
-
-
-def redact(text):
-    for pattern, to in SECRETS:
-        text = pattern.sub(to, text)
-    return text
 
 
 def typed(rec):
@@ -188,8 +174,8 @@ def prompts(path):
         came = at if enq is None else enq
         between = {m for j, m in marks if last < j < at}
         p.update(turn_index=enq, has_enqueue=enq is not None,
-                 prior=next((t for j, t in reversed(said) if j < came), "")[-PRIOR_CHARS:],
-                 next=next((t for j, t in said if at < j < until), "")[:NEXT_CHARS],
+                 prior=redact(next((t for j, t in reversed(said) if j < came), ""))[-PRIOR_CHARS:],
+                 next=redact(next((t for j, t in said if at < j < until), ""))[:NEXT_CHARS],
                  interrupt="interrupt" in between, declined="declined" in between)
         last = at
     return found
@@ -197,7 +183,7 @@ def prompts(path):
 
 def excerpt(text):
     """What is kept of a prompt: the user's own words, without what they pasted."""
-    text = re.sub(r"<pasted_content[^>]*>.*?</pasted_content>", "", text, flags=re.S)
+    text = re.sub(r"<pasted_content[^>]*>.*?</pasted_content>", "", redact(text), flags=re.S)
     text = re.sub(r"```[^`]*```", "", text)
     kept = [ln.strip() for ln in text.split("\n") if not re.match(r"\s*>|\s*Stop says:", ln)]
     return redact("\n".join(kept).strip())[:EXCERPT_CHARS]

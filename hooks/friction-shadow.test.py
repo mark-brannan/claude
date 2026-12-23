@@ -210,11 +210,28 @@ class Runs(Case):
         self.run_it()
         self.assertEqual(len(self.rows()), fs.CAP + 1)
 
-    def test_secrets_and_pastes_stay_out_of_the_excerpt_and_secrets_out_of_the_call(self):
-        self.write(user("api_key=abcdef123456 fails\n<pasted_content>a log</pasted_content>\n```\ncode\n```"))
+    def test_pastes_stay_out_of_the_excerpt(self):
+        self.write(user("it fails\n<pasted_content>a log</pasted_content>\n```\ncode\n```\n> quoted"))
         self.run_it()
-        self.assertEqual(self.rows()[0]["excerpt"], "api_key=[redacted] fails")
-        self.assertNotIn("abcdef123456", self.calls()[0]["stdin"])
+        self.assertEqual(self.rows()[0]["excerpt"], "it fails")
+
+    def test_a_pasted_key_reaches_neither_the_excerpt_nor_the_model(self):
+        # Long enough that each cut (the prior's tail, the next's head) falls
+        # inside the block, where no BEGIN line is left to know it by.
+        begin, end = ("-----%s RSA PRIVATE KEY-----" % w for w in ("BEGIN", "END"))
+        block = "\n".join([begin, *["MIIbodyline"] * 300, end])
+        named = "api_" + "key=" + "abcdef" + "123456"
+        for name, prompt in {"whole": block, "no end": block[:2000], "quoted": block.replace("\n", "\n> ")}.items():
+            with self.subTest(name):
+                self.write(says(f"It holds:\n{block}\nand {named}"), user(f"use this {named}\n{prompt}"), says(f"Using\n{block}"))
+                self.run_it()
+                sent, kept = self.calls()[-1]["stdin"], self.rows()[-1]
+                for secret in ("MIIbodyline", "abcdef" + "123456"):
+                    self.assertNotIn(secret, sent)
+                    self.assertNotIn(secret, json.dumps(kept))
+                self.assertIn("use this", sent)
+                self.assertTrue(kept["excerpt"].startswith("use this"))
+        self.assertEqual(len(self.calls()), 3)
 
     def test_a_failing_call_exits_0_writes_nothing_and_is_traced(self):
         self.write(user("one"), user("two"))
