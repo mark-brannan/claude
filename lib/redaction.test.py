@@ -3,6 +3,7 @@
 # Every secret is invented, and assembled here so no scanner reads one.
 import os
 import sys
+import time
 import unittest
 import warnings
 
@@ -34,6 +35,30 @@ class Redact(unittest.TestCase):
             for text in ("%s", "it is %s.", "use (%s), then stop", 'token "%s"; done'):
                 with self.subTest(text % token[:6]):
                     self.assertEqual(redact(text % token), text % "[redacted]")
+
+    def test_a_base64_value_goes_whole(self):
+        for value in ("wJalrXUtn" + "FEMI/K7MDENG/bPxRfiCYzz9kLmQ2vT", "abcdefghijkl" + "/K7MDENG+bPxRfiCYzz9kLmQ2vT=="):
+            for text in ('aws_secret = "%s"', "the signing key: %s, ok"):
+                with self.subTest(text % value[:9]):
+                    self.assertEqual(redact(text % value), text % "[redacted]")
+
+    def test_a_rule_whose_group_is_a_fragment_takes_the_whole_match(self):
+        guid = "a1b2c3d4-e5f6-a7b8-c9d0-e1f2a3b4c5d6"
+        hook = f"https://example.webhook.{'office'}.com/webhookb2/{guid}@{guid}/IncomingWebhook/{guid.replace('-', '')}/{guid}"
+        jwt = "ZXlK" + "aGJHY2lPaU" + "pJVXpJMU5pSXNJblI1Y0NJNklrcFhWQ0o5LmV5SnpkV0lpT2lJeE1qTTBO"
+        for secret in (hook, jwt):
+            with self.subTest(secret[:8]):
+                self.assertEqual(redact(f"see {secret} there"), "see [redacted] there")
+
+    def test_an_sk_token_goes_after_an_escaped_newline_and_a_plain_word_stays(self):
+        self.assertEqual(redact("done\\nsk-" + "a1b2" * 6), "done\\n[redacted]")
+        self.assertEqual(redact("the task-management-system-design-notes"), "the task-management-system-design-notes")
+
+    def test_carriage_returns_after_curl_do_not_hang(self):
+        text = "curl " + "\r" * 3000
+        start = time.monotonic()
+        self.assertEqual(redact(text), text)
+        self.assertLess(time.monotonic() - start, 5)
 
     def test_what_gitleaks_allows_stays(self):
         for text in ("api_key_name = session-start-continuity-2", "AK" + "IAIOSFODNN7EXAMPLE"):

@@ -18,6 +18,11 @@ from collections import Counter
 
 RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gitleaks", "gitleaks.toml")
 RULES_VERSION = "v8.30.1"
+# Go matches in linear time and Python backtracks: a few hundred carriage
+# returns after "curl", as a progress bar prints, would hang these two.
+SKIP = ("curl-auth-header", "curl-auth-user")
+# Their groups hold a fragment, not the secret, so the whole match goes.
+WHOLE = ("jwt-base64", "microsoft-teams-webhook")
 
 # What gitleaks passes over and a chat holds: a key block cut off before its
 # end, a password too short or plain for its entropy test, a bearer header
@@ -28,12 +33,13 @@ EXTRA = (
     (re.compile(r"(?i)(?P<k>(api|access|auth|oauth|bearer|client|secret|private|refresh|session)[_-]?(key|token|secret)"
                 r"|_authtoken|passwo?r?d|passphrase|credential)(?P<s>\s*[:=]\s*)[^\s'\"]{6,}"), r"\g<k>\g<s>[redacted]"),
     (re.compile(r"(?i)\b(?P<b>bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\g<b> [redacted]"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}"), "[redacted]"),
+    (re.compile(r"(?:\b|(?<=\\[nrt]))sk-[A-Za-z0-9_-]{20,}"), "[redacted]"),
 )
 
 # gitleaks reads code, where a token ends at a quote, a space or a semicolon.
-# In prose it also ends at a comma, a bracket or a full stop.
-CODE_END, PROSE_END = r"""(?:[\x60'"\s;]|\\[nr]|$)""", r"(?![A-Za-z0-9_-])"
+# In prose it also ends at a comma, a bracket or a full stop, but never at a
+# character base64 uses: that would redact the front of a secret and keep the rest.
+CODE_END, PROSE_END = r"""(?:[\x60'"\s;]|\\[nr]|$)""", r"(?![A-Za-z0-9_+/=-])"
 
 
 def to_python(rx):
@@ -71,7 +77,7 @@ def load():
     """(rules that read text alone, the allowlist every rule shares)"""
     with open(RULES, "rb") as f:
         conf = tomllib.load(f)
-    return [r for r in conf["rules"] if "regex" in r and "path" not in r], conf["allowlist"]
+    return [r for r in conf["rules"] if "regex" in r and "path" not in r and r["id"] not in SKIP], conf["allowlist"]
 
 
 def entropy(s):
@@ -97,7 +103,7 @@ def redact(text):
             continue
 
         def swap(m):
-            group = rule.get("secretGroup") or next((i for i, g in enumerate(m.groups(), 1) if g), 0)
+            group = 0 if rule["id"] in WHOLE else rule.get("secretGroup") or next((i for i, g in enumerate(m.groups(), 1) if g), 0)
             secret = m[group]
             if entropy(secret) <= rule.get("entropy", -1) or any(allowed(a, secret, m) for a in (shared, *rule.get("allowlists", ()))):
                 return m[0]
