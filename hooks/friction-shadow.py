@@ -190,11 +190,14 @@ def prompts(path):
                     found.append({"uuid": rec["uuid"], "ts": rec.get("timestamp"), "at": i, "prompt": text})
     # An enqueue is a prompt's own only between the prompt before it (that one's
     # enqueue, where it has one: several can wait at once) and its own record; the
-    # latest there, since a prompt taken back out of the queue is enqueued again.
+    # latest there, since a prompt taken back out of the queue is enqueued again;
+# but the oldest when the next prompt is the same text, as the queue drains in order.
     last, floor = -1, -1
     for n, p in enumerate(found):
         want, at = flat(p["prompt"]), p["at"]
-        enq = next((j for j, t in reversed(enqueued) if floor < j < at
+        same_next = n + 1 < len(found) and flat(found[n + 1]["prompt"]) == want
+        order = enqueued if same_next else reversed(enqueued)
+        enq = next((j for j, t in order if floor < j < at
                     and (t == want or (len(want) >= 40 and t[:120] == want[:120]))), None)
         until = found[n + 1]["at"] if n + 1 < len(found) else i + 1
         came = at if enq is None else enq
