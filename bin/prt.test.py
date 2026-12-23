@@ -728,6 +728,42 @@ class PrtTest(PrtBase):
             else:
                 os.environ["WORK_ITEM_DIR"] = old
 
+    def test_09b_spent_counts_the_agents_an_agent_started(self):
+        """Found by parentAgentId at any depth, each once; what cannot be read is said."""
+        d = self.T / "home" / ".claude" / "projects" / "q" / SID / "subagents"
+        d.mkdir(parents=True)
+        usage = {"input_tokens": 1000000, "output_tokens": 0, "cache_read_input_tokens": 0,
+                 "cache_creation_input_tokens": 0}
+
+        def agent(name, meta):
+            (d / f"agent-{name}.jsonl").write_text(json.dumps({"type": "assistant", "message": {
+                "id": f"msg-{name}", "model": "claude-sonnet", "usage": usage, "content": []}}) + "\n")
+            if meta is not None:
+                (d / f"agent-{name}.meta.json").write_text(meta)
+        parent = lambda p: json.dumps({"parentAgentId": p})
+        agent("top", parent("grandchild"))  # a cycle back to the named agent
+        agent("child", parent("top"))
+        agent("grandchild", parent("child"))
+        agent("other", parent("someone-else"))
+        agent("garbled", "{not json")
+        agent("bare", None)
+        (d / "agent-lost.meta.json").write_text(parent("top"))  # its transcript is gone
+        rc, out, err = run_prt(["cost", "top"], self.env)
+        self.assertEqual((rc, out.split()[0]), (0, "$6.0000"), err)
+        for name in ("agent-garbled.meta.json", "agent-bare.jsonl", "agent-lost.jsonl"):
+            self.assertIn(name, err)
+        self.prt("spent", f"{REPO}#11", "top", "--run", "prt-nest")
+        self.assertIn("cost tokens=3000000 usd=6.0 by=prt run=prt-nest",
+                      "".join(f.read_text() for f in (self.T / "items").glob("*.md")))
+        rows = [json.loads(x) for x in (self.T / "home" / ".claude" / "state" / "global" / "metrics"
+                / "critical-review" / SID[:2] / f"{SID}.jsonl").read_text().splitlines()]
+        row = next(r for r in rows if r["review_id"] == "agent-top")
+        self.assertEqual((row["usd"], row["input_tokens"], row["subagents"]), (6.0, 3000000, 2))
+        # A bare path outside any session's subagents is priced alone, as before.
+        alone = self.T / "alone.jsonl"
+        alone.write_text((d / "agent-top.jsonl").read_text())
+        self.assertEqual(self.prt("cost", str(alone)).split()[0], "$2.0000")
+
     def test_10_clean_removes_only_unclaimed_prt_worktrees(self):
         clone, wt = self.T / "home" / "c", self.T / "wt"
 

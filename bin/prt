@@ -104,7 +104,7 @@
 #                                         no live claim holds, then prune
 #   prt release <o/r#n> <sid>             drop the claim of an agent that
 #                                         never ran
-#   prt cost <agent-id|transcript>        an agent's measured spend
+#   prt cost <agent-id|transcript>        an agent's measured spend, with its sub-agents'
 #   prt spent <o/r#n> <agent-id|transcript> --run <id>
 #       log that spend on the PR's work item (made if it has none), the
 #       store's own cost line, and
@@ -2500,15 +2500,17 @@ def agent_transcript(path):
     return path
 
 
+def measured(cr, path, pr=None, run=None):
+    """(row, usd, tokens) for the agent at path and every agent it started."""
+    row = cr.agent_row(path, pr, run)
+    return row, row["usd"], sum(row[k] for k in cr.USAGE)
+
+
 def cost(args):
     if len(args) != 1:
         die("cost takes one agent id or transcript path")
-    path = agent_transcript(args[0])
-    msgs = {}
-    claude_costing.read_usage(path, msgs)
-    tokens = sum(u["input_tokens"] + u["output_tokens"] + u["cache_read_input_tokens"]
-                 + u["cache_creation_input_tokens"] for u in msgs.values())
-    return round(claude_costing.price(msgs), 4), tokens
+    _, usd, tokens = measured(critical_review(), agent_transcript(args[0]))
+    return usd, tokens
 
 
 def spent(args):
@@ -2520,13 +2522,12 @@ def spent(args):
     if len(args) != 2 or not run:
         die("spent takes <o/r#n> <agent-id|transcript> --run <id>")
     parse_ref(args[0])
-    usd, tokens = cost(args[1:])
+    cr = critical_review()
+    row, usd, tokens = measured(cr, agent_transcript(args[1]), args[0], run)
     # A digest's PR may have no item yet: make it, so the run's ledger counts the spend.
     owner, name, n = parse_ref(args[0])
     i, _ = ensure_item({"ref": args[0],
                         "url": f"https://github.com/{owner}/{name}/pull/{n}"}, f"{owner}/{name}")
-    cr = critical_review()
-    row = cr.agent_row(agent_transcript(args[1]), args[0], run)
     known = [f"{k}={row[k]}" for k in ("model", "effort") if row[k]]
     # The row first: it replaces itself on a retry, the cost line does not.
     cr.save_agent(row)
