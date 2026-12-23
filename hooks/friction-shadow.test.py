@@ -236,7 +236,11 @@ class Runs(Case):
     def test_a_label_ahead_of_a_block_does_not_hide_the_block(self):
         # The label's redaction takes the next word for the value, which here is the block's opening mark.
         value = "hunter" + "2hunter2"
-        for name, block in {"paste": f'<pasted_content id="1">\n{value}\n</pasted_content>', "fence": f"```text\n{value}\n```",
+        for name, block in {"paste": f'<pasted_content id="1">\n{value}\n</pasted_content>',
+                            "paste with an id on both marks": f'<pasted_content id="1">\n{value}\n</pasted_content id="1">',
+                            "paste holding a paste": '<pasted_content id="1">\n<pasted_content id="2">\nx\n</pasted_content id="2">\n'
+                                                     f'{value}\n</pasted_content id="1">',
+                            "tilde fence": f"~~~text\n{value}\n~~~", "fence": f"```text\n{value}\n```",
                             "fence holding a backtick": f"```text\n`{value}`\n```"}.items():
             with self.subTest(name):
                 said = f"password:\n{block}\nthen restart"
@@ -247,7 +251,22 @@ class Runs(Case):
                 self.assertNotIn(value, json.dumps(kept))
                 self.assertEqual(sent.count("then restart"), 3)
                 self.assertTrue(kept["excerpt"].endswith("then restart"))
-        self.assertEqual(len(self.calls()), 3)
+        self.assertEqual(len(self.calls()), 6)
+
+    def test_a_block_that_never_closes_goes_to_the_end(self):
+        value = "hunter" + "2hunter2"
+        for mark in ('<pasted_content id="1">', "```text"):
+            with self.subTest(mark):
+                self.write(user(f"it fails, password:\n{mark}\nfirst\n{value}"))
+                self.run_it()
+                self.assertNotIn(value, self.calls()[-1]["stdin"] + json.dumps(self.rows()[-1]))
+                self.assertTrue(self.rows()[-1]["excerpt"].startswith("it fails"))
+
+    def test_a_dropped_quote_does_not_bring_a_value_back_beside_its_label(self):
+        value = "hunter" + "2hunter2"
+        self.write(user(f"password:\n> which one?\n{value}\nthen restart"))
+        self.run_it()
+        self.assertEqual(self.rows()[0]["excerpt"], "password:\n[redacted]\nthen restart")
 
     def test_a_failing_call_exits_0_writes_nothing_and_is_traced(self):
         self.write(user("one"), user("two"))

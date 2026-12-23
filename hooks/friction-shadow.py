@@ -94,11 +94,15 @@ def text_of(content):
 
 
 def unpasted(text, paste="", code=""):
-    """text without its paste blocks and code fences, each replaced as told.
-    Always before redact: "password:" ahead of a block makes redact take the
-    block's opening mark for the value, and then nothing finds the block."""
-    text = re.sub(r"<pasted_content[^>]*>.*?</pasted_content>", paste, text, flags=re.S)
-    return re.sub(r"(`{3,}).*?\1", code, text, flags=re.S)
+    """text without its paste blocks and code fences, each replaced as told; one
+    that never closes goes to the end. Always before redact: "password:" ahead of
+    a block makes redact take the block's opening mark for the value, and then
+    nothing finds the block."""
+    # A block is closed by the mark that carries its own attributes, where there
+    # is one: a paste can hold another paste.
+    for close in (r"</pasted_content\1>", r"(?:</pasted_content[^>]*>|\Z)"):
+        text = re.sub(r"<pasted_content([^>]*)>.*?" + close, paste, text, flags=re.S)
+    return re.sub(r"(`{3,}|~{3,}).*?(?:\1|\Z)", code, text, flags=re.S)
 
 
 def for_model(text):
@@ -195,8 +199,11 @@ def prompts(path):
 
 def excerpt(text):
     """What is kept of a prompt: the user's own words, without what they pasted."""
-    lines = redact(unpasted(text)).split("\n")  # redact before a line goes: a quoted key is known by its first
-    return "\n".join(ln.strip() for ln in lines if not re.match(r"\s*>|\s*Stop says:", ln)).strip()[:EXCERPT_CHARS]
+    # Twice: a quoted key is known by its first line, so before a line goes, and
+    # a dropped line can bring a label and its value together, so after.
+    lines = redact(unpasted(text)).split("\n")
+    kept = "\n".join(ln.strip() for ln in lines if not re.match(r"\s*>|\s*Stop says:", ln))
+    return redact(kept.strip())[:EXCERPT_CHARS]
 
 
 # ------------------------------------------------------------------ the model
@@ -256,9 +263,9 @@ def ask(p, system):
     except OSError as e:
         raise CallFailed(f"claude did not start: {e}") from None
     except ValueError:
-        raise CallFailed(f"claude exit {r.returncode}, no JSON: {r.stderr.strip()[-200:]}") from None
+        raise CallFailed(f"claude exit {r.returncode}, no JSON: {redact(r.stderr.strip())[-200:]}") from None
     if not isinstance(out, dict) or out.get("is_error"):
-        raise CallFailed(f"claude exit {r.returncode}: {str(out.get('result') if isinstance(out, dict) else out)[:200]}")
+        raise CallFailed(f"claude exit {r.returncode}: {redact(str(out.get('result') if isinstance(out, dict) else out))[:200]}")
     return out, round(time.monotonic() - started, 2)
 
 
