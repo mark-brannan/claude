@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for cwhat. Run: python3 bin/cwhat.test.py
+# Tests for peek. Run: python3 bin/peek.test.py
 #
 # What matters: a card or a hand-off is found by any id form a human holds;
 # the model and effort shown are the recommendation (a hand-off's body, never
@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-CW = Path(__file__).resolve().parent / "cwhat"
+CW = Path(__file__).resolve().parent / "peek"
 PARENT, CHILD, DONE = "1793905381fff197bb", "1793905382406fcc69", "1793905383aaaaaaaa"
 ASK, ASKED = "1793905390bbbbbbbb", "1793905391cccccccc"
 WAIT = "1793905392dddddddd"

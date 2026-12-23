@@ -38,6 +38,10 @@ import sys
 from importlib.machinery import SourceFileLoader
 
 sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+from handoff import field  # noqa: E402
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 PICKUP_LIST = os.path.join(HERE, "pickup-list")
 WORK_ITEM = os.path.join(HERE, "work-item")
@@ -57,12 +61,6 @@ def pickup_list(*args, stdin=""):
     if r.returncode:
         die(r.stderr.strip() or "pickup-list %s failed" % args[0])
     return r.stdout.strip()
-
-
-def field(text, key):
-    """The value of the `<key>:` line in <text>, or ""."""
-    m = re.search(r"^%s:[ \t]*(.*?)\s*$" % key, text, re.M)
-    return m.group(1) if m else ""
 
 
 def read_item(item):

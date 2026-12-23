@@ -206,6 +206,11 @@ def writable(f):
     return f["owner"] in ("", "agent") and f["driver"] in ("", "-")
 
 
+def is_handoff(text):
+    """Whether an item file's text has a hand-off line, anyone's."""
+    return bool(re.search(r"(?m)^\S+ [0-9a-f]{8} status=ready handoff=", text))
+
+
 def handed_line(f, sid8):
     """The item's newest hand-off line when it is this session's, else None."""
     rows = [r for r in f["log"] if any(w.startswith("handoff=") for w in r[2:])]
