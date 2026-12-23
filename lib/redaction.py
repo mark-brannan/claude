@@ -111,7 +111,9 @@ def redact(text):
         def swap(m):
             group = 0 if rule["id"] in WHOLE else rule.get("secretGroup") or next((i for i, g in enumerate(m.groups(), 1) if g), 0)
             secret = m[group]
-            if entropy(secret) <= rule.get("entropy", -1) or any(allowed(a, secret, m) for a in (shared, *rule.get("allowlists", ()))):
+            if secret is None:
+                return m[0]
+            if entropy(secret) < rule.get("entropy", 0) or any(allowed(a, secret, m) for a in (shared, *rule.get("allowlists", ()))):
                 return m[0]
             a, b = m.start(group) - m.start(), m.end(group) - m.start()
             return m[0][:a] + "[redacted]" + re.sub(r"^[+/=][A-Za-z0-9_+/=-]*", "", m[0][b:])
