@@ -74,6 +74,7 @@ range asks its own question, so each has its own shape; there is no range to pic
 |---|---|---|
 | This sitting | How long have I been here, and what has it taken? | Three numbers: time, keys, friction |
 | Today | What does each sitting cost? | Time, keys and friction overlaid, climbing from zero when you sit down, each scaled to its own highest today |
+| Today, by session | How much am I hopping? | A row per session, a dot per prompt joined in the order sent, a red diamond for a rebuke |
 | This week | Which sittings were the long ones? | The same three in separate lanes on one clock, a tooth per sitting |
 | Four weeks | Better or worse? | A bar per desk day, with the average of each seven days |
 

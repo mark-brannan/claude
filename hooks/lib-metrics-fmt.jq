@@ -1,11 +1,8 @@
-# Shared field vocabulary for the two metrics readouts: the statusline row
-# (`statusline-metrics.py`) and the event block (`metrics-live.py`).
+# The statusline row's fields and their order (`statusline-metrics.py`).
 #
-# Why a module: the two say the same things in different layouts, and when
-# each owned its own copy of the glyphs they drifted -- the statusline read
-# "◆ 3 dec" while the event block read "decisions 3" for the same number, so
-# neither taught you how to read the other. Fields live here, layout stays
-# in the caller. Loaded with `jq -L "$HOOK_DIR" 'include "lib-metrics-fmt"; ...'`.
+# The event block (`metrics-live.py`) has its own home: its text fields are in
+# `metrics_format.py`, its order in `block()`. An edit here changes nothing in
+# the block. Loaded with `jq -L "$HOOK_DIR" 'include "lib-metrics-fmt"; ...'`.
 #
 # Input: one live-metrics cache object (`metrics/live/<sid>.json`).
 
@@ -107,11 +104,9 @@ def time:
 def split: " ☺ \(.human_seconds | dur)/⚙ \(.agent_seconds | dur)";
 
 # --- layouts --------------------------------------------------------------
-# The two readouts are one vocabulary in two shapes, so both shapes live here
-# next to each other. When they each owned their layout the field *order*
-# drifted as well as the glyphs, and a third copy in `metrics-preview.sh`
-# meant the tool built to check for drift could itself be the thing that had
-# drifted. Callers now name a layout and pass no format at all.
+# The row's layout only; the event block's is `block()` in `metrics-live.py`.
+# The caller names the layout and passes no format, so nothing else holds a
+# second copy of the field order.
 
 # Field order, defined once. `work` yields empty on a clean tree and simply
 # drops out of the array.

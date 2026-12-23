@@ -603,13 +603,14 @@ class DeskTest(unittest.TestCase):
     """lanes.Desk over a hand-built database: what counts as a sitting, and what its numbers carry."""
     NOW = int(time.time() // 60)
 
-    def desk(self, stretches, keys=(), games=(), friction=(), prompts=(), present=None, end=None):
+    def desk(self, stretches, keys=(), games=(), friction=(), prompts=(), present=None, end=None, sent=(), rebukes=()):
         """Minutes count back from now: stretches are (first, length) at the desk, the radar knowing every minute between."""
         with tempfile.TemporaryDirectory() as d:
             db = os.path.join(d, "t.db"); at = {a + i for a, n in stretches for i in range(n)}
             cx = sqlite3.connect(db)
             cx.executescript("create table presence(device, minute, present, seen); create table input(host, minute, keys);"
-                             "create table input_win(host, minute, category, seconds); create table friction(ts, retracted);"
+                             "create table input_win(host, minute, category, seconds); create table friction(ts, retracted, session_id, turn_index, type);"
+                             "create table sent_prompts(path, session_id, line, ts);"
                              "create table decisions(ts); create table typed_prompts(ts); create table sessions(session_id, started_at, ts, ended_at);")
             iso = lambda m: dt.datetime.fromtimestamp((self.NOW + m) * 60, dt.timezone.utc).isoformat()
             if at:
@@ -617,10 +618,21 @@ class DeskTest(unittest.TestCase):
                                [(self.NOW + m, (present or {}).get(m, 60) if m in at else 0) for m in range(min(at), (max(at) if end is None else end) + 1)])
             cx.executemany("insert into input values ('h', ?, ?)", [(self.NOW + m, k) for m, k in keys])
             cx.executemany("insert into input_win values ('h', ?, 'game', 60)", [(self.NOW + m,) for m in games])
-            cx.executemany("insert into friction values (?, 0)", [(iso(m),) for m in friction])
+            cx.executemany("insert into friction(ts, retracted) values (?, 0)", [(iso(m),) for m in friction])
+            cx.executemany("insert into sent_prompts values (?1, ?1, ?2, ?3)", [(s, line, iso(m)) for s, line, m in sent])
+            cx.executemany("insert into friction values (null, 0, ?, ?, 'rebuke')", rebukes)
             cx.executemany("insert into typed_prompts values (?)", [(iso(m),) for m in prompts] + [(None,)])
             cx.commit(); cx.close()
             return md.lanes.Desk(db)
+
+    def test_each_prompt_counts_once_and_a_rebuke_marks_the_prompt_it_was_queued_as(self):
+        cx = sqlite3.connect(":memory:")
+        cx.executescript("create table friction(session_id, turn_index, type, retracted); create table sent_prompts(path, session_id, line, ts);")
+        self.assertEqual(md.lanes._sent(sqlite3.connect(":memory:")), [])  # a database from before the table
+        at = "2026-10-05T10:0%d:00Z"
+        cx.executemany("insert into sent_prompts values (?,?,?,?)", [("a", "a", 3, at % 0), ("a", "a", 9, at % 2), ("b", "b", 1, at % 1), ("fork", "f", 3, at % 0)])
+        cx.executemany("insert into friction values (?,?,?,?)", [("a", 7, "rebuke", 0), ("b", 1, "rebuke", 1), ("b", 1, "override", 0)])
+        self.assertEqual([(s, bad) for _, s, bad in md.lanes._sent(cx)], [("a", False), ("b", False), ("a", True)])
 
     def test_a_gap_over_the_break_length_ends_a_sitting(self):
         brk = md.lanes.BREAK
@@ -675,9 +687,12 @@ class DeskTest(unittest.TestCase):
 
     def test_every_chart_is_well_formed(self):
         import xml.etree.ElementTree as ET
-        d = self.desk([(-9000, 200), (-2000, 100), (-300, 90), (-60, 60)], keys=[(m, 50) for m in range(-9000, 0)], friction=(-50,), games=range(-2000, -1900))
+        d = self.desk([(-9000, 200), (-2000, 100), (-300, 90), (-60, 60)], keys=[(m, 50) for m in range(-9000, 0)], friction=(-50,), games=range(-2000, -1900),
+                      sent=[("a", 1, 0), ("b", 1, 0.1), ("a", 5, 0.2)], rebukes=[("a", 4)])
         svgs = re.findall(r"<svg.*?</svg>", md.lanes.sittings_html(d) + md.lanes.hours_html(d), re.S)
-        self.assertEqual(len(svgs), 4)
+        self.assertEqual(len(svgs), 5)
+        hops = next(s for s in svgs if "3 prompts across 2 sessions" in s)
+        self.assertEqual((hops.count("<circle"), hops.count(", a rebuke")), (2, 1))
         for s in svgs: ET.fromstring(s)
 
     def test_a_day_starts_at_eight(self):

@@ -592,7 +592,7 @@ class MetricsLiveTest(unittest.TestCase):
         def first(mark):
             return next((i + 1 for i, ln in enumerate(lines) if mark in ln), 0)
 
-        status_at, block_at, arch_at = first(" ⛁ "), first("⇢ "), first("📦")
+        status_at, block_at, arch_at = first(" ⛁ "), first("turn "), first("📦")
         w.t("both sections are present", "yes", "yes" if status_at and block_at and arch_at else "no")
         w.t("the block opens the message, no line in front of it", 1, status_at)
         w.t("the archival verdict renders after the block", "yes", "yes" if block_at < arch_at else "no")
@@ -1011,26 +1011,66 @@ class MetricsLiveTest(unittest.TestCase):
         tp9 = w.turn(S / "repo9.jsonl", 1000)
         stop24 = {"METRICS_STOP_HOUR": "24"}
         o9 = w.msg(w.hook(w.payload(tp9, "show9", repo9, "Stop"), "stop", show=True, env=stop24))
-        w.has("a clean tree still prints the turns line", "⇢ [0-9]+ ⚙ [0-9]+", o9)
+        w.has("a clean tree still prints the turns line", "turn [0-9]+ · [0-9]+ sessions? this hour", o9)
         w.hasnt("and says nothing about git state", "⎇", o9)
         w.has("the session's dollars lead line 1's numbers", "^\\S+ (\\$\u2007*[0-9]+\\.[0-9]{2}|\u2007*<\\$0\\.01) ⛁ ", o9)
         (repo9 / "scratch-file").touch()
         o9b = w.msg(w.hook(w.payload(tp9, "show9b", repo9, "Stop"), "stop", show=True, env=stop24))
-        w.has("a dirty tree appends git state to the same line", "⇢ [0-9]+ ⚙ [0-9]+ ⎇ 1~", o9b)
+        w.has("a dirty tree appends git state to the same line", "turn [0-9]+ · [0-9]+ sessions? this hour ⎇ 1~", o9b)
 
-        # --- 9b. the turns line is byte-identical to the jq it replaced.
-        def old_second(sid):
-            return subprocess.run(
-                ["jq", "-r", "-L", str(HOOKS),
-                 'include "lib-metrics-fmt"; turns + ((work // "") as $w | if $w == "" then "" else " " + $w end)',
-                 str(w.shard("live", sid, ".json"))], capture_output=True, text=True).stdout.rstrip("\n")
+        # --- 9b. the count: sessions typed in within the hour, agents' left out.
+        def count(sid, tp, event="UserPromptSubmit", prompt="hello"):
+            arg = "prompt" if event == "UserPromptSubmit" else "stop"
+            w.hook(w.payload(tp, sid, repo9, event, **({"prompt": prompt} if arg == "prompt" else {})), arg, env=stop24)
+            return sorted(w.read(w.sitf).get("recent") or {})
 
-        def rendered_second(m):
-            hit = re.search("⇢.*", m)
-            return hit.group(0) if hit else ""
+        now = int(time.time())
+        w.write(w.sitf, {"sitting_start": now - 60, "last_prompt": now - 60, "recent": {"old": now - 3601, "near": now - 3000}})
+        human = S / "human.jsonl"
+        human.write_text(Path(tp9).read_text() + '{"type":"user","timestamp":"2026-10-05T10:00:00Z","origin":{"kind":"human"},"message":{"role":"user","content":"hi"}}\n')
+        w.t("an hour-old session drops out, this one joins", ["me", "near"], count("me", human))
+        w.t("a Stop keeps a session a person typed in", ["me", "near"], count("me", human, "Stop"))
+        opener = S / "opener.jsonl"
+        opener.write_text('{"type":"user","message":{"role":"user","content":"hello"}}\n')
+        w.t("an agent's opener counts while nothing says who sent it", ["agent", "me", "near"], count("agent", opener))
+        w.t("and leaves at its first Stop", ["me", "near"], count("agent", tp9, "Stop"))
+        w.t("and its next prompt does not bring it back", ["me", "near"], count("agent", tp9))
+        turn = w.nag_field("me", "turns")
+        for tail in ("", "\n<side-sessions-event>\nIt finished.</side-sessions-event>"):
+            notice = "<system-reminder>\nmerged</system-reminder>" + tail
+            w.t("an app notice is not typing", ["me", "near"], count("note", human, prompt=notice))
+            count("me", human, prompt=notice)
+            w.t("nor is it a turn", turn, w.nag_field("me", "turns"))
+        count("me", human, prompt=notice + "\nand this")
+        w.t("typing beside a notice is", turn + 1, w.nag_field("me", "turns"))
 
-        w.t("clean tree: turns line matches the jq it replaced", old_second("show9"), rendered_second(o9))
-        w.t("dirty tree: turns line matches the jq it replaced", old_second("show9b"), rendered_second(o9b))
+        # --- 9c. a desktop chat's opener fires before its transcript exists.
+        desk = S / "desk.jsonl"
+        w.t("an opener with no transcript yet records nothing", ["me", "near"], count("desk", desk))
+
+        def person(ago):
+            return json.dumps({"type": "user", "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - ago)),
+                               "origin": {"kind": "human"}, "message": {"role": "user", "content": "hi"}},
+                              separators=(",", ":")) + "\n"
+
+        desk.write_text(person(4000) + Path(tp9).read_text())
+        w.t("a prompt over an hour old does not join at Stop", ["me", "near"], count("late", desk, "Stop"))
+        desk.write_text(person(120) + Path(tp9).read_text())
+        for ev, arg in (("PostToolUse", "posttooluse"), ("Stop", "stop")):
+            m = w.msg(w.hook(w.payload(desk, f"desk{arg}", repo9, ev), arg, show=True, env=stop24))
+            w.has(f"the first turn's {ev} counts the opener", "(?m)^turn 1 · [34] sessions this hour", m)
+            w.t(f"{ev} joins at the prompt's time, not its own", now - 120, w.read(w.sitf)["recent"].get(f"desk{arg}"))
+        bot = S / "bot.jsonl"
+        bot.write_text(Path(tp9).read_text())
+        w.hook(w.payload(bot, "bot", repo9, "PostToolUse"), "posttooluse", env=stop24)
+        bot.write_text(person(60) + Path(tp9).read_text())
+        w.hook(w.payload(bot, "bot", repo9, "PostToolUse"), "posttooluse", env=stop24)
+        w.t("a settled agent session's transcript is not read again on a tool call", None, w.read(w.sitf)["recent"].get("bot"))
+        w.hook(w.payload(bot, "bot", repo9, "Stop"), "stop", env=stop24)
+        w.t("a person who types in it later joins at Stop", now - 60, w.read(w.sitf)["recent"].get("bot"))
+        m = w.msg(w.hook(w.payload(desk, "deskstop", repo9, "UserPromptSubmit", prompt="/curia x"), "prompt", show=True, env=stop24))
+        w.has("a curia's turn is numbered from the opener", "(?m)^🏛 turn 2$", m)
+        w.has("and the last line gives the same number", "(?m)^turn 2 · ", m)
         return self.done(w)
 
     # --- 10. the block survives $OUT being deleted mid-run -----------------------

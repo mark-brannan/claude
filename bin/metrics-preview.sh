@@ -10,15 +10,16 @@
 # It drives the real scripts rather than reproducing their jq. An earlier
 # version reimplemented both layouts, which meant the tool built to catch
 # drift was itself a third copy that could drift. If you find yourself
-# writing a layout in here, put it in `lib-metrics-fmt.jq` instead and call
-# it from all three.
+# writing a layout in here, put it in that readout's own home instead:
+# `lib-metrics-fmt.jq` for the row, `metrics_format.py` and `metrics-live.py`
+# for the block.
 #
 # Checks, in order:
 #   compile   the shared module parses at all
 #   silent    the two paths that must print nothing still print nothing --
 #             `prompt` (the model would read it) and a non-git Bash command
 #             (the jq pass is too expensive to run after `ls`)
-#   block     the two-line event block, once per event type
+#   block     the event block, up to four lines, once per event type
 #   row       the statusline row
 #   friction  session-metrics.jq's friction counts against the two fixtures
 #             in .claude/hooks/fixtures/ -- see the spec that number is
