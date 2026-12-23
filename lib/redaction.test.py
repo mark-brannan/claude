@@ -4,8 +4,10 @@
 import os
 import sys
 import unittest
+import warnings
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import redaction  # noqa: E402
 from redaction import redact  # noqa: E402
 
 BEGIN, END = ("-----%s RSA PRIVATE KEY-----" % w for w in ("BEGIN", "END"))
@@ -21,10 +23,39 @@ class Redact(unittest.TestCase):
     def test_named_values_and_tokens(self):
         value = "abcdef" + "123456789"
         for text, want in ((f"password: {value}", "password: [redacted]"), (f"api_{'key'}={value} set", "api_key=[redacted] set"),
-                           (f"Bearer {value}{value}", "Bearer [redacted]"), (f"gh{'p'}_{value * 2}", "[redacted]"),
+                           (f"Bearer {value}{value}", "Bearer [redacted]"), (f"sk-{'ant'}-oat01-{value}_{value}", "[redacted]"),
                            ("the key is under the mat", "the key is under the mat")):
             with self.subTest(want):
                 self.assertEqual(redact(text), want)
+
+    def test_a_token_gitleaks_knows_goes_wherever_it_sits_in_a_sentence(self):
+        run = "k3Zq9XvB7mWf2LrT8sNc4HpD6yGj1QaE5uRo0iVx"
+        for token in ("gh" + "p_" + run[:36], "npm" + "_" + run[:36], "gl" + "pat-" + run[:20], "sk" + "_live_" + run[:30]):
+            for text in ("%s", "it is %s.", "use (%s), then stop", 'token "%s"; done'):
+                with self.subTest(text % token[:6]):
+                    self.assertEqual(redact(text % token), text % "[redacted]")
+
+    def test_what_gitleaks_allows_stays(self):
+        for text in ("api_key_name = session-start-continuity-2", "AK" + "IAIOSFODNN7EXAMPLE"):
+            with self.subTest(text):
+                self.assertEqual(redact(text), text)
+
+
+class Rules(unittest.TestCase):
+    def test_every_rule_compiles_here_without_a_warning(self):
+        rules, _ = redaction.load()
+        self.assertGreater(len(rules), 200)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            for rule in rules:
+                with self.subTest(rule["id"]):
+                    redaction.compiled(rule["regex"])
+
+    def test_go_syntax_becomes_python(self):
+        for go, python in ((r"p8e-(?i)[a-z]{3}", r"p8e-(?i:[a-z]{3})"), (r"(a(?i)b|c)d", r"(a(?i:b)|(?i:c))d"),
+                           (r"[(?i)]\((?i)x", r"[(?i)]\((?i:x)"), (r"[[:alnum:]]\z", r"[a-zA-Z0-9]\Z")):
+            with self.subTest(go):
+                self.assertEqual(redaction.to_python(go), python)
 
 
 if __name__ == "__main__":
