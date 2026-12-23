@@ -39,28 +39,16 @@ project-specific facts belong in that project's own CLAUDE.md.
   `pull_request`), every change goes through a PR, however small; the
   ruleset's bypass is mine, never yours. If GitHub can't answer (an
   error or no token; an empty list is an answer) and the repo's own
-  instructions don't say, ask me. Otherwise work on main by default,
-  without asking: commit straight to main in small, verified commits,
-  pushed early and often, unless one of these triggers:
-  - **Explicit phrase** — I say "make this a feature," "make this a
-    branch," or "this needs review." Skip the metric check; branch
-    immediately.
-  - **Metric threshold crossed** (placeholders, tune later): **>50 lines
-    of code changed** (excluding docs), **>200 lines of docs changed**,
-    **session >100k tokens**, or **session >30 min wall clock**.
-
-  In a repo that allows it, everything else — small fixes, doc edits,
-  config tweaks — goes straight to main, no branch, no asking. Branching
-  by default is the failure mode here, not landing on main.
-
-  When a branch *is* warranted: push it and open the PR yourself, as
-  early as the work is worth looking at — local checks need not have
-  finished. Never wait to be asked, never leave a pushed branch without a
-  PR. Draft or ready, reviewer or none, is yours to judge; `pr-blockers`
-  printing nothing, with every condition I set on it met, is what says it
-  is finished. A branch opened this way ends only one way: merged via PR,
-  never folded back to main and deleted.
-
+  instructions don't say, ask me. In a repo that doesn't require one,
+  commit straight to main in small, verified commits, pushed early and
+  often, without asking, unless I say "make this a feature", "make this
+  a branch" or "this needs review", or one of these provisional
+  thresholds is crossed: 50 lines of code, 200 lines of docs, 100k
+  tokens of session, 30 minutes.
+- **A branch you push gets its PR from you,** as early as the work is worth
+  looking at, without waiting to be asked; local checks need not have
+  finished. Draft or ready, reviewer or none, is yours to judge. It ends
+  only one way: merged via PR, never folded back to main and deleted.
 - **One idea, one PR.** A PR is where an idea gets worked out. Every
   iteration on it lands there until it merges, however many sessions work
   on it, in turn or at once: specs from one, drawings from another. Before
@@ -72,37 +60,20 @@ project-specific facts belong in that project's own CLAUDE.md.
   on an idea that has one is a stacked PR, and that is for software repos
   with deep CI. Anywhere else, ask me before opening it.
 
-- **Cloud sessions: a pre-assigned `claude/*` branch name is not, by
-  itself, a decision to branch.** Apply the rule above as normal — if
-  nothing crosses a trigger, still land the work with
-  `git push origin HEAD:main`, pushed early and often, rather than
-  treating the assigned name as the destination. The cloud harness's own
-  line, "after pushing, create a draft pull request", does not govern
-  work that lands on main: no PR, draft or otherwise. When a branch is
-  warranted, the PR opens ready, not draft. In the state repo
-  (`config.json` names it) no PR for ordinary state, since a PR there
-  is how state gets stranded; the Stop hook pushes it to main itself. A
-  one-off that truly needs a PR there waits for my consent, asked before
-  the branch is pushed. This does **not** apply
-  when a session's own task instructions separately name one specific
-  branch and say to stay on it — that instruction is for that session only
-  and takes precedence; finish that branch with a PR as usual. A merged
-  branch now cleans itself up with no git command from any session, so the
-  rule holds because below-branch-threshold work doesn't need a PR at all
-  — not because an unmerged branch would get stuck.
-
+- **Cloud sessions: a pre-assigned `claude/*` branch name is not a decision
+  to branch.** The rule above decides, over the cloud harness's own
+  "create a draft pull request". Work that belongs on main lands with
+  `git push origin HEAD:main` and no PR; where a branch is warranted, its
+  PR opens ready, not draft. A session whose task instructions name one
+  branch and say to stay on it stays there, and finishes with a PR.
+- **No PR in the state repo** (`config.json` names it): the Stop hook pushes
+  its state to main, and a PR there strands it. A one-off that truly needs
+  one waits for my consent, asked before the branch is pushed.
 - **Branch cleanup: merged means deleted.** Keep "Automatically delete head
-  branches" ticked on every repo so the common case needs no sweep — this
-  is the actual fix for the stale-branch pileups that used to force manual
-  sweeps. Beyond that, a branch whose commits are all ancestors of `main`
-  is garbage — delete it on sight, no ceremony, no asking. A branch with
-  commits *not* in main is real unlanded work: don't delete it, surface it
-  to the user instead. Cloud sessions often can't delete remote branches
-  themselves (`git push --delete` is blocked by the auto-mode classifier
-  and there is no MCP equivalent) — but that only still matters for this
-  narrower leftover case, since a normal PR merge no longer needs it at
-  all. From a cloud session facing that narrower case, just list what
-  should go; the sweep is a nucbox job.
+  branches" ticked on every repo. A branch whose commits are all ancestors
+  of `main` is garbage: delete it on sight, no asking. One with commits not
+  in main is unlanded work: surface it, never delete it. A cloud session
+  can't delete remote branches; it lists what should go.
 
 ## PR ownership
 
@@ -355,22 +326,12 @@ not inert data.
 
 ## Our own workflows and actions
 
-- **Call our own reusable workflows and composite actions at the tip of
-  `main`, never a SHA or a version tag.** `uses:
-  mark-brannan/.github/.github/workflows/<name>.yml@main`, and the same for
-  `.github/actions/<name>@main`. One copy to fix is the whole point of
-  putting them in `mark-brannan/.github`: a pin means a fix there does not
-  reach the repo that needs it until someone remembers to re-pin, across a
-  dozen repos, which nobody does. (2026-09-14)
-- The supply-chain argument for pinning is about code we do not control.
-  These are the user's own repos under the user's own account, already
-  covered by the same branch protection as everything else, so the pin buys
-  a guarantee that was not missing and costs the fleet-wide fix.
-- **Third-party actions are the opposite** and keep their pins —
-  `actions/checkout@v7` and friends stay as the upstream publishes them.
-- If a shared workflow ever needs to change in a way callers cannot absorb,
-  the fix is to keep it backward-compatible or to change the callers, not to
-  strand them on an old ref.
+- **Call our own reusable workflows and composite actions at `@main`,** never
+  a SHA or a version tag: a pin keeps a fix from reaching the repos that
+  need it. A shared workflow stays backward-compatible, or its callers
+  change with it; none is left on an old ref.
+- **Third-party actions keep their pins,** as the upstream publishes them
+  (`actions/checkout@v7`).
 
 ## Provisional until decided
 
@@ -384,9 +345,6 @@ not inert data.
   of it. A link stays true; a summary rots and then lies with authority.
 - **On something provisional, the default recommendation is "decide it or
   harden it,"** never "close the question because working code exists."
-- Scar, 2026-09-01: on dotfiles #60, an explicitly fast v1, I recommended
-  closing #59 and deleting its policy file — twice treating what shipped
-  first as what was intended.
 
 ## Comments and docs
 
@@ -417,19 +375,15 @@ not inert data.
 
 ## Publishing
 
-- **Run `npm-publish-bg`, not `npm publish`.** Same arguments, same
-  directory. My npm account uses browser 2FA with a passkey, so a publish
-  waits on an approval URL, and that URL is redacted from your tool result
-  before you see it: a plain publish stalls on an approval nobody was told
-  about. `npm-publish-bg` runs the publish detached and sends the URL to me
-  directly (browser, notification, terminal); I approve in my browser. You
-  never see it, by design. Don't ask me for it or try to print it, and never
-  ask me for an authenticator code or pass `--otp`. It returns a pid, a
-  logfile and the channels that took the URL; tail the log, confirm with
-  `npm view <pkg> dist-tags`. If no channel took it, tell me to `cat` the
-  log in my own terminal. `npm publish --dry-run` needs no approval and runs
-  plain. `~/.claude/hooks/npm-publish-auth.py` denies a bare `npm publish`
-  and says so. That's the guard working, not something to route around.
+- **Run `npm-publish-bg`, not `npm publish`:** same arguments, same
+  directory. It sends the browser-approval URL to me by browser,
+  notification and terminal; you never see it.
+  Don't ask me for it or try to print it, and never ask me for an
+  authenticator code or pass `--otp`. Tail the log it names, and confirm
+  with `npm view <pkg> dist-tags`. If no channel took the URL, tell me to
+  `cat` the log in my own terminal. `npm publish --dry-run` runs plain.
+  Guard: `~/.claude/hooks/npm-publish-auth.py`; its denial is it working,
+  not something to route around.
 - **A new package's first publish is mine, from the CLI.** Trusted-publisher
   CI can't create a name that doesn't exist yet, and npm reports that as
   E404 on the `PUT`, not 403. Don't edit the workflow; run `/npm-first-publish`
@@ -465,27 +419,13 @@ not inert data.
 
 ## Screenshots and Playwright
 
-- **Every browser launch defaults to a light background unless told
-  otherwise, and that default is per-invocation** — a repo's checked-in
-  capture script can hardcode `colorScheme: 'dark'` and still leave every
-  ad-hoc Playwright script (a throwaway `chromium.launch()` to eyeball
-  something) unset, because nothing carries the setting forward. That's why
-  "always use dark" corrections don't stick: each new script is a fresh
-  default, not a continuation of the last one.
-- **So set it explicitly, every time, in the script itself** — not as a
-  one-off correction. `newContext({ colorScheme: 'dark' })` (or
-  `page.emulateMedia({ colorScheme: 'dark' })` if reusing a context), before
-  `goto`. Do this whether the script is a permanent repo asset or a
-  five-line throwaway.
-- Exception: the page being captured has no dark mode at all (a vendor admin
-  UI, a light-only third-party page). Then light is correct — say so in a
-  comment so the choice reads as deliberate, not missed.
-- If a project's own capture tooling already threads a `--theme`/`theme:`
-  option (check for one before adding a flag), pass dark through that
-  instead of hardcoding — see this repo's
-  [scripts/screenshots/capture.mjs](scripts/screenshots/capture.mjs) and
-  [scripts/screenshots/states.mjs](scripts/screenshots/states.mjs) for the
-  pattern.
+- **Set `colorScheme: 'dark'` in every script that opens a page,** throwaway
+  ones included: `newContext({ colorScheme: 'dark' })`, or
+  `page.emulateMedia` on a context you reuse, before `goto`. The default is
+  light, and nothing carries the setting from one script to the next.
+- Where a project's capture tooling already takes a theme option, pass dark
+  through that.
+- Exception: a page with no dark mode. Say so in a comment.
 
 ## Verification
 
@@ -496,53 +436,30 @@ not inert data.
 - Dry-run flags are not always dry. `make -n` executes recursive `$(MAKE)`
   lines for real. Read the file instead of trusting the flag.
 - **A PR merging is not the fix landing, for anything published as a
-  package.** "Done" means the release workflow completed and the registry
-  reflects it — check `npm view <pkg> dist-tags` (or the equivalent for the
-  registry in play), don't infer publish from a merged PR or a green
-  release-please run. In the gap between merge and publish, label the issue
-  (e.g. `blocked`) or leave a comment saying what it's waiting on, rather
-  than closing early or leaving it ambiguous. Scar: 2026-09-08,
-  colregs-engine#32 — closed on PR merge, reopened three minutes later
-  because `npm view colregs dist-tags` still showed the pre-fix version.
+  package.** Done means the release workflow completed and the registry
+  shows it: check `npm view <pkg> dist-tags`, or that registry's equivalent.
+  Between merge and publish, label the issue (`blocked`) or comment what it
+  waits on; don't close it early.
 
 ## Cost
 
-- **One action per Bash call; never chain what a gate might refuse.** A
-  permission rule matches a whole command, and the gates that read it through
-  languette's `scan` judge every segment of a chain with ambiguity resolving
-  toward deny.
-  So one refused segment kills the whole call, and the retry re-emits every
-  other segment with it. `git fetch && git rebase && git diff` is one block
-  plus a full re-send; as three calls it is three allowlist hits. Reads are
-  not exempt — they are the usual casualties, dragged down by a write they
-  were stapled to. Measured 2026-09-16 over 1334 blocked Bash calls
-  (`state/global/metrics/blocked/`): 919 (69%) were chains, and `git status`
-  and `git log` were blocked 176 times between them purely as passengers.
-- **A gate that redirects needs a small thing to redirect.** These hooks are
-  meant to send the work down a better path, not just refuse it; a redirect
-  landing on a five-command chain can't say which part to change, and costs
-  the whole chain to act on. Keep the call small enough that the hook's
-  reason is the next action.
-- **Don't paste a bulk allowlist to quiet the prompts.** Rules get proposed
-  in tables by frequency, which measures nothing about whether the rule is
-  safe or even load-bearing. Scar: 2026-09-16, a four-row table covering
-  4 of 1334 blocks — two rows already live at user scope, and
-  `Bash(gh api repos/*/contents/*)` labelled read-only while its trailing
-  `*` matched `-X DELETE` and every `-f` (which flips `gh api` to POST).
-  Write `*` only after the subcommand: Claude Code warns that a wildcard
-  before it, as in `Bash(git *)`, also approves injected `-c`/`--exec-path`,
-  which run arbitrary commands.
-- **Don't switch model or `/effort` mid-session** — pick both at start; a
-  switch at ~50k context recomputes 65-100% of it (measured,
-  `.claude/docs/token-budget.md`).
+- **One action per Bash call; never chain what a gate might refuse.** The
+  gates judge every segment of a chain, so one refused segment kills the
+  whole call and the retry re-sends the rest. Reads are not exempt: they
+  are the usual casualties, stapled to a write. A small call also lets the
+  gate's reason be your next action.
+- **Don't paste a bulk allowlist to quiet the prompts.** How often a command
+  runs says nothing about whether its rule is safe: a trailing `*` on
+  `gh api` also matches `-X DELETE`. Write `*` only after the subcommand;
+  before it, as in `Bash(git *)`, it also approves injected `-c` and
+  `--exec-path`, which run arbitrary commands.
+- **Don't switch model or `/effort` mid-session;** pick both at start. A
+  switch at ~50k context recomputes 65-100% of it (`docs/token-budget.md`
+  in mark-brannan/claude).
 - **A classifier denial is a stop and a report, not a prompt to reach the
-  same outcome another way.** The classifier reads the transcript, not just
-  the one command, so a second route to an already-denied outcome gets
-  denied too, under a different label, and can cascade into denying plain
-  reads. Report what was denied and why; the workaround is the user's call.
-  Scar: 2026-09-22, colregs-engine PR #138 — three different pushes at the
-  same denied outcome (branch rename, detach, plain refspec), three denial
-  labels, then reads started failing.
+  same outcome another way.** It reads the transcript, so a second route is
+  denied too, and can cascade into denying plain reads. Report what was
+  denied and why; the workaround is my call.
 
 ## Tests
 
