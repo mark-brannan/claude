@@ -19,7 +19,13 @@ READMEs say where things are and how to view them; they do not define.
 | Touch | One typed prompt. |
 | Typed-prompt series | One row per typed prompt: transcript, session, time and counts; same scan as the typing totals. |
 | Headless session | A session with zero typed prompts. |
-| Keyboard hours | Sum of each session's `human_seconds`, as recorded by the Stop hook. |
+| Sitting | Minutes the desk radar saw you for 30 seconds or more, joined across gaps of up to 5 minutes. One under 5 minutes counts in the hours and is not drawn. |
+| Desk day | 8am to 8am Pacific, so a late night stays whole. |
+| Keys | Key presses ActivityWatch counted, in every app on every computer that exports them. Session logs never add to them. |
+| Incomplete keys | A sitting in which three or more prompts were sent and no computer recorded a key near them. Shown as +?. |
+| Game time | Minutes with a game in front for 30 seconds or more. Counted in every total and drawn in its own colour. |
+| Friction | Friction events in the session logs, less the retracted ones. |
+| Keyboard hours | Sum of each session's `human_seconds`, as recorded by the Stop hook: the pause before each queued prompt, two minutes at most. Far below the hours at the desk. |
 | Agent hours | Sum of each session's `agent_seconds`, as recorded by the Stop hook. |
 | Day of a session | The UTC date of its `started_at`. |
 | Day of a typed prompt | The date of the first typed prompt in its transcript; a transcript is never split across days. |
@@ -47,7 +53,7 @@ READMEs say where things are and how to view them; they do not define.
 ## Windows
 
 Daily series cover the last 56 days (`--days`, minimum 14). Weekly series
-cover the whole record. Every tile compares the last 7 days with the 7 before.
+cover the whole record. Every tile compares the last 7 days with the 7 before; a figure from the radar is compared only with a week the radar knew 80% of.
 Open-work tiles compare today with 7 days ago.
 Repo figures read `main` as it stood at the end of each week for weekly series, and as it
 stands now for the current week. Tiles and tables count back from now: 7 and 28 days
@@ -61,18 +67,32 @@ The page opens on one card per aim, each the last 7 days against the 7 before, w
 such windows as a trend line. Each card opens the tab that holds its charts. A card with no
 wanted direction keeps its delta grey.
 
-Beside the cards, one time axis answers how long I sit at the computer and how much I toil
-there: keystrokes and time at the desk share a chart, and time sitting is drawn against time
-since the last break at the keyboard.
+Beside the cards, the page answers what time at the desk costs, in three ranges at once. Each
+range asks its own question, so each has its own shape; there is no range to pick.
+
+| Range | Question | Shape |
+|---|---|---|
+| This sitting | How long have I been here, and what has it taken? | Three numbers: time, keys, friction |
+| Today | What does each sitting cost? | Time, keys and friction overlaid, climbing from zero when you sit down, each scaled to its own highest today |
+| This week | Which sittings were the long ones? | The same three in separate lanes on one clock, a tooth per sitting |
+| Four weeks | Better or worse? | A bar per desk day, with the average of each seven days |
+
+Lines are overlaid over a short span and split over a long one, after Javed, McDonnel and Elmqvist,
+[Graphical Perception of Multiple Time Series](https://cs.au.dk/~elm/pdf/multilinevis.pdf) (2010).
+
+The radar is the only source for sitting. Where it was down the chart says so and nothing is filled
+in. A game may run off the top of a keys chart, its value labelled, so it does not flatten the typing.
+
+Sessions running at once, by hour, have a chart of their own.
 
 | Aim | Card | Formula | Wanted | Tab |
 |---|---|---|---|---|
-| Your time | hours at the keyboard, 7d | sum `human_seconds` / 3600 | down | Your time |
-| Smoothness | friction per keyboard hour, 7d | sum `fr_total` / keyboard hours | down | Decisions & friction |
-| Decision load | decisions per keyboard hour, 7d | sum `dec_total` / keyboard hours | none | Decisions & friction |
+| Sitting | hours at the desk, 7d | radar seconds / 3600; the part in games named | down | Your time |
+| Typing | keys typed in every app, 7d | keys; the part in games named | down | Your time |
+| Smoothness | friction per hour at the desk, 7d | friction while the radar knew where you were / desk hours outside games | down | Decisions & friction |
+| Decision load | decisions per hour at the desk, 7d | same, for decisions | none | Decisions & friction |
 | Waiting on you | board cards owned by you, today | open cards owned `human-ruling` or `human-click` | down | Decisions & friction |
 | What lands | PRs merged, 7d | PRs with `merged_at` in window | none | Work landed |
-| Your words | words you typed per merged PR, 7d | typed words / PRs merged, same window | down | Work landed |
 | Cost | API-equivalent $, 7d | sum of session `cost_usd` | down | Cost |
 | GitHub API | highest share of an hourly budget, 7d | max over budgets of used / limit | down | GitHub API |
 
@@ -86,7 +106,7 @@ Delta colour: green when the change moves in the wanted direction.
 |---|---|---|---|
 | sessions, 7d | count of sessions started in window | up | How much work is being started? |
 | of them headless, 7d | sessions with zero typed prompts | up | How much runs without me? |
-| hours at the keyboard, 7d | sum `human_seconds` / 3600 | down | How much of my time does it cost? |
+| hours writing to agents (session logs), 7d | sum `human_seconds` / 3600 | down | How much of my time does it cost? |
 | agent hours, 7d | sum `agent_seconds` / 3600 | up | How much work happens unattended? |
 | prompts typed, 7d | sum of typed prompts | down | How often must I intervene? |
 | words typed, 7d | sum of whitespace-split words in typed text | down | How much must I say? |
@@ -123,12 +143,11 @@ history is complete. Board cards start when the item store did.
 
 ### At the desk (tab: Your time)
 
-Days here are Pacific, not UTC. Typing is a minute at 20+ keys on a computer that exports them.
+Desk days, 8am to 8am Pacific.
 
 | Chart | Formula | Question |
 |---|---|---|
-| Hours at the desk per day (radar) | at-desk seconds / 3600, split by typing or not | How long do I sit at the computer, and how much of it is toil? |
-| When you were at the desk | at-desk share of each quarter hour, last 14 days | When do I sit, and for how long at a stretch? |
+| When you were at the desk | sittings by the clock for 14 desk days, keys each half hour, friction | What are my habits? |
 
 ### Sessions (tab: Your time)
 
@@ -178,9 +197,9 @@ look, not a verdict.
 
 | Chart | Formula | Question |
 |---|---|---|
-| Hours per day: keyboard vs active input vs present vs at desk | keyboard hours; minutes at 20+ keys; present / 3600; at desk / 3600 | How much of my time at the desk is at the keyboard? |
-| Keys per day: inside a session vs outside | key presses in minutes between a session's start and end on its host; the rest | How much of my typing goes to Claude? |
-| Present hours per day, by foreground app | window seconds per category x present share of the minute / 3600; claude, terminal, github, browser, other | What is in front of me while I am there? |
+| Hours per day: writing to agents vs active input vs present vs at desk | keyboard hours; minutes at 20+ keys; present / 3600; at desk / 3600 | How much of my time at the desk is at the keyboard? |
+| Keys per day, by the app in front | keys of each minute, given to the app longest in front that minute | What am I typing into? |
+| Present hours per day, by foreground app | window seconds per category x present share of the minute / 3600; claude, terminal, github, browser, game, other | What is in front of me while I am there? |
 | Clicks per day | mouse clicks | How much pointing? |
 
 A day with no radar minute is a gap.

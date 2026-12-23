@@ -52,6 +52,7 @@ CATEGORIES = [
     (r"discord|slack|teams|zoom|messages|whatsapp|signal|telegram|mail|outlook", None, "chat"),
     (r"evernote|obsidian|notion|onenote|notes", None, "notes"),
     (r"spotify|music|vlc|netflix", None, "media"),
+    (r"terraria", None, "game"),  # by name: nothing tells a game's window from any other app's
     (r"explorer|finder|searchhost|shellexperiencehost|startmenuexperiencehost|lockapp|"
      r"loginwindow|dwm|taskmgr|systemsettings|openwith|dock|spotlight", None, "system"),
 ]

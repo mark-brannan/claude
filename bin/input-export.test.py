@@ -92,6 +92,7 @@ class Aggregate(unittest.TestCase):
         self.assertEqual(ie.category("SearchHost.exe", ""), "system")  # "arc" is not a browser here
         self.assertEqual(ie.category("Google Chrome", "news"), "browser")
         self.assertEqual(ie.category("iTerm2", ""), "terminal")
+        self.assertEqual(ie.category("Terraria.exe", "Terraria: a title"), "game")
         self.assertEqual(ie.category("Mystery.exe", ""), "other")
 
 class Export(unittest.TestCase):
