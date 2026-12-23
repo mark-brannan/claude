@@ -537,6 +537,8 @@ class Hook:
         sit = obj(read_json(self.sitf, "sitting"))
         self.sit_start = num(sit.get("sitting_start"))
         self.last_prompt = num(sit.get("last_prompt"))
+        # {session id: when you last typed in it}, the last hour's.
+        self.recent = {s: num(t) for s, t in obj(sit.get("recent")).items() if self.now_ts - num(t) < HOUR}
         self.quiet_until = num(sit.get("quiet_until"))
         # bed_asked_eve: the local date of the evening the question was put;
         # bed_at: the epoch it was answered with, 0 until then.
@@ -565,7 +567,8 @@ class Hook:
         self.m_sit_said = num(nag.get("model_sitting_said"), self.m_sit_at)
         self.m_ctx_tools = num(nag.get("model_context_tools"))
         self.m_ctx_hushed = num(nag.get("model_context_hushed"))
-        # -1: a nag file from before the count existed, seeded by count_turn.
+        # -1: a nag file from before the count existed, or a desktop
+        # chat whose opener came before its transcript; settle_prompts or count_turn seeds it.
         self.turns = num(nag.get("turns"), -1)
         self.bed_warn_at = num(nag.get("bed_warn_at"))
         self.bed_past_at = num(nag.get("bed_past_at"))
@@ -599,7 +602,7 @@ class Hook:
         write_atomic(self.sitf, pretty({
             "sitting_start": self.sit_start, "last_prompt": self.last_prompt,
             "quiet_until": self.quiet_until, "bed_asked_eve": self.bed_asked_eve,
-            "bed_at": self.bed_at,
+            "bed_at": self.bed_at, "recent": self.recent,
             "last_prompt_local": at(self.last_prompt, PACIFIC).strftime("%Y-%m-%d %H:%M %Z"),
             "last_session_id": self.sid, "last_repo": self.work_repo,
             "last_branch": self.work_branch, "last_worktree_slug": slug,
@@ -970,6 +973,8 @@ class Hook:
         elif self.event == "stop":
             self.stamp_time_last([self.crossf] if os.path.isfile(self.crossf) else [],
                                  self.last_prompt, self.sit_start)
+        if self.event in ("stop", "subagentstop", "posttooluse"):
+            soft("recent", self.settle_prompts)
         self.sit_quiet = self.quiet_until > self.now_ts
 
         sess = obj(self.metrics.get("session"))
@@ -1013,11 +1018,47 @@ class Hook:
         here as it arrives, since the transcript may not hold it yet. Shown in
         a curia sitting, and on the `/curia` prompt that opens one, which
         arrives before the skill writes LIVE."""
+        if self.prompt.strip() and not SYSTEM_NOTE.sub("", self.prompt).strip():
+            return  # an app notice, not typing
         if self.turns < 0:
             self.turns = num(obj(self.metrics.get("session")).get("user_turns")) if os.path.isfile(self.nagf) else 0
         self.turns += 1
         if self.curia_live or re.match(r"\s*/curia\s+\S", self.prompt):
             self.sys_lines.append(f"🏛 turn {self.turns}")
+
+    def settle_prompts(self):
+        """The prompt event can't say who sent an opener, and for a desktop chat's
+        it comes before the transcript exists, so nothing is counted then. The
+        transcript settles both: the turn number starts from the prompts a person
+        sent, a chat a person typed in joins the count at the time of the last
+        one, and at Stop one nobody typed in leaves it. Only the map is
+        rewritten: a prompt elsewhere may have wound the clock since load_state
+        read the file."""
+        if self.event != "stop" and self.turns >= 0:
+            return  # settled: a long transcript is not read again on every tool call
+        sent, replied = who_sent(self.tp)
+        if sent is None:
+            return
+        if self.turns < 0 and (sent or replied):
+            self.turns = len(sent)
+        if sent and self.sid not in self.recent and self.now_ts - sent[-1] < HOUR:
+            self.recent[self.sid] = sent[-1]
+        elif not sent and self.event == "stop" and self.sid in self.recent:
+            del self.recent[self.sid]
+        else:
+            return
+        sit = obj(read_json(self.sitf, "sitting"))
+        recent = sit["recent"] = obj(sit.get("recent"))
+        recent.pop(self.sid, None)
+        if self.sid in self.recent:
+            recent[self.sid] = self.recent[self.sid]
+        os.makedirs(os.path.dirname(self.sitf), exist_ok=True)
+        write_atomic(self.sitf, pretty(sit))
+
+    def agent_driven(self):
+        """True once the model has replied in a transcript no person has typed in."""
+        sent, replied = who_sent(self.tp)
+        return replied and not sent
 
     def wind_clock(self):
         """The sitting clock is wound by prompts and nothing else: a Stop fires
@@ -1031,6 +1072,8 @@ class Hook:
             self.sit_start = self.now_ts
             self.time_line = 0
         self.last_prompt = self.now_ts
+        if (SYSTEM_NOTE.sub("", self.prompt).strip() or not self.prompt.strip()) and not self.agent_driven():
+            self.recent[self.sid] = self.now_ts
         if self.sit_start <= 0:
             self.sit_start = self.now_ts
         self.tl_sitting = self.sit_start
@@ -1404,8 +1447,9 @@ class Hook:
             runs.append(f"{'⛔' * fib_rungs(blocked)}(x{blocked})")
         if runs:
             lines.append(" ".join(runs))
-        lines.append(fmt_lines(num(sess.get("user_turns")), num(sess.get("tool_calls")),
-                               self.ncommits, self.dirty, self.unpushed))
+        work = metrics_format.fmt_work(self.ncommits, self.dirty, self.unpushed)
+        turns = self.turns if self.turns >= 0 else num(sess.get("user_turns"))
+        lines.append(metrics_format.fmt_juggle(turns, len(self.recent)) + (f" {work}" if work else ""))
         return "\n".join(lines)
 
     def block_v1(self):
@@ -1458,6 +1502,41 @@ class Hook:
 
 # ------------------------------------------------------------------- helpers
 _PUNCT_SPACE = re.escape(string.punctuation) + r" \t\n\r\f\v"
+
+
+HOUR = 3600
+SYSTEM_NOTE = re.compile(r"<(system-reminder|side-sessions-event)>.*?</\1>", re.S)
+
+
+def who_sent(transcript):
+    """([the epoch of each prompt the harness marks human], whether the model has
+    replied); (None, False) when the transcript can't be read."""
+    sent, replied = [], False
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                replied = replied or '"type":"assistant"' in ln
+                if '"kind":"human"' not in ln or '"isSidechain":true' in ln:
+                    continue
+                try:
+                    d = json.loads(ln)
+                except ValueError:
+                    continue  # the last line, still being written
+                if not isinstance(d, dict):
+                    continue
+                # Same filter as sent_prompts in bin/metrics-db.
+                rec = d.get("attachment") if d.get("type") == "attachment" else d
+                if not isinstance(rec, dict) or d.get("isMeta") or rec.get("type") not in ("user", "queued_command"):
+                    continue
+                origin = rec.get("origin")
+                if isinstance(origin, dict) and origin.get("kind") == "human" and d.get("timestamp"):
+                    try:
+                        sent.append(stamp_epoch(text(d.get("timestamp"))))
+                    except ValueError:
+                        pass
+    except OSError:
+        return None, False
+    return sent, replied
 
 
 def typed(prompt):

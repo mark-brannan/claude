@@ -420,6 +420,19 @@ class TypingTest(FixtureTest):
         self.assertEqual((sum(r[1] for r in rows), sum(r[2] for r in rows), sum(r[3] for r in rows)),
                          (words, chars, pasted))
 
+    def test_sent_prompts_hold_what_a_person_sent_even_mid_turn(self):
+        human, ts = {"kind": "human"}, "2026-10-05T10:0%d:00Z"
+        rows = [{"type": "user", "origin": human, "timestamp": ts % 0, "message": {"role": "user", "content": "<system-reminder>x</system-reminder>hi"}},
+                {"type": "user", "promptSource": "sdk", "timestamp": ts % 1, "message": {"role": "user", "content": "an agent wrote this"}},
+                {"type": "attachment", "timestamp": ts % 2, "attachment": {"type": "queued_command", "origin": human, "prompt": "wait"}},
+                {"type": "attachment", "timestamp": ts % 3, "attachment": {"type": "queued_command", "origin": {"kind": "peer"}, "prompt": "x"}},
+                {"type": "user", "origin": human, "isSidechain": True, "timestamp": ts % 4, "message": {"role": "user", "content": "x"}}]
+        t = self.fx.projects / "-fixture-cwd" / "sent.jsonl"
+        t.write_text("".join(json.dumps({"sessionId": "sess-sent", **r}, separators=(",", ":")) + "\n" for r in rows))
+        for _ in range(2):  # a rescan replaces the rows
+            self.build("--quiet", "--rescan-typing")
+            self.assertEqual(self.fx.q("select line, ts from sent_prompts where session_id='sess-sent' order by line"), [(0, ts % 0), (2, ts % 2)])
+
     def test_a_compaction_summary_and_harness_notes_are_not_typed(self):
         t = self.fx.projects / "-fixture-cwd" / "compacted.jsonl"
         lines = [transcript_line("really typed", "2026-10-05T10:00:00Z", session="sess-compacted")]

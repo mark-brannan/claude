@@ -22,6 +22,8 @@
 #   ~/.claude/projects/**/*.jsonl the user's own typed prompts         -> typing
 #                                 (local transcripts; incremental by mtime+size)
 #                                 and one row per typed prompt, with its timestamp -> typed_prompts
+#                                 and when each prompt the user sent went out, one
+#                                 sent while the agent worked included -> sent_prompts
 #   transcript-archive/typed/*.jsonl the same prompts, archived nightly by every
 #                                 machine: a session with no transcript here (another
 #                                 machine's, or a deleted one) is counted from this
@@ -150,6 +152,9 @@ create table if not exists typing(path text primary key, session_id text, mtime 
   cwd text, first_ts text, last_ts text, prompts int, chars int, words int, pasted_chars int);
 create table if not exists typed_prompts(path text, session_id text, ts text, words int, chars int, pasted_chars int);
 create index if not exists typed_prompts_path on typed_prompts(path);
+create table if not exists sent_prompts(path text, session_id text, line int, ts text);
+create index if not exists sent_prompts_path on sent_prompts(path);
+create index if not exists sent_prompts_session on sent_prompts(session_id, line);
 create table if not exists gh_repos(repo text primary key, topics text, archived int, private int);
 create table if not exists gh_items(repo text, number int, kind text, created_at text, closed_at text,
   merged_at text, state text, draft int, head_ref text, author text, title text,
@@ -471,7 +476,7 @@ def load_decision_flow(cx, sd, roots, fetch=False):
 # fixed opening prompt of a headless review run. The list is a heuristic and
 # grows as new machine prefixes show up in the length distribution. Pasted
 # blocks are counted apart: pasting is not typing.
-TYPED_RULE = 1  # raise it when what counts as typed changes: the next build recounts every file
+TYPED_RULE = 2  # raise it when what counts as typed changes: the next build recounts every file
 USER_LINE = '"role":"user","content":"'
 USER_BLOCKS = '"role":"user","content":['
 INJECTED = re.compile(r"^\s*(<|Another Claude session sent a message|Stop hook feedback:|"
@@ -536,6 +541,24 @@ def archive_holds_text(p):
         pass
     return False
 
+def sent_prompts(f):
+    """(line, session id, timestamp) of each prompt the harness marks as sent by a
+    person: a user record, or one queued while the agent worked. line counts from
+    0, as a friction row's turn_index does."""
+    for i, line in enumerate(f):
+        if '"kind":"human"' not in line or '"isSidechain":true' in line:
+            continue
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        rec = d.get("attachment") if d.get("type") == "attachment" else d
+        if not isinstance(rec, dict) or d.get("isMeta") or rec.get("type") not in ("user", "queued_command"):
+            continue
+        origin = rec.get("origin")
+        if isinstance(origin, dict) and origin.get("kind") == "human" and d.get("timestamp"):
+            yield i, d.get("sessionId"), d["timestamp"]
+
 def scan_typing(cx, paths, known, prompts_of):
     """Refresh the rows of each file in paths that changed since it was last read."""
     scanned = 0
@@ -570,6 +593,14 @@ def scan_typing(cx, paths, known, prompts_of):
         cx.execute("delete from typed_prompts where path = ?", (p,))
         cx.executemany("insert into typed_prompts values (?,?,?,?,?,?)",
                        [(p, sid, *row) for row in per_prompt])
+        cx.execute("delete from sent_prompts where path = ?", (p,))
+        if prompts_of is transcript_prompts:
+            try:
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    cx.executemany("insert into sent_prompts values (?,?,?,?)",
+                                   [(p, s or sid, i, ts) for i, s, ts in sent_prompts(f)])
+            except OSError:
+                pass  # deleted since the first read; the next build drops its rows
         words, chars, pasted = (sum(r[i] for r in per_prompt) for i in (1, 2, 3))
         n = len(per_prompt)
         if n == 0 and prompts_of is archived_prompts and archive_holds_text(p):
@@ -596,6 +627,7 @@ def load_typing(cx, projects, sd):
     gone = [(p,) for p in known if p not in here.union(archived)]
     cx.executemany("delete from typing where path = ?", gone)
     cx.executemany("delete from typed_prompts where path = ?", gone)
+    cx.executemany("delete from sent_prompts where path = ?", gone)
     return scanned, len(paths), len(archived)
 
 def load_input(cx, sd):
@@ -906,6 +938,7 @@ def main():
         if a.rescan_typing or recount:
             cx.execute("delete from typing")
             cx.execute("delete from typed_prompts")
+            cx.execute("delete from sent_prompts")
         scanned, total, archived = load_typing(cx, a.projects, sd)
         cx.execute(f"pragma user_version = {TYPED_RULE}")
         cx.commit()

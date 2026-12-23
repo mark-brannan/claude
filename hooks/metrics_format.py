@@ -14,6 +14,13 @@ def fmt_turns(turns=0, tools=0):
     return f"⇢ {turns or 0} ⚙ {tools or 0}"
 
 
+def fmt_juggle(turns=0, sessions=0):
+    """"turn 12 · 7 sessions this hour" -- your turns in this chat, then the
+    chats you have typed in during the last hour, this one included."""
+    n = sessions or 0
+    return f"turn {turns or 0} · {n} session{'' if n == 1 else 's'} this hour"
+
+
 def fmt_work(commits=0, dirty=0, unpushed=0):
     """"⎇ 2c3~1↑unpushed  ← not safe to kill" -- commits, dirty files, unpushed.
     Empty on a clean tree, where "0c/0~/0↑" is the common case and says
