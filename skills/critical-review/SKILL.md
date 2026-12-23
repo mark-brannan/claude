@@ -57,6 +57,15 @@ Weigh each finding it returns against the base
 instructions, then post the ones that stand yourself. Every comment is signed as
 an agent's, the way the code rules say, tagged `[blocker]`, `[should]`
 or `[nit]`, with the failure scenario and the wanted fix.
+
+**A changed rule leaves old lines behind.** Where the diff changes what a
+governing document requires, search the whole repo, not only the files it
+touches, for lines the new text contradicts: skills, docs, rules, hooks,
+scripts and config. Search by what the old rule did as well as by its
+words. Lines the PR neither edits nor lists as still to follow are one
+`[should]` thread on the changed rule's lines, each with its file, its
+line and the new text it contradicts; none found is no thread.
+
 **A nit is its fix.** A `[nit]` is posted only as `[nit] [easy]`, its fix
 written out whole the way Easy asks below; a title nit, which Easy bars,
 is a plain `[nit]` with its title whole in a text fence. One whose fix you cannot write
