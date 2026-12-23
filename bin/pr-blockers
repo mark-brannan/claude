@@ -260,7 +260,7 @@ NOTICES = "query($ids:[ID!]!){nodes(ids:$ids){... on CheckRun{id annotations(las
 # A workflow file on the base branch that calls the shared review; only its runs can carry a verdict.
 CALLER = re.compile(r"^[\s-]*uses:\s*['\"]?mark-brannan/\.github/\.github/workflows/claude-review\.yml@", re.M)
 # claude-review.yml's tier step; an outcome word it never writes is no verdict.
-VERDICT = re.compile(r"review triage: (skip|default|deep) \((.*)\)\s*$", re.S)
+VERDICT = re.compile(r"review triage: (skip|default|deep|followup) \((.*)\)\s*$", re.S)
 
 
 def is_triage(r, callers):
