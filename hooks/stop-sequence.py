@@ -104,7 +104,9 @@ def session_of(payload):
 
 def shadow(payload):
     path = os.path.join(HOOK_DIR, "friction-shadow.py")
-    if os.environ.get("FRICTION_SHADOW") == "off" or not os.path.exists(path):  # its own model call; a cloud VM
+    off = os.path.join(os.environ.get("FRICTION_SHADOW_DIR") or os.path.expanduser("~/.local/state/friction-shadow"), "off")
+    # its own model call; a cloud VM; switched off on this machine
+    if os.environ.get("FRICTION_SHADOW") == "off" or not os.path.exists(path) or os.path.exists(off):
         return
     try:
         event = json.loads(payload)

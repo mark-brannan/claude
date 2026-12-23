@@ -377,12 +377,17 @@ python3 ~/.claude/hooks/friction-shadow.py --report      # regex against shadow,
 python3 ~/.claude/hooks/friction-shadow.py --report 30   # last 30
 ```
 
-Off: set `friction_shadow.enabled` to `false` in `config.json`; live once it
-merges and `~/.claude` syncs. At once, for the sessions one terminal starts:
-`export FRICTION_SHADOW=off`.
+Off, on this machine, at once:
 
-Verify: `python3 ~/.claude/lib/config.py get friction_shadow.enabled` prints
-`false`, and `--report 1` shows no new prompts after your next turn.
+```bash
+mkdir -p ~/.local/state/friction-shadow && touch ~/.local/state/friction-shadow/off   # rm it to turn it back on
+```
+
+A call already running ends within 14 seconds. Off everywhere: set
+`friction_shadow.enabled` to `false` in `config.json`; live once it merges
+and `~/.claude` syncs.
+
+Verify: `--report` ends with `Off on this machine`.
 
 ## Check a repo's prose budgets
 

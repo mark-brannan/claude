@@ -126,6 +126,24 @@ class Extraction(Case):
         self.assertEqual([(p["prompt"], p["turn_index"]) for p in got], [("start", None), ("use the other port", 2)])
         self.assertEqual(got[1]["prior"], "Working.")  # what was on screen when it was typed
 
+    def test_a_repeated_short_prompt_keeps_to_its_own_enqueue(self):
+        got = self.found(user("yes"), says("Done."), says("Next?"), enqueue("yes"), user("yes"))
+        self.assertEqual([p["turn_index"] for p in got], [None, 3])
+        got = self.found(enqueue("yes"), user("yes"), says("Next?"), user("yes"))
+        self.assertEqual([p["turn_index"] for p in got], [0, None])
+
+    def test_prompts_waiting_together_each_get_their_own_enqueue(self):
+        got = self.found(user("start"), enqueue("yes"), enqueue("go"), queued("yes"), queued("go"))
+        self.assertEqual([p["turn_index"] for p in got], [None, 1, 2])
+        got = self.found(enqueue("yes"), enqueue("go"), enqueue("yes"), queued("yes"), queued("go"), queued("yes"))
+        self.assertEqual([p["turn_index"] for p in got], [0, 1, 2])
+
+    def test_a_prompt_queued_again_is_joined_to_the_later_enqueue(self):
+        got = self.found(enqueue("use the other port"), enqueue("use the other port"), user("use the other port"))
+        self.assertEqual([p["turn_index"] for p in got], [1])
+        got = self.found(enqueue("yes"), enqueue("yes"), user("yes"), enqueue("yes"), user("yes"))
+        self.assertEqual([p["turn_index"] for p in got], [1, 3])
+
     def test_a_reminder_ahead_of_typed_text_comes_off(self):
         got = self.found(user("<system-reminder>be brief</system-reminder>\nrename it"))
         self.assertEqual([p["prompt"] for p in got], ["rename it"])
@@ -288,7 +306,7 @@ class Runs(Case):
             self.run_it()
         self.run_it()
         self.assertEqual(len(self.rows()), 1)
-        self.assertEqual(os.listdir(self.root / "local"), [])
+        self.assertEqual(list((self.root / "local").glob("*.json")), [])
 
     def test_a_call_past_the_timeout_fails(self):
         self.write(user("one"))
@@ -299,6 +317,23 @@ class Runs(Case):
         self.assertLess(time.monotonic() - t, 4)
         self.assertEqual(self.rows(), [])
 
+    def test_a_call_past_the_timeout_leaves_nothing_running(self):
+        self.write(user("one"))
+        pid = self.root / "pid"
+        os.environ["THEN"] = json.dumps(["sh", "-c", f"echo $$ > {pid}.new; mv {pid}.new {pid}; exec sleep 30"])
+        with mock.patch.object(fs, "CALL_SECS", 2):
+            self.run_it()
+        child = int(pid.read_text())
+        until = time.monotonic() + 5  # killed at once, gone when init has reaped it
+        while time.monotonic() < until:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        os.kill(child, 9)
+        self.fail("what the call started outlived it")
+
     def test_a_run_that_finds_the_session_locked_does_nothing(self):
         self.write(user("one"))
         with fs.session_lock(SID) as held:
@@ -307,6 +342,39 @@ class Runs(Case):
             self.assertEqual(self.calls(), [])
         self.run_it()
         self.assertEqual(len(self.rows()), 1)
+
+    def test_a_run_that_finds_the_machine_taken_leaves_the_prompt_for_later(self):
+        self.write(user("one"))
+        (self.root / "local").mkdir()
+        with fs.machine_lock() as mine:
+            self.assertTrue(mine)
+            self.run_it()
+        self.assertEqual((self.calls(), list((self.root / "local").glob("*.json"))), ([], []))
+        self.run_it()
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_machine_short_of_memory_is_left_alone(self):
+        self.write(user("one"))
+        proc = self.root / "proc"
+        proc.mkdir()
+        cfg = {"friction_shadow": {"enabled": True}, "memory": {"floor_gb": 3.0}}
+        with mock.patch.dict(os.environ, {"CLAUDE_PROC": str(proc)}), self.switch(cfg):
+            (proc / "meminfo").write_text("MemAvailable: 1000000 kB\nSwapFree: 1000000 kB\n")
+            self.run_it()
+            self.assertEqual((self.calls(), list((self.root / "local").glob("*.json"))), ([], []))
+            (proc / "meminfo").write_text("MemAvailable: 9000000 kB\nSwapFree: 0 kB\n")
+            self.run_it()
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_resumed_session_does_not_pay_again_for_the_first_ones_prompts(self):
+        self.write(user("one"))
+        self.run_it()
+        with self.transcript.open("a") as f:
+            f.write(json.dumps(user("two")) + "\n")
+        other = "cd34ef56-0000-4000-8000-000000000000"
+        fs.main(["--session", other, "--transcript", str(self.transcript)])
+        self.assertEqual(len(self.calls()), 2)
+        self.assertEqual([r["excerpt"] for r in self.rows(name=f"cd/{other}.jsonl")], ["two"])
 
     def test_a_prompt_that_lands_during_a_call_is_labelled_by_the_same_run(self):
         self.write(user("one"))
@@ -330,6 +398,19 @@ class Switches(Case):
             with self.subTest(cfg), self.switch(cfg):
                 self.assertEqual(self.run_it(), 0)
                 self.assertEqual(self.calls(), [])
+
+    def test_the_off_file(self):
+        self.write(user("one"), user("two"))
+        off = self.root / "local" / "off"
+        off.parent.mkdir()
+        off.touch()
+        self.run_it()
+        self.assertEqual(self.calls(), [])
+        self.assertIn(str(off), fs.report(7))
+        off.unlink()
+        os.environ["THEN"] = json.dumps(["touch", str(off)])
+        self.run_it()
+        self.assertEqual(len(self.calls()), 1)  # thrown during a run, it stops the next call
 
     def test_the_environment_switch(self):
         self.write(user("one"))
@@ -361,6 +442,7 @@ class Switches(Case):
         self.run_it()
         self.assertEqual((len(self.calls()), len(self.rows())), (1, 1))
         del os.environ["THEN"]
+        self.write(user("two"))
         subprocess.run(nested, check=True)  # the same command outside a model call does label
         self.assertEqual(len(self.calls()), 2)
 
@@ -383,7 +465,16 @@ class Report(Case):
         lines = fs.report(7, now=fs.when.epoch("2026-01-03T00:00:00Z")).splitlines()
         self.assertEqual(lines[1].split(), ["ab12cd34", "4", "1", "0/1/1", "0/1/1", "1", "1", "2", "1"])
         self.assertEqual(lines[2].split(), ["total", *lines[1].split()[1:]])
-        self.assertIn(" 2 regex events", lines[-1])  # one on a machine's text, one on a prompt never labelled
+        self.assertIn(" 2 regex events", lines[-2])  # one on a machine's text, one on a prompt never labelled
+
+    def test_a_prompt_two_sessions_labelled_counts_once(self):
+        for sid in ("ab12", "cd34"):
+            path = self.sd / "metrics" / "friction-shadow" / sid[:2] / f"{sid}.jsonl"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({"uuid": "u1", "ts": "2026-01-02T00:00:00.000Z", "turn_index": None, "steer": "none",
+                                        "frustration": 0}) + "\n")
+        lines = fs.report(7, now=fs.when.epoch("2026-01-03T00:00:00Z")).splitlines()
+        self.assertEqual([ln.split()[:2] for ln in lines[1:3]], [["ab12", "1"], ["total", "1"]])
 
     def test_an_empty_window_says_so(self):
         self.assertIn("no prompt labelled", fs.report(7))
