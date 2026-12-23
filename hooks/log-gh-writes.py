@@ -111,6 +111,7 @@ FIELD_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
 WRAPPERS = {"env", "command", "time", "sudo", "nohup", "exec", "!", "{",
             "if", "then", "do", "else", "elif", "while", "until"}
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+VAR = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
 OPENER = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*=)?(?:\$\(|`|\()+")
 
 
@@ -185,12 +186,31 @@ def segments(cmd):
             out.append(list(lex))
         except ValueError:
             return []
-    depth, segs = 0, []
+    depth, segs, known = 0, [], {}
     for c in out:
+        c = expand_dirs(c, known)
         c, depth = strip_prefix(c, depth)
         if c:
             segs.append(c)
     return segs
+
+
+def expand_dirs(toks, known):
+    """toks with `$VAR` filled in where a directory goes, after `cd` or `-C`,
+    from the plain `VAR=value` segments before it, which `known` collects. A
+    value only the shell could work out is forgotten, never guessed."""
+    toks = [VAR.sub(lambda m: known.get(m[1] or m[2], m[0]), t)
+            if i and OPENER.sub("", toks[i - 1]) in ("cd", "-C") else t for i, t in enumerate(toks)]
+    plain = all(ASSIGN.match(t) or t == "export" for t in toks)
+    for t in toks:
+        if ASSIGN.match(t):
+            name, _, value = t.partition("=")
+            value = VAR.sub(lambda m: known.get(m[1] or m[2], m[0]), value)
+            if plain and value and not re.search(r"[$`]", value):
+                known[name] = value
+            else:
+                known.pop(name, None)
+    return toks
 
 
 def strip_prefix(toks, depth=0):

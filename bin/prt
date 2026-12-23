@@ -32,7 +32,7 @@
 #         wait   nothing to do this round: checks pending, the CI review's
 #                fixer running, the merge label on (one `prt queue` put on
 #                for another change than the PR has now, which no
-#                approval review has covered, counts as off, and a run or `prt requests` takes it
+#                unattended-merge-review has covered, counts as off, and a run or `prt requests` takes it
 #                off; any other is left),
 #                auto-merge armed, a live
 #                claim, over the cap, past the budget, or a head the CI
@@ -155,7 +155,7 @@
 #       --said-yes the same way: not asked again while the change is the same,
 #       until a person takes the label off.
 #       --said-yes is the user's yes to this PR in the current turn:
-#       it waives the approval review and the holds, never an unfinished PR.
+#       it waives the unattended-merge-review and the holds, never an unfinished PR.
 #
 # The lock is per PR. Before anything else is written for a worked PR, prt
 # claims it (claim-stamp.py card-claim) under a sid made for that PR in this
@@ -283,7 +283,7 @@ def names_no_outcome(why):
 # Who has a PR, for every `next` next_step() can return: no open PR ends where
 # neither an agent nor the user sees it. `day` is the one owner that runs out.
 OWNERS = {
-    "run": "a /prt run: its queue step, fixer, reviewer or approval review; with no change for a day, the agents' queue",
+    "run": "a /prt run: its queue step, fixer, reviewer or unattended-merge-review; with no change for a day, the agents' queue",
     "user": "the user: a review request, or for a PR of their own GitHub's \"Authored by me\"",
     "click": "the user: one click-work card on their section of the board",
     "queue": "an agent: the PR's card, ready on the agents' queue",
@@ -1406,7 +1406,7 @@ def answer_for(f):
 
 
 def judge_due(f, um):
-    """What the approval review, by an agent that did not write the PR, still
+    """What the unattended-merge-review, by an agent that did not write the PR, still
     has to settle on this head. Paths and ruling cards are in it as where to look: neither
     decides anything here."""
     due = []
@@ -1423,15 +1423,15 @@ def judge_due(f, um):
         + ([f"what its change to a guard in {' '.join(f['safety'])} does"] if f["safety"] else []) \
         + ([f"whether ruling card {' '.join(new)} is answered"] if new else []) \
         + (["what is new since the user's yes to an earlier head"] if f["approved_at"] else []) \
-        + ([f"whether the description, changed since this head's last approval review, answers it: {last}"] if last else []) \
+        + ([f"whether the description, changed since this head's last unattended-merge-review, answers it: {last}"] if last else []) \
         + ([f"whether the user's condition holds now: their click card {f['click']} is "
             + ("still open" if f["click_open"] else "done")] if f["click"] else [])
     judged = f["marks"].get("judged")
     if not judged or new:
-        due.append(("a ruling card is newer than its approval review" if judged else
+        due.append(("a ruling card is newer than its unattended-merge-review" if judged else
                     "no independent agent has reviewed whether it can merge without the user") + (": look for " + "; ".join(look) if look else ""))
     elif judged == "clear" and (silent := [p for p in answer_for(f) if p not in f["judged_files"]]):
-        due.append("its approval review does not answer for " + " ".join(silent))
+        due.append("its unattended-merge-review does not answer for " + " ".join(silent))
     return due + pictures_due(f, um)
 
 
@@ -2689,7 +2689,7 @@ def verdict(args):
     now = description_key(rest(f"repos/{owner}/{name}/pulls/{n}").get("body")) if kind != "review" and (value == "clear" or not read) else ""
     had = ledger("")[3].get(f"{owner}/{name}#{n}", {}).get((kind, args[1])) if value == "clear" else None
     if had and had[0] in ("hold", "unfinished", "concern") and not redescribed(had[4], now) and not set(cards) - set(had[2]):
-        refuse(f"this head's approval review said {had[0]} already ({had[1]}) and nothing it rested on has changed: the PR is "
+        refuse(f"this head's unattended-merge-review said {had[0]} already ({had[1]}) and nothing it rested on has changed: the PR is "
                "reviewed again once its description answers that or a new ruling card names it"
                + (", or a fixer's round has worked it" if had[0] == "unfinished" else ""))
     i, _ = ensure_item({"ref": args[0], "url": url}, f"{owner}/{name}")

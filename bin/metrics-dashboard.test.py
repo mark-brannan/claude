@@ -600,6 +600,14 @@ class WindowsAndBucketsTest(unittest.TestCase):
             cx.executemany("insert into input_win values ('h', ?, 'browser', 60)", [(m + i,) for i in range(180)])
         self.assertRegex(self.render("fg", setup), r"\nbrowser: 1h\n")
 
+    def test_a_stalled_radar_export_shows_as_gaps_up_to_today(self):
+        def setup(cx):
+            m = int(time.time() // 60) - 5 * 24 * 60
+            cx.executemany("insert into presence values ('desk', ?, 60, 60)", [(m + i,) for i in range(120)])
+        page = self.render("stalled", setup)
+        today = dt.datetime.now(md.lanes.TZ).date().isoformat()
+        self.assertIn(f">{today[5:]}</text>", page.split('id="desk"')[1].split('id="sessions"')[0])
+
     def test_the_grey_away_band_needs_an_empty_desk(self):
         def bands(at_desk):
             def setup(cx):
@@ -645,7 +653,8 @@ class WindowsAndBucketsTest(unittest.TestCase):
                 want = 40 + gap if whole else 20
                 self.assertEqual((keyboard, sitting), (want, want))
                 self.assertEqual(panel.count('class="br"'), 0 if whole else 4)  # one band, in each of the four lanes
-                self.assertIn(f">{2 if whole else 1}</text>", panel)  # friction since the break tops the left axis
+                lane0 = panel.split('<g transform="translate(0,0)">')[1].split("</g>")[0]
+                self.assertIn(f">{2 if whole else 1}</text>", lane0)  # friction since the break tops the left axis
 
     def test_a_minute_partly_away_counts_the_same_on_both_lines(self):
         # 30 seconds there keeps a minute on both lines; 29 drops it from both, and five empty become six
@@ -658,6 +667,7 @@ class WindowsAndBucketsTest(unittest.TestCase):
         page = self.render("noradar", lambda cx: None)
         self.assertIn("<span>hours at desk (radar), 7d</span>", page)
         self.assertNotRegex(page, r"<title>[^<]*at desk \(radar\): 0h")
+        self.assertNotRegex(page, r"<span>hours at desk \(radar\), 7d</span><small")  # no "prior: 0" from no coverage
 
     def test_usage_window_and_9pm_lines_render_and_cost_tab_is_13_weeks(self):
         page = self.render("window", lambda cx: None)
