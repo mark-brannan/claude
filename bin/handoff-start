@@ -4,38 +4,50 @@
 # `/pickup <item-id>`, with Remote Control on, so nothing is pasted and no
 # second turn is asked for. The handoff skill runs it.
 #
-#   handoff-start [--body <file>|-] [--cwd <dir>] [--wait <seconds>] [--title <words>] [<pickup-item-id>]
+#   handoff-start [--body <file>|-] [--new] [--cwd <dir>] [--wait <seconds>] [--title <words>] [<item-id>]
 #
-# With no item id, this session's own item (CLAUDE_CODE_SESSION_ID). --body
-# writes the hand-off over the item's body first, through `pickup-list
-# handoff`. Refused (exit 1) when the item cannot be found or read, or is not
-# open: a taken item already has its session. The item is taken before the
-# launch, so a second run starts nothing, and reopened if the launch fails.
-# Refused too when the claude CLI is logged out (driver-start's
-# require_login), after --body is written: the item stays open with the
-# hand-off in it, for a `/pickup` by hand or a second run after the login.
+# --body writes the hand-off first, through `pickup-list handoff`: onto the
+# named item, else this session's own (CLAUDE_CODE_SESSION_ID), else a new
+# one; --new always makes one. It needs no Stop to have run, so a session's
+# first turn can hand off. With no --body, the item is the hand-off as it
+# stands. An old pickup id (a file under state/global/pickup/) is written
+# into a new item first, and its file marked taken.
+#
+# The item is ready until the new session holds it, and driver-start's
+# start() claims it as that session: a claim refused stops the session.
+# Refused (exit 1) when the item cannot be read or is not ready: a held item
+# already has its session, so a second run starts nothing. Refused too with
+# no room on this box, or when the claude CLI is logged out, after --body is
+# written. In each case, and when the launch itself fails, the item stays
+# ready with the hand-off in it, for `/pickup`, scoping, grind or a second
+# run.
 #
 # The session runs in the main worktree of the git repo at --cwd (default:
 # here), never in a linked worktree that its own session may be about to
-# release; outside git, in --cwd itself. Model and effort are the hand-off
-# body's `model:` and `effort:` lines, when it has them. The session is named
-# "Hand-off: <title>": --title, else the body's `title:` line, else the
-# slug of the item's `where:` log, so the session list reads as the work, not
-# the id. Prints how to attach, as driver-start does, whose helpers it uses.
+# release; outside git, in --cwd itself. Model and effort are the hand-off's
+# `model:` and `effort:` lines, else the item's. The session is named
+# "Hand-off: <title>": --title, else the hand-off's `title:` line, else the
+# item's title. Prints how to attach, as driver-start does.
 #
 # Exit 2 on bad arguments; a `claude --bg` that fails passes its code through.
 import argparse
 import os
 import re
-import shlex
 import subprocess
 import sys
 from importlib.machinery import SourceFileLoader
 
 sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+from handoff import effort_of, fact, field, short_model  # noqa: E402
+
 HERE = os.path.dirname(os.path.realpath(__file__))
 PICKUP_LIST = os.path.join(HERE, "pickup-list")
+WORK_ITEM = os.path.join(HERE, "work-item")
 ds = SourceFileLoader("driver_start", os.path.join(HERE, "driver-start")).load_module()
+OLD_ID = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9A-Za-z-]+")
+NEW_ID = re.compile(r"[0-9]{10}[0-9a-f]{8}")
 
 
 def die(msg, code=1):
@@ -43,45 +55,31 @@ def die(msg, code=1):
     sys.exit(code)
 
 
-def session_name(item, title, where):
-    """"Hand-off: <title>", else the slug of the log's file name; the bare id when neither."""
-    if title:
-        return "Hand-off: %s" % title
-    stem = re.sub(r"\.md$", "", os.path.basename(where))
-    stem = re.sub(r"^\d{4}-\d{2}-\d{2}-", "", stem)
-    slug = re.sub(r"(-(?=[0-9a-f]*\d)[0-9a-f]{6,8})+$", "", stem)
-    return "Hand-off: %s" % slug if slug else "Hand-off %s" % item
-
-
-def field(text, key):
-    """The value of the `<key>:` line in <text>, or ""."""
-    m = re.search(r"^%s:[ \t]*(.*?)\s*$" % key, text, re.M)
-    return m.group(1) if m else ""
-
-
-def item_facts(item):
-    """The item's status and log path (header), and the model, effort and title (body)."""
-    r = subprocess.run([PICKUP_LIST, "show", item], text=True, capture_output=True)
+def pickup_list(*args, stdin=""):
+    """One pickup-list call: its output, or die with its complaint."""
+    r = subprocess.run([PICKUP_LIST, *args], input=stdin, text=True, capture_output=True)
     if r.returncode:
-        die("cannot read pickup item %s: %s" % (item, r.stderr.strip() or "pickup-list failed"))
-    head, sep, body = r.stdout.partition("\n---\n")
-    if not sep:
-        die("%s is not a pickup item (no --- line)" % item)
-    facts = {k: field(head, k) for k in ("status", "where")}
-    facts.update({k: field(body, k) for k in ("model", "effort", "title")})
-    return facts
-
-
-def own_item():
-    """This session's pickup item id, from CLAUDE_CODE_SESSION_ID."""
-    sid8 = os.environ.get("CLAUDE_CODE_SESSION_ID", "").replace("-", "")[:8].lower()
-    if not re.fullmatch(r"[0-9a-f]{8}", sid8):
-        die("no item id given and no CLAUDE_CODE_SESSION_ID to find this session's own", 2)
-    # stdin is the --body heredoc, read only after this call: keep the child off it
-    r = subprocess.run([PICKUP_LIST, "own", sid8], text=True, capture_output=True, stdin=subprocess.DEVNULL)
-    if r.returncode:
-        die("no pickup item for session %s yet: the Stop hook writes it at the end of a turn" % sid8)
+        die(r.stderr.strip() or "pickup-list %s failed" % args[0])
     return r.stdout.strip()
+
+
+def read_item(item):
+    """(the item's file, its folded facts)."""
+    out = []
+    for cmd in ("show", "fold"):
+        r = subprocess.run([WORK_ITEM, cmd, item], text=True, capture_output=True)
+        if r.returncode:
+            die("cannot read %s: %s" % (item, r.stderr.strip() or "work-item failed"))
+        out.append(r.stdout)
+    return out[0], dict(ln.split("=", 1) for ln in out[1].splitlines() if "=" in ln)
+
+
+def launch_facts(text, fold):
+    """The model and effort to launch with: the hand-off's lines, else the item's."""
+    brief = text.split("\n## Log", 1)[0]
+    facts = {"model": short_model(fact(brief, "model")) or fold.get("model", ""),
+             "effort": effort_of(brief) or fold.get("effort", "")}
+    return {k: v for k, v in facts.items() if v not in ("", "-")}
 
 
 def main_worktree(cwd):
@@ -94,71 +92,63 @@ def main_worktree(cwd):
     return os.path.dirname(common)
 
 
-def main():
-    ap = argparse.ArgumentParser(prog="handoff-start")
-    ap.add_argument("item", nargs="?", default="")
-    ap.add_argument("--body", default="", help="a file, or - for stdin: written over the item's body first")
-    ap.add_argument("--cwd", default=os.getcwd())
-    ap.add_argument("--wait", type=float, default=45.0)
-    ap.add_argument("--title", default="", help="names the session; overrides the body's title: line")
-    a = ap.parse_args()
-    if a.item and not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9A-Za-z-]+", a.item):
-        die("not a pickup item id: %r" % a.item, 2)
-    if not os.path.isdir(a.cwd):
-        die("no such directory: %s" % a.cwd, 2)
-    a.item = a.item or own_item()
-    # refuse before --body rewrites anything, except for room: a no-room run keeps
-    # the written hand-off and leaves the item open
-    facts = item_facts(a.item)
-    if facts["status"] != "open":
-        die("%s is %s, not open: it already has its session" % (a.item, facts["status"] or "unmarked"))
+def written(a):
+    """The id of the item that carries the hand-off, written where one was given."""
+    body = ""
     if a.body:
         try:
             body = sys.stdin.read() if a.body == "-" else open(a.body).read()
         except OSError as e:
             die("cannot read --body %s: %s" % (a.body, e), 2)
-        w = subprocess.run([PICKUP_LIST, "handoff", a.item], input=body, text=True, capture_output=True)
-        if w.returncode:
-            die("cannot write the hand-off into %s: %s" % (a.item, w.stderr.strip() or "pickup-list failed"))
-        facts = item_facts(a.item)  # model, effort and title come from the new body
+    if a.item and OLD_ID.fullmatch(a.item):
+        head, sep, old = pickup_list("show", a.item).partition("\n---\n")
+        if not sep or field(head, "status") != "open":
+            die("%s is %s, not open: it already has its session" % (a.item, field(head, "status") or "unmarked"))
+        item = pickup_list("handoff", "--new", stdin=body or old)
+        pickup_list("take", a.item)
+        return item
+    if a.body:
+        return pickup_list("handoff", *(["--new"] if a.new else [a.item] if a.item else []), stdin=body)
+    return a.item or pickup_list("own", ds.sid8(os.environ.get("CLAUDE_CODE_SESSION_ID", "")))
 
-    cwd = main_worktree(a.cwd)
-    name = session_name(a.item, a.title or facts["title"], facts["where"])
+
+def main():
+    ap = argparse.ArgumentParser(prog="handoff-start")
+    ap.add_argument("item", nargs="?", default="")
+    ap.add_argument("--body", default="", help="a file, or - for stdin: the hand-off, written first")
+    ap.add_argument("--new", action="store_true", help="with --body: a second item, not this session's own")
+    ap.add_argument("--cwd", default=os.getcwd())
+    ap.add_argument("--wait", type=float, default=45.0)
+    ap.add_argument("--title", default="", help="names the session; overrides the hand-off's title: line")
+    a = ap.parse_args()
+    if a.item and not (OLD_ID.fullmatch(a.item) or NEW_ID.fullmatch(a.item)):
+        die("not an item id: %r" % a.item, 2)
+    if a.new and (a.item or not a.body):
+        die("--new takes --body and no item id", 2)
+    if not os.path.isdir(a.cwd):
+        die("no such directory: %s" % a.cwd, 2)
+
+    item = written(a)
+    text, fold = read_item(item)
+    # a claim its session let go of reads as handed back (work-item list)
+    let_go = fold.get("status") == "claimed" and fold.get("holder_stale") == "yes"
+    if fold.get("status") != "ready" and not let_go:
+        sid8 = ds.sid8(os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
+        own = bool(sid8) and fold.get("holder") == sid8
+        die("%s is %s, not ready%s" % (item, fold.get("status") or "unmarked",
+            ": this session holds it; --body writes the hand-off and hands it back" if own else
+            ": it already has its session, %s" % fold["holder"] if fold.get("holder") else ""))
     try:  # bin/dispatch-room, the shared launch check; absent or crashed (no line), it refuses nothing
-        room = subprocess.run([os.path.join(os.path.dirname(os.path.realpath(__file__)), "dispatch-room")],
-                              capture_output=True, text=True)
+        room = subprocess.run([os.path.join(HERE, "dispatch-room")], capture_output=True, text=True)
     except OSError:
         room = None
     if room is not None and room.returncode == 1 and room.stdout.strip():
-        die("%s; the hand-off is written, start it when there is room" % room.stdout.strip())
-    cmd = ["claude", "--bg", "--remote-control", name, "-n", name]
-    for key in ("model", "effort"):
-        if facts[key]:
-            cmd += ["--" + key, facts[key]]
-    cmd.append("/pickup %s" % a.item)
-    ds.require_login()
-    t = subprocess.run([PICKUP_LIST, "take", a.item], text=True, capture_output=True)
-    if t.returncode:
-        die("cannot take %s: %s" % (a.item, t.stderr.strip() or "pickup-list failed"))
-    print("$ (cd %s && %s)" % (shlex.quote(cwd), shlex.join(cmd)), flush=True)
-    r = subprocess.run(cmd, text=True, capture_output=True, cwd=cwd)
-    if r.returncode:
-        subprocess.run([PICKUP_LIST, "open", a.item], capture_output=True)
-        sys.stderr.write(r.stdout + r.stderr)
-        die("claude --bg failed; %s reopened" % a.item, r.returncode)
-    m = re.search(r"backgrounded\W+([0-9a-f]{8})", ds.ANSI.sub("", r.stdout))
-    if not m:
-        sys.stderr.write(r.stdout)
-        die("claude --bg printed no session id; `claude agents` lists what runs")
-    short = m.group(1)
-
-    sid = ds.session_uuid(short) or short
-    link = ds.remote_link(short, a.wait)
-    print("pickup started: %s, session %s, in %s" % (name, sid, cwd))
-    print("  Claude Desktop: the session list, \"%s\"" % name)
-    print("  browser:        %s" % (link or "claude.ai/code, \"%s\" (no link yet)" % name))
-    print("  this terminal:  claude attach %s" % short)
-    return 0
+        die("%s; the hand-off is written as %s, start it when there is room" % (room.stdout.strip(), item))
+    title = a.title or field(text.split("\n## Log", 1)[0], "title") or fold.get("title") or item
+    cwd = main_worktree(a.cwd)
+    print("item %s, in %s" % (item, cwd), flush=True)
+    return ds.start(item, text, "Hand-off: %s" % title, "/pickup %s" % item, "handoff_session",
+                    launch_facts(text, fold), cwd, a.wait, replace=True, claim=True)
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - Open the board page of cards, curia and reports: `~/.claude/bin/board-page ensure`; `stop` first after an update
 - Audit which pull requests needed you: `~/.claude/bin/board-page ensure`, then http://localhost:8741/attention
 - [See the board's cards](#see-the-boards-cards)
-- [Read the pickup items](#read-the-pickup-items)
+- [Read the pickup list](#read-the-pickup-list)
 - [Bring the telemetry stack up or down](#bring-the-telemetry-stack-up-or-down)
 - Restore edits clone-sync replaced: the `git -C <clone> checkout refs/clone-sync/<stamp> -- <files>` line it printed
 - Drop clone-sync's backups in a clone: `git for-each-ref --format='%(refname)' refs/clone-sync | xargs -rn1 git update-ref -d`
@@ -259,7 +259,7 @@ worklist                      # the board: decisions, click work, the queue
 ```
 
 ```bash
-ls ~/claude_prompts_scratch/state/global/pickup/   # one hand-off per open session, newest last
+pickup-list                   # the hand-offs and cards ready to take, newest first
 ```
 
 ```bash
@@ -587,17 +587,11 @@ curl -s 'http://localhost:8428/api/v1/series?match[]={__name__=~"claude_code[._]
 
 On a machine pointing elsewhere, export `OTEL_EXPORTER_OTLP_ENDPOINT` in the shell profile (dotfiles).
 
-## Read the pickup items
-
-The Stop hook writes one pickup item per session to the state repo's
-`state/global/pickup/`, every Stop, from the transcript and git; a session
-that dies mid-work still leaves its item. Newest is on top. The body below
-the `---` is the hand-off: the hook defaults it to the last prompt line and
-keeps any edit a model makes.
+## Read the pickup list
 
 ```bash
 pickup-list                  # top five, newest first, plus the docket count
-pickup-list --all            # every open item
+pickup-list --all            # every ready item
 pickup-list find <word>
 ```
 
@@ -605,9 +599,8 @@ To continue an item, `/pickup` in a new session, or `pickup-list take <id>`
 by hand. A question for the user is a board card (`/card-write`); the user's
 words in a curia sitting land in that curia's `roll.md`, by `curia-roll.py`.
 
-Verify: `pickup-list` lists the session's own item within a minute of its
-last Stop, with `pickup-list show <id>` naming the branch and its
-ahead/dirty state.
+Verify: `pickup-list` lists a session's hand-off as soon as it is written,
+and `pickup-list show <id>` prints it.
 
 ## Check a curia's roll is recording
 

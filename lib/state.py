@@ -760,10 +760,10 @@ def day_decisions(sid, total, junk, now, gap):
 
 
 # ------------------------------------------------------------- units of work
-# A pickup item and an agent-owned work item are facets of one thing, the
-# unit of work. Every view that lists work reads it through work_records, so
-# pickup-list, worklist's resume section and /pickup cannot disagree about
-# what an item is.
+# An agent-owned work item, a hand-off among them, is the unit of work; an old
+# pickup file reads into the same record. Every view that lists work reads it
+# through work_records, so pickup-list, worklist's resume section and /pickup
+# cannot disagree about what an item is.
 US = "\x1f"
 
 
@@ -834,7 +834,10 @@ def _card_record(up, b, held):
         title = re.sub(r"\]\([^)]*\)", "", b).replace("[", "")
     link = ""
     m = re.search(r"\]\((https?://[^) ]+|(?:\.\./)*log/[^) ]+)\)", b)
-    if m:
+    named = re.search(r"(?:^| )link:[ \t]*<?(?:(https?://[^ )>]+)|([\w.-]+/[\w.-]+)#(\d+))", b)
+    if named:  # a hand-off names the link it acts on
+        link = named.group(1) or f"https://github.com/{named.group(2)}/issues/{named.group(3)}"
+    elif m:
         link = m.group(1)
     else:
         m = re.search(r"https?://[^ )>]+", b)
@@ -898,7 +901,8 @@ def work_records(paths=(), cards_text=None, claims=None):
     kind is `pickup` or `card`; an absent field is empty. A pickup item's
     model, effort, until and link come from its hand-off body (the header's
     model stands in only when the body names none). A card's come from its
-    own `model:`, `effort:`, `until:` fields and its first link; its id is its
+    own `model:`, `effort:`, `until:` fields and its `link:`, else its first
+    link; its id is its
     `id:` field (else the link), and a live claim on either makes it `taken`,
     claim being the holder's short session id. cards_text is `<updated>\\t<card
     text>` lines (claude_cards' output), read first. claims is

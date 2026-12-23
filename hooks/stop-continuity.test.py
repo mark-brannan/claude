@@ -40,6 +40,7 @@ sys.dont_write_bytecode = True
 HOOKS = Path(__file__).resolve().parent
 HOOK = HOOKS / "stop-continuity.py"
 WI = HOOKS.parent / "bin" / "work-item"
+HANDOFF = HOOKS.parent / "lib" / "handoff.py"
 TP = str(HOOKS / "fixtures" / "friction-calm.jsonl")
 SID = "stopcont-0000-1111-2222"
 PR7 = '[{"url":"https://github.com/o/r/pull/7"}]'
@@ -138,6 +139,27 @@ class World:
         found = sorted(glob.glob(f"{auto or self.AUTO}/*/*{sid[:8]}.md"))
         return found[0] if found else ""
 
+    def wi(self, sid, *args):
+        """One work-item command as session sid; its stdout."""
+        return sh(sys.executable, str(WI), *args, env=self.env(CLAUDE_CODE_SESSION_ID=sid, WORK_ITEM_DIR=self.ITEMS))
+
+    def hand_off(self, sid, text, cwd, *args):
+        """Write a hand-off by command, as a session in cwd does; its item id."""
+        p = subprocess.run([sys.executable, str(HANDOFF), "write", *args], input=text, cwd=cwd,
+                           env=self.env(CLAUDE_CODE_SESSION_ID=sid, WORK_ITEM_DIR=self.ITEMS),
+                           capture_output=True, text=True)
+        assert p.returncode == 0, p.stderr
+        return p.stdout.strip()
+
+    def item(self, item):
+        return self.ITEMS / f"{item}.md"
+
+    def items(self):
+        return sorted(p.stem for p in self.ITEMS.glob("*.md"))
+
+    def fold(self, item):
+        return dict(ln.split("=", 1) for ln in self.wi("99990000-aaaa", "fold", item).split("\n") if "=" in ln)
+
     def make_work(self, name="work"):
         """The repo the session worked: main pushed, claude/work one commit
         ahead of it and pushed too. Returns (origin, work)."""
@@ -217,16 +239,31 @@ def jfield(path, key):
     return "" if v is None else str(v)
 
 
-def field(item, key):
-    m = re.search(rf"^{key}: (.*)$", read(item), re.M)
-    return m.group(1) if m else ""
+def nlog(path):
+    """How many log lines an item has."""
+    t = read(path).split("\n")
+    i = next((n for n, ln in enumerate(t) if ln.startswith("## Log")), len(t))
+    return sum(1 for ln in t[i + 1:] if ln.split())
 
 
-def body(item):
-    lines = read(item).split("\n")
-    if "---" not in lines:
-        return ""
-    return "\n".join(lines[lines.index("---") + 1:]).rstrip("\n")
+def brief_of(path):
+    m = re.search(r"^## Brief[ \t]*\n(.*?)(?=^## |\Z)", read(path), re.M | re.S)
+    return m[1].rstrip("\n") if m else ""
+
+
+def typed(text, cwd):
+    """An opening prompt as the desktop app records it."""
+    return json.dumps({"type": "user", "origin": {"kind": "human"}, "cwd": str(cwd),
+                       "timestamp": "2026-09-26T12:00:00.000Z",
+                       "message": {"role": "user", "content": [
+                           {"type": "text", "text": "<system-reminder>\nWorktree path: x\n</system-reminder>\n"},
+                           {"type": "text", "text": text}]}})
+
+
+def reply(text, cwd):
+    return json.dumps({"type": "assistant", "uuid": "a-reply", "requestId": "r-reply", "cwd": str(cwd),
+                       "timestamp": "2026-09-26T12:00:05.000Z",
+                       "message": {"role": "assistant", "model": "m", "content": [{"type": "text", "text": text}]}})
 
 
 CLOUD = ("/home/user/claude_prompts_scratch", "/workspace/claude_prompts_scratch")
@@ -323,23 +360,22 @@ class StopContinuityTest(unittest.TestCase):
                          "a worker under subagents/workflows/ is counted as a sub-agent turn")
 
         # --- one gh round trip per Stop ---------------------------------------
-        # The verdict's home check and the pickup item's `pr:` lookup ask the
-        # same question. The verdict's answer is handed to the pickup item
+        # The verdict's home check and the session item's PR lookup ask the
+        # same question. The verdict's answer is handed to the PR lookup
         # (lib/state.py's archivable returns the home line it read); in the
         # shell hook a variable set inside `$(archivable_reasons ...)` died
         # with the subshell, which is how the reuse silently never fired once
         # (PR #388, design pass).
         GH_LOG = w.S / "gh.log"
         GH_LOG.write_text("")
-        w.run_hook("ghlog000-1111-2222-3333", WORK, GH_LOG=GH_LOG, GH_PRS=PR7)
+        w.run_hook("a0b0c0d0-1111-2222-3333", WORK, GH_LOG=GH_LOG, GH_PRS=PR7)
         # claim-stamp.py's own `--card` lookup is a separate, deliberate call
         # and is not counted here; the verdict's `--check` is what must run once.
         n = sum(1 for ln in read(GH_LOG).splitlines()
                 if re.match(r"pr list --head.*branch-home-gate\.py --check", ln))
         self.assertEqual(n, 1, "the verdict asks gh for the head once per Stop")
-        items = sorted(glob.glob(f"{w.PICKD}/*-ghlog000.md"))
-        self.assertEqual(f"pr: {field(items[0], 'pr')}" if items else "",
-                         "pr: https://github.com/o/r/pull/7", "and the pickup item still learns the PR")
+        item, = made_by(w.ITEMS, "a0b0c0d0")
+        self.assertEqual(w.fold(Path(item).stem)["home"], "o/r#7", "and the session's item still learns the PR")
         self.assertFalse(glob.glob(f"{w.TMPDIR}/claude-stop-home.*"), "the home file does not outlive the Stop")
 
         # --- no PR and no pointer ---------------------------------------------
@@ -415,9 +451,9 @@ class StopContinuityTest(unittest.TestCase):
         self.has("unverified is not archivable", r"^\*\*Verdict:\*\* not archivable: branch home unverified",
                  w.ckpt(SID))
 
-    # ---------------------------------------------------- resume and pickup
-    def resume_and_pickup(self):
-        w = self.world("pickup")
+    # -------------------------------------------------------- the resume block
+    def resume_block(self):
+        w = self.world("resume")
         _, WORK = w.make_work()
 
         def stop(**kw):
@@ -443,103 +479,74 @@ class StopContinuityTest(unittest.TestCase):
                                      read(CKPT), flags=re.M))
         CKPT = stop()
         self.has("consumed marker survives", r"^- consumed: session abcd1234", CKPT)
+        self.assertFalse(w.PICKD.exists(), "a Stop makes no pickup file")
 
-        # --- the pickup item: one per session, machine-written, body model-editable
-        # Written on every Stop from the transcript and git, so a session that
-        # ends any way at all leaves an item for /pickup. The body is the
-        # hand-off a model may write, and it survives the rewrite only because
-        # the hook overwrites nothing but the text it last wrote itself.
-        stop()
-        found = sorted(glob.glob(f"{w.PICKD}/*-{SID[:8]}.md"))
-        self.assertTrue(found, "a pickup item was written")
-        ITEM = found[0]
-        self.assertRegex(Path(ITEM).stem, rf"^[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}T[0-9]{{2}}-[0-9]{{2}}-{SID[:8]}$",
-                         "the id is the session start minute plus the short session id")
-        self.assertEqual(field(ITEM, "status"), "open", "status opens")
-        self.assertEqual(body(ITEM), field(ITEM, "prompt"), "the body defaults to the last prompt line")
-        self.assertTrue(field(ITEM, "prompt"), "the prompt line is the transcript's last human line")
-        self.assertEqual(field(ITEM, "pr"), "https://github.com/o/r/pull/7", "the pushed branch with a PR records it")
-        self.has("branch state names ahead and clean", r"^branch: work claude/work \(0 ahead, clean\)$", ITEM)
+    # ------------------------------------------- a hand-off written by command
+    def hand_offs(self):
+        w = self.world("handoffs")
+        _, WORK = w.make_work()
+        A, B = "a1a2a3a4-0000-1111-2222", "b1b2b3b4-0000-1111-2222"
 
-        # A model edits the body: the next Stop keeps it.
-        Path(ITEM).write_text(f"status: open\nupdated: x\nsession: {SID}\nmodel: m\nbranch: b\n"
-                              f"pr: {field(ITEM, 'pr')}\nwhere: w\nprompt: {field(ITEM, 'prompt')}\n---\n"
-                              "finish the fixtures, then open the PR\n")
-        stop()
-        self.assertEqual(body(ITEM), "finish the fixtures, then open the PR", "an edited body survives the rewrite")
-        self.assertEqual(field(ITEM, "pr"), "https://github.com/o/r/pull/7", "a found PR is kept without a second lookup")
+        # --- written in the session's first turn, before any Stop -------------
+        for case, sid, link, env in (
+                ("no PR", "c1c2c3c4-0000-1111-2222", "https://example.invalid/card", {}),
+                ("its PR linked", A, "https://github.com/o/r/pull/7", {"GH_PRS": PR7})):
+            had = w.items()
+            item = w.hand_off(sid, f"Finish the fixtures, then open the PR.\nlink: {link}\nmodel: sonnet\n"
+                                   "effort: low\nuntil: a line in the body", WORK)
+            self.assertEqual(w.items(), sorted(had + [item]), f"{case}: the hand-off is one new item")
+            before = read(w.item(item))
+            for n in ("first", "second"):
+                w.run_hook(sid, WORK, **env)
+                self.assertEqual(read(w.item(item)), before, f"{case}: the {n} Stop leaves the hand-off as written")
+                self.assertEqual(w.items(), sorted(had + [item]), f"{case}: the {n} Stop makes no item beside it")
+        PRI = item
 
-        # An until: header, written by a model, survives the rewrite like
-        # prompt: does; an item that never had one gets no until: line.
-        self.hasnt("no until: line on an item that has none", r"^until:", ITEM)
-        with open(ITEM, "a") as fh:
-            fh.write("until: a line in the body\n")
-        stop()
-        header = read(ITEM).split("\n---\n")[0]
-        self.assertNotRegex(header, re.compile(r"^until:", re.M),
-                            "an until: line in the body is not hoisted into the header")
-        text = read(ITEM).replace("until: a line in the body\n", "")
-        text = re.sub(r"^(where: .*)$", r"\1\nuntil: https://github.com/o/r/issues/9", text, flags=re.M)
-        Path(ITEM).write_text(text)
-        stop()
-        self.assertEqual(field(ITEM, "until"), "https://github.com/o/r/issues/9", "until: survives the rewrite")
-        self.assertEqual(body(ITEM), "finish the fixtures, then open the PR", "the body is still intact beside until:")
+        # --- a session's later hand-off goes to the same item -----------------
+        self.assertEqual(w.hand_off(A, "Finish the lexer.\nlink: https://github.com/o/r/pull/7", WORK), PRI)
+        w.run_hook(A, WORK, GH_PRS=PR7)
+        self.assertEqual(brief_of(w.item(PRI)).split("\n")[0], "Finish the lexer.", "the newer hand-off stands")
+        self.assertEqual(w.fold(PRI)["status"], "ready", "and is there to pick up")
 
-        # A done status is kept while the prompt is unchanged.
-        Path(ITEM).write_text(re.sub(r"^status: open$", "status: done", read(ITEM), flags=re.M))
-        stop()
-        self.assertEqual(field(ITEM, "status"), "done", "status is kept while the prompt is unchanged")
-
-        # A body that still reads as the hook left it follows the prompt; a
-        # new prompt reopens the item.
-        TP2 = w.transcript("pickup-transcript.jsonl",
-                           '{"type":"queue-operation","operation":"enqueue","content":"pick up the fixture work '
-                           'and finish it","timestamp":"2026-09-26T12:00:00.000Z"}')
-        Path(ITEM).write_text(f"status: done\nupdated: x\nsession: {SID}\nmodel: m\nbranch: b\npr: none\n"
-                              "where: w\nprompt: old prompt\n---\nold prompt\n")
-        w.run_hook(SID, WORK, tp=TP2, GH_PRS=PR7)
-        ITEM = sorted(glob.glob(f"{w.PICKD}/*-{SID[:8]}.md"))[0]
-        self.assertEqual(body(ITEM), "pick up the fixture work and finish it", "an untouched body follows the new prompt")
-        self.assertEqual(field(ITEM, "status"), "open", "a new prompt reopens the item")
-
-        # A taken hand-off stays taken through the prompt that launched it.
-        Path(ITEM).write_text(f"status: taken\nupdated: x\nsession: {SID}\nmodel: m\nbranch: b\npr: none\n"
-                              "where: w\nprompt: old prompt\n---\nfinish it\nlink: b\n")
-        w.run_hook(SID, WORK, tp=TP2, GH_PRS=PR7)
-        self.assertEqual(field(ITEM, "status"), "taken", "a new prompt does not reopen a taken hand-off")
-        self.assertEqual(body(ITEM), "finish it\nlink: b", "the hand-off body is kept")
+        # --- the next session holds it: the old session's Stop leaves it alone
+        w.wi(B, "claim", PRI)
+        before, had = read(w.item(PRI)), w.items()
+        self.assertEqual(w.fold(PRI)["holder"], B[:8], "the next session holds the hand-off")
+        time.sleep(1.1)  # the reflog is read to the second
+        (WORK / "late").write_text("late\n")
+        w.gitq(WORK, "add", "late")
+        w.gitq(WORK, "commit", "-m", "late")
+        w.run_hook(A, WORK, GH_PRS=PR7)
+        self.assertEqual(read(w.item(PRI)), before, "a held hand-off is not touched, though the old session committed")
+        self.assertEqual(w.items(), had, "and nothing is minted beside it")
+        w.run_hook(A, WORK, GH_PRS=PR7, tp=w.transcript(
+            "late.jsonl", typed("go", WORK), reply("Hand-off:\n\n```\nDo it again.\nlink: o/r#7\n```", WORK)))
+        self.assertEqual(read(w.item(PRI)), before, "nor by a fence in the old session's last reply")
+        self.assertFalse(w.PICKD.exists(), "a Stop makes no pickup file")
 
     # ------------------------------------- a session that works its own hand-off
     # Card 179093046079e60170: a session wrote a hand-off, then did the work
     # itself, and a second session picked the open item up. A hand-off that
-    # stood since the last Stop, with a commit under its link since, is taken.
+    # stood at the last Stop, with a commit under its link since, is claimed.
     def own_handoff(self):
         w = self.world("ownhandoff")
         _, WORK = w.make_work()
         sid8 = "e1e2e3e4"
         sid = f"{sid8}-0000-1111-2222"
-        n = [0]
 
-        def stop(prompt=None):
-            if prompt is None:
-                w.run_hook(sid, WORK, GH_PRS=PR7)
-            else:
-                n[0] += 1
-                tp = w.transcript(f"own-{n[0]}.jsonl",
-                                  '{"type":"queue-operation","operation":"enqueue","content":"%s",'
-                                  '"timestamp":"2026-09-26T12:00:00.000Z"}' % prompt)
-                w.run_hook(sid, WORK, tp=tp, GH_PRS=PR7)
-            return sorted(glob.glob(f"{w.PICKD}/*-{sid8}.md"))[0]
+        def stop(**kw):
+            w.run_hook(sid, WORK, **{"GH_PRS": PR7, **kw})
 
-        def hand_off(text):  # what `pickup-list handoff` writes: the header byte for byte
-            f = sorted(glob.glob(f"{w.PICKD}/*-{sid8}.md"))[0]
-            Path(f).write_text(read(f).split("\n---\n", 1)[0] + f"\n---\n{text}\n")
+        def state(item):  # its status and who holds it
+            f = w.fold(item)
+            return f["status"], f["holder"]
 
         def commit(name):
             time.sleep(1.1)  # the reflog is read to the second, after the last Stop's stamp
             (WORK / name).write_text(f"{name} {time.time()}\n")
             w.gitq(WORK, "add", name)
             w.gitq(WORK, "commit", "-m", name)
+        READY, MINE = ("ready", ""), ("claimed", sid8)
 
         # A base that conflicts with the branch, made before any Stop.
         w.gitq(WORK, "checkout", "-q", "-b", "base", "main")
@@ -552,15 +559,17 @@ class StopContinuityTest(unittest.TestCase):
         w.gitq(WORK, "commit", "-qm", "lexer dir")
         w.gitq(WORK, "push", "-q", "origin", "claude/work")
 
-        ITEM = stop()
+        stop()
+        MINT = Path(made_by(w.ITEMS, sid8)[0]).stem
         H1 = "Finish the parser.\nlink: https://github.com/o/r/pull/7\nmodel: sonnet"
         commit("before")
-        hand_off(H1)
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "open",
-                         "a commit made before the hand-off was written is the work it hands off, not a take")
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "open", "no commit since the hand-off: open")
+        ITEM = w.hand_off(sid, H1, WORK)
+        self.assertEqual(ITEM, MINT, "the hand-off goes to the item the session's Stop minted")
+        stop()
+        self.assertEqual(state(ITEM), READY,
+                         "a commit made before the hand-off was written is the work it hands off, not a claim")
+        stop()
+        self.assertEqual(state(ITEM), READY, "no commit since the hand-off: ready")
 
         # Clearing a conflict with the base is a merge committed by hand: not the hand-off's work.
         time.sleep(1.1)
@@ -569,60 +578,68 @@ class StopContinuityTest(unittest.TestCase):
         w.gitq(WORK, "add", "f")
         w.gitq(WORK, "commit", "-q", "--no-edit")
         self.assertIn("commit (merge)", w.git(WORK, "reflog", "show", "-n", "1", "--format=%gs", "HEAD"))
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "open", "a conflicted merge committed by hand leaves it open")
+        stop()
+        self.assertEqual(state(ITEM), READY, "a conflicted merge committed by hand leaves it ready")
 
+        # gh is down here: the PR an earlier Stop found is still this branch's.
         commit("parser")
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "taken", "a commit on the hand-off's PR branch takes the item")
-        self.assertEqual(body(ITEM), H1, "the hand-off body is kept")
-        self.has("the checkpoint says why", r"^taken: this session committed under its own hand-off's link$",
+        stop(GH_FAIL=1)
+        self.assertEqual(state(ITEM), MINE, "a commit on the hand-off's PR branch claims the item")
+        self.assertEqual(brief_of(w.item(ITEM)), H1, "the hand-off's text is kept")
+        self.has("the checkpoint says why", rf"^{ITEM} claimed: this session committed under its own hand-off's link$",
                  w.ckpt(sid))
-        ITEM = stop("and now the lexer")
-        self.assertEqual(field(ITEM, "status"), "taken", "a new prompt does not reopen it")
+        stop(tp=w.transcript("own.jsonl", typed("and now the lexer", WORK)))
+        self.assertEqual(state(ITEM), MINE, "a new prompt does not hand it back")
 
-        # A new hand-off over the marked one is a new hand-off: open again.
-        H2 = "Write the lexer.\nlink: lexer\nmodel: sonnet"  # a path relative to the checkout's top
-        hand_off(H2)
-        ITEM = stop()
-        self.assertEqual((field(ITEM, "status"), body(ITEM)), ("open", H2), "a new hand-off reopens the item")
+        # A new hand-off over the claimed one hands the item back.
+        # Its link is a path relative to the checkout's top.
+        self.assertEqual(w.hand_off(sid, "Write the lexer.\nlink: lexer\nmodel: sonnet", WORK), ITEM)
+        stop()
+        self.assertEqual(state(ITEM), READY, "a new hand-off is there to pick up")
+        self.assertEqual(brief_of(w.item(ITEM)).split("\n")[0], "Write the lexer.")
 
-        # A path link: only a commit touching that path takes it.
+        # A path link: only a commit touching that path claims it.
         commit("unrelated")
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "open", "a commit outside the link's path leaves it open")
+        stop()
+        self.assertEqual(state(ITEM), READY, "a commit outside the link's path leaves it ready")
         commit("lexer/a")
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "taken", "a commit under the link's path takes it")
+        stop()
+        self.assertEqual(state(ITEM), MINE, "a commit under the link's path claims it")
 
         # The branch's name is the whole branch, not a path that happens to share its slashes.
-        hand_off("Finish it.\nlink: claude/work")
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "open", "a new hand-off reopens the item")
+        w.hand_off(sid, "Finish it.\nlink: claude/work", WORK)
+        stop()
+        self.assertEqual(state(ITEM), READY, "a new hand-off is there to pick up")
         commit("branchwork")
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "taken", "a commit on the branch named by the link takes it")
+        stop()
+        self.assertEqual(state(ITEM), MINE, "a commit on the branch named by the link claims it")
 
-        # A take by anyone else (handoff-start, pickup-list take) bumps the
-        # header: that taken is theirs, and a body change does not reopen it.
-        H3 = "Ship it.\nlink: https://github.com/o/r/pull/7"
-        hand_off(H3)
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "open", "a new hand-off reopens the item")
-        Path(ITEM).write_text(re.sub(r"^updated: .*$", "updated: 2026-12-01T00:00:00Z",
-                                     re.sub(r"^status: open$", "status: taken", read(ITEM), flags=re.M),
-                                     flags=re.M))
-        hand_off("Ship it, then tag.\nlink: https://github.com/o/r/pull/7")
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "taken", "another's take stands through a body change")
-
-        # A link that names no work in this checkout never takes it.
-        Path(ITEM).write_text(re.sub(r"^status: taken$", "status: open", read(ITEM), flags=re.M))
-        hand_off("Triage it.\nlink: https://github.com/o/r/issues/9")
+        # A link that names no work in this checkout never claims it.
+        w.hand_off(sid, "Triage it.\nlink: https://github.com/o/r/issues/9", WORK)
         stop()
         commit("triage")
-        ITEM = stop()
-        self.assertEqual(field(ITEM, "status"), "open", "an issue link is no work in this checkout")
+        stop()
+        self.assertEqual(state(ITEM), READY, "an issue link is no work in this checkout")
+        self.assertEqual(w.items(), [ITEM], "one item through all of it")
+
+    # A hand-off the Stop itself wrote stood at that Stop too: the work the
+    # session does next on it is the session's.
+    def own_fence(self):
+        w = self.world("ownfence")
+        _, WORK = w.make_work()
+        sid = "e5e6e7e8-0000-1111-2222"
+        # gh takes a second, as it may: the hand-off is written that long after the Stop began.
+        (w.BIN / "gh").write_text(FAKE_GH.replace("\n", "\nsleep 1.1\n", 1))
+        w.run_hook(sid, WORK, GH_PRS=PR7, tp=w.transcript(
+            "fence.jsonl", typed("go", WORK), reply("Hand-off:\n\n```\nFinish it.\nlink: claude/work\n```", WORK)))
+        ITEM, = w.items()
+        self.assertEqual(w.fold(ITEM)["status"], "ready")
+        time.sleep(1.1)
+        (WORK / "more").write_text("more\n")
+        w.gitq(WORK, "add", "more")
+        w.gitq(WORK, "commit", "-m", "more")
+        w.run_hook(sid, WORK, GH_PRS=PR7, tp=w.transcript("on.jsonl", typed("do it here", WORK), reply("Done.", WORK)))
+        self.assertEqual(w.fold(ITEM)["holder"], sid[:8], "the session's commit under its fenced hand-off claims it")
 
     # ------------------------------------------------- the session's item
     def session_item(self):
@@ -633,29 +650,10 @@ class StopContinuityTest(unittest.TestCase):
         _, WORK = w.make_work()
         ITEMS = w.ITEMS
 
-        def wi(sid, *args):
-            return sh(sys.executable, str(WI), *args,
-                      env=w.env(CLAUDE_CODE_SESSION_ID=sid, WORK_ITEM_DIR=ITEMS))
+        wi = w.wi
 
         def mine(id8):  # items session id8 created
             return made_by(ITEMS, id8)
-
-        def nlog(path):
-            t = read(path).split("\n")
-            i = next((n for n, ln in enumerate(t) if ln.startswith("## Log")), len(t))
-            return sum(1 for ln in t[i + 1:] if ln.split())
-
-        def brief_of(path):
-            out, f = [], False
-            for ln in read(path).split("\n"):
-                if ln.startswith("## Brief"):
-                    f = True
-                    continue
-                if ln.startswith("## "):
-                    f = False
-                if f:
-                    out.append(ln)
-            return "\n".join(out).rstrip("\n")
 
         w.run_hook("a1b2c3d4-0000-1111-2222", WORK, GH_PRS=PR7)
         self.assertEqual(len(mine("a1b2c3d4")), 1, "14.1: a session with no item mints one")
@@ -666,8 +664,9 @@ class StopContinuityTest(unittest.TestCase):
                          "14.1: its first log line is status=open from this session")
         self.assertEqual(re.search(r"^home=(.*)$", wi("a1b2c3d4", "fold", MID), re.M).group(1), "o/r#7",
                          "14.5: the PR is its home")
-        SPICK = sorted(glob.glob(f"{w.PICKD}/*-a1b2c3d4.md"))[0]
-        self.assertEqual(brief_of(MINT), f"{field(SPICK, 'prompt')}\n\nPR: https://github.com/o/r/pull/7",
+        said = jfield(glob.glob(f"{w.GS}/metrics/sessions/*/a1b2c3d4-*.json")[0], "last_prompt")
+        self.assertTrue(said, "the fixture has a last prompt")
+        self.assertEqual(brief_of(MINT), f"{said}\n\nPR: https://github.com/o/r/pull/7",
                          "14.6: the brief is the last prompt's first line, then the PR")
         self.has("14.1: the checkpoint names the minted item", rf"^{MID}: minted, home=o/r#7$", w.ckpt("a1b2c3d4"))
 
@@ -696,69 +695,66 @@ class StopContinuityTest(unittest.TestCase):
         w.run_hook("d1d2d3d4-0000-1111-2222", WORK, GH_PRS=PR7)
         self.assertEqual(nlog(MINT), n0, "14.10: and once while nothing changes")
 
-        def hand_off(sid8, text):  # what wrapup's `pickup-list handoff` writes
-            f = sorted(glob.glob(f"{w.PICKD}/*-{sid8}.md"))[0]
-            head = read(f).split("\n---\n", 1)[0]
-            Path(f).write_text(f"{head}\n---\n{text}\n")
-
-        # 14.11: no PR and nothing continues: no item, and the checkpoint says so.
+        # 14.11: no PR and no hand-off: no item, and the checkpoint says so.
         w.run_hook("c9c8c7c6-0000-1111-2222", WORK)
         self.assertEqual(mine("c9c8c7c6"), [], "14.11: no PR, no hand-off, no item")
-        self.has("14.11: the checkpoint says why", r"^no item: no PR, and the session states no work continues$",
+        self.has("14.11: the checkpoint says why", r"^no item: no PR, and the session wrote no hand-off$",
                  w.ckpt("c9c8c7c6"))
 
-        # 14.12: the session writes a hand-off: work continues, so it mints;
-        # no PR yet, so the link is the session's checkpoint log and there is no home.
-        hand_off("c9c8c7c6", "Finish the fixture work.\nlink: https://example.invalid/card\nmodel: sonnet\neffort: low")
+        # 14.12: a hand-off is the session's item: a Stop with no PR leaves it.
+        H = "Finish the fixture work.\nlink: https://example.invalid/card\nmodel: sonnet\neffort: low"
+        NOPR = w.hand_off("c9c8c7c6-0000", H, WORK)
+        n5 = nlog(w.item(NOPR))
         w.run_hook("c9c8c7c6-0000-1111-2222", WORK)
-        NOPR = mine("c9c8c7c6")[0]
-        self.has("no PR: the brief links the checkpoint",
-                 r"^Checkpoint: \[checkpoint\]\(\.\./log/auto/.*c9c8c7c6\.md\)$", NOPR)
-        self.hasnt("no PR: no home line", "home=", NOPR)
-        self.assertEqual(brief_of(NOPR).split("\n\nCheckpoint: ")[0],
-                         "Finish the fixture work.\nlink: https://example.invalid/card\nmodel: sonnet\neffort: low",
-                         "14.6: the brief is the whole hand-off, not the prompt")
-        nfold = wi("c9c8c7c6", "fold", Path(NOPR).stem)
-        self.assertEqual(re.findall(r"^(?:model|effort|until)=.*$", nfold, re.M),
-                         ["model=sonnet", "effort=low", "until="],
-                         "14.6: the hand-off's model and effort are the item's; no until: line, no until")
-        n5 = nlog(NOPR)
-        w.run_hook("c9c8c7c6-0000-1111-2222", WORK)
-        self.assertEqual(len(mine("c9c8c7c6")), 1, "14.2: a no-PR mint is found again; no second item")
-        self.assertEqual(nlog(NOPR), n5, "14.2: and nothing is logged")
+        self.assertEqual(mine("c9c8c7c6"), [str(w.item(NOPR))], "14.12: the hand-off is the session's one item")
+        self.assertEqual(nlog(w.item(NOPR)), n5, "14.2: and nothing is logged")
+        self.assertEqual(brief_of(w.item(NOPR)), H, "14.6: the brief is the whole hand-off, not the prompt")
+        nfold = w.fold(NOPR)
+        self.assertEqual([nfold[k] for k in ("status", "home", "model", "effort", "until")],
+                         ["ready", "", "sonnet", "low", ""], "14.6: with the model and effort it names, and no home")
 
-        # 14.14: handoff-start takes the item before the first Stop sees the
-        # hand-off; a taken hand-off mints too.
+        # 14.5: once there is a PR it is the hand-off's home, and once only;
+        # a PR that has an item keeps that one. A missed PR lookup is kept
+        # ten minutes, so the miss above is aged first.
+        os.utime(f"{w.TMPDIR}/claude-pr-miss.c9c8c7c6-0000-1111-2222", (0, 0))
+        w.run_hook("c9c8c7c6-0000-1111-2222", WORK, GH_PRS=PR7.replace("/7", "/12"))
+        self.assertEqual([w.fold(NOPR)[k] for k in ("status", "home")], ["ready", "o/r#12"],
+                         "14.5: a later PR is the hand-off's home, and it stays ready")
+        self.assertEqual(brief_of(w.item(NOPR)), H, "14.6: its brief is unchanged")
+        n5 = nlog(w.item(NOPR))
+        w.run_hook("c9c8c7c6-0000-1111-2222", WORK, GH_PRS=PR7.replace("/7", "/12"))
+        self.assertEqual(nlog(w.item(NOPR)), n5, "14.2: and that is logged once")
+        BESIDE = w.hand_off("c5c6c7c8-0000", H, WORK)
+        before = read(w.item(BESIDE))
+        w.run_hook("c5c6c7c8-0000-1111-2222", WORK, GH_PRS=PR7)
+        self.assertEqual(read(w.item(BESIDE)), before, "14.10: a hand-off whose PR has an item takes no home")
+        self.assertEqual(mine("c5c6c7c8"), [str(w.item(BESIDE))], "14.10: and nothing is minted beside it")
+
+        # 14.14: the next session takes the item before the first Stop sees the hand-off.
+        TAKEN = w.hand_off("f1f2f3f4-0000", "Finish the taken work.\nlink: https://example.invalid/card\n"
+                                            "until: 2026-12-31", WORK)
+        wi("f9f8f7f6-0000", "claim", TAKEN)
+        before = read(w.item(TAKEN))
         w.run_hook("f1f2f3f4-0000-1111-2222", WORK)
-        hand_off("f1f2f3f4", "Finish the taken work.\nlink: https://example.invalid/card\nmodel: sonnet\neffort: low")
-        tf = sorted(glob.glob(f"{w.PICKD}/*-f1f2f3f4.md"))[0]
-        Path(tf).write_text(re.sub(r"^status: open$", "status: taken\nuntil: 2026-12-31", read(tf), flags=re.M))
-        w.run_hook("f1f2f3f4-0000-1111-2222", WORK)
-        self.assertEqual(len(mine("f1f2f3f4")), 1, "14.14: a taken hand-off mints its item")
-        self.assertIn("until=2026-12-31\n", wi("f1f2f3f4", "fold", Path(mine("f1f2f3f4")[0]).stem),
-                      "14.6: a one-word until: on the pickup item is the item's until")
+        self.assertEqual(mine("f1f2f3f4"), [str(w.item(TAKEN))], "14.14: a taken hand-off gets no second item")
+        self.assertEqual(read(w.item(TAKEN)), before, "14.14: and is left to its holder")
+        self.assertEqual(w.fold(TAKEN)["until"], "2026-12-31", "14.6: a one-word until: is the item's until")
 
-        # An until: that is an event, with spaces, cannot be one word: it
-        # goes in the brief, and the Model/Effort line of the standing orders reads as well.
+        # An until: that is an event, with spaces, cannot be one word: it stays
+        # in the brief, and the Model/Effort line of the standing orders reads as well.
+        H = "Ship the parser.\nlink: https://example.invalid/card\nModel: opus · Effort: high\nuntil: the lexer lands"
+        EV = w.hand_off("f5f6f7f8-0000", H, WORK)
         w.run_hook("f5f6f7f8-0000-1111-2222", WORK)
-        hand_off("f5f6f7f8", "Ship the parser.\nlink: https://example.invalid/card\nModel: opus · Effort: high")
-        ef = sorted(glob.glob(f"{w.PICKD}/*-f5f6f7f8.md"))[0]
-        Path(ef).write_text(re.sub(r"^status: open$", "status: open\nuntil: the lexer lands", read(ef), flags=re.M))
-        w.run_hook("f5f6f7f8-0000-1111-2222", WORK)
-        EV = mine("f5f6f7f8")[0]
-        self.assertEqual(brief_of(EV).split("\n\nCheckpoint: ")[0],
-                         "Ship the parser.\nlink: https://example.invalid/card\nModel: opus · Effort: high\n"
-                         "until: the lexer lands", "14.6: an event until: is the brief's last line")
-        efold = wi("f5f6f7f8", "fold", Path(EV).stem)
-        self.assertEqual(re.findall(r"^(?:model|effort|until)=.*$", efold, re.M),
-                         ["model=opus", "effort=high", "until="], "14.6: and no until= fact")
+        self.assertEqual(brief_of(w.item(EV)), H, "14.6: an event until: stays in the brief")
+        efold = w.fold(EV)
+        self.assertEqual([efold[k] for k in ("model", "effort", "until")], ["opus", "high", ""],
+                         "14.6: and is no until= fact")
 
-        # 14.10: a hand-off whose link is a PR writes onto that PR's item.
+        # 14.10: a hand-off whose link is a PR is written onto that PR's item.
+        self.assertEqual(w.hand_off("c1c2c3c4-0000", "Merge it.\nlink: https://github.com/o/r/pull/7", WORK), MID)
         w.run_hook("c1c2c3c4-0000-1111-2222", WORK)
-        hand_off("c1c2c3c4", "Merge it.\nlink: https://github.com/o/r/pull/7\nmodel: sonnet\neffort: low")
-        w.run_hook("c1c2c3c4-0000-1111-2222", WORK)
-        self.assertEqual(mine("c1c2c3c4"), [], "14.10: a hand-off linking the PR mints nothing")
-        self.has("14.10: the linked PR's item gets its stop line", r" c1c2c3c4 stop$", MINT)
+        self.assertEqual(mine("c1c2c3c4"), [], "14.10: a hand-off linking the PR makes no item of its own")
+        self.assertEqual(brief_of(MINT).split("\n")[0], "Merge it.", "14.10: the PR's item carries it")
 
         # 14.13: the PR's item is done: nothing written, no second item.
         DONE = wi("99990000-aaaa", "create", "--id", "178557840399990000", "--home", "o/r#9",
@@ -852,6 +848,7 @@ class StopContinuityTest(unittest.TestCase):
         # A session id that is not hex: skipped, and the checkpoint says so.
         w.run_hook(SID, WORK, GH_PRS=PR7)
         self.has("a non-hex session id is skipped, and said", r"^skipped: session id ", w.ckpt(SID))
+        self.assertFalse(w.PICKD.exists(), "a Stop makes no pickup file")
 
     # ------------------------------------------------------- curia digests
     def curia_digests(self):
@@ -1959,9 +1956,9 @@ exec {shutil.which("git")} "$@"
                                         capture_output=True).returncode, 0,
                          "14.8: the minted item is in this Stop's state commit")
 
-        def stop14(sid):  # one Stop against SR14, push window cleared; its exit status
+        def stop14(sid, tp=TP):  # one Stop against SR14, push window cleared; its exit status
             (SR14 / ".git" / "claude-last-state-push").unlink(missing_ok=True)
-            return w.run_hook(sid, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SR14)
+            return w.run_hook(sid, WORK, tp=tp, GH_PRS=PR7, CLAUDE_STATE_REPO=SR14)
 
         def ck14(id8):
             found = sorted(glob.glob(f"{SR14}/state/global/log/auto/*/*{id8}.md"))
@@ -1973,10 +1970,12 @@ exec {shutil.which("git")} "$@"
         # The store refuses the mint: items/ is a file, so it cannot be written.
         shutil.rmtree(SR14 / "state" / "global" / "items")
         (SR14 / "state" / "global" / "items").write_text("not a directory\n")
-        self.assertEqual(stop14("e1e2e3e4-0000-1111-2222"), 0, "14.7, refused: exit 0")
+        TPH = w.transcript("fenced.jsonl", typed("go", WORK), reply("Hand-off:\n\n```\nFinish it.\n```", WORK))
+        self.assertEqual(stop14("e1e2e3e4-0000-1111-2222", TPH), 0, "14.7, refused: exit 0")
         self.assertEqual(subject(), "State: work session e1e2e3e4", "14.7, refused: the state commit is made and pushed")
-        self.has("14.7, refused: the checkpoint says why", r"^failed: work-item create refused: ", ck14("e1e2e3e4"))
-        self.assertTrue(glob.glob(f"{SR14}/state/global/pickup/*-e1e2e3e4.md"), "14.7, refused: the pickup item still lands")
+        for part in ("Hand-off", "Session item"):
+            self.has(f"14.7, refused: the checkpoint says why under {part}",
+                     rf"^## {part}\n\nfailed: work-item create refused: ", ck14("e1e2e3e4"))
 
         # The step itself crashes: a python3 that dies on it, and only on it.
         real = shutil.which("python3")
@@ -1988,116 +1987,143 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(subject(), "State: work session f1f2f3f4", "14.7, crashed: the state commit is made and pushed")
         self.has("14.7, crashed: the checkpoint says it did not run", r"^failed: stop-item.py did not run$", ck14("f1f2f3f4"))
 
-    def pickup_sources(self):
-        # --- what the pickup item is written from: the typed prompt, a hand-off
-        # given in chat, and the repo the work sits in (card 1791504896f267a4fb)
-        w = self.world("pickup-sources")
+    # --------------------------------------- a hand-off given only in the chat
+    def hand_off_fences(self):
+        # --- what an item is written from: the typed prompt, a hand-off given
+        # in chat, and the repo the work sits in (card 1791504896f267a4fb)
+        w = self.world("fences")
         _, WORK = w.make_work()
 
-        def typed(text, cwd=WORK):  # an opening prompt as the desktop app records it
-            return json.dumps({"type": "user", "origin": {"kind": "human"}, "cwd": str(cwd),
-                               "timestamp": "2026-09-26T12:00:00.000Z",
-                               "message": {"role": "user", "content": [
-                                   {"type": "text", "text": "<system-reminder>\nWorktree path: x\n</system-reminder>\n"},
-                                   {"type": "text", "text": text}]}})
+        def stop(sid8, tp, **kw):  # the items this Stop made
+            had = w.items()
+            w.run_hook(f"{sid8}-0000-1111-2222", WORK, tp=tp, **kw)
+            return [i for i in w.items() if i not in had]
 
-        def reply(text, cwd=WORK):
-            return json.dumps({"type": "assistant", "uuid": "a-reply", "requestId": "r-reply", "cwd": str(cwd),
-                               "timestamp": "2026-09-26T12:00:05.000Z",
-                               "message": {"role": "assistant", "model": "m", "content": [{"type": "text", "text": text}]}})
+        def brief(item):
+            return brief_of(w.item(item))
 
-        def item(sid):
-            found = sorted(glob.glob(f"{w.PICKD}/*-{sid[:8]}.md"))
-            return found[0] if found else ""
+        def prompt(sid8):
+            return jfield(glob.glob(f"{w.GS}/metrics/sessions/*/{sid8}-*.json")[0], "last_prompt")
 
-        handoff = "**Hand-off** (Sonnet, effort low):\n\n```\nFinish the parser.\nlink: o/r#3\nmodel: sonnet\n```"
-        TPA = w.transcript("typed.jsonl", typed("build the parser\nthen test it"), reply("Done. Try it:\n\n```bash\nmake\n```"))
-        w.run_hook("aa11aa11-0000-1111-2222", WORK, tp=TPA)
-        A = item("aa11aa11")
-        self.assertEqual(field(A, "prompt"), "build the parser",
+        fence = "Finish the parser.\nlink: o/r#3\nmodel: sonnet\neffort: low"
+        handoff = f"**Hand-off** (Sonnet, effort low):\n\n```\n{fence}\n```"
+        TPA = w.transcript("typed.jsonl", typed("build the parser\nthen test it", WORK),
+                           reply("Done. Try it:\n\n```bash\nmake\n```", WORK))
+        self.assertEqual(stop("aa11aa11", TPA), [], "a fence that is not a hand-off makes no item")
+        self.assertEqual(prompt("aa11aa11"), "build the parser",
                          "a prompt only a human-origin user record carries is the prompt, its reminder dropped")
-        self.assertEqual(body(A), "build the parser", "a fence that is not a hand-off leaves the body alone")
 
         TPB = w.transcript("fenced.jsonl",
                            json.dumps({"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-09-26T12:00:00.000Z",
                                        "content": "```\nPick up o/r#5 and land it.\nlink: o/r#5\n```"}),
-                           reply(f"Context is past the rung.\n\n{handoff}\n"))
-        w.run_hook("bb22bb22-0000-1111-2222", WORK, tp=TPB)
-        B = item("bb22bb22")
-        self.assertEqual(field(B, "prompt"), "Pick up o/r#5 and land it.", "a prompt that is all fence keeps its first line")
-        self.assertEqual(body(B), "Finish the parser.\nlink: o/r#3\nmodel: sonnet",
-                         "a hand-off the last reply gave as a bare fence is the body")
+                           reply(f"Context is past the rung.\n\n{handoff}\n", WORK))
+        B, = stop("bb22bb22", TPB)
+        self.assertEqual(prompt("bb22bb22"), "Pick up o/r#5 and land it.", "a prompt that is all fence keeps its first line")
+        self.assertTrue(brief(B).startswith(fence), "a hand-off the last reply gave as a bare fence is the item's brief")
+        f = w.fold(B)
+        self.assertEqual((f["status"], f["holder"], f["owner"], f["model"], f["effort"]),
+                         ("ready", "", "agent", "sonnet", "low"), "it is ready, with the model and effort it names")
+        self.has("the checkpoint names the item", rf"^{B}: written from the last reply$", w.ckpt("bb22bb22"))
 
-        Path(B).write_text(re.sub(r"^status: open$", "status: taken", read(B), flags=re.M).replace(
-            "Finish the parser.", "Finish the parser, as launched."))
-        w.run_hook("bb22bb22-0000-1111-2222", WORK, tp=TPB)
-        self.assertEqual(body(B).split("\n")[0], "Finish the parser, as launched.",
-                         "a taken item keeps the hand-off it was launched with")
-
+        before = read(w.item(B))
+        self.assertEqual(stop("bb22bb22", TPB), [], "a second Stop on the same reply writes no second item")
+        self.assertEqual(read(w.item(B)), before, "and leaves the first as it is")
+        TPM = w.transcript("moved-on.jsonl", *read(TPB).split("\n")[3:-1], typed("now the lexer", WORK),
+                           reply("Lexer done.", WORK))
+        self.assertEqual(stop("bb22bb22", TPM), [], "a reply with no fence makes no item")
+        self.assertEqual(read(w.item(B)), before, "and leaves the hand-off standing")
         nested = "Run this:\n```bash\nmake test\n```\nlink: o/r#4"
-        TPN = w.transcript("nested.jsonl", typed("go"), reply(f"Hand-off:\n\n````\n{nested}\n````\n"))
-        w.run_hook("ac77ac77-0000-1111-2222", WORK, tp=TPN)
-        self.assertEqual(body(item("ac77ac77")), nested, "a four-backtick hand-off keeps its inner fence whole")
+        TPN = w.transcript("nested.jsonl", typed("go", WORK), reply(f"Hand-off:\n\n````\n{nested}\n````\n", WORK))
+        self.assertEqual(stop("bb22bb22", TPN), [], "a newer fence goes to the session's one hand-off")
+        self.assertTrue(brief(B).startswith(nested), "and a four-backtick hand-off keeps its inner fence whole")
 
-        # The fence is the hook's own write: kept while the reply stands, dropped
-        # once the talk moves on, and never written over a body a model wrote.
-        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
-        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
-        G = item("ad88ad88")
-        self.assertEqual(body(G).split("\n")[0], "Finish the parser.", "a second Stop on the same reply keeps the fence")
-        TPM = w.transcript("moved-on.jsonl", *read(TPB).split("\n")[3:-1],
-                           json.dumps({"type": "queue-operation", "operation": "enqueue",
-                                       "timestamp": "2026-09-26T13:00:00.000Z", "content": "now the lexer"}),
-                           reply("Lexer done."))
-        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPM)
-        self.assertEqual(body(G), "now the lexer", "a new prompt and a reply with no fence drop the fence")
-        head = read(G).split("\n---\n", 1)[0]
-        Path(G).write_text(f"{head}\n---\nThe model's own hand-off.\n")
-        w.run_hook("ad88ad88-0000-1111-2222", WORK, tp=TPB)
-        self.assertEqual(body(G), "The model's own hand-off.", "a fence never replaces a body a model wrote")
+        # Never over a hand-off the session wrote by command.
+        OWN = w.hand_off("ad88ad88-0000", "The model's own hand-off.\nlink: https://example.invalid/1", WORK)
+        before = read(w.item(OWN))
+        self.assertEqual(stop("ad88ad88", TPB), [], "a fence beside a written hand-off makes no item")
+        self.assertEqual(read(w.item(OWN)), before, "and never replaces it")
+
+        # Nor onto an item the session merely holds: the fence gets its own.
+        CARD = w.wi("99990000-aaaa", "create", "--id", "178557840199990000", "--brief",
+                    "see https://example.invalid/1", "a card to claim")
+        w.wi("99990000-aaaa", "log", CARD, "status=ready")
+        w.wi("dd44dd44-0000", "claim", CARD)
+        F, = stop("dd44dd44", TPB)
+        self.assertTrue(brief(F).startswith(fence), "a holder's fence is an item of its own")
+        self.assertEqual(brief(CARD), "see https://example.invalid/1", "the held item keeps its brief")
+        f = w.fold(CARD)
+        self.assertEqual((f["status"], f["holder"]), ("claimed", "dd44dd44"), "and its claim")
+        self.assertEqual(stop("dd44dd44", TPB), [], "and a second Stop makes no third")
 
         # A hand-off from an earlier turn is not this turn's, and a secret in a fence is redacted and capped.
-        TPS = w.transcript("stale.jsonl", typed("first"), reply(f"Hand-off:\n\n{handoff}\n"), typed("now the lexer"),
+        TPS = w.transcript("stale.jsonl", typed("first", WORK), reply(f"Hand-off:\n\n{handoff}\n", WORK),
+                           typed("now the lexer", WORK),
                            json.dumps({"type": "assistant", "uuid": "a-tool", "timestamp": "2026-09-26T12:00:09.000Z",
                                        "message": {"role": "assistant", "model": "m", "content": [
                                            {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}}))
-        w.run_hook("af99af99-0000-1111-2222", WORK, tp=TPS)
-        self.assertEqual(body(item("af99af99")), "now the lexer", "a turn that gave no reply does not read an earlier turn's fence")
+        self.assertEqual(stop("af99af99", TPS), [], "a turn that gave no reply does not read an earlier turn's fence")
         secret = "\n".join(["Do it:", "export " + "_".join(["api", "key"]) + "=" + "".join(["abcdef", "123456789"]),
                            "curl -H 'Authorization: " + " ".join(["Bearer", "abcdefghijklmnop1234"]) + "'",
                            "-----BEGIN " + "RSA PRIVATE KEY-----", "MIIEpAIBAAKCAQEAkeybodyline1", "-----END " + "RSA PRIVATE KEY-----", "x" * 9000])
-        TPK = w.transcript("secret.jsonl", typed("go"), reply(f"Hand-off:\n\n```\n{secret}\n```\n"))
-        w.run_hook("ba11ba11-0000-1111-2222", WORK, tp=TPK)
-        K = body(item("ba11ba11"))
+        TPK = w.transcript("secret.jsonl", typed("go", WORK), reply(f"Hand-off:\n\n```\n{secret}\n```\n", WORK))
+        S, = stop("ba11ba11", TPK)
+        K = read(w.item(S))
         self.assertNotIn("abcdef123456789", K, "a fence is redacted like a prompt")
         self.assertNotIn("abcdefghijklmnop1234", K, "a bearer token in a fence is redacted")
         self.assertNotIn("keybodyline1", K, "a whole private-key block in a fence is redacted")
-        self.assertLessEqual(len(K), 8100, "a fence is capped")
+        text, link = brief(S).split("\nCheckpoint: ")
+        self.assertLessEqual(len(text), 8100, "a fence is capped")
+        link = re.fullmatch(r"\[checkpoint\]\((.*)\)", link)
+        self.assertTrue(link and (w.ITEMS / link[1]).is_file(), "a fence with no link gets its session's checkpoint")
+        self.assertFalse(w.PICKD.exists(), "a Stop makes no pickup file")
 
-        # Ended in the state repo, having worked in WORK: the item names WORK.
+    # The item a session holds may be the PR's own, and the fence link that PR.
+    def fence_on_held_pr(self):
+        w = self.world("heldpr")
+        _, WORK = w.make_work()
+        CARD = w.wi("99990000-aaaa", "create", "--id", "178557840199990000", "--home", "o/r#7", "--brief",
+                    "see https://example.invalid/1", "the PR's card")
+        w.wi("99990000-aaaa", "log", CARD, "status=ready")
+        w.wi("dd44dd44-0000", "claim", CARD)
+        w.run_hook("dd44dd44-0000-1111-2222", WORK, GH_PRS=PR7, tp=w.transcript(
+            "held.jsonl", typed("go", WORK),
+            reply("Hand-off:\n\n```\nMerge it.\nlink: https://github.com/o/r/pull/7\n```", WORK)))
+        self.assertEqual(brief_of(w.item(CARD)), "see https://example.invalid/1", "the held item keeps its brief")
+        f = w.fold(CARD)
+        self.assertEqual((f["status"], f["holder"]), ("claimed", "dd44dd44"), "and its claim")
+
+        # Nor its own earlier hand-off, once it holds that.
+        FIRST, = [i for i in w.items() if i != CARD]
+        w.wi("dd44dd44-0000", "claim", FIRST)
+        before = brief_of(w.item(FIRST))
+        w.run_hook("dd44dd44-0000-1111-2222", WORK, GH_PRS=PR7, tp=w.transcript(
+            "held2.jsonl", typed("go", WORK),
+            reply("Hand-off:\n\n```\nTag it.\nlink: https://github.com/o/r/pull/7\n```", WORK)))
+        self.assertEqual(brief_of(w.item(FIRST)), before, "a held hand-off keeps its brief")
+        self.assertEqual(w.fold(FIRST)["holder"], "dd44dd44", "and its claim")
+        NEXT, = [i for i in w.items() if i not in (CARD, FIRST)]
+        self.assertEqual(brief_of(w.item(NEXT)).split("\n")[0], "Tag it.", "the newer fence is an item of its own")
+
+    # The repo an item names: the one the work sits in.
+    def work_repo(self):
+        w = self.world("workrepo")
+        _, WORK = w.make_work()
         _, SR = w.make_state("state")
-        TPC = w.transcript("in-state.jsonl", typed("tidy the board"), reply("Board tidied.", cwd=SR))
-        w.run_hook("cc33cc33-0000-1111-2222", SR, tp=TPC, GH_PRS=PR7, CLAUDE_STATE_REPO=SR)
-        C = sorted(glob.glob(f"{SR}/state/global/pickup/*-cc33cc33.md"))[0]
-        self.has("ended in the state repo: the branch is the work's", r"^branch: work claude/work \(0 ahead, clean\)$", C)
-        self.has("where: resolves from the state repo's root", r"^where: state/global/log/auto/.*cc33cc33\.md$", C)
+        ho = "Hand-off:\n\n```\nTidy the board.\nlink: https://example.invalid/1\n```"
 
-        TPD = w.transcript("only-state.jsonl", typed("tidy the board", cwd=SR), reply("Board tidied.", cwd=SR))
-        w.run_hook("dd44dd44-0000-1111-2222", SR, tp=TPD, CLAUDE_STATE_REPO=SR)
-        D = sorted(glob.glob(f"{SR}/state/global/pickup/*-dd44dd44.md"))[0]
-        self.has("worked only in the state repo: the branch is the state repo's", r"^branch: state main ", D)
+        def title(sid8, *lines):
+            w.run_hook(f"{sid8}-0000-1111-2222", SR, tp=w.transcript(f"{sid8}.jsonl", *lines), CLAUDE_STATE_REPO=SR)
+            item, = made_by(f"{SR}/state/global/items", sid8)
+            return read(item).split("\n")[0]
 
-        w.run_hook("ab66ab66-0000-1111-2222", WORK, tp=TPA, CLAUDE_STATE_REPO=SR)
-        F = sorted(glob.glob(f"{SR}/state/global/pickup/*-ab66ab66.md"))[0]
-        self.has("an ordinary session: where: also resolves from the state repo's root",
-                 r"^where: state/global/log/auto/.*ab66ab66\.md$", F)
-
+        self.assertRegex(title("cc33cc33", typed("tidy the board", WORK), reply(ho, SR)), r"\bwork: Tidy the board\.",
+                         "ended in the state repo, having worked in WORK: the item names WORK")
+        self.assertRegex(title("dd44dd44", typed("tidy the board", SR), reply(ho, SR)), r"\bstate: Tidy the board\.",
+                         "worked only in the state repo: the item names the state repo")
         # Started in the state repo: a repo visited outside it is not where git runs.
-        TPE = w.transcript("started-in-state.jsonl", typed("tidy the board", cwd=SR), reply("Looked.", cwd=WORK),
-                           reply("Board tidied.", cwd=SR))
-        w.run_hook("ee55ee55-0000-1111-2222", SR, tp=TPE, CLAUDE_STATE_REPO=SR)
-        E = sorted(glob.glob(f"{SR}/state/global/pickup/*-ee55ee55.md"))[0]
-        self.has("a repo outside the folder the session started in is not taken", r"^branch: state main ", E)
+        self.assertRegex(title("ee55ee55", typed("tidy the board", SR), reply("Looked.", WORK), reply(ho, SR)),
+                         r"\bstate: Tidy the board\.", "a repo outside the folder the session started in is not taken")
+        self.assertFalse((SR / "state/global/pickup").exists(), "a Stop makes no pickup file")
 
     def state_paths(self):
         # --- the second commit: every other changed path, bar what is held back (12.5, 12.6)
@@ -2367,11 +2393,11 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(box(out), f"📦 archivable. (claude/work {SID3[:8]})", "incident, pushed: and the 📦 line agrees")
         self.assertNotIn("state repo", box(out), "incident, pushed: the 📦 line never names the state repo")
 
-    SECTIONS = ("verdict_basics", "verdict_branches", "resume_and_pickup", "own_handoff", "session_item",
+    SECTIONS = ("verdict_basics", "verdict_branches", "resume_block", "hand_offs", "own_handoff", "own_fence", "session_item",
                 "curia_digests",
                 "salvage", "state_push", "state_two_machines", "state_merge", "state_deadline", "state_signing",
                 "state_items",
-                "pickup_sources", "state_paths", "state_debounce",
+                "hand_off_fences", "fence_on_held_pr", "work_repo", "state_paths", "state_debounce",
                 "live_lock", "incident", "critical_review")
 
     def test_term_stops_the_child_before_the_lock_comes_off(self):
