@@ -1592,3 +1592,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261223t082216z
 - tooling: an unreadable meta file warns and the sum goes on, rather than refusing to log structure: prt spent takes dollars and tokens from the metrics row ([#720](https://github.com/mark-brannan/claude/pull/720))
+
+### 20261224t024951z
+- stop-item: the outcome value "minted" keeps its name, because it is written into checkpoint logs Undo: rename the value in hooks/stop-item.py (no PR, branch main)
