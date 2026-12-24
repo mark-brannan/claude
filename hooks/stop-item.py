@@ -67,7 +67,7 @@ def find_item(items, sid8):
     last = ho.handed_of(mine, sid8)
     for how, found in (("claimed", ho.held_of(mine, sid8)),
                        ("handed off", [last] if last and last["status"] not in ho.FINISHED else []),
-                       ("minted", ho.minted_of(mine, sid8)),
+                       ("minted", ho.created_by_stop(mine, sid8)),
                        ("touched", [f for f in mine if stopped(f, sid8)])):
         if found:
             return found[-1], how
@@ -99,7 +99,7 @@ def step(a):
         ho.work_item(env, "create", "--id", item, "--owner", "agent",
                      "--repo", ho.github_repo(a.work_root) or "-",
                      "--model", ho.short_model(a.model) or "-", "--brief", "-", "--", title, stdin=brief)
-        # `made=stop` is how later Stops and a hand-off find the mint (lib/handoff.py minted_of).
+        # `made=stop` is how later Stops and a hand-off find the mint (lib/handoff.py created_by_stop).
         ho.work_item(env, "log", item, "stop", "made=stop", f"home={home}")
         return f"{item}: minted, home={home}"
 

@@ -126,8 +126,8 @@ installation_id() {
   printf '%s' "${ids[0]}"
 }
 
-# mint_token -> "<expiry epoch> <token>" on stdout
-mint_token() {
+# create_token -> "<expiry epoch> <token>" on stdout
+create_token() {
   local app jwt id resp
   app=$(app_id) || return 1
   jwt=$(build_jwt "$app") || return 1
@@ -152,7 +152,7 @@ token() {
     case ${exp:-} in ''|*[!0-9]*) exp=0 ;; esac
     if [ "$k" = "$key" ] && [ -n "${tok:-}" ] && [ $((exp - $(now))) -gt 300 ]; then printf '%s' "$tok"; return; fi
   fi
-  line=$(mint_token) || return 1
+  line=$(create_token) || return 1
   # shellcheck disable=SC2174  # only the leaf is ours to mode; owned_mode checks it
   if mkdir -p -m 700 "$d" 2>/dev/null && owned_mode "$d" 700 && tmp=$(umask 077 && mktemp "$f.XXXXXX"); then
     printf '%s %s %s\n' "${line%% *}" "$key" "${line#* }" >"$tmp" && mv "$tmp" "$f" || rm -f "$tmp"
