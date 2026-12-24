@@ -185,7 +185,7 @@ for an open ruling card I have already answered.
   holds the hand-resolution, and a rebase drops it. Behind is not a
   conflict; the queue updates it. A stacked PR is the one rebase left, with
   `--onto`, after its parent merges.
-- **A PR I must not merge yet carries the `blocked` label:** I may merge
+- **A PR that must not merge yet carries the `blocked` label:** I may merge
   on the title alone. Take it off when that clears. One that only waits
   on me or my decision never carries it.
 - **The body opens with what I must do.** In this order: a first line that
