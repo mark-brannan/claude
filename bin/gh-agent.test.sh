@@ -52,7 +52,7 @@ case "$method $url" in
 esac
 G
 chmod +x "$T/bin/gh" "$T/bin/curl"
-echo '{"token":"ghs_minted.dotted-name","expires_at":"2027-01-15T08:00:00Z"}' > "$T/token.json"
+echo '{"token":"ghs_new.dotted-name","expires_at":"2027-01-15T08:00:00Z"}' > "$T/token.json"
 
 # shellcheck source=gh-agent
 . "$SCRIPT"
@@ -98,11 +98,11 @@ printf 'AGENT_BOT_APP_ID=$(touch %s/pwned)\nAGENT_BOT_PRIVATE_KEY_B64=%s\n' "$T"
 [ ! -e "$T/pwned" ] && ok || bad "the secrets file is never evaluated"
 
 # --- cache: reused while more than five minutes remain -----------------------
-mint_token() { echo m >> "$T/mints"; echo "$((AGENT_BOT_NOW + 3600)) ghs_$(wc -l < "$T/mints" | tr -d ' ')"; }
-rm -rf "$T/run"; : > "$T/mints"
+create_token() { echo m >> "$T/creates"; echo "$((AGENT_BOT_NOW + 3600)) ghs_$(wc -l < "$T/creates" | tr -d ' ')"; }
+rm -rf "$T/run"; : > "$T/creates"
 eq "$(token)" ghs_1 "first call mints"
 eq "$(token)" ghs_1 "second call reuses the cache"
-eq "$(wc -l < "$T/mints" | tr -d ' ')" 1 "reuse did not mint again"
+eq "$(wc -l < "$T/creates" | tr -d ' ')" 1 "reuse did not mint again"
 eq "$(stat -c %a "$T/run/agent-bot/token")" 600 "cache file is mode 600"
 printf '%s %s ghs_old\n' $((AGENT_BOT_NOW + 301)) "$K" > "$AGENT_BOT_CACHE"
 eq "$(token)" ghs_old "301s left is reused"
@@ -134,9 +134,9 @@ out=$(token 2>&1)
 case $out in *"not caching"*ghs_*) ok ;; *) bad "an open cache directory is reported and not used: $out" ;; esac
 [ ! -e "$AGENT_BOT_CACHE" ] && ok || bad "nothing is written into an open cache directory"
 chmod 700 "$T/run/agent-bot"
-: > "$T/mints"
+: > "$T/creates"
 (unset AGENT_BOT_CACHE XDG_RUNTIME_DIR; HOME="$T/home"; token >/dev/null 2>&1; token >/dev/null 2>&1)
-eq "$(wc -l < "$T/mints" | tr -d ' ')" 1 "without XDG_RUNTIME_DIR, the cache still works"
+eq "$(wc -l < "$T/creates" | tr -d ' ')" 1 "without XDG_RUNTIME_DIR, the cache still works"
 [ -f "$T/home/.cache/agent-bot/token" ] && ok || bad "without XDG_RUNTIME_DIR the cache sits under ~/.cache/agent-bot, not /tmp"
 secrets 'x"y' "$B64"
 out=$(token 2>&1); rc=$?
@@ -162,33 +162,33 @@ done
 grep -q "https://api.example.com/x" "$T/curl.log" 2>/dev/null; eq "$?" 0 "a well-formed AGENT_BOT_API is used"
 
 # shellcheck source=gh-agent
-. "$SCRIPT"; set +e   # re-source restores the real mint_token
+. "$SCRIPT"; set +e   # re-source restores the real create_token
 
 # --- real mint against the stub API ------------------------------------------
 echo '[{"id":777}]' > "$T/installations.json"
 rm -rf "$T/run"; : > "$T/curl.log"; : > "$T/curl.auth"
-eq "$(mint_token)" "1800000000 ghs_minted.dotted-name" "mint returns the expiry epoch of 2027-01-15T08:00:00Z and the token"
+eq "$(create_token)" "1800000000 ghs_new.dotted-name" "mint returns the expiry epoch of 2027-01-15T08:00:00Z and the token"
 eq "$(sed 's|https://[^/]*||' "$T/curl.log" | tr '\n' ' ')" "GET /app/installations POST /app/installations/777/access_tokens " "single installation is used"
 case $(head -1 "$T/curl.auth") in "Authorization: Bearer "*.*.*) ok ;; *) bad "installation lookup sends the JWT as bearer" ;; esac
 jwt=$(head -1 "$T/curl.auth" | sed 's/^Authorization: Bearer //')
 grep -q -F -e Bearer -e "$jwt" "$T/curl.argv" && bad "the JWT is never on curl's command line" || ok
 
 echo '[]' > "$T/installations.json"
-out=$(mint_token 2>&1); rc=$?
+out=$(create_token 2>&1); rc=$?
 eq "$rc" 1 "an App with no installation fails"
 case $out in *"0 installations"*AGENT_BOT_INSTALLATION_ID*) ok ;; *) bad "no installation says so: $out" ;; esac
 
 echo '[{"id":1},{"id":2}]' > "$T/installations.json"
-out=$(mint_token 2>&1); rc=$?
+out=$(create_token 2>&1); rc=$?
 eq "$rc" 1 "two installations without a pick fails"
 case $out in *AGENT_BOT_INSTALLATION_ID*) ok ;; *) bad "two installations says how to pick: $out" ;; esac
 : > "$T/curl.log"
-AGENT_BOT_INSTALLATION_ID=2 mint_token >/dev/null
+AGENT_BOT_INSTALLATION_ID=2 create_token >/dev/null
 eq "$(grep -c access_tokens "$T/curl.log")" 1 "picked installation mints"
 case $(cat "$T/curl.log") in *"/app/installations/2/access_tokens"*) ok ;; *) bad "picked installation id is used" ;; esac
 
 mv "$T/installations.json" "$T/installations.away"
-out=$(mint_token 2>&1); rc=$?
+out=$(create_token 2>&1); rc=$?
 eq "$rc" 1 "a failed installation lookup fails"
 case $out in *"installation lookup failed"*) ok ;; *) bad "a failed lookup says so: $out" ;; esac
 case $out in *Traceback*|*"0 installations"*) bad "a failed lookup does not fall through to the parser: $out" ;; *) ok ;; esac
@@ -197,23 +197,23 @@ mv "$T/installations.away" "$T/installations.json"
 echo '[{"id":777}]' > "$T/installations.json"
 for body in '' '{"message":"Bad credentials"}' '{"token":"ghs bad","expires_at":"2027-01-15T08:00:00Z"}'; do
   printf '%s' "$body" > "$T/token.json"
-  out=$(mint_token 2>&1); rc=$?
+  out=$(create_token 2>&1); rc=$?
   eq "$rc" 1 "an unusable access_tokens reply ($body) fails"
   case $out in *Traceback*) bad "an unusable access_tokens reply has no traceback: $out" ;; *"installation 777"*) ok ;; *) bad "an unusable access_tokens reply names the installation: $out" ;; esac
 done
 mv "$T/token.json" "$T/token.away"
-out=$(mint_token 2>&1)
+out=$(create_token 2>&1)
 case $out in *"token mint failed for installation 777"*) ok ;; *) bad "a failed access_tokens call says so: $out" ;; esac
-echo '{"token":"ghs_minted.dotted-name","expires_at":"2027-01-15T08:00:00Z"}' > "$T/token.json"
+echo '{"token":"ghs_new.dotted-name","expires_at":"2027-01-15T08:00:00Z"}' > "$T/token.json"
 
 # --- end to end: gh runs with GH_TOKEN, args untouched -----------------------
 echo '[{"id":777}]' > "$T/installations.json"; rm -rf "$T/run"
 bash "$SCRIPT" pr comment 5 --body "hi" >/dev/null 2>&1
-eq "$(sed -n 1p "$T/gh.seen")" "GH_TOKEN=ghs_minted.dotted-name" "gh runs with the minted token"
+eq "$(sed -n 1p "$T/gh.seen")" "GH_TOKEN=ghs_new.dotted-name" "gh runs with the minted token"
 eq "$(sed -n '2,$p' "$T/gh.seen" | tr '\n' ' ')" "pr comment 5 --body hi " "gh gets the caller's args"
 rm -rf "$T/run"
 bash -x "$SCRIPT" pr list >"$T/xtrace" 2>&1
-grep -q -e ghs_minted.dotted-name -e Bearer "$T/xtrace" && bad "bash -x never traces the token or the JWT" || ok
+grep -q -e ghs_new.dotted-name -e Bearer "$T/xtrace" && bad "bash -x never traces the token or the JWT" || ok
 bash "$SCRIPT" --agent-help | grep -q "settings/installations" && ok || bad "usage names the undo"
 rm -rf "$T/run"; mv "$T/token.json" "$T/token.away"
 out=$(bash "$SCRIPT" pr list 2>&1); rc=$?

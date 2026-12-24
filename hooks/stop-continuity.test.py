@@ -560,11 +560,11 @@ class StopContinuityTest(unittest.TestCase):
         w.gitq(WORK, "push", "-q", "origin", "claude/work")
 
         stop()
-        MINT = Path(made_by(w.ITEMS, sid8)[0]).stem
+        CREATED = Path(made_by(w.ITEMS, sid8)[0]).stem
         H1 = "Finish the parser.\nlink: https://github.com/o/r/pull/7\nmodel: sonnet"
         commit("before")
         ITEM = w.hand_off(sid, H1, WORK)
-        self.assertEqual(ITEM, MINT, "the hand-off goes to the item the session's Stop minted")
+        self.assertEqual(ITEM, CREATED, "the hand-off goes to the item the session's Stop minted")
         stop()
         self.assertEqual(state(ITEM), READY,
                          "a commit made before the hand-off was written is the work it hands off, not a claim")
@@ -657,43 +657,43 @@ class StopContinuityTest(unittest.TestCase):
 
         w.run_hook("a1b2c3d4-0000-1111-2222", WORK, GH_PRS=PR7)
         self.assertEqual(len(mine("a1b2c3d4")), 1, "14.1: a session with no item mints one")
-        MINT = mine("a1b2c3d4")[0]
-        MID = Path(MINT).stem
-        log = read(MINT).split("## Log", 1)[1].strip().split("\n")[0].split()
+        CREATED = mine("a1b2c3d4")[0]
+        CREATED_ID = Path(CREATED).stem
+        log = read(CREATED).split("## Log", 1)[1].strip().split("\n")[0].split()
         self.assertEqual(" ".join(log[1:4]), "a1b2c3d4 status=open owner=agent",
                          "14.1: its first log line is status=open from this session")
-        self.assertEqual(re.search(r"^home=(.*)$", wi("a1b2c3d4", "fold", MID), re.M).group(1), "o/r#7",
+        self.assertEqual(re.search(r"^home=(.*)$", wi("a1b2c3d4", "fold", CREATED_ID), re.M).group(1), "o/r#7",
                          "14.5: the PR is its home")
         said = jfield(glob.glob(f"{w.GS}/metrics/sessions/*/a1b2c3d4-*.json")[0], "last_prompt")
         self.assertTrue(said, "the fixture has a last prompt")
-        self.assertEqual(brief_of(MINT), f"{said}\n\nPR: https://github.com/o/r/pull/7",
+        self.assertEqual(brief_of(CREATED), f"{said}\n\nPR: https://github.com/o/r/pull/7",
                          "14.6: the brief is the last prompt's first line, then the PR")
-        self.has("14.1: the checkpoint names the minted item", rf"^{MID}: minted, home=o/r#7$", w.ckpt("a1b2c3d4"))
+        self.has("14.1: the checkpoint names the minted item", rf"^{CREATED_ID}: minted, home=o/r#7$", w.ckpt("a1b2c3d4"))
 
-        n0 = nlog(MINT)
+        n0 = nlog(CREATED)
         w.run_hook("a1b2c3d4-0000-1111-2222", WORK, GH_PRS=PR7)
         self.assertEqual(len(mine("a1b2c3d4")), 1, "14.2: a later Stop mints no second item")
-        self.assertEqual(nlog(MINT), n0, "14.2: nothing changed, nothing logged")
+        self.assertEqual(nlog(CREATED), n0, "14.2: nothing changed, nothing logged")
 
         # A new last prompt: the brief is written once and never rewritten,
         # and nothing is logged.
         TP2 = w.transcript("pickup-transcript.jsonl",
                            '{"type":"queue-operation","operation":"enqueue","content":"pick up the fixture work '
                            'and finish it","timestamp":"2026-09-26T12:00:00.000Z"}')
-        b0 = brief_of(MINT)
+        b0 = brief_of(CREATED)
         w.run_hook("a1b2c3d4-0000-1111-2222", WORK, tp=TP2, GH_PRS=PR7)
-        self.assertEqual(brief_of(MINT), b0, "14.6: the brief is unchanged")
-        self.assertEqual(nlog(MINT), n0, "14.2: and no line is logged")
-        self.hasnt("14.4: the hook writes no status=ready", "status=ready", MINT)
+        self.assertEqual(brief_of(CREATED), b0, "14.6: the brief is unchanged")
+        self.assertEqual(nlog(CREATED), n0, "14.2: and no line is logged")
+        self.hasnt("14.4: the hook writes no status=ready", "status=ready", CREATED)
 
         # 14.10: a second session on the same PR writes onto the PR's one item.
         w.run_hook("d1d2d3d4-0000-1111-2222", WORK, GH_PRS=PR7)
         self.assertEqual(mine("d1d2d3d4"), [], "14.10: a second session on the PR mints nothing")
-        self.has("14.10: the PR's item gets its stop line", r" d1d2d3d4 stop$", MINT)
-        self.has("14.10: the checkpoint names the PR's item", rf"^{MID} \(homed\): stop$", w.ckpt("d1d2d3d4"))
-        n0 = nlog(MINT)
+        self.has("14.10: the PR's item gets its stop line", r" d1d2d3d4 stop$", CREATED)
+        self.has("14.10: the checkpoint names the PR's item", rf"^{CREATED_ID} \(homed\): stop$", w.ckpt("d1d2d3d4"))
+        n0 = nlog(CREATED)
         w.run_hook("d1d2d3d4-0000-1111-2222", WORK, GH_PRS=PR7)
-        self.assertEqual(nlog(MINT), n0, "14.10: and once while nothing changes")
+        self.assertEqual(nlog(CREATED), n0, "14.10: and once while nothing changes")
 
         # 14.11: no PR and no hand-off: no item, and the checkpoint says so.
         w.run_hook("c9c8c7c6-0000-1111-2222", WORK)
@@ -751,10 +751,10 @@ class StopContinuityTest(unittest.TestCase):
                          "14.6: and is no until= fact")
 
         # 14.10: a hand-off whose link is a PR is written onto that PR's item.
-        self.assertEqual(w.hand_off("c1c2c3c4-0000", "Merge it.\nlink: https://github.com/o/r/pull/7", WORK), MID)
+        self.assertEqual(w.hand_off("c1c2c3c4-0000", "Merge it.\nlink: https://github.com/o/r/pull/7", WORK), CREATED_ID)
         w.run_hook("c1c2c3c4-0000-1111-2222", WORK)
         self.assertEqual(mine("c1c2c3c4"), [], "14.10: a hand-off linking the PR makes no item of its own")
-        self.assertEqual(brief_of(MINT).split("\n")[0], "Merge it.", "14.10: the PR's item carries it")
+        self.assertEqual(brief_of(CREATED).split("\n")[0], "Merge it.", "14.10: the PR's item carries it")
 
         # 14.13: the PR's item is done: nothing written, no second item.
         DONE = wi("99990000-aaaa", "create", "--id", "178557840399990000", "--home", "o/r#9",
@@ -822,11 +822,11 @@ class StopContinuityTest(unittest.TestCase):
                    "see https://example.invalid/2", "a second card")
         wi("99990000-aaaa", "log", CARD2, "status=ready")
         wi("a1b2c3d4-0000", "claim", CARD2)
-        n2 = nlog(MINT)
+        n2 = nlog(CREATED)
         w.run_hook("a1b2c3d4-0000-1111-2222", WORK, GH_PRS=PR7)
         self.has("mint, then claim: the claimed item gets the line", r" a1b2c3d4 stop home=o/r#7$",
                  ITEMS / f"{CARD2}.md")
-        self.assertEqual(nlog(MINT), n2, "mint, then claim: the minted item is not written")
+        self.assertEqual(nlog(CREATED), n2, "mint, then claim: the minted item is not written")
         self.assertEqual(len(mine("a1b2c3d4")), 1, "mint, then claim: still one minted item")
 
         # A last prompt that is one dash-led word still mints: it is a value, not a flag.

@@ -33,7 +33,7 @@ class Shim(unittest.TestCase):
             d.mkdir()
         shutil.copy(SHIM, layer / "gh")
         shutil.copy(SHIM, other / "gh")
-        script(layer / "gh-agent", '[ -f "$MINT_FAILS" ] && { echo "gh-agent: token mint failed" >&2; exit 1; }\n'
+        script(layer / "gh-agent", '[ -f "$CREATE_FAILS" ] && { echo "gh-agent: token mint failed" >&2; exit 1; }\n'
                                    'echo "agent $*"\n')
         script(other / "gh-agent", 'echo "wrong layer $*"\n')
         script(sysbin / "gh", 'echo "user $*"\n')
@@ -41,7 +41,7 @@ class Shim(unittest.TestCase):
         self.secret.write_text("")
         self.env = {"PATH": f"{layer}:{other}:{sysbin}:/usr/bin:/bin", "HOME": str(self.T),
                     "AGENT_BOT_SECRETS": str(self.secret), "CLAUDECODE": "1",
-                    "MINT_FAILS": str(self.T / "mint-fails")}
+                    "CREATE_FAILS": str(self.T / "create-fails")}
 
     def gh(self, *args, **env):
         p = subprocess.run([str(self.T / "layer" / "gh"), *args], env={**self.env, **env},
@@ -117,8 +117,8 @@ class Shim(unittest.TestCase):
     def test_bare_gh_is_the_real_gh(self):
         self.assertEqual(self.gh()[1], "user")
 
-    def test_a_failed_mint_fails_the_call(self):
-        (self.T / "mint-fails").write_text("")
+    def test_a_failed_token_create_fails_the_call(self):
+        (self.T / "create-fails").write_text("")
         rc, out, err = self.gh("pr", "list")
         self.assertEqual((rc, out), (1, ""))
         self.assertIn("token mint failed", err)
