@@ -237,7 +237,7 @@ def handed_of(mine, sid8):
     return dict(f, at=at, by="reply" if "handoff=reply" in line else "command")
 
 
-def minted_of(mine, sid8):
+def created_by_stop(mine, sid8):
     """The items the session's own Stop made, by its `stop made=stop` line: a
     card the session filed itself gets plain `stop` lines once claimed."""
     return [f for f in mine if any(r[1] == sid8 and r[2] == "stop" and "made=stop" in r for r in f["log"])]
@@ -262,7 +262,7 @@ def own(items, sid8):
     """The item a session has: one it holds, else its hand-off, else its Stop's; None."""
     mine = [f for f in touched(items, sid8) if writable(f)]
     return next(iter(held_of(mine, sid8)[::-1] or [f for f in [handed_of(mine, sid8)] if f]
-                     or minted_of(mine, sid8)[::-1]), None)
+                     or created_by_stop(mine, sid8)[::-1]), None)
 
 
 def homed(items, home):
@@ -298,9 +298,9 @@ def target(items, sid8, home, held=True, root=""):
             raise Failed(f"{last['id']} is held by session {holder(last)}: it already has its session; "
                          "--new writes a second item")
         return last
-    minted = [f for f in minted_of(mine, sid8) if f["status"] not in FINISHED and holder(f) in free]
-    if minted:
-        return minted[-1]
+    created = [f for f in created_by_stop(mine, sid8) if f["status"] not in FINISHED and holder(f) in free]
+    if created:
+        return created[-1]
     f = homed(items, home)
     return f if f and writable(f) and holder(f) in free and not waits_on_other_work(f, home, root) else None
 
