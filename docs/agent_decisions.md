@@ -1607,3 +1607,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261225t034653z
 - card-id new with no session id, or one that does not start with eight hex, refuses with exit 2; it never fills in random hex. Undo: revert ([#729](https://github.com/mark-brannan/claude/pull/729))
+
+### 20261225t035034z
+- grind lease before a push: a lapsed lease held by another counts as no lease, so it is claimed and the push goes on (spec section 3) Undo: revert claude#728 ([#728](https://github.com/mark-brannan/claude/pull/728))
