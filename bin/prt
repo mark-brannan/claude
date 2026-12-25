@@ -197,10 +197,11 @@ try:
     import config  # noqa: E402
     import ghrest  # noqa: E402
     import gitrun  # noqa: E402
+    import ids  # noqa: E402
     import jsonl  # noqa: E402
     import state  # noqa: E402
 except ImportError:
-    sys.exit("prt: lib/claude_costing, or lib/ config.py, ghrest.py, gitrun.py, jsonl.py or state.py not found "
+    sys.exit("prt: lib/claude_costing, or lib/ config.py, ghrest.py, gitrun.py, ids.py, jsonl.py or state.py not found "
              "(looked beside the tool and in ~/.claude/lib)")
 
 HERE = Path(__file__).resolve().parent
@@ -1844,7 +1845,7 @@ def close_triage_cards(dry, pool):
 
 def card_named(note):
     """The live click card an `unmet` line names as `card:<id>`, or ''."""
-    m = re.search(r"\bcard:([0-9]{10}[0-9a-f]{8})\b", note)
+    m = re.search(rf"\bcard:({ids.ITEM_ID})\b", note)
     return m[1] if m and any(r[0] == m[1] and r[1] == "human-click" for r in board()) else ""
 
 

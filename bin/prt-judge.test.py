@@ -453,6 +453,13 @@ class PrtJudgeTest(PrtBase):
         self.assertEqual(step("--dry-run")[2], "a condition only the user can meet: look at the icon")
         self.prt("verdict", f"{REPO}#9", f"{9:040d}", "unmet", "x card:1790000000ffffffff", "--by", "a", env=env, code=2)
 
+    def test_12e2_a_card_an_unmet_line_names_is_read_at_either_length(self):
+        mod = load_prt()
+        short, long, bad = "1790000000aaaaaaaa", "1790000001aaaaaaaa7a62", "1790000002aaaaaaaa7a"
+        mod.board = lambda: [(i, "human-click") for i in (short, long, bad, bad[:18])]
+        for i, want in ((short, short), (long, long), (bad, "")):
+            self.assertEqual(mod.card_named(f"look at the icon card:{i}"), want)
+
     @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
     def test_12f_a_pr_nobody_is_on_gets_one_card_on_the_agents_queue(self):
         items = self.T / "queue-items"

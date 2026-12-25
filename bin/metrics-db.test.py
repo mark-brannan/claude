@@ -765,7 +765,8 @@ class DecisionFlowTest(FixtureTest):
         log = self.fx.sd / "log"
         log.mkdir()
         (log / "2026-10-09-agora-widgets.md").write_text(
-            "# Agora sitting\n\n## 1788912201d654192b (a card)\nruled. Also 1788912201d654192b again, and 1788912202d654192b.\n")
+            "# Agora sitting\n\n## 1788912201d654192b (a card)\nruled. Also 1788912201d654192b again, and 1788912202d654192b.\n"
+            "The longer 1788912204d654192b7a62; 1788912205d654192b7a is no id.\n")
         (log / "2026-10-10-agora.md").write_text("# Agora sitting, all\n")
         (log / "2026-10-10-checkpoint.md").write_text("1788912203d654192b is not a sitting\n")
         roll = self.fx.sd / "curia" / "one" / "roll.md"
@@ -775,7 +776,8 @@ class DecisionFlowTest(FixtureTest):
         self.assertEqual(self.fx.q("select day, scope from agora order by day"),
                          [("2026-10-09", "widgets"), ("2026-10-10", "all")])
         self.assertEqual(self.fx.q("select day, item_id from agora_items order by item_id"),
-                         [("2026-10-09", "1788912201d654192b"), ("2026-10-09", "1788912202d654192b")])
+                         [("2026-10-09", "1788912201d654192b"), ("2026-10-09", "1788912202d654192b"),
+                          ("2026-10-09", "1788912204d654192b7a62")])
         self.assertEqual(self.fx.q("select ts, curia from curia_roll order by ts"),
                          [("2026-10-03T12:00:00Z", "one"), ("2026-10-04T09:00:00Z", "one")])
 

@@ -87,6 +87,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 try:
     import atomic  # noqa: E402
     import when  # noqa: E402
+    from ids import is_item_id  # noqa: E402
 except ImportError:
     sys.exit("work-item: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -136,10 +137,6 @@ def items_dir():
 
 def iso(t):
     return when.stamp(t)
-
-
-def is_item_id(s):
-    return bool(re.fullmatch(r"[0-9]{10}[0-9a-f]{8}", s or ""))
 
 
 def me():
