@@ -1616,3 +1616,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261225t041439z
 - prt: hunks in a row under one heading count as one run, a heading changed by a merge from main ends an earlier yes, and a waiting yes is reported by prt requests with exit 1 and no card Undo: revert the PR ([#730](https://github.com/mark-brannan/claude/pull/730))
+
+### 20261225t042054z
+- kept the 300 s tarball limit in bin/pr-judge, not config.json Undo: move 300 to limits.pr_judge in config.json ([#732](https://github.com/mark-brannan/claude/pull/732#discussion_r5052483872)) ([#732](https://github.com/mark-brannan/claude/pull/732))
