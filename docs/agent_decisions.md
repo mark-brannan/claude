@@ -1598,3 +1598,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261225t024719z
 - branch-home gate matches an open PR only at exactly HEAD, via its own gh list; per-call gh timeout 12s to 9s Undo: revert ([#725](https://github.com/mark-brannan/claude/pull/725))
+
+### 20261225t024920z
+- view-server refuses credential-shaped names server-wide, not only in claude_layer.py; SECRET_NAMES moved to lib/secret_names.py; CSP sandbox left out because embedded card links stop working ([#726](https://github.com/mark-brannan/claude/pull/726))
