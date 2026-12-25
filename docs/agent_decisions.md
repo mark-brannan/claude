@@ -1610,3 +1610,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261225t035034z
 - grind lease before a push: a lapsed lease held by another counts as no lease, so it is claimed and the push goes on (spec section 3) Undo: revert claude#728 ([#728](https://github.com/mark-brannan/claude/pull/728))
+
+### 20261225t035610z
+- work-item and the state fast-forward share a flock on the items directory itself a card write waits up to 65s for a fast-forward, then fails with nothing written work-item claim releases its locks before telling the previous holder Undo: revert ([#731](https://github.com/mark-brannan/claude/pull/731))
