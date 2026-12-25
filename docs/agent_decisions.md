@@ -1601,3 +1601,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261225t024920z
 - view-server refuses credential-shaped names server-wide, not only in claude_layer.py; SECRET_NAMES moved to lib/secret_names.py; CSP sandbox left out because embedded card links stop working ([#726](https://github.com/mark-brannan/claude/pull/726))
+
+### 20261225t024958z
+- structure · the shared id pattern lives in lib/ids.py, the documented home for ids, rather than lib/state.py structure · worklist card's refusal no longer spells out the id's shape ([#727](https://github.com/mark-brannan/claude/pull/727))
