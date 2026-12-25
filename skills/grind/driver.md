@@ -128,6 +128,13 @@ with absolute paths reaches it. <the reproduce-first line, if the card
 has one> <after a `same file` child: cut from origin/main regardless and
 keep the diff to your own change; a later conflict is merged in>
 
+Before each push to the child's branch, the first included, renew its
+lease, alone in its Bash call:
+`~/.claude/bin/work-item renew <id> || ~/.claude/bin/work-item claim <id>`
+Exit 0: push. Exit 1, another session holds the child: push nothing,
+stop, and return failed with the line it printed. Exit 2, the state repo
+cannot be reached: push, and put that line in your note.
+
 Do the work and open the PR to the PR-ownership rules in
 ~/.claude/rules/code.md, then `~/.claude/bin/work-item log <parent-id>
 child=<n> pr=<owner/repo>#<pr>`, and, where your card names an agora
@@ -179,7 +186,7 @@ same for every plan:
 | `next` | the script |
 |---|---|
 | `merge` | step 3 |
-| `fix` | one fresh fixer, below, one push at most, then step 2 again; rounds and their cap are on-the-yes's "Reviews" |
+| `fix` | one fresh fixer, below, one push at most; step 2 again unless it ended the child; cap: on-the-yes's "Reviews" |
 | `wait`, `own_review` true | the driver's own review, below, then step 2 again |
 | `wait` on checks pending or the CI review's fixer | step 2 again, however long CI takes: `pr-blockers --wait` is the wait |
 | `wait`, `judge` not empty: its unattended-merge-review is due | `~/.claude/bin/pr-judge <ref>`, as `/prt` §2 says, then step 2 again; once per head, and once more when a round has worked an `unfinished` |
@@ -207,7 +214,16 @@ start-sha check made with `git -C`; refused for room, it runs
 longest timeout, again until it
 exits 0, then the start line again. `<push>` is step 2's, or `none` once
 the script has seen a `last`. "Never call EnterWorktree" and `/pickup`
-§1's shell block follow it.
+§1's shell block follow it. So does the worker prompt's passage on
+renewing the lease before each push, `<id>` filled, and one more line in
+the fixer's record, `stopped: <the line work-item printed, or none>`;
+stopped by it, the fixer writes that line as `stopped:` and the child
+ends `left` with it, no step 2.
+
+A fixer whose `decide:` is not `none` has left the user a question,
+and no round follows it. An agent on `haiku` files each line with
+`~/.claude/bin/prt decide <ref> -`, as `/prt` §5 does, and the child ends
+`left`, its why the question and its card.
 
 **The driver's own review.** CI's review is the round, and the driver
 starts a reviewer only where CI could not review the head: `own_review`,
