@@ -91,7 +91,7 @@ def step(a):
                 return f"{f['id']} (homed, {f['status']}): unchanged"
             ho.work_item(env, "log", f["id"], "stop")
             return f"{f['id']} (homed): stop"
-        item, first = ids.new_item_id(time.time()), ho.first_line(a.prompt)
+        item, first = ids.new_item_id(time.time(), sid8), ho.first_line(a.prompt)
         brief = "\n\n".join(x for x in (ho.brief_lines(first), f"PR: {a.pr}") if x)
         if len(first) > ho.TITLE_MAX:
             first = first[:ho.TITLE_MAX - 1].rstrip() + "…"
