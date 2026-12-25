@@ -1613,3 +1613,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261225t035610z
 - work-item and the state fast-forward share a flock on the items directory itself a card write waits up to 65s for a fast-forward, then fails with nothing written work-item claim releases its locks before telling the previous holder Undo: revert ([#731](https://github.com/mark-brannan/claude/pull/731))
+
+### 20261225t041439z
+- prt: hunks in a row under one heading count as one run, a heading changed by a merge from main ends an earlier yes, and a waiting yes is reported by prt requests with exit 1 and no card Undo: revert the PR ([#730](https://github.com/mark-brannan/claude/pull/730))
