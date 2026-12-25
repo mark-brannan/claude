@@ -132,6 +132,8 @@ class Fires(Base):
             ("gh api graphql", "gh api graphql -f query='{repository{pullRequest{reviewThreads}}}'"),
             ("gh api pulls", "gh api repos/o/r/pulls/4/comments"),
             ("gh pr after &&", "git push && gh pr checks --watch"),
+            ("gh-agent pr view", "gh-agent pr view 12 --comments"),
+            ("gh-agent api graphql", "~/.claude/bin/gh-agent api graphql -f query='{repository{pullRequest{reviewThreads}}}'"),
             ("mergify stack push", "mergify stack push"),
             ("mergify stack checkout", "mergify stack checkout NAME"),
             ("mergify stack sync", "mergify stack sync"),
@@ -163,6 +165,7 @@ class Silent(Base):
             ("heredoc names git push", "cat > note.md <<EOF\nrun git push origin HEAD\nEOF"),
             ("echo git push", "echo git push"),
             ("gh api unrelated", "gh api user"),
+            ("gh-agent auth", "gh-agent auth token"),
             ("word ending in gh", "high pr"),
             ("mergify config command", "mergify config validate"),
             ("mergify events command", "mergify events list"),
@@ -177,7 +180,7 @@ class Silent(Base):
             with self.subTest(desc):
                 self.silent(bash(f"q{i}", cmd), desc)
         # Prose names a command without running it: no record either.
-        self.assertEqual([self.record(f"q{i}") for i in (12, 13, 14)], [[], [], []])
+        self.assertEqual([self.record(f"q{i}") for i in (13, 14, 15)], [[], [], []])
 
     def test_silent_on_tools(self):
         self.silent(mcp("t1", "mcp__github__search_repositories"), "MCP non-PR github")
@@ -192,6 +195,7 @@ class Records(Base):
     def test_each_call_records_its_checkout(self):
         cases = [
             ("gh pr view", "gh pr view 25 -R o/r --comments"),
+            ("gh-agent pr view", "gh-agent pr view 25 -R o/r"),
             ("gh pr comment", "gh pr comment 25 -R o/r --body hi"),
             ("gh pr create", "gh pr create --fill"),
             ("gh pr checkout", "gh pr checkout 25"),
