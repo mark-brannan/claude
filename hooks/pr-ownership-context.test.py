@@ -296,6 +296,7 @@ class NoScanner(Base):
     def test_no_plugin_file(self):
         self.plugins.unlink()
         self.check("nf1", "echo gh pr view 5")  # over-matches
+        self.check("nf7", "~/.claude/bin/gh-agent pr view 5")
         wt = Path(self.tmp.name)
         self.inject(bash("nf2", f"echo x; git -C {wt} push", cwd="/w"))
         self.assertEqual(self.record("nf2"), [f"cwd\t{wt}", "cwd\t/w"])  # the pushed dir, and cwd (over-match)
