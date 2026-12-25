@@ -7,20 +7,17 @@ code follows here, so no tool formats an id of its own. Name functions with
 get / create / new, never mint (a concept for prose, not an identifier).
 Card 17910884757abba648.
 
-An id has one job: to identify one thing, uniquely. It is opaque: nothing
-parses it, nothing is encoded in it. A work item's id is epoch seconds then
-eight hex, no separator (1790836842077c62eb); the shape is the record's
-(docs/work-item-lifecycle.md, "The identifier") and every reader checks only
-the shape. The seconds are the clock, so ids sort by creation; the eight hex
-are random (32 bits from the OS), so no two calls agree, in one process or
-across any number, with nothing consulted: no session, no counter, no lock,
-no look at the store. Two ids made in the same second collide with
-probability 2^-32 per pair, and the store's exclusive create refuses the
-second (the user, claude#256, 2026-10-22).
+An id has one job: to identify one thing, uniquely. It is opaque: readers
+check its shape and draw nothing from it. A work item's id is epoch seconds,
+the creating session's eight hex, then four random hex, no separator
+(179083684267be36257a62); docs/work-item-id.md is the spec. Nothing is
+consulted: no counter, no lock, no look at the store. Two ids one session
+makes in the same second collide with probability 2^-16 per pair, and the
+store's exclusive create refuses the second.
 """
 import re
 
-# Every item id ever issued, to embed in a longer pattern: seconds, the eight
+# Every item id ever issued, to embed in a longer pattern: seconds, eight
 # hex, and four more on the longer form (docs/work-item-id.md). bin/worklist
 # holds a copy for jq.
 ITEM_ID = r"[0-9]{10}[0-9a-f]{8}(?:[0-9a-f]{4})?"
@@ -37,8 +34,12 @@ def is_item_id(s):
     return re.fullmatch(ITEM_ID, s or "") is not None
 
 
-def new_item_id(now):
-    """A fresh work item id at epoch second `now`: the seconds, then eight
-    random hex. Every call is new; nothing is read or kept."""
+def new_item_id(now, session):
+    """A fresh work item id at epoch second `now`, made by `session` (its id,
+    whole or the first eight hex). ValueError when that names no session."""
     import secrets  # here, not above: state.py loads this module on every call and makes no id
-    return f"{int(now)}{secrets.token_hex(4)}"
+    hex8 = (session or "").replace("-", "")[:8].lower()
+    if not re.fullmatch(r"[0-9a-f]{8}", hex8):
+        raise ValueError(f"session id {session} does not start with eight hex" if session
+                         else "no session id (run inside a session)")
+    return f"{int(now)}{hex8}{secrets.token_hex(2)}"
