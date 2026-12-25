@@ -267,7 +267,7 @@ WORDS = ("Serious", "Hidden", "Surprising", "Drifted", "Unknown", "People")
 _W = r"(?:(?!(?:and|or|so|but|which|that|because|then)\b)[\w'’/-]+\s+)"
 _NOUN = r"(?:implications?|concerns?|issues?|problems?|impacts?|consequences|ramifications|trouble|side\s+effects)"
 # After "be", an -ing word is what someone does ("may be closing issues"), but for these.
-_BE = r"be(?!\s+(?!(?:existing|ongoing|outstanding|remaining)\b)\w+ing\b)"
+_BE = r"be(?!\s+(?!(?:existing|ongoing|outstanding|remaining|having|causing|posing|carrying|bringing|introducing|presenting|leading|resulting|raising|creating)\b)\w+ing\b)"
 HEDGE = re.compile(
     rf"(?:(?:and|or|so|but|which|that)\s+)?{_W}{{0,6}}(?:"
     rf"(?:may|might|could|possibly|potentially)\s+(?:(?:\w+ly|also|well|still)\s+){{0,2}}(?:"
