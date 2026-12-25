@@ -52,7 +52,6 @@ import urllib.parse
 HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
-from secret_names import secret_shaped  # noqa: E402
 
 # The whitespace [[:space:]] matches under gawk and GNU grep in a UTF-8
 # locale (glibc's iswspace), and the ASCII subset tr's byte-wise class takes.
@@ -2044,6 +2043,7 @@ if __name__ == "__main__":
         import state
         import when
         from redaction import redact
+        from secret_names import secret_shaped
         main()
     except SystemExit:
         pass

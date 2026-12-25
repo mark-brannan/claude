@@ -144,6 +144,10 @@ class Served(unittest.TestCase):
         self.assertEqual(self.get(f"{out}/secrets/")[0], 404)
         (out / "notes.txt").symlink_to(out / "server.pem")
         self.assertEqual(self.get(f"{out}/notes.txt")[0], 404)
+        (out / "site").mkdir()
+        (out / "site/index.html").symlink_to(out / "server.pem")
+        for end in ("/", "%2f"):
+            self.assertEqual(self.get(f"{out}/site{end}")[0], 404, end)
         (out / "id_ed25519.pub").write_text("public")
         self.assertEqual(self.get(f"{out}/id_ed25519.pub"), (200, b"public"))
 

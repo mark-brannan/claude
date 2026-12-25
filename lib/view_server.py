@@ -223,6 +223,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             body = _ask(plugin, "page", target)
             if body is not None:
                 return self._page(body)
+        if target.is_dir() and any((target / n).is_file() and owner(mods, (target / n).resolve()) is None
+                                   for n in ("index.html", "index.htm")):  # what a folder request sends
+            self.send_error(404, "not served; the index is at /")
+            return None
         return super().send_head()
 
     def end_headers(self):
