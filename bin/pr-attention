@@ -100,9 +100,9 @@ DETAIL = """query($o: String!, $r: String!, $n: Int!) { repository(owner: $o, na
  } } }""" % (SAID, SAID, SAID, SAID)
 
 
-def gh(*args, raw=False):
+def gh(*args, raw=False, timeout=90):
     """gh's stdout, or None when it failed."""
-    p = subprocess.run(["gh", *args], capture_output=True, timeout=90)
+    p = subprocess.run(["gh", *args], capture_output=True, timeout=timeout)
     return None if p.returncode else p.stdout if raw else p.stdout.decode("utf-8", "replace")
 
 
