@@ -1595,3 +1595,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261224t024951z
 - stop-item: the outcome value "minted" keeps its name, because it is written into checkpoint logs Undo: rename the value in hooks/stop-item.py (no PR, branch main)
+
+### 20261225t024719z
+- branch-home gate matches an open PR only at exactly HEAD, via its own gh list; per-call gh timeout 12s to 9s Undo: revert ([#725](https://github.com/mark-brannan/claude/pull/725))
