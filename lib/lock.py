@@ -13,15 +13,17 @@ import os
 import time
 
 
-def acquire(fd, wait=None):
-    """Take an exclusive lock on fd. wait=None blocks until it is free;
-    otherwise retry once a second for up to `wait` seconds. True when held."""
+def acquire(fd, wait=None, shared=False):
+    """Take an exclusive lock on fd, or with shared one that other shared
+    holders may hold too. wait=None blocks until it is free; otherwise retry
+    once a second for up to `wait` seconds. True when held."""
+    how = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
     if wait is None:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+        fcntl.flock(fd, how)
         return True
     for left in range(max(0, int(wait)), -1, -1):
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, how | fcntl.LOCK_NB)
             return True
         except BlockingIOError:
             if left:

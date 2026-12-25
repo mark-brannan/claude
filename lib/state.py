@@ -550,6 +550,27 @@ def push_lock(secs=PUSH_LOCK_SECS, repo=None):
             push_lock_release()
 
 
+@contextlib.contextmanager
+def items_lock(repo, secs):
+    """`with items_lock(repo, secs) as held:` -- no work item in repo's clone
+    is written during the block; held is False when a writer kept it past
+    secs. For a git step that replaces files in the clone: git checks a file
+    for local changes, then swaps in the new one, and a line appended between
+    the two is gone. The lock is flock on the store's directory, which
+    bin/work-item holds shared for each write, so the two meet whatever
+    TMPDIR each runs under."""
+    try:
+        fd = os.open(f"{repo}/state/global/items", os.O_RDONLY)
+    except OSError:
+        yield True  # no store, so no writer
+        return
+    try:
+        import lock
+        yield lock.acquire(fd, max(0, secs))
+    finally:
+        os.close(fd)
+
+
 def push_locked(command):
     """(exit status, "") of `sh -c command` run under the push lock; 1 when
     the lock is still held after PUSH_LOCK_SECS."""

@@ -164,7 +164,9 @@ def pull(sr):
     t0 = time.monotonic()
     with state.push_lock(LOCK_WAIT, sr) as held:
         if held and bounded_git(sr, ["fetch", "-q"], PULL_CAP - (time.monotonic() - t0)):
-            bounded_git(sr, ["merge", "--ff-only", "-q", "@{u}"], PULL_CAP - (time.monotonic() - t0))
+            with state.items_lock(sr, 1) as free:
+                if free:
+                    bounded_git(sr, ["merge", "--ff-only", "-q", "@{u}"], PULL_CAP - (time.monotonic() - t0))
 
 
 def board_view(home):

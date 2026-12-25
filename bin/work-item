@@ -515,13 +515,31 @@ def hold_lock(key, what):
     return fh
 
 
+# Past the 60s the Stop hook gives the fast-forward that holds the store.
+STORE_WAIT = 65
+
+
+def hold_store(d):
+    """Hold the store <d> shared, so no git step swaps an item's file while it
+    is written (lib/state.py items_lock); the open descriptor."""
+    import lock as filelock  # hold_lock has said so if it is missing
+    try:
+        fd = os.open(d, os.O_RDONLY)
+    except OSError:
+        refuse(f"could not open {d}")
+    if not filelock.acquire(fd, wait=STORE_WAIT, shared=True):
+        os.close(fd)
+        refuse(f"{d} is being updated by git; nothing written")
+    return fd
+
+
 class Item:
     def __init__(self, item_id):
         if not is_item_id(item_id):
             die(f"not an item id: {item_id or '<id>'}")
         self.id = item_id
         self.path = items_dir() / f"{item_id}.md"
-        self.lockf = None
+        self.lockf = self.storefd = None
 
     def need(self):
         if not self.path.is_file():
@@ -529,12 +547,17 @@ class Item:
         return self
 
     def lock(self):
-        """Hold the item's write lock for the rest of the process, waiting up to 10s."""
+        """Hold the item's write lock, waiting up to 10s, and the store's,
+        until unlock() or the end of the process."""
         self.lockf = hold_lock(self.id, f"item {self.id}")
+        self.storefd = hold_store(self.path.parent)
 
     def unlock(self):
-        """Let the write lock go before a network call, so other writers
+        """Let the locks go before a network call, so other writers
         never wait on origin."""
+        if self.storefd is not None:
+            os.close(self.storefd)
+            self.storefd = None
         if self.lockf:
             self.lockf.close()
             self.lockf = None
@@ -972,6 +995,7 @@ def main(argv):
                     pass  # it lapses on its own
             raise
         it.append(sid, "status=claimed")
+        it.unlock()
         if f["holder"] and f["holder"] != sid and f["holder_stale"] == "yes":
             tell_holder(f["holder"], f"work item {it.id}")
     elif cmd == "release":

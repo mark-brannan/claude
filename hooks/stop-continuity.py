@@ -1697,7 +1697,9 @@ def merge_stranded():
             continue
         commit = merge_commit(tree.split()[0], (head, ref), "Merge main's commits stranded while HEAD was detached")
         # --ff-only refuses before it touches a file a local change would lose.
-        if commit and git_bounded(60, "merge", "-q", "--ff-only", commit) == 0:
+        with state.items_lock(".", left(10)) as held:
+            merged = bool(held and commit) and git_bounded(60, "merge", "-q", "--ff-only", commit) == 0
+        if merged:
             git_ok("branch", "-q", "-D", ref)
         else:
             kept.append(ref)
@@ -1932,16 +1934,20 @@ def catch_up(SR, new, cloud):
     fast-forward that rewrites only what new changed, with an untracked file
     in its way set aside and put back over it. True when the clone is there.
     One a local change still blocks leaves the clone behind, its commits safe
-    on origin; the next push merges from where it stands."""
-    aside = set_aside_collisions(SR, new)
-    try:
-        if cloud:
-            # Park the clone on main so the harness's own stop check sees
-            # nothing unpushed.
-            return git_ok("checkout", "-q", "-B", "main", new)
-        return git_bounded(60, "merge", "-q", "--ff-only", new) == 0
-    finally:
-        restore_aside(SR, aside)
+    on origin; the next push merges from where it stands. So does a work
+    item being written past the wait for it."""
+    with state.items_lock(SR, left(10)) as held:
+        if not held:
+            return False
+        aside = set_aside_collisions(SR, new)
+        try:
+            if cloud:
+                # Park the clone on main so the harness's own stop check sees
+                # nothing unpushed.
+                return git_ok("checkout", "-q", "-B", "main", new)
+            return git_bounded(60, "merge", "-q", "--ff-only", new) == 0
+        finally:
+            restore_aside(SR, aside)
 
 
 def push_state(SR, cloud, backoff=3):

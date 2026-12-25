@@ -2527,6 +2527,71 @@ finally:
             with self.subTest(case=name):
                 fut.result()
 
+    def test_a_card_line_written_during_a_fast_forward_is_kept(self):
+        # git checks a file for local changes, then swaps in the new one. A
+        # line `work-item log` appended between the two was gone, exit 0. A
+        # smudge filter on a file git writes before the card lands one there.
+        item = "1797302238011c3b65"
+        card, early = f"state/global/items/{item}.md", "state/global/a-first"
+        start = HOOKS / "session-start-continuity.py"
+        movers = {
+            "state-push": [sys.executable, str(HOOKS.parent / "bin" / "state-push")],
+            "session-start": [sys.executable, "-c", f"""
+import importlib.util, os, sys
+sys.path.insert(0, {str(HOOKS)!r})
+spec = importlib.util.spec_from_file_location("start", {str(start)!r})
+start = importlib.util.module_from_spec(spec); spec.loader.exec_module(start)
+start.pull(os.environ["CLAUDE_STATE_REPO"])
+"""],
+        }
+        for name, argv in movers.items():
+            with self.subTest(mover=name):
+                w = self.world(f"card-{name}")
+                origin, A = w.make_state("a")
+                (A / card).parent.mkdir()
+                (A / card).write_text("# t\n\n## Brief\nhttp://x.invalid\n\n## Log\n"
+                                      "2026-12-15T00:00:00Z seedseed status=ready owner=agent\n")
+                (A / early).write_text("1\n")
+                w.gitq(A, "add", "state")
+                w.gitq(A, "commit", "-m", "card")
+                w.gitq(A, "push", "origin", "main")
+                B = w.S / "b"
+                sh("git", "clone", "-q", "-b", "main", str(origin), str(B), env=w.base)
+                (A / early).write_text("2\n")
+                with open(A / card, "a") as fh:
+                    fh.write("2026-12-15T00:00:01Z aaaaaaaa note=theirs\n")
+                w.gitq(A, "commit", "-am", "theirs")
+                w.gitq(A, "push", "origin", "main")
+                if name == "state-push":  # it runs only when there is something to push
+                    (B / "state" / "global" / "ours").write_text("ours\n")
+                    w.gitq(B, "add", "state")
+                    w.gitq(B, "commit", "-m", "ours")
+
+                done = w.S / "logged"
+                smudge = w.S / "smudge"
+                # In the background: the writer may have to wait for this git.
+                smudge.write_text(f"""#!/bin/sh
+({sys.executable} {WI} log {item} note=ours >/dev/null 2>&1; echo $? > {done}) </dev/null >/dev/null 2>&1 &
+sleep 1
+cat
+""")
+                smudge.chmod(0o755)
+                (B / ".git" / "info").mkdir(exist_ok=True)
+                (B / ".git" / "info" / "attributes").write_text(f"{early} filter=race\n")
+                for k, v in (("filter.race.smudge", smudge), ("user.name", "t"), ("user.email", "t@example.invalid")):
+                    w.git(B, "config", k, str(v))
+                p = subprocess.run(argv, capture_output=True, text=True, timeout=60,
+                                   env=w.env(CLAUDE_STATE_REPO=B, WORK_ITEM_DIR=B / "state/global/items",
+                                             CLAUDE_CODE_SESSION_ID="bbbbbbbb-1"))
+                self.assertEqual(p.returncode, 0, p.stderr)
+                deadline = time.time() + 20
+                while not read(done).strip() and time.time() < deadline:
+                    time.sleep(0.05)
+                self.assertEqual(read(done).strip(), "0", "the append said it landed")
+                self.assertEqual(read(B / early), "2\n", "the clone caught up")
+                self.has("origin's line is there", r" note=theirs$", B / card)
+                self.has("and so is the one written meanwhile", r" note=ours$", B / card)
+
     def test_sections(self):
         with concurrent.futures.ThreadPoolExecutor(len(self.SECTIONS)) as ex:
             futures = {name: ex.submit(getattr(self, name)) for name in self.SECTIONS}
