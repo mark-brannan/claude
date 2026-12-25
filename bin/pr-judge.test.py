@@ -216,6 +216,18 @@ class Apart(unittest.TestCase):
             pj.unpacked("o/r", "a" * 40, Path(d) / "head")
             self.assertEqual([str(p.relative_to(d)) for p in Path(d).rglob("*") if not p.is_dir()], ["head/a/x.py"])
 
+    def test_only_the_tarball_call_gets_the_longer_limit(self):
+        seen = []
+
+        def run(cmd, **kw):
+            seen.append(kw["timeout"])
+            return mock.Mock(returncode=0, stdout=b"{}")
+        with mock.patch("subprocess.run", run), mock.patch.object(pj.tarfile, "open", mock.MagicMock()):
+            with tempfile.TemporaryDirectory() as d:
+                pj.unpacked("o/r", "a" * 40, Path(d))
+            pj.record.gh("api", "repos/o/r/issues/1")
+        self.assertEqual(seen, [300, 90])
+
 
 if __name__ == "__main__":
     unittest.main()
