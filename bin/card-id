@@ -4,18 +4,18 @@
 # this script formats no id of its own. SOFT SHOULD: the command itself is
 # still shell; rewrite it in Python when convenient, no deadline.
 #
-# A work item's identifier is epoch seconds then eight random hex, no
-# separator -- 1790836842077c62eb -- opaque, never edited, never reused. A
-# work item's file is named by it, and its card line carries it as `id: <id>`.
+# A work item's identifier is epoch seconds, the creating session's eight hex,
+# then four random hex -- 179083684267be36257a62 -- opaque, never edited, never
+# reused. Its file is named by it, and its card line carries it as `id: <id>`.
 #
 #   card-id new                   print a fresh id
 #   card-id show <id>             the item: `<section>\t<group>\t<card>`
 #   card-id roll-stamp [<epoch>]  print the curia roll's stamp for now (or for
 #                                 <epoch> seconds), e.g. 20261002t054107z
 #
-# `new` consults nothing: no session, no lock, no ledger, no look at the
-# store. The seconds are the clock and the hex are the OS's randomness, so
-# any number of calls in one second differ (lib/ids.py has the odds).
+# `new` reads the session from CLAUDE_CODE_SESSION_ID and refuses without one;
+# no lock, no ledger, no look at the store (lib/ids.py has the odds of two
+# calls in one second agreeing).
 set -u
 
 self=$0
@@ -40,7 +40,8 @@ $code" "$ids_dir" "$@"
 case "${1:-}" in
   new)
     [ $# -eq 1 ] || die "new takes no argument"
-    py 'print(ids.new_item_id(int(sys.argv[2])))' "$(date -u +%s)" ;;
+    py 'try: print(ids.new_item_id(int(sys.argv[2]), sys.argv[3]))
+except ValueError as e: sys.exit(f"card-id: {e}")' "$(date -u +%s)" "${CLAUDE_CODE_SESSION_ID:-}" || exit 2 ;;
   show)
     st is_card_id "${2:-}" || die "not a card id: ${2:-<id>}"
     st board_card "$2" || { printf 'card-id: no item %s in %s\n' "$2" "$(st items_dir)" >&2; exit 1; } ;;
