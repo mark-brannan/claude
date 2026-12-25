@@ -185,9 +185,11 @@ class PrtJudgeTest(PrtBase):
                     "it may well have legal implications", "this may still cause issues",
                     "could have unintended side effects",
                     "might cause trouble", "this may be risky", "could affect users",
-                    "could cause issues when deployed", "may cause problems to users", "there may be existing issues")),
+                    "could cause issues when deployed", "may cause problems to users", "there may be existing issues",
+                    "this may be causing problems", "it could be having issues for users",
+                    "this might be introducing problems", "may be leading to issues", "it may be raising concerns")),
                 *((f"Serious: {why}", ("Serious", why)) for why in (
-                    "the sweep may cause issues to close", "an agent may be closing issues",
+                    "the sweep may cause issues to close", "an agent may be closing issues", "an agent may be creating issues",
                     "a possible problem on the engine goes unlogged", "potential concerns in the log are deleted",
                     "it may be risky, since the bilge pump stops")),
                 # no outcome named

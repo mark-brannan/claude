@@ -267,12 +267,13 @@ WORDS = ("Serious", "Hidden", "Surprising", "Drifted", "Unknown", "People")
 _W = r"(?:(?!(?:and|or|so|but|which|that|because|then)\b)[\w'’/-]+\s+)"
 _NOUN = r"(?:implications?|concerns?|issues?|problems?|impacts?|consequences|ramifications|trouble|side\s+effects)"
 # After "be", an -ing word is what someone does ("may be closing issues"), but for these.
-_BE = r"be(?!\s+(?!(?:existing|ongoing|outstanding|remaining)\b)\w+ing\b)"
+_BE = (r"be(?!\s+(?!(?:existing|ongoing|outstanding|remaining|having|causing|posing|carrying|bringing|introducing"
+       r"|presenting|leading|resulting)\b)\w+ing\b)")
 HEDGE = re.compile(
     rf"(?:(?:and|or|so|but|which|that)\s+)?{_W}{{0,6}}(?:"
     rf"(?:may|might|could|possibly|potentially)\s+(?:(?:\w+ly|also|well|still)\s+){{0,2}}(?:"
     rf"(?:have|has|having|{_BE}|caus(?:e|es|ing)|pos(?:e|es|ing)|carry|bring|introduce|present|lead\s+to|result\s+in)\s+(?:[\w-]+\s+){{0,5}}{_NOUN}"
-    rf"|(?:raise|create)\s+(?:[\w-]+\s+){{0,5}}(?!issue){_NOUN}"  # an issue raised or created is a GitHub one
+    rf"|(?:raise|create|be\s+(?:raising|creating))\s+(?:[\w-]+\s+){{0,5}}(?!issue){_NOUN}"  # an issue raised or created is a GitHub one
     rf"|be\s+(?:risky|problematic)|(?:impact|affect)(?:\s+[\w-]+){{0,4}})"
     rf"|(?:possible|potential)\s+(?:[\w-]+\s+){{0,2}}{_NOUN})"
     r"(?:\s+(?:for|with|in|on|to(?=\s+(?:the|an?|our|your|their|its|any|every|\w+s)\b)|when|during|later)\b"
@@ -1211,7 +1212,7 @@ def yes_taken_back(f, since):
 def own_patch(repo, base, sha):
     """The PR's own patch at that commit, from where it left its base, its
     added and removed lines under the heading git gives each hunk, without its
-    line numbers: a base merged in leaves those as they were, unless it renames the heading."""
+    line numbers: a base merged in leaves those as they were, unless it changes that heading."""
     files = rest(f"repos/{repo}/compare/{base}...{sha}")["files"]
     if len(files) >= 300:  # a list GitHub may have cut short: no other commit's is known to match it
         return sha
