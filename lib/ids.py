@@ -18,7 +18,12 @@ no look at the store. Two ids made in the same second collide with
 probability 2^-32 per pair, and the store's exclusive create refuses the
 second (the user, claude#256, 2026-10-22).
 """
-import secrets
+import re
+
+# Every item id ever issued, to embed in a longer pattern: seconds, the eight
+# hex, and four more on the longer form (docs/work-item-id.md). bin/worklist
+# holds a copy for jq.
+ITEM_ID = r"[0-9]{10}[0-9a-f]{8}(?:[0-9a-f]{4})?"
 
 
 def get_roll_stamp(now):
@@ -27,7 +32,13 @@ def get_roll_stamp(now):
     return now.strftime("%Y%m%dt%H%M%Sz")
 
 
+def is_item_id(s):
+    """True when s, the whole of it, has the shape of a work item's id."""
+    return re.fullmatch(ITEM_ID, s or "") is not None
+
+
 def new_item_id(now):
     """A fresh work item id at epoch second `now`: the seconds, then eight
     random hex. Every call is new; nothing is read or kept."""
+    import secrets  # here, not above: state.py loads this module on every call and makes no id
     return f"{int(now)}{secrets.token_hex(4)}"

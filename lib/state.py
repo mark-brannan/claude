@@ -26,6 +26,7 @@ import time
 
 import atomic
 import gitrun
+import ids
 import jsonl
 import config
 import proccwd
@@ -772,8 +773,8 @@ class StoreError(Exception):
 
 
 def is_card_id(word=""):
-    """A work item's identifier: epoch seconds, then eight hex, no separator."""
-    return re.fullmatch(r"[0-9]{10}[0-9a-f]{8}", word or "") is not None
+    """A work item's identifier, of either length (lib/ids.py)."""
+    return ids.is_item_id(word)
 
 
 def work_claims_load(hook_dir=None):

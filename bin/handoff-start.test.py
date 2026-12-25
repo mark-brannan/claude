@@ -178,9 +178,20 @@ class HandoffStart(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
     def test_bad_arguments(self):
-        for args in (("nope",), ("--new",), ("--new", "--body", "-", "1790836850aaaaaaaa")):
+        for args in (("nope",), ("--new",), ("--new", "--body", "-", "1790836850aaaaaaaa"),
+                     ("1790836850aaaaaaaa7a",)):
             self.assertEqual(self.run_tool(*args, stdin="").returncode, 2, args)
         self.assertEqual(self.calls(), [])
+
+    def test_an_item_with_a_22_character_id_is_handed_off(self):
+        item = "1790836850aaaaaaaa7a62"
+        r = subprocess.run([sys.executable, str(self.tool.parent / "work-item"), "create", "--id", item, "--brief",
+                            "https://github.com/o/r/pull/1", "Long"], text=True, capture_output=True, env=self.env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.run_tool(item, "--body", "-", stdin=BODY)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.bg()[0].endswith("/pickup " + item), self.bg())
+        self.assertEqual(self.fold(item)["holder"], NEXT)
 
     def old(self, status):
         (self.state / "pickup").mkdir(parents=True)

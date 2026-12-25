@@ -209,6 +209,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 try:
     import claude_costing  # noqa: E402
     import config  # noqa: E402
+    import ids  # noqa: E402
     import sidlive  # noqa: E402
     import state  # noqa: E402
     from status import FAIL, OK  # noqa: E402
@@ -234,7 +235,6 @@ RESET = re.compile(r"(?:^|\s)(?:reset|since)=(\S+)"
                    r"|(\d{4}-\d\d-\d\d) ~?(\d\d:\d\d)Z (?:free )?reset\b")
 RATIO = re.compile(r"(?:^|\s)ratio=([\d.]+)|[Rr]atio \$([\d.]+) per 1%")
 CHECK_OFF = 0.2  # a ratio this far off the recent median is checked, not trusted
-CARD = re.compile(r"[0-9]{10}[0-9a-f]{8}")  # a work-item id, as bin/work-item has it
 FILE_SRC = re.compile(r"([\w.-]+/[\w.-]+):([^\s@:][^\s@]*)")  # owner/repo:path
 SHA = re.compile(r"[0-9a-f]{40}")
 FACT = re.compile(r"(?:^| )([a-z_]+)=(\S*)")
@@ -858,7 +858,7 @@ def graded_version(source, gh=gh_run, card=lambda item: ""):
         code, out = gh(["api", f"repos/{m[1]}/commits?path={q}&per_page=1", "--jq", '.[0].sha // ""'])
         v = out.strip()
         return v[:12] if code == 0 and SHA.fullmatch(v) else ""
-    if CARD.fullmatch(source):
+    if ids.is_item_id(source):
         return card(source)
     die(f"{source!r} is not owner/repo#n, owner/repo:path or a card id")
 
@@ -951,7 +951,7 @@ def recheck(child, log_of, gh=gh_run):
         return 0, ["clear: already started"]
     moved, unread, ours = [], [], []
     for source, (was, filer) in records.items():
-        if CARD.fullmatch(source):
+        if ids.is_item_id(source):
             log = log_of(source)
             if not log or log[-1][0] < was:  # no card here, or a clone behind the one that graded it
                 unread.append(f"unread: {source}")

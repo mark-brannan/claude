@@ -125,6 +125,32 @@ class WorkItemTest(unittest.TestCase):
         self.assertEqual(run(B, "create", "--id", "nope", "--brief", LINK, "Bad id").returncode, 2,
                          "an id of the wrong shape is refused")
 
+    def test_02d_a_22_character_id_goes_through_the_whole_life_of_an_item(self):
+        i = "1700000400077c62eb7a62"
+        with tempfile.TemporaryDirectory() as d:
+            def wi(*args, code=0):
+                p = subprocess.run([sys.executable, str(WI), *args], capture_output=True, text=True,
+                                   env={**os.environ, "CLAUDE_CODE_SESSION_ID": A, "WORK_ITEM_DIR": d})
+                self.assertEqual(p.returncode, code, p.stderr)
+                return p.stdout.strip()
+
+            def row(*args):
+                return [r.split("\t")[:3] for r in wi("list", *args).splitlines()]
+            self.assertEqual(wi("create", "--id", i, "--brief", LINK, "Long"), i)
+            self.assertEqual([p.name for p in Path(d).iterdir()], [f"{i}.md"])
+            wi("log", i, "status=ready")
+            wi("claim", i)
+            wi("log", i, "a", "note")
+            self.assertEqual(row(), [[i, "agent", "claimed"]])
+            wi("create", "--id", "1700000401077c62eb7a62", "--parent", i, "--brief", LINK, "Child")
+            wi("log", i, "status=done", "evidence=o/r#1")
+            self.assertIn("status=done", wi("fold", i).splitlines())
+            self.assertNotIn(i, [r[0] for r in row()], "a done item leaves the live list")
+            self.assertIn(i, [r[0] for r in row("--all")])
+            wi("create", "--id", "1700000402077c62eb7a", "--brief", LINK, "Twenty", code=2)
+            wi("show", "1700000402077c62eb7a", code=2)
+            self.assertEqual(len(list(Path(d).glob("*.md"))), 2, "a refused id writes nothing")
+
     def test_03_open_to_ready(self):
         self.assertEqual(run(A, "log", self.id, "status=done").returncode, 1,
                          "open -> done is not a transition")

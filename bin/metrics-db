@@ -69,6 +69,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 try:
     import jsonl  # noqa: E402
     import ghquota  # noqa: E402
+    import ids  # noqa: E402
     import when  # noqa: E402
     import card_time  # noqa: E402
     import agent_est  # noqa: E402
@@ -394,7 +395,7 @@ def load_agent_est(cx, sd):
 # The human's side is spread over the agora sitting logs, the curia rolls and
 # the board (item_events); the dashboard joins them.
 STAMP_RE = re.compile(r"^### (\d{4})(\d\d)(\d\d)t(\d\d)(\d\d)(\d\d)z", re.I)
-ITEM_ID_RE = re.compile(r"\b(\d{10}[0-9a-f]{8})\b")
+ITEM_ID_RE = re.compile(rf"\b({ids.ITEM_ID})\b")
 ORIGIN_RE = re.compile(r"github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$")
 
 def stamped(text, entry):
