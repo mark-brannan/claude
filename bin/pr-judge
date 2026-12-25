@@ -145,7 +145,8 @@ def prompt(full):
 
 def unpacked(repo, sha, into):
     """The repo at that commit, as files: no git, so nothing to write back."""
-    got = record.gh("api", f"repos/{repo}/tarball/{sha}", raw=True)
+    # a 548 MB tarball took 87 s alone on the line; three side by side share it, about 260 s
+    got = record.gh("api", f"repos/{repo}/tarball/{sha}", raw=True, timeout=300)
     if got is None:
         raise RuntimeError(f"{repo} at {sha[:7]} could not be read")
     with tarfile.open(fileobj=io.BytesIO(got)) as t:

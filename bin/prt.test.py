@@ -637,6 +637,10 @@ class PrtTest(PrtBase):
         stub.patch(moved, None)
         self.assertEqual(step(labels=(), head=moved), "wait")
         self.assertIn("unread", self.prt("queue", W, env=env))
+        # and the scheduled run says a PR with a yes is waiting on that read, label or none
+        self.assertIn("o/y#42: the user's yes waits", self.prt("requests", W, env=env, code=1))
+        stub.patch(moved, "more")  # a change the yes never saw: read, so nothing to report
+        self.assertNotIn("the user's yes waits", self.prt("requests", W, env=env))
         # a person takes the label off after the yes: it ends there. prt's own removal, or one before the yes, ends nothing
         stub.patch(moved, "new", line=9)
         for at, login, kind, then in (("2999-01-01T00:00:00Z", "agent[bot]", "Bot", "merge"),
@@ -646,12 +650,32 @@ class PrtTest(PrtBase):
             self.assertEqual(step(labels=(), head=moved), then, (at, login))
         self.prt("queue", W, "--merge", env=env, code=1)
         stub.labelled(900)
+        # the same lines moved into another block: another change
+        stub.patch(moved, "new", line=9, under="def y")
+        self.assertEqual(step(labels=(), head=moved), "wait")
         # another patch: the yes never saw it
         stub.patch(moved, "more")
         stub.pr(labels=(), head=moved)
         f = self.plan(W, "--dry-run", env=env)[42]
         self.assertEqual((f["next"], bool(f["judge"])), ("wait", True))
         self.prt("queue", W, "--merge", env=env, code=1)
+
+    def test_08f_a_patch_is_its_lines_and_the_blocks_they_sit_in(self):
+        mod = load_prt()
+
+        def own(patch):
+            files = [{"filename": "bin/x", "status": "modified", "sha": "s", "patch": patch}]
+            with mock.patch.object(mod, "rest", lambda path: {"files": files}):
+                return mod.own_patch("o/r", "main", "a" * 40)
+        one = own("@@ -1,2 +1,2 @@ def a\n x\n-old\n+new")
+        self.assertEqual(one, own("@@ -41,2 +50,2 @@ def a\n y\n-old\n+new"), "only the line numbers moved")
+        self.assertNotEqual(one, own("@@ -1,2 +1,2 @@ def b\n x\n-old\n+new"))
+        self.assertNotEqual(one, own("@@ -1,2 +1,2 @@\n x\n-old\n+new"))
+        for sep in ("\r", "\x0c", "\u2028"):
+            self.assertNotEqual(one, own(f"@@ -1,2 +1,2 @@ def a\n x\n-old\n+new{sep}more"), ascii(sep))
+        # lines merged in between two changes of one block split its hunk: the same change
+        self.assertEqual(own("@@ -1,3 +1,3 @@ def a\n-p\n+q\n x\n-old\n+new"),
+                         own("@@ -1,1 +1,1 @@ def a\n-p\n+q\n@@ -20,1 +20,1 @@ def a\n-old\n+new"))
 
     def test_08b_queue_names_what_pr_blockers_finds(self):
         stub = self.T / "stub" / "commits-pr-9.json"

@@ -494,14 +494,14 @@ class PrtBase(unittest.TestCase):
         def pr(head=f"{n:040d}", labels=("merge",), **kw):
             (stub / f"graphql-{name}.json").write_text(page([node(n, repo=repo, labels=labels, **kw) | {"headRefOid": head}]))
 
-        def patch(sha, added, line=1):
+        def patch(sha, added, line=1, under="def x"):
             """The PR's own patch at that commit, as the compare API gives it, beside a line of
             the base's that differs with where it sits; None is a read that failed."""
             p = stub / f"compare-main...{sha}.json"
             wrote.append(p)
             p.write_text("not json" if added is None else json.dumps({"status": "diverged", "behind_by": 0, "files": [
                 {"filename": "bin/x", "status": "modified", "sha": f"{line:040d}",
-                 "patch": f"@@ -{line},2 +{line},2 @@ def x\n a{line}\n-old\n+{added}"}]}))
+                 "patch": f"@@ -{line},2 +{line},2 @@ {under}\n a{line}\n-old\n+{added}"}]}))
 
         def labelled(i, login="agent[bot]", kind="Bot"):
             wrote[1].write_text(json.dumps([{"event": "labeled", "label": {"name": "merge"}, "id": i,

@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
 # Tests for card-id. Run: bash bin/card-id.test.sh
-# What matters: an id is epoch seconds then eight random hex, made with nothing
-# consulted; show resolves an item's id from any section and nothing else.
+# What matters: an id is epoch seconds, this session's eight hex, then four
+# random hex, and none is made without a session; show resolves an item's id
+# from any section and nothing else.
 set -uo pipefail
 CID="$(cd "$(dirname "$0")" && pwd)/card-id"
 pass=0; fail=0
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-unset CLAUDE_CODE_SESSION_ID
+export CLAUDE_CODE_SESSION_ID=67be3625-1111-4222-8333-444455556666
 export WORK_ITEM_DIR="$T/items"
 ok() { if [ "$2" = "$3" ]; then pass=$((pass+1)); else fail=$((fail+1)); printf 'FAIL: %s\n  want [%s]\n  got  [%s]\n' "$1" "$2" "$3"; fi; }
 
 now=$(date -u +%s)
-a=$(sh "$CID" new); ok 'epoch seconds then eight hex' 1 "$(printf '%s' "$a" | grep -cE "^(${now}|$((now + 1)))[0-9a-f]{8}$")"
-ok 'no session is needed to make one' 18 "${#a}"
+a=$(sh "$CID" new); ok 'epoch seconds, the session, four hex' 1 "$(printf '%s' "$a" | grep -cE "^(${now}|$((now + 1)))67be3625[0-9a-f]{4}$")"
+out=$(env -u CLAUDE_CODE_SESSION_ID sh "$CID" new 2>/dev/null); ok 'no session, no id' '2 []' "$? [$out]"
+out=$(CLAUDE_CODE_SESSION_ID=nothex sh "$CID" new 2>/dev/null); ok 'a session id that is not hex, no id' '2 []' "$? [$out]"
 ok 'no store is needed to make one' 1 "$([ -e "$T/items" ] && echo 0 || echo 1)"
-ids=$(for _ in 1 2 3 4 5 6 7; do sh "$CID" new; done)
-ok 'seven back-to-back calls give seven distinct ids' 7 "$(printf '%s\n' "$ids" | sort -u | wc -l)"
-ok 'each of the same shape' 7 "$(printf '%s\n' "$ids" | grep -cE '^[0-9]{10}[0-9a-f]{8}$')"
+ok 'two back-to-back calls differ' 1 "$([ "$(sh "$CID" new)" != "$(sh "$CID" new)" ] && echo 1)"
 sh "$CID" new 077c62eb >/dev/null 2>&1; ok 'new takes no argument' 2 $?
 
 ok 'roll-stamp of a given second' 20261002t060107z "$(sh "$CID" roll-stamp 1790920867)"

@@ -217,7 +217,7 @@ def read(p):
 
 def made_by(items, id8):
     """The items in <items> whose first log line, the create, is session id8's.
-    An item's id says nothing of who made it (lib/ids.py)."""
+    An item's id is opaque, never read for who made it (lib/ids.py)."""
     out = []
     for f in sorted(glob.glob(f"{items}/*.md")):
         log = read(f).split("\n## Log\n", 1)
@@ -835,7 +835,7 @@ class StopContinuityTest(unittest.TestCase):
                            '{"type":"queue-operation","operation":"enqueue","content":"-h",'
                            '"timestamp":"2026-09-26T12:00:00.000Z"}')
         w.run_hook("e5e6e7e8-0000-1111-2222", WORK, tp=TPD, GH_PRS=PR7.replace("/7", "/8"))
-        self.has("a dash-led last prompt still mints", r"^[0-9]{10}[0-9a-f]{8}: minted, home=o/r#8$", w.ckpt("e5e6e7e8"))
+        self.has("a dash-led last prompt still mints", r"^[0-9]{10}e5e6e7e8[0-9a-f]{4}: minted, home=o/r#8$", w.ckpt("e5e6e7e8"))
 
         # A card the session made itself is not its mint: no `stop` line from
         # its Stop, so a later Stop with nothing continuing writes no item.
