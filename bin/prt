@@ -1223,7 +1223,7 @@ def placed_lines(patch):
     """A patch's added and removed lines, each run of them after the heading it
     sits under. Hunks in a row under one heading are one run: a merge can split a hunk or join two."""
     out, under = [], None
-    for l in patch.splitlines():
+    for l in patch.split("\n"):  # splitlines() also breaks on \r, \f and more, which a line may hold
         if l.startswith("@@"):
             heading = "@@" + l.split("@@", 2)[-1]
             if heading != under:
