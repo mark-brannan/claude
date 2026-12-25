@@ -1404,14 +1404,19 @@ class Stop:
             noted = "**BEHIND ORIGIN**" in read(self.ckpt)
         except OSError:
             noted = False
+        if not blocking:
+            # A work item being written, or the fast-forward out of time:
+            # nothing here for a person to clear.
+            self.set_verdict("state repo: clone behind origin; the next push catches it up")
+            return
         if not noted:
             append(self.ckpt,
                    "\n**BEHIND ORIGIN** — the push landed, but this clone could not fast-forward to it:\n"
-                   f"origin also changed {', '.join(f'`{x}`' for x in blocking) or 'a file changed here'},"
+                   f"origin also changed {', '.join(f'`{x}`' for x in blocking)},"
                    " which this clone holds uncommitted.\nCommit or drop that change in the state clone;"
                    " the next Stop catches up.\n")
         self.set_verdict(f"state repo: clone behind origin, a local change in the way"
-                         f"{' (' + ', '.join(blocking[:3]) + ')' if blocking else ''}")
+                         f" ({', '.join(blocking[:3])})")
 
     def state_repo_commit(self):
         SR = state.state_repo()
@@ -1697,7 +1702,9 @@ def merge_stranded():
             continue
         commit = merge_commit(tree.split()[0], (head, ref), "Merge main's commits stranded while HEAD was detached")
         # --ff-only refuses before it touches a file a local change would lose.
-        if commit and git_bounded(60, "merge", "-q", "--ff-only", commit) == 0:
+        with state.items_lock(".", left(10)) as held:
+            merged = bool(held and commit) and git_bounded(60, "merge", "-q", "--ff-only", commit) == 0
+        if merged:
             git_ok("branch", "-q", "-D", ref)
         else:
             kept.append(ref)
@@ -1932,16 +1939,20 @@ def catch_up(SR, new, cloud):
     fast-forward that rewrites only what new changed, with an untracked file
     in its way set aside and put back over it. True when the clone is there.
     One a local change still blocks leaves the clone behind, its commits safe
-    on origin; the next push merges from where it stands."""
-    aside = set_aside_collisions(SR, new)
-    try:
-        if cloud:
-            # Park the clone on main so the harness's own stop check sees
-            # nothing unpushed.
-            return git_ok("checkout", "-q", "-B", "main", new)
-        return git_bounded(60, "merge", "-q", "--ff-only", new) == 0
-    finally:
-        restore_aside(SR, aside)
+    on origin; the next push merges from where it stands. None, not False,
+    when a work item was being written past the wait for it."""
+    with state.items_lock(SR, left(10)) as held:
+        if not held:
+            return None
+        aside = set_aside_collisions(SR, new)
+        try:
+            if cloud:
+                # Park the clone on main so the harness's own stop check sees
+                # nothing unpushed.
+                return git_ok("checkout", "-q", "-B", "main", new)
+            return git_bounded(60, "merge", "-q", "--ff-only", new) == 0
+        finally:
+            restore_aside(SR, aside)
 
 
 def push_state(SR, cloud, backoff=3):
@@ -1984,9 +1995,11 @@ def push_state(SR, cloud, backoff=3):
             # on a fresh fetch.
             if new and (new == tip.strip() or git_bounded(120, "push", "-q", "origin", f"{new}:refs/heads/main") == 0):
                 git_ok("update-ref", "refs/remotes/origin/main", new)
-                if (cloud or git("rev-parse", "HEAD")[1].strip() != new) and not catch_up(SR, new, cloud):
-                    print("state repo: pushed; the clone stays behind origin (a local change in the way)",
-                          file=sys.stderr)
+                if cloud or git("rev-parse", "HEAD")[1].strip() != new:
+                    caught = catch_up(SR, new, cloud)
+                    if not caught:
+                        why = "a work item was being written" if caught is None else "a local change in the way"
+                        print(f"state repo: pushed; the clone stays behind origin ({why})", file=sys.stderr)
                 return True
         time.sleep(max(0, left(attempt * backoff)))
     # bin/state-push's caller reads this; the Stop's own stderr goes nowhere.

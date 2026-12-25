@@ -72,6 +72,19 @@ class LockTest(unittest.TestCase):
             self.assertTrue(lock.held(self.path), "this process's own lock counts")
         self.assertFalse(lock.held(self.path), "and the probe leaves it free")
 
+    def test_shared_holders_share_and_keep_an_exclusive_one_out(self):
+        fds = [os.open(self.path, os.O_RDWR | os.O_CREAT) for _ in range(3)]
+        try:
+            self.assertTrue(lock.acquire(fds[0], wait=0, shared=True))
+            self.assertTrue(lock.acquire(fds[1], wait=0, shared=True), "two shared holders")
+            self.assertFalse(lock.acquire(fds[2], wait=0), "no exclusive one beside them")
+            os.close(fds.pop(0))
+            os.close(fds.pop(0))
+            self.assertTrue(lock.acquire(fds[0], wait=0), "until both let go")
+        finally:
+            for fd in fds:
+                os.close(fd)
+
     def test_close_releases(self):
         with lock.locked(self.path):
             pass
