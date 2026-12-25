@@ -15,7 +15,7 @@ Also, on every matching Bash call, records the checkout the agent works in
 (see below) so pr-threads-gate.py can check that agent's PR at its finish.
 
 Fires once per agent (the session's own, and each sub-agent's), on its first matching call:
-  - Bash: `gh pr ...`, or `gh api ...` (`gh-agent` too) naming pulls / graphql / reviewThreads
+  - Bash: `gh pr ...`, or `gh api ...` naming pulls / graphql / reviewThreads; `gh-agent` the same
   - Bash: `mergify stack push/checkout/sync`, `mergify queue ...`, or
     `mergify merge ...` -- the mergify CLI plugin creates and merges PRs
     without ever calling gh.
@@ -71,7 +71,7 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--supe
 
 # What makes a Bash call PR-shaped. MULTILINE and no DOTALL: each line alone.
 BASH_MATCH = re.compile(
-    rf"(^|{NOT_WORD})gh(-agent)?{SP}+(pr({SP}|$)|api{SP}.*(pulls|graphql|reviewThreads))"
+    rf"(^|{NOT_WORD}|/)gh(-agent)?{SP}+(pr({SP}|$)|api{SP}.*(pulls|graphql|reviewThreads))"
     rf"|(^|{NOT_WORD})gh-resolve-thread({SP}|$)"
     rf"|(^|[;&|(`]){SP}*mergify{SP}+(stack{SP}+(push|checkout|sync)({SP}|$)|(queue|merge)({SP}|$))"
     rf"|(^|[;&|(`]){SP}*(git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push({SP}|$)", re.M)
