@@ -89,7 +89,7 @@ class LookupTest(Base):
 
     def test_a_lib_dir_on_its_own_answers(self):
         (self.T / "lib").mkdir()
-        for f in ("state.py", "gitrun.py", "atomic.py", "jsonl.py", "config.py", "proccwd.py"):
+        for f in ("state.py", "gitrun.py", "atomic.py", "jsonl.py", "config.py", "proccwd.py", "ids.py"):
             shutil.copy(LIB.parent / f, self.T / "lib" / f)
         repo = self.T / "repo"
         (repo / ".git").mkdir(parents=True)
@@ -774,6 +774,10 @@ class StoreTest(Base):
         self.assertEqual(self.st("board_card", "1790836866aaaaaaaa")[1].split("\t")[0], "Done", "the done queue too")
         self.assertEqual(self.st("board_card", "1790836860aaaaaaaa")[:2], (1, ""), "a kanban.md card is not found")
 
+    def test_a_card_id_of_either_length_is_one(self):
+        for word, rc in (("1790836862aaaaaaaa", 0), ("1790836862aaaaaaaa7a62", 0), ("1790836862aaaaaaaa7a", 1)):
+            self.assertEqual(self.st("is_card_id", word)[0], rc, word)
+
     def test_board_union_is_the_items_by_section(self):
         heads = [ln for ln in self.st("board_union")[1].splitlines() if ln.startswith("##")]
         self.assertEqual(heads, ["## Needs ruling", "### colregs", "## Human's", "## Claude's"])
@@ -810,7 +814,7 @@ class StoreTest(Base):
     def test_a_missing_work_item_is_a_broken_store(self):
         lib = self.T / "lib"
         lib.mkdir()
-        for f in ("state.py", "gitrun.py", "atomic.py", "jsonl.py", "config.py", "proccwd.py"):
+        for f in ("state.py", "gitrun.py", "atomic.py", "jsonl.py", "config.py", "proccwd.py", "ids.py"):
             shutil.copy(LIB.parent / f, lib / f)
         rc, _, err = cli("item_rows", lib=lib / "state.py",
                          env={"WORK_ITEM_DIR": str(self.items), "WORK_ITEM_BIN": "", "HOOK_DIR": "", "HOME": "/nonexistent"})

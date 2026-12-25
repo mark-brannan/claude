@@ -528,6 +528,28 @@ OUT=$(cat "$S/side.out")
 has 'outside a repo the side task falls back to oldest overall' "^Side task \(Claude's queue, oldest overall\):$"
 has 'oldest overall is the oldest id, not the first line or the cwd-repo card' '^  1790836840077c62eb Card 9$'
 
+# --- a 22-character id -------------------------------------------------------------
+# Oldest in the cwd repo, so the side task must read its id out of the card line.
+long=1790836841077c62eb7a62
+item() { # item <id> <owner> <title>
+  printf '# %s\n\n## Brief\nSee [link](https://example.invalid/l)\n\n## Log\n2026-09-01T05:00:00Z 1d68120b status=open owner=%s repo=o/alpha parent=- model=- effort=-\n2026-09-01T05:00:00Z 1d68120b status=ready\n' \
+    "$3" "$2" > "$I/$1.md"
+}
+item "$long" agent 'Long one'
+item 1790836839077c62eb7a62 human-ruling 'Long ruling'
+CLAUDE_CODE_SESSION_ATTENDED=1 run --brief
+has 'the side task names the longer id whole' "^  $long Long one"
+run --all-rulings
+has 'a ruling card leads with its longer id' '1790836839077c62eb7a62 \*\*Long ruling'
+run card "$long"; eq 'card takes the longer id' 0 "$RC"
+run card 1790836841077c62eb7a; eq 'card refuses 20 characters' 2 "$RC"
+rm -f "$I/$long.md" "$I/1790836839077c62eb7a62.md"
+# 20 characters in a card's text is no id, not the first 18 of one
+item 1790836838077c62eb agent 'Twenty id: 1790836837077c62eb7a'
+CLAUDE_CODE_SESSION_ATTENDED=1 run --brief
+lacks 'a 20-character id is never cut to 18' '^  1790836837077c62eb '
+rm -f "$I/1790836838077c62eb.md"
+
 # --- more items ------------------------------------------------------------------
 # An item renders as a card under its owner's section; a done item is not on
 # the board.

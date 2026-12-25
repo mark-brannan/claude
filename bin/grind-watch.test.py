@@ -595,6 +595,16 @@ class ToolTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"abcdef01 graded={P2}@2026-12-04T12:00:00Z", (self.items / (P1 + ".md")).read_text())
 
+    def test_a_22_character_card_is_graded_and_rechecked(self):
+        long = P2 + "7a62"
+        self.item(P1)
+        self.item(long, "2026-12-04T12:00:00Z b status=ready")
+        self.env["CLAUDE_CODE_SESSION_ID"] = "abcdef01-0000"
+        self.assertEqual(self.run_tool("graded", "--child", P1, long).returncode, 0)
+        self.assertEqual(self.run_tool("recheck", P1).stdout, "clear\n")
+        self.item(long, "2099-01-01T00:00:00Z b status=done evidence=o/r#9")
+        self.assertIn(f"moved: {long} ", self.run_tool("recheck", P1).stdout)
+
     def test_recheck_reads_back_what_graded_logged(self):
         self.item(P1)
         self.env["CLAUDE_CODE_SESSION_ID"] = "abcdef01-0000"
@@ -751,8 +761,9 @@ class KeptTest(Base):
         self.assertEqual(missing, [])
         self.assertEqual(gw.graded(["o/r#8", P3], gh, card=lambda i: "")[1], ["o/r#8", P3],
                          "a source gh cannot read, or a card with no log, is named, never logged blank")
-        with self.assertRaises(SystemExit):
-            gw.graded(["docs/a.md"], gh)
+        for bad in ("docs/a.md", P2 + "7a"):
+            with self.assertRaises(SystemExit):
+                gw.graded([bad], gh)
 
     def test_a_cards_version_is_its_newest_log_line_whatever_the_file_order(self):
         self.item(P2, "2026-12-04T12:00:00Z b status=ready", "2026-12-04T11:00:00Z c note=merged-in-late")

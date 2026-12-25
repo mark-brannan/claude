@@ -16,7 +16,8 @@ loads, and reloads when it changes, on each request. A plugin defines:
 Built in: the health path (``HEALTH``, answering ``SIGNATURE``) and ``/cards``, the user's board cards
 live from ``cards-page``. Every request not addressed to ``localhost`` or ``127.0.0.1`` is refused, so a
 page on another site cannot reach the server through a rebound DNS name. Which files are sent, dot files
-included, is the plugin's rule.
+included, is the plugin's rule, except that a credential-shaped name (``secret_names``) is never sent,
+whatever a plugin allows.
 
 Standard library only, so hooks can load it without a venv.
 """
@@ -39,6 +40,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
+
+sys.path.append(str(Path(__file__).resolve().parent))  # a repo's plugin loads this file by its path
+from secret_names import secret_shaped  # noqa: E402
 
 PORT = int(os.environ.get("VIEW_SERVER_PORT") or os.environ.get("SHOP_VIEW_PORT") or "8740")
 HEALTH = "/__shop_view__"          # the path and signature the first server (workshop's shop view) answered;
@@ -126,6 +130,13 @@ def _ask(mod, fn: str, *args):
         return None
 
 
+def owner(mods: list[object], target: Path):
+    """The plugin that lets ``target`` (links already followed) be sent; None for a refusal."""
+    if secret_shaped(target.as_posix() + ("/" if target.is_dir() else "")):  # the slash: a secrets folder too
+        return None
+    return next((m for m in mods if _ask(m, "allows", target)), None)
+
+
 # --- built-in pages ----------------------------------------------------------------------------------
 
 def cards_page(repo: str = "", embed: bool = False) -> bytes:
@@ -204,19 +215,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if body is not None:
                 return self._page(body)
         target = Path(self.translate_path(self.path)).resolve()  # the file that would be sent, links followed
-        owner = next((m for m in mods if _ask(m, "allows", target)), None)
-        if owner is None:
+        plugin = owner(mods, target)
+        if plugin is None:
             self.send_error(404, "not served; the index is at /")
             return None
         if path.endswith("/") and target.is_dir():
-            body = _ask(owner, "page", target)
+            body = _ask(plugin, "page", target)
             if body is not None:
                 return self._page(body)
+        if target.is_dir() and any((target / n).is_file() and owner(mods, (target / n).resolve()) is None
+                                   for n in ("index.html", "index.htm")):  # what a folder request sends
+            self.send_error(404, "not served; the index is at /")
+            return None
         return super().send_head()
 
     def end_headers(self):
         # A rebuilt file keeps its URL; without this a clicked link can show the browser's cached old copy.
         self.send_header("Cache-Control", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
 
     def _page(self, body: bytes, kind: str = "text/html; charset=utf-8"):

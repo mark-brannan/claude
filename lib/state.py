@@ -26,6 +26,7 @@ import time
 
 import atomic
 import gitrun
+import ids
 import jsonl
 import config
 import proccwd
@@ -311,8 +312,8 @@ def _live_claim_names(names, self8, hook_dir):
 # read-only check.
 #
 # Home is checked before session-live, and both only when dirty/unpushed are
-# already clean: both can shell out to `gh` (branch-home-gate.py up to four
-# 12s calls per mode, and session-live asks for its --card after the home
+# already clean: both can shell out to `gh` (branch-home-gate.py up to five
+# 9s calls per mode, and session-live asks for its --card after the home
 # check has), so a dirty mid-work tree -- the common
 # case, and the one Stop fires on every turn -- never pays that cost.
 #
@@ -772,8 +773,8 @@ class StoreError(Exception):
 
 
 def is_card_id(word=""):
-    """A work item's identifier: epoch seconds, then eight hex, no separator."""
-    return re.fullmatch(r"[0-9]{10}[0-9a-f]{8}", word or "") is not None
+    """A work item's identifier, of either length (lib/ids.py)."""
+    return ids.is_item_id(word)
 
 
 def work_claims_load(hook_dir=None):

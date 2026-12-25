@@ -239,7 +239,7 @@ do_fetch() {
 # group) the card sits under, then the card on one line.
 if [ -n "$card_id" ]; then
   [ -n "$state_py" ] || { printf 'worklist card: lib/state.py not found\n' >&2; exit 2; }
-  st is_card_id "$card_id" || { printf 'worklist card: not a card id: %s (epoch seconds then eight hex)\n' "$card_id" >&2; exit 2; }
+  st is_card_id "$card_id" || { printf 'worklist card: not a card id: %s (epoch seconds then eight or twelve hex)\n' "$card_id" >&2; exit 2; }
   # Listed first, so a broken store is named, never "no item".
   prime_rows
   [ -z "$store_err" ] || { printf 'worklist card: BROKEN STORE -- %s\n' "$store_err" >&2; exit 3; }
@@ -528,10 +528,13 @@ stranded_rows() {
   '
 }
 
+# lib/ids.py's ITEM_ID, for the jq programs below.
+ITEM_ID='[0-9]{10}[0-9a-f]{8}(?:[0-9a-f]{4})?'
+
 # A card line as shown: its id first, so a cut line still carries the handle
 # a hand-off names, and the trailing `id:` field dropped. A card with no id
 # is shown as it is.
-JQ_IDFIRST='def idfirst: (capture("^(?<t>.*?)[[:space:]]+id:[[:space:]]*(?<id>[0-9]{10}[0-9a-f]{8})[[:space:]]*$") | .id + " " + .t) // .; '
+JQ_IDFIRST='def idfirst: (capture("^(?<t>.*?)[[:space:]]+id:[[:space:]]*(?<id>'"$ITEM_ID"')[[:space:]]*$") | .id + " " + .t) // .; '
 
 # ruling_section <board> <project>
 # The board's counts line, then the ## Needs ruling cards, grouped by the
@@ -627,7 +630,7 @@ board_cards() {
   ' "$1" | jq -R -s -c '
     [ split("\n")[] | select(length > 0) | split("\t") | select(length >= 3)
       | {kind: "card", section: .[0], group: .[1], text: (.[2:] | join("\t"))}
-      | .id = ((.text | capture("(^|\\s)id:\\s*(?<i>[0-9]{10}[0-9a-f]{8})") | .i) // null)
+      | .id = ((.text | capture("(^|\\s)id:\\s*(?<i>'"$ITEM_ID"')\\b") | .i) // null)
       | .name = ((.text | capture("^\\*\\*(?<n>[^*]+)\\*\\*") | .n) // null)
       | .link = (([.text | match("\\((https?://[^)[:space:]]+)\\)"; "g") | .captures[0].string] | last) // null)
       | .repo = ((.text | capture("(^|\\s)repo:\\s*(?<r>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)") | .r)
