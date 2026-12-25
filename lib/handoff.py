@@ -335,7 +335,7 @@ def write(session, items, text, item="", new=False, held=True, by="command", roo
         if f["status"] == "closed":  # closed goes back only through a claim
             work_item(env, "claim", item)
     else:
-        item = ids.new_item_id(time.time())
+        item = ids.new_item_id(time.time(), sid8)
         name = field(text, "title") or first_line(text)
         if not field(text, "title") and repo:
             name = f"{repo}: {name}"
