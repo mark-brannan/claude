@@ -28,6 +28,7 @@ case "$1 ${2:-}" in
       *" --head "*)
         # GH_PRS_HEAD set: only that head has the PR, as on GitHub.
         if [ -z "${GH_PRS_HEAD:-}" ] || [ "$4" = "$GH_PRS_HEAD" ]; then printf '%s\\n' "${GH_PRS:-[]}"; else echo '[]'; fi ;;
+      *" --state open "*) printf '%s\\n' "${GH_PRS_OPEN:-[]}" ;;
       *)            printf '%s\\n' "${GH_PRS_ALL:-[]}" ;;
     esac ;;
   "issue list") printf '%s\\n' "${GH_ISSUES:-[]}" ;;
@@ -69,7 +70,7 @@ class Gate(unittest.TestCase):
                           GIT_CONFIG_NOSYSTEM="1", CLAUDE_STATE_REPO=str(sr),
                           WORK_ITEM_BIN=str(HOOKS.parent / "bin" / "work-item"),
                           PATH=f"{b}:{os.environ['PATH']}")
-        for k in ("WORK_ITEM_DIR", "GH_PRS", "GH_PRS_ALL", "GH_PRS_HEAD", "GH_ISSUES", "GH_FAIL"):
+        for k in ("WORK_ITEM_DIR", "GH_PRS", "GH_PRS_ALL", "GH_PRS_HEAD", "GH_PRS_OPEN", "GH_ISSUES", "GH_FAIL"):
             os.environ.pop(k, None)
         cls.ORIGIN = T / "origin.git"
         cls.WORK = T / "work"
@@ -285,6 +286,32 @@ class Gate(unittest.TestCase):
         pr = '[{"url":"https://github.com/o/r/pull/3"}]'
         self.assertEqual(self.stop("upstream10", GH_PRS=pr, GH_PRS_HEAD="develop")[0], "block",
                          "tracking origin's default branch, whatever its name")
+
+    def test_open_pr_at_this_commit_under_another_local_name(self):
+        # skills/pickup/held-branch.md: `git checkout -B <short> origin/<branch>`
+        # with branch.autoSetupMerge=simple leaves no upstream.
+        self.repo("claude/held")
+        gitq(self.WORK, "-c", "branch.autoSetupMerge=simple", "checkout", "-B", "short", "origin/claude/held")
+        self.assertNotEqual(subprocess.run(["git", "-C", str(self.WORK), "config", "branch.short.merge"],
+                                           capture_output=True).returncode, 0, "no upstream")
+        head = subprocess.run(["git", "-C", str(self.WORK), "rev-parse", "HEAD"], check=True,
+                              capture_output=True, text=True).stdout.strip()
+        pr = '[{"url":"https://github.com/o/r/pull/12","headRefOid":"%s"}]'
+        self.assertEqual(self.stop("held1", GH_PRS_OPEN=pr % head)[0], "silent", "an open PR's head is HEAD")
+        self.assertEqual(self.card(GH_PRS_OPEN=pr % head), "pr https://github.com/o/r/pull/12")
+        self.assertEqual(self.stop("held2", GH_PRS_OPEN=pr % ("0" * 40))[0], "block", "a PR at another commit")
+        (self.WORK / "h").write_text("three\n")
+        gitq(self.WORK, "add", "--", "h")
+        gitq(self.WORK, "commit", "-m", "three")
+        self.assertEqual(self.stop("held3", GH_PRS_OPEN=pr % head)[0], "block", "a commit the PR does not hold")
+
+    def test_open_pr_at_a_default_branch_commit_is_no_home(self):
+        self.repo("claude/level", 0)
+        (self.WORK / "f").write_text("edited\n")
+        head = subprocess.run(["git", "-C", str(self.WORK), "rev-parse", "HEAD"], check=True,
+                              capture_output=True, text=True).stdout.strip()
+        pr = '[{"url":"https://github.com/o/r/pull/13","headRefOid":"%s"}]' % head
+        self.assertEqual(self.stop("held4", GH_PRS_OPEN=pr)[0], "block")
 
     def test_longer_branch_is_not_a_home(self):
         self.repo("claude/homed")

@@ -19,7 +19,8 @@ Read-only: detects and blocks, never deletes. Abandon lives in its own
 script, abandon-branch.py; see dotfiles#115.
 
 Two outcomes:
-  pass      a PR, a board card or an open issue names the branch
+  pass      a PR, a board card or an open issue names the branch, or an
+            open PR's head commit is HEAD
   block     once per session, with the branch, what was searched, and the
             two ways out
 
@@ -52,7 +53,8 @@ exactly one line:
 
 Third entry point, read-only, same lookup: the machine-readable *card* this
 branch belongs to, for claim-stamp.py (dotfiles#287). Exactly one line:
-  pr <url>             an open or closed PR has this head
+  pr <url>             an open or closed PR has this head, or an open one
+                       is at this commit
   issue <url>          an open issue names the branch
   none                 no remote card -- including every quiet-path exit
   unverified: <why>    could not look
@@ -70,10 +72,10 @@ import sys
 
 sys.dont_write_bytecode = True
 HOOK = "branch-home-gate"
-# Per gh call. Up to four run in a row and settings.json wraps the gate in a 60 s
+# Per gh call. Up to five run in a row and settings.json wraps the gate in a 60 s
 # timeout whose fail-closed fallback only runs if the hook exits first, so the
-# four must fit inside it.
-GH_SECS = 12
+# five must fit inside it.
+GH_SECS = 9
 
 
 class Quiet(Exception):
@@ -243,6 +245,16 @@ def find_home(work_root, branch, board, base):
     for p in prs if isinstance(prs, list) else []:
         if isinstance(p, dict) and any(stack_head(str(p.get("headRefName") or ""), n) for n in names) and p.get("url"):
             return f"{p['url']} has this head (a mergify stack PR)", f"pr {p['url']}", ""
+    # A branch taken over under another local name, with no upstream
+    # (skills/pickup/held-branch.md), matches no name; its commit still does.
+    ok, oid = git(work_root, "rev-parse", "HEAD")
+    if ok and not on_default(work_root, oid, base):
+        prs = gh_json(work_root, "pr", "list", "--state", "open", "--limit", "100", "--json", "url,headRefOid")
+        if prs is None:
+            return "", "", failed
+        for p in prs if isinstance(prs, list) else []:
+            if isinstance(p, dict) and p.get("headRefOid") == oid and p.get("url"):
+                return f"{p['url']} is open at this commit", f"pr {p['url']}", ""
     iss = gh_json(work_root, "issue", "list", "--state", "open", "--limit", "200",
                   "--json", "number,title,body,url")
     if iss is None:
