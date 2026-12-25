@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tests for card-id. Run: bash bin/card-id.test.sh
 # What matters: an id is epoch seconds, this session's eight hex, then four
-# random hex, and none is made without a session; show resolves an item's id from any section and nothing else.
+# random hex, and none is made without a session; show resolves an item's id
+# from any section and nothing else.
 set -uo pipefail
 CID="$(cd "$(dirname "$0")" && pwd)/card-id"
 pass=0; fail=0
