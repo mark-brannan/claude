@@ -15,7 +15,7 @@ Also, on every matching Bash call, records the checkout the agent works in
 (see below) so pr-threads-gate.py can check that agent's PR at its finish.
 
 Fires once per agent (the session's own, and each sub-agent's), on its first matching call:
-  - Bash: `gh pr ...`, or `gh api ...` naming pulls / graphql / reviewThreads
+  - Bash: `gh pr ...`, or `gh api ...` naming pulls / graphql / reviewThreads; `gh-agent` the same
   - Bash: `mergify stack push/checkout/sync`, `mergify queue ...`, or
     `mergify merge ...` -- the mergify CLI plugin creates and merges PRs
     without ever calling gh.
@@ -35,7 +35,7 @@ metrics/hook-errors/ (lib/hooktrace.py).
 Which commands count: only what runs. languette's scanner (the plugin's, at
 its user-scope install in installed_plugins.json -- a settings.json hook gets
 no CLAUDE_PLUGIN_ROOT) keeps one line per segment whose command word is gh,
-gh-resolve-thread, mergify, git or yadm, from that word on; git and yadm
+gh-agent, gh-resolve-thread, mergify, git or yadm, from that word on; git and yadm
 only when they push. A heredoc, a quoted message or `echo gh pr` names the
 command without running it, and used to arm the Stop gate. No plugin, a
 plugin too old to have `scan`, or a command the scanner refuses: fall back
@@ -64,14 +64,14 @@ sys.dont_write_bytecode = True
 
 SP = r"[ \t\r\f\v]"  # [[:space:]] in a line: the old grep saw one line at a time
 NOT_WORD = r"[^A-Za-z0-9_./-]"
-SCAN_WORDS = r"(^|/)(gh|gh-resolve-thread|mergify|git|yadm)$"
+SCAN_WORDS = r"(^|/)(gh|gh-agent|gh-resolve-thread|mergify|git|yadm)$"
 SCAN_TIMEOUT = 10
 # git's global options that take the next word as their value.
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
 
 # What makes a Bash call PR-shaped. MULTILINE and no DOTALL: each line alone.
 BASH_MATCH = re.compile(
-    rf"(^|{NOT_WORD})gh{SP}+(pr({SP}|$)|api{SP}.*(pulls|graphql|reviewThreads))"
+    rf"(^|{NOT_WORD}|/)gh(-agent)?{SP}+(pr({SP}|$)|api{SP}.*(pulls|graphql|reviewThreads))"
     rf"|(^|{NOT_WORD})gh-resolve-thread({SP}|$)"
     rf"|(^|[;&|(`]){SP}*mergify{SP}+(stack{SP}+(push|checkout|sync)({SP}|$)|(queue|merge)({SP}|$))"
     rf"|(^|[;&|(`]){SP}*(git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push({SP}|$)", re.M)
