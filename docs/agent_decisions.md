@@ -1604,3 +1604,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261225t024958z
 - structure · the shared id pattern lives in lib/ids.py, the documented home for ids, rather than lib/state.py structure · worklist card's refusal no longer spells out the id's shape ([#727](https://github.com/mark-brannan/claude/pull/727))
+
+### 20261225t034653z
+- card-id new with no session id, or one that does not start with eight hex, refuses with exit 2; it never fills in random hex. Undo: revert ([#729](https://github.com/mark-brannan/claude/pull/729))
