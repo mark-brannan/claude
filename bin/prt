@@ -265,15 +265,18 @@ WORDS = ("Serious", "Hidden", "Surprising", "Drifted", "Unknown", "People")
 # doubt: a short subject, may or could, having or causing, a vague noun, and at
 # most where. A why is refused when every clause of it is one.
 _W = r"(?:(?!(?:and|or|so|but|which|that|because|then)\b)[\w'’/-]+\s+)"
-_NOUN = r"(?:implications?|concerns?|issues?|problems?|impacts?|consequences|ramifications)"
+_NOUN = r"(?:implications?|concerns?|issues?|problems?|impacts?|consequences|ramifications|trouble|side\s+effects)"
+# After "be", an -ing word is what someone does ("may be closing issues"), but for these.
+_BE = r"be(?!\s+(?!(?:existing|ongoing|outstanding|remaining)\b)\w+ing\b)"
 HEDGE = re.compile(
     rf"(?:(?:and|or|so|but|which|that)\s+)?{_W}{{0,6}}(?:"
-    rf"(?:may|might|could|possibly|potentially)\s+(?:\w+ly\s+|also\s+)?(?:"
-    rf"(?:have|has|having|be|caus(?:e|es|ing)|pos(?:e|es|ing)|carry|bring|introduce|present|lead\s+to|result\s+in)\s+(?:[\w-]+\s+){{0,5}}{_NOUN}"
+    rf"(?:may|might|could|possibly|potentially)\s+(?:(?:\w+ly|also|well|still)\s+){{0,2}}(?:"
+    rf"(?:have|has|having|{_BE}|caus(?:e|es|ing)|pos(?:e|es|ing)|carry|bring|introduce|present|lead\s+to|result\s+in)\s+(?:[\w-]+\s+){{0,5}}{_NOUN}"
     rf"|(?:raise|create)\s+(?:[\w-]+\s+){{0,5}}(?!issue){_NOUN}"  # an issue raised or created is a GitHub one
-    rf"|impact(?:\s+[\w-]+){{0,4}})"
+    rf"|be\s+(?:risky|problematic)|(?:impact|affect)(?:\s+[\w-]+){{0,4}})"
     rf"|(?:possible|potential)\s+(?:[\w-]+\s+){{0,2}}{_NOUN})"
-    r"(?:\s+(?:for|with|in|on|to|later)\b(?:\s+(?!and\b)[\w-]+){0,4})?", re.I)
+    r"(?:\s+(?:for|with|in|on|to(?=\s+(?:the|an?|our|your|their|its|any|every|\w+s)\b)|when|during|later)\b"
+    r"(?:\s+(?!(?:and|is|are|goes|gets|never)\b)[\w-]+){0,4})?", re.I)
 _CLAUSE = re.compile(r"[,;:.!]+(?:\s+|$)|\s+[—–-]\s+|\s+(?=(?:and|so|which|but)\s+(?:may|might|could|possibly|potentially)\b)")
 
 
@@ -868,7 +871,7 @@ ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False
                   "said": "", "superseded": {},
                   # The merge label's event, and where `prt queue` put it on: for which head, and
                   # whether the PR's own change is another one now; whether the user's yes was to this change.
-                  "label_event": "", "queued_head": "", "label_moved": False, "said_yes": False}
+                  "label_event": "", "queued_head": "", "label_moved": False, "said_yes": False, "yes_unread": False}
 
 
 # The CI fixer's hand-off, as its reply words it (mark-brannan/.github,
@@ -1207,12 +1210,28 @@ def yes_taken_back(f, since):
 
 def own_patch(repo, base, sha):
     """The PR's own patch at that commit, from where it left its base, its
-    added and removed lines alone: a base merged in leaves those as they were."""
+    added and removed lines under the heading git gives each hunk, without its
+    line numbers: a base merged in leaves those as they were, unless it renames the heading."""
     files = rest(f"repos/{repo}/compare/{base}...{sha}")["files"]
     if len(files) >= 300:  # a list GitHub may have cut short: no other commit's is known to match it
         return sha
     return [(x["filename"], x.get("previous_filename"), x["status"],
-             [l for l in x["patch"].splitlines() if l[:1] in "+-" and not l.startswith("\\")] if x.get("patch") else x["sha"]) for x in files]
+             placed_lines(x["patch"]) if x.get("patch") else x["sha"]) for x in files]
+
+
+def placed_lines(patch):
+    """A patch's added and removed lines, each run of them after the heading it
+    sits under. Hunks in a row under one heading are one run: a merge can split a hunk or join two."""
+    out, under = [], None
+    for l in patch.splitlines():
+        if l.startswith("@@"):
+            heading = "@@" + l.split("@@", 2)[-1]
+            if heading != under:
+                out.append(heading)
+            under = heading
+        elif l[:1] in ("+", "-"):
+            out.append(l)
+    return out
 
 
 def same_change(f, sha):
@@ -1245,9 +1264,10 @@ def read_queued(f, queued):
     yes, yes_at = mine.get("yes", ("", ""))
     still = {sha: same_change(f, sha) for sha in {ours, yes} - {""}}
     f["queued_head"], f["label_moved"] = ours, still.get(ours) is False
+    f["yes_unread"] = bool(yes) and still[yes] is None
     if still.get(yes):
         back = yes_taken_back(f, yes_at)
-        unread = unread or back is None
+        unread, f["yes_unread"] = unread or back is None, back is None
         if back is False:
             f["said_yes"] = f["owner_yes"] = f["yes_head"] = True
     if unread or None in still.values():
@@ -2227,12 +2247,16 @@ def unqueue(prs, um, fixing=False):
     """Take off, as the agent App, each merge label `prt queue` put on that
     would merge a change nobody found free to merge: one the PR has now, or,
     where fixers go out next (fixing), the one a fixer is about to push. No
-    fixer is sent where the label will not come off. Returns (what it did,
+    fixer is sent where the label will not come off. A PR whose logged yes
+    could not be checked, label or none, is a failure too. Returns (what it did,
     what failed) as lines."""
     did, failed = [], []
     for f in prs:
         if f["unread"] and "merge" in f["labels"]:
             failed.append(f"{f['ref']}: merge label left as it is: {', '.join(f['unread'])} unread")
+            continue
+        if f["yes_unread"]:
+            failed.append(f"{f['ref']}: the user's yes waits, and the PR with it: {', '.join(f['unread'])} unread")
             continue
         if not f["queued_head"] or not (outlived(f, um) or (fixing and worked(f) and f["push"] != "none")):
             continue
