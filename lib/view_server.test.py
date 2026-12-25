@@ -124,6 +124,29 @@ class Served(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=5) as r:
             self.assertEqual(r.headers["Cache-Control"], "no-cache")
 
+    def test_every_answer_forbids_content_sniffing(self):
+        for path, host in ((f"{self.tmp}/out/view.html", "localhost"), (vs.HEALTH, "localhost"),
+                           ("/etc/passwd", "localhost"), (vs.HEALTH, "evil.example")):
+            req = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", headers={"Host": host})
+            try:
+                r = urllib.request.urlopen(req, timeout=5)
+            except urllib.error.HTTPError as e:
+                r = e
+            with r:
+                self.assertEqual(r.headers["X-Content-Type-Options"], "nosniff", path)
+
+    def test_a_credential_shaped_file_is_refused_though_a_plugin_allows_it(self):
+        out = self.tmp / "out"
+        for name in ("credentials.json", "ID_RSA", "server.pem", ".netrc", "secrets/a.txt", ".aws/config"):
+            (out / name).parent.mkdir(exist_ok=True)
+            (out / name).write_text("no")
+            self.assertEqual(self.get(f"{out}/{name}")[0], 404, name)
+        self.assertEqual(self.get(f"{out}/secrets/")[0], 404)
+        (out / "notes.txt").symlink_to(out / "server.pem")
+        self.assertEqual(self.get(f"{out}/notes.txt")[0], 404)
+        (out / "id_ed25519.pub").write_text("public")
+        self.assertEqual(self.get(f"{out}/id_ed25519.pub"), (200, b"public"))
+
 
 class Keeping(unittest.TestCase):
     def test_register_is_idempotent_and_repoints(self):
