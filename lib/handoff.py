@@ -46,7 +46,7 @@ import state
 
 WORK_ITEM = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "work-item")
 WI = SourceFileLoader("work_item", WORK_ITEM).load_module()
-CALL_SECS = 20  # work-item waits up to 10 s for an item's lock
+CALL_SECS = WI.STORE_WAIT + 15  # past both waits in a work-item write: an item's lock, 10 s, then the store's
 FINISHED = ("done", "closed")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TITLE_MAX = 72

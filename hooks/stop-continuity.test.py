@@ -23,6 +23,7 @@
 # scratch world -- so they run side by side, one thread each; a section
 # stops at its first failed assertion and the others carry on.
 import concurrent.futures
+import fcntl
 import glob
 import json
 import os
@@ -1575,6 +1576,43 @@ class StopContinuityTest(unittest.TestCase):
         self.assertIn(f"main's commits kept on {rescue}", verdict(ckpt_in(RS)), "conflicted reattach: the verdict names it")
         self.has("conflicted reattach: the checkpoint names it", re.escape(f"`{rescue}`"), ckpt_in(RS))
 
+    def state_card_being_written(self):
+        # A card write that outlasts the catch-up's wait leaves the clone
+        # behind with nothing for a person to clear, and the next push catches up.
+        w = self.world("card-held")
+        _, WORK = w.make_work()
+        origin, A = w.make_state("held-a")
+        card = A / "state/global/items/x.md"
+        card.parent.mkdir()
+        card.write_text("1\n")
+        (A / ".gitignore").write_text("state/global/metrics/metrics.json\n")
+        w.gitq(A, "add", "state", ".gitignore")
+        w.gitq(A, "commit", "-m", "card")
+        w.gitq(A, "push", "origin", "main")
+        B = w.S / "held-b"
+        sh("git", "clone", "-q", "-b", "main", str(origin), str(B), env=w.base)
+        for c in (A, B):
+            w.git(c, "config", "user.name", "t")
+            w.git(c, "config", "user.email", "t@example.invalid")
+        card.write_text("1\n2\n")
+        w.gitq(A, "commit", "-am", "theirs")
+        w.gitq(A, "push", "origin", "main")
+        held = "cccc3333-0000-1111-2222"
+        fd = os.open(B / "state/global/items", os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            w.run_hook(held, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=B)
+        finally:
+            os.close(fd)
+        ck = w.ckpt(held, B / "state/global/log/auto")
+        self.assertNotEqual(w.git(B, "rev-list", "--count", "HEAD..origin/main"), "0", "held: the clone stays behind")
+        self.assertEqual(w.git(B, "rev-list", "--count", "origin/main..HEAD"), "0", "held: its commits were pushed")
+        self.hasnt("held: no change to commit or drop is named", r"^\*\*BEHIND ORIGIN\*\*", ck)
+        self.assertNotIn("local change", verdict(ck), "held: nor in the verdict")
+        (B / ".git" / "claude-last-state-push").unlink()
+        w.run_hook(held, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=B)
+        self.assertEqual(w.git(B, "rev-list", "--count", "HEAD..origin/main"), "0", "let go: the next Stop catches up")
+
     def state_merge(self):
         # --- a merge the hook starts is never left in progress ---------------
         # A rescue branch that conflicts is retried on every Stop. The merge
@@ -2395,7 +2433,7 @@ exec {shutil.which("git")} "$@"
 
     SECTIONS = ("verdict_basics", "verdict_branches", "resume_block", "hand_offs", "own_handoff", "own_fence", "session_item",
                 "curia_digests",
-                "salvage", "state_push", "state_two_machines", "state_merge", "state_deadline", "state_signing",
+                "salvage", "state_push", "state_two_machines", "state_card_being_written", "state_merge", "state_deadline", "state_signing",
                 "state_items",
                 "hand_off_fences", "fence_on_held_pr", "work_repo", "state_paths", "state_debounce",
                 "live_lock", "incident", "critical_review")
