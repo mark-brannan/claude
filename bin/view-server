@@ -35,7 +35,7 @@ def main(argv):
                 print(f"view-server: {e}", file=sys.stderr)
             target = Path(args[0]).resolve()
             print(vs.url(target))
-            if not any(vs._ask(m, "allows", target) for m in vs.plugins()):
+            if vs.owner(vs.plugins(), target) is None:
                 print(f"view-server: nothing serves {target}; link its GitHub URL at a commit instead", file=sys.stderr)
                 return 1
         elif cmd == "status" and not args:

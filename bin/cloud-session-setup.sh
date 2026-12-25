@@ -140,6 +140,7 @@ lib/board_page.py
 lib/pr_attention.py
 lib/cards.py
 lib/view_server.py
+lib/secret_names.py
 lib/try_it.py
 bin/view-server
 hooks/curia-roll.py
