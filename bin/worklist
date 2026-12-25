@@ -239,7 +239,7 @@ do_fetch() {
 # group) the card sits under, then the card on one line.
 if [ -n "$card_id" ]; then
   [ -n "$state_py" ] || { printf 'worklist card: lib/state.py not found\n' >&2; exit 2; }
-  st is_card_id "$card_id" || { printf 'worklist card: not a card id: %s\n' "$card_id" >&2; exit 2; }
+  st is_card_id "$card_id" || { printf 'worklist card: not a card id: %s (epoch seconds then eight or twelve hex)\n' "$card_id" >&2; exit 2; }
   # Listed first, so a broken store is named, never "no item".
   prime_rows
   [ -z "$store_err" ] || { printf 'worklist card: BROKEN STORE -- %s\n' "$store_err" >&2; exit 3; }

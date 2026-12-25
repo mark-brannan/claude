@@ -41,6 +41,10 @@ class IdsTest(unittest.TestCase):
                     "1790836842077C62EB", "1790836842077c62eb\n", " 1790836842077c62eb", "", None):
             self.assertFalse(ids.is_item_id(bad), repr(bad))
 
+    def test_the_jq_copy_in_worklist_is_this_pattern(self):
+        text = (Path(__file__).resolve().parent.parent / "bin" / "worklist").read_text()
+        self.assertEqual(re.findall(r"(?m)^ITEM_ID='([^']*)'$", text), [ids.ITEM_ID])
+
     def test_roll_stamp(self):
         at = datetime.datetime(2026, 10, 2, 5, 41, 7, tzinfo=datetime.timezone.utc)
         self.assertEqual(ids.get_roll_stamp(at), "20261002t054107z")
