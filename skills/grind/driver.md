@@ -186,7 +186,7 @@ same for every plan:
 | `next` | the script |
 |---|---|
 | `merge` | step 3 |
-| `fix` | one fresh fixer, below, one push at most, then step 2 again unless it left the user a question; rounds and their cap are on-the-yes's "Reviews" |
+| `fix` | one fresh fixer, below, one push at most; step 2 again unless it ended the child; cap: on-the-yes's "Reviews" |
 | `wait`, `own_review` true | the driver's own review, below, then step 2 again |
 | `wait` on checks pending or the CI review's fixer | step 2 again, however long CI takes: `pr-blockers --wait` is the wait |
 | `wait`, `judge` not empty: its unattended-merge-review is due | `~/.claude/bin/pr-judge <ref>`, as `/prt` §2 says, then step 2 again; once per head, and once more when a round has worked an `unfinished` |
@@ -215,8 +215,10 @@ longest timeout, again until it
 exits 0, then the start line again. `<push>` is step 2's, or `none` once
 the script has seen a `last`. "Never call EnterWorktree" and `/pickup`
 §1's shell block follow it. So does the worker prompt's passage on
-renewing the lease before each push, `<id>` filled; stopped by it, the
-fixer reports that line and the child ends `left` with it.
+renewing the lease before each push, `<id>` filled, and one more line in
+the fixer's record, `stopped: <the line work-item printed, or none>`;
+stopped by it, the fixer writes that line as `stopped:` and the child
+ends `left` with it, no step 2.
 
 A fixer whose `decide:` is not `none` has left the user a question,
 and no round follows it. An agent on `haiku` files each line with
