@@ -124,7 +124,7 @@ class Handoff(unittest.TestCase):
                 self.assertEqual(self.fold(item)["status"], "ready")
                 (self.items / f"{item}.md").unlink()
 
-    def test_a_waiting_hand_off_is_written_over_only_for_its_own_work(self):  # 14.16, 14.17
+    def test_a_waiting_hand_off_is_written_over_only_for_its_own_work(self):
         subprocess.run(["git", "init", "-q", "-b", "claude/parser", str(self.cwd)], check=True)
         for link, same in ((PR, True), (PR + "/files", True), (PR + "#discussion_r1", True), ("claude/parser", True),
                            ("https://github.com/o/r/tree/claude/parser", True), (PR + "1", False),
@@ -136,20 +136,21 @@ class Handoff(unittest.TestCase):
                 self.assertEqual(self.handoff(B, theirs, text=other + "\n"), theirs)
                 before = self.brief(theirs)
                 mine = self.handoff(A)
-                self.assertEqual(mine == theirs, same)
+                self.assertEqual(mine == theirs, same, "14.16, 14.17: onto the PR's item only for its own work")
                 if not same:
-                    self.assertEqual((self.brief(theirs), self.fold(mine)["home"]), (before, ""))
+                    self.assertEqual((self.brief(theirs), self.fold(mine)["home"]), (before, ""),
+                                     "14.17: the waiting one is unchanged")
                 for p in self.items.glob("*.md"):
                     p.unlink()
                 self.n = 0  # make() has nine ids
 
-    def test_a_card_the_session_filed_and_worked_on_is_not_overwritten(self):  # 14.18
+    def test_a_card_the_session_filed_and_worked_on_is_not_overwritten(self):
         card = self.make(A, "ready", "claimed")
         self.wi(A, "log", card, "stop")
         self.wi(A, "release", card)
         before = self.brief(card)
-        self.assertNotEqual(self.handoff(A), card)
-        self.assertEqual(self.brief(card), before)
+        self.assertNotEqual(self.handoff(A), card, "14.18: a new item")
+        self.assertEqual(self.brief(card), before, "14.18: the card is unchanged")
 
     def test_the_item_this_sessions_stop_made_is_written(self):
         made = self.make(A)
