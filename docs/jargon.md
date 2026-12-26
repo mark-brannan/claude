@@ -1,8 +1,8 @@
 # Local terms
 
-Terms that carry a meaning only in this repo and the work it runs. The rule
-for when to use one is in the standing orders, "A word is precise, ordinary
-or signposted".
+Terms that carry a meaning only in this repo and the work it runs. The rule for
+when to use one is in the standing orders, "A word is precise, ordinary or
+signposted".
 
 - **An entry says** what the term means, what it does not cover, and where it
   applies.
@@ -11,7 +11,7 @@ or signposted".
 - curia, agora and grind are single words because they came before this rule.
 
 | Term | Means | Does not cover | Applies in |
-|---|---|---|---|
+| -- | -- | -- | -- |
 | curia | the hard decision session on one question, held over as many sittings as it takes, with its own folder | a one-off discussion, or quick decisions in a batch | `skills/curia/` |
 | agora | the sitting where the user answers quick decisions in a batch, one at a time | a question that needs discussion, or work an agent can finish alone | `skills/agora/` |
 | grind | a large batch of unattended agent work taken from every backlog, run on one yes | one repo's issues worked from a session, or the open PRs alone | `skills/grind/` |

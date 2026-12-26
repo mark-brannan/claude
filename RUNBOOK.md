@@ -1,17 +1,19 @@
 # Claude Code runbook
 
-Things to run. Hooks, cloud environments, PR workflows, and what to do when
-one misbehaves. What the layer is and how it is laid out: [README.md](README.md).
+Things to run. Hooks, cloud environments, PR workflows, and what to do when one
+misbehaves. What the layer is and how it is laid out: [README.md](README.md).
 
 ## Where things are
 
 **Cloud environments**
+
 - [Create a cloud environment](#create-a-cloud-environment)
 - [Attach the state repo to a running session](#attach-the-state-repo-to-a-running-session)
 - [Add a file to the cloud seed](#add-a-file-to-the-cloud-seed)
 - [Refresh the MCP connector deny list](#refresh-the-mcp-connector-deny-list)
 
 **A real machine**
+
 - [Set up a new machine](#set-up-a-new-machine)
 - [Emergency: halt everything](#emergency-halt-everything)
 - [Emergency: turn a guard off](#emergency-turn-a-guard-off)
@@ -25,27 +27,42 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Prune old session scratch dirs](#prune-old-session-scratch-dirs)
 - [See what needs a hand](#see-what-needs-a-hand)
 - [Open the metrics dashboard](#open-the-metrics-dashboard)
-- Open the board page of cards, curia and reports: `~/.claude/bin/board-page ensure`; `stop` first after an update
-- Audit which pull requests needed you: `~/.claude/bin/board-page ensure`, then http://localhost:8741/attention
+- Open the board page of cards, curia and reports:
+  `~/.claude/bin/board-page ensure`; `stop` first after an update
+- Audit which pull requests needed you: `~/.claude/bin/board-page ensure`, then
+  http://localhost:8741/attention
 - [See the board's cards](#see-the-boards-cards)
 - [Read the pickup list](#read-the-pickup-list)
 - [Bring the telemetry stack up or down](#bring-the-telemetry-stack-up-or-down)
-- Restore edits clone-sync replaced: the `git -C <clone> checkout refs/clone-sync/<stamp> -- <files>` line it printed
-- Drop clone-sync's backups in a clone: `git for-each-ref --format='%(refname)' refs/clone-sync | xargs -rn1 git update-ref -d`
-- Push unpushed state-repo commits: `~/.claude/bin/state-push`; a scheduled job in dotfiles' `~/.config/jobs` runs it
-- Reprice session records from local transcripts: `python3 ~/.claude/lib/claude_costing backfill`
+- Restore edits clone-sync replaced: the
+  `git -C <clone> checkout refs/clone-sync/<stamp> -- <files>` line it printed
+- Drop clone-sync's backups in a clone:
+  `git for-each-ref --format='%(refname)' refs/clone-sync | xargs -rn1 git update-ref -d`
+- Push unpushed state-repo commits: `~/.claude/bin/state-push`; a scheduled job
+  in dotfiles' `~/.config/jobs` runs it
+- Reprice session records from local transcripts:
+  `python3 ~/.claude/lib/claude_costing backfill`
 - [Check a curia's roll is recording](#check-a-curias-roll-is-recording)
-- List the pen decisions with no embedded or effective state, and overdue reviews: `~/.claude/bin/ledger-review` (`--json` for machines)
+- List the pen decisions with no embedded or effective state, and overdue
+  reviews: `~/.claude/bin/ledger-review` (`--json` for machines)
 
 **GitHub repository**
+
 - [Set the auth token for the PR review workflows](#set-the-auth-token-for-the-pr-review-workflows)
 - [Act on GitHub as the agent App](#act-on-github-as-the-agent-app)
 
 **PRs**
+
 - [Find the pull requests waiting on you](#find-the-pull-requests-waiting-on-you)
-- List the review threads and PRs that need you, across the vended repos: `~/.claude/bin/review-subset`
-- Count the week's fixer commits and signed rejections across the vended repos: `~/.claude/bin/fixer-audit` (`--write` files it under the state repo's `reports/`; `--json` for machines)
-- Count a run's human touches per merged PR, the agent's logged GitHub writes subtracted: `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]` (its header says what it cannot see)
+- List the review threads and PRs that need you, across the vended repos:
+  `~/.claude/bin/review-subset`
+- Count the week's fixer commits and signed rejections across the vended repos:
+  `~/.claude/bin/fixer-audit` (`--write` files it under the state repo's
+  `reports/`; `--json` for machines)
+- Count a run's human touches per merged PR, the agent's logged GitHub writes
+  subtracted:
+  `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]`
+  (its header says what it cannot see)
 - [Pick up what the CI fixer left](#pick-up-what-the-ci-fixer-left)
 - [Audit the `awaiting-human` label](#audit-the-awaiting-human-label)
 - [Find out which session holds a branch](#find-out-which-session-holds-a-branch)
@@ -54,6 +71,7 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [Post a PR or issue comment from a file](#post-a-pr-or-issue-comment-from-a-file)
 
 **Troubleshooting**
+
 - [Notices stopped](#notices-stopped)
 - [Session state went to `~/.claude/state/global`](#session-state-went-to-claudestateglobal)
 - [A hook didn't fire in a cloud session](#a-hook-didnt-fire-in-a-cloud-session)
@@ -61,13 +79,13 @@ one misbehaves. What the layer is and how it is laid out: [README.md](README.md)
 - [A deleted hook keeps running](#a-deleted-hook-keeps-running)
 - [PR checks fail immediately with an empty credential](#pr-checks-fail-immediately-with-an-empty-credential)
 
----
+______________________________________________________________________
 
 ## Create a cloud environment
 
 A Claude Code cloud environment configures exactly four things: **name, network
-access, environment variables, and a setup script.** Repositories are *not*
-part of the environment — they attach per session, as sources.
+access, environment variables, and a setup script.** Repositories are *not* part
+of the environment — they attach per session, as sources.
 
 **1 — Setup script.** Paste the variant for the environment, verbatim, into
 **every** environment — one with no seed looks fine until something is missing.
@@ -89,31 +107,31 @@ seed at every SessionStart.
 
 **2 — Sources.** Add **both**:
 
-- `mark-brannan/claude` — carries `settings.json`, so any session
-  started on this repo gets the hooks even with no user-scope settings at all.
-- `mark-brannan/claude_prompts_scratch` — the private state repo. The
-  continuity hooks read the board from it and write their state back to it.
-  **The setup script cannot clone this**: a VM has no credentials for a private
-  repo at setup time, and the GitHub proxy 403s any repo not attached. Without
-  it the hooks still run but write to `~/.claude/state/global`, which dies with
-  the container.
+- `mark-brannan/claude` — carries `settings.json`, so any session started on
+  this repo gets the hooks even with no user-scope settings at all.
+- `mark-brannan/claude_prompts_scratch` — the private state repo. The continuity
+  hooks read the board from it and write their state back to it. **The setup
+  script cannot clone this**: a VM has no credentials for a private repo at
+  setup time, and the GitHub proxy 403s any repo not attached. Without it the
+  hooks still run but write to `~/.claude/state/global`, which dies with the
+  container.
 
 **3 — Network access.** Outbound HTTPS goes through the environment's proxy.
-Leave it at whatever policy the other environments use unless a session
-actually needs a host that is being blocked; widening it is a deliberate
-decision, not a default.
+Leave it at whatever policy the other environments use unless a session actually
+needs a host that is being blocked; widening it is a deliberate decision, not a
+default.
 
 **4 — Environment variables.** Nothing in this repo requires one. The two the
 seed script reads are set inline by the paste blob (`CLOUD_SESSION=1`) or by the
 harness (`CLAUDE_CODE_REMOTE=true`), so the field stays empty.
 
 **Verify** on the next session: `session-start-continuity.py` prints a
-`config: <channel>@<sha> (installed <timestamp>)` line, then the worklist brief. A
-`config: DEGRADED` line means the installer never ran or didn't finish —
-see [a deleted hook keeps running](#a-deleted-hook-keeps-running) for the
-same `~/.claude/.sync-status.json` check. If it instead prints a "state repo
-NOT available" notice, step 2 did not take — see [attaching it to a running
-session](#attach-the-state-repo-to-a-running-session).
+`config: <channel>@<sha> (installed <timestamp>)` line, then the worklist brief.
+A `config: DEGRADED` line means the installer never ran or didn't finish — see
+[a deleted hook keeps running](#a-deleted-hook-keeps-running) for the same
+`~/.claude/.sync-status.json` check. If it instead prints a "state repo NOT
+available" notice, step 2 did not take — see
+[attaching it to a running session](#attach-the-state-repo-to-a-running-session).
 
 ## Attach the state repo to a running session
 
@@ -122,19 +140,18 @@ source. There is no environment setting that does this for you.
 
 1. `mcp__Claude_Code_Remote__add_repo` with owner `mark-brannan`, repo
    `claude_prompts_scratch`, access `push`.
-2. Clone it to `/workspace/claude_prompts_scratch` — a path `state_repo()`
-   in `.claude/lib/state.py` already searches.
+2. Clone it to `/workspace/claude_prompts_scratch` — a path `state_repo()` in
+   `.claude/lib/state.py` already searches.
 
 The places it searches are `state_repo.search` in `config.json`, after
-`$CLAUDE_STATE_REPO`, which wins if the clone landed somewhere else. The
-repo's name and owner are `state_repo.github` there too.
+`$CLAUDE_STATE_REPO`, which wins if the clone landed somewhere else. The repo's
+name and owner are `state_repo.github` there too.
 
 ## Add a file to the cloud seed
 
-Edit the `INSTALL` allowlist in `bin/cloud-session-setup.sh` — paths relative
-to the repo root (which is `~/.claude`), one per line, copied to the same path
-under `~/.claude`. Expand
-deliberately: every line lands in every cloud session.
+Edit the `INSTALL` allowlist in `bin/cloud-session-setup.sh` — paths relative to
+the repo root (which is `~/.claude`), one per line, copied to the same path
+under `~/.claude`. Expand deliberately: every line lands in every cloud session.
 
 ```bash
 $EDITOR bin/cloud-session-setup.sh
@@ -148,26 +165,27 @@ Two guards make expansion safe, and both will simply refuse rather than warn:
 - `SKIP_GLOBS` hard-blocks `.gitconfig*`, `.gitignore` and anything sops-shaped
   even if added to `INSTALL` by mistake.
 - The script refuses to run where `$HOME` is yadm-managed or `~/.claude` is a
-  git checkout, and skips entirely unless `CLOUD_SESSION=1` or `CLAUDE_CODE_REMOTE=true`.
+  git checkout, and skips entirely unless `CLOUD_SESSION=1` or
+  `CLAUDE_CODE_REMOTE=true`.
 
-If the new file lives in a directory not already in `OWNED_DIRS`, decide
-whether that directory is *wholly owned* by this script. Only wholly-owned leaf
-directories go in `OWNED_DIRS` — the script links them into `$HOME` as a
-single symlink to the staged release rather than mirroring them file by file;
+If the new file lives in a directory not already in `OWNED_DIRS`, decide whether
+that directory is *wholly owned* by this script. Only wholly-owned leaf
+directories go in `OWNED_DIRS` — the script links them into `$HOME` as a single
+symlink to the staged release rather than mirroring them file by file;
 `OWNED_NEVER` lists the shared ones that must never be linked that way.
 
-**Every hook `settings.json` references must be in `INSTALL`, and so must
-every library a hook loads (`lib-*.awk`).** The worktree, private-terms,
-GitHub-issue and prose-budget-commit guards are not hooks here: the languette
-plugin carries them (`guard-worktrees`, `guard-private-terms`,
-`guard-github-issues`, `prose-budget-commit`). A convenience hook wired in
-settings but missing from the seed is a silent no-op in every cloud session —
-its settings entry is `[ -f ]`-guarded and ends in `|| true`, so it looks
-identical to a hook that ran and found nothing to do. A gate hook
-(`guard-git-work-loss`, `guard-recursive-delete`, `no-unsigned-push`) is
-the opposite: its entry denies when the file is missing or crashes, so a
-seed gap there blocks every Bash call with a message naming the hook. After
-editing either file, diff the two lists (CI runs the same check):
+**Every hook `settings.json` references must be in `INSTALL`, and so must every
+library a hook loads (`lib-*.awk`).** The worktree, private-terms, GitHub-issue
+and prose-budget-commit guards are not hooks here: the languette plugin carries
+them (`guard-worktrees`, `guard-private-terms`, `guard-github-issues`,
+`prose-budget-commit`). A convenience hook wired in settings but missing from
+the seed is a silent no-op in every cloud session — its settings entry is
+`[ -f ]`-guarded and ends in `|| true`, so it looks identical to a hook that ran
+and found nothing to do. A gate hook (`guard-git-work-loss`,
+`guard-recursive-delete`, `no-unsigned-push`) is the opposite: its entry denies
+when the file is missing or crashes, so a seed gap there blocks every Bash call
+with a message naming the hook. After editing either file, diff the two lists
+(CI runs the same check):
 
 ```bash
 { grep -o 'hooks/[a-z-]*\.sh' settings.json
@@ -185,12 +203,12 @@ refreshed.
 1. Run the `ListConnectors` tool in a session to get the live list.
 2. Server names are the connector's display name with spaces replaced by
    underscores.
-3. Update the `DENY` array in `cloud-setup.sh`, and mirror any addition
-   into `deniedMcpServers` in `.claude/settings.json`.
+3. Update the `DENY` array in `cloud-setup.sh`, and mirror any addition into
+   `deniedMcpServers` in `.claude/settings.json`.
 
-`cloud-setup.sh` merges rather than clobbers — an existing `settings.json`
-keeps its other keys and its existing `deniedMcpServers` entries are unioned
-with the new ones — and it degrades to a non-`jq` path when `jq` is absent.
+`cloud-setup.sh` merges rather than clobbers — an existing `settings.json` keeps
+its other keys and its existing `deniedMcpServers` entries are unioned with the
+new ones — and it degrades to a non-`jq` path when `jq` is absent.
 
 ```bash
 sh cloud-setup.sh
@@ -220,12 +238,13 @@ claude plugin marketplace add mark-brannan/languette && claude plugin install la
 grep -q '.claude/bin' ~/.profile || printf '\nPATH="$HOME/.claude/bin:$PATH"\n' >> ~/.profile; export PATH="$HOME/.claude/bin:$PATH"
 ```
 
-Verify: start a session. The first line printed is the worklist brief.
-No brief → [state repo not found](#session-state-went-to-claudestateglobal).
+Verify: start a session. The first line printed is the worklist brief. No brief
+→ [state repo not found](#session-state-went-to-claudestateglobal).
 
 ## Emergency: halt everything
 
-Every agent on this machine frozen and every cord linked here pulled, from any terminal:
+Every agent on this machine frozen and every cord linked here pulled, from any
+terminal:
 
 ```bash
 ~/.claude/bin/andon pull           # freeze: pause, snapshot, name what runs on, offer the hard stop; exit 1: a cord runs on
@@ -234,9 +253,22 @@ Every agent on this machine frozen and every cord linked here pulled, from any t
 ~/.claude/bin/andon reset          # yours alone: agents and machines may start again
 ```
 
-Cords are the executables in `~/.config/andon/cords/`, one per machine, each linked from the repo that owns it. Each answers `pause`, `status` and `stop`; one with no `pause` runs on until `andon pull --hard`.
+Cords are the executables in `~/.config/andon/cords/`, one per machine, each
+linked from the repo that owns it. Each answers `pause`, `status` and `stop`;
+one with no `pause` runs on until `andon pull --hard`.
 
-**When an agent pulls it.** A stop the user asks for, in any words, never waits. An agent may also pull the cord unasked, against a bar weighted by cost. A pull is always a high-cost event: every one brings a review of the pulling agent's full session transcript, at least once, and a post-mortem with root-cause analysis of the whole event, paid for in the user's time, toil and attention. So an agent pulls unasked only when the harm it sees under way is serious enough to be worth that cost, and when it is prepared to answer for the call, wrong pulls included. That something might be risky is not that bar: the cord is for harm under way, not a reflex to halt when unsure. Before it pulls unasked, the agent writes the harm it sees and why that harm is worth the pull's cost in its message text immediately before the pull call, so the post-mortem checks a claim the agent committed to beforehand, not one reconstructed afterwards.
+**When an agent pulls it.** A stop the user asks for, in any words, never waits.
+An agent may also pull the cord unasked, against a bar weighted by cost. A pull
+is always a high-cost event: every one brings a review of the pulling agent's
+full session transcript, at least once, and a post-mortem with root-cause
+analysis of the whole event, paid for in the user's time, toil and attention. So
+an agent pulls unasked only when the harm it sees under way is serious enough to
+be worth that cost, and when it is prepared to answer for the call, wrong pulls
+included. That something might be risky is not that bar: the cord is for harm
+under way, not a reflex to halt when unsure. Before it pulls unasked, the agent
+writes the harm it sees and why that harm is worth the pull's cost in its
+message text immediately before the pull call, so the post-mortem checks a claim
+the agent committed to beforehand, not one reconstructed afterwards.
 
 ## Emergency: turn a guard off
 
@@ -246,9 +278,10 @@ A languette guard blocking a git command you mean to run:
 claude plugin disable languette@languette
 ```
 
-What each guard blocks and why: [languette README](https://github.com/mark-brannan/languette#readme).
-Still blocked → the gate is a hook in `settings.json`, not the plugin.
-Back on: `claude plugin enable languette@languette`.
+What each guard blocks and why:
+[languette README](https://github.com/mark-brannan/languette#readme). Still
+blocked → the gate is a hook in `settings.json`, not the plugin. Back on:
+`claude plugin enable languette@languette`.
 
 ## Work without an agent
 
@@ -281,8 +314,8 @@ claude plugin marketplace add mark-brannan/languette
 claude plugin install languette@languette
 ```
 
-Verify. Don't skip this: while the copies run, a missing plugin changes
-nothing you can see, because the copy denies in its place.
+Verify. Don't skip this: while the copies run, a missing plugin changes nothing
+you can see, because the copy denies in its place.
 
 ```bash
 root=$(claude plugin list --json \
@@ -293,9 +326,10 @@ jq -n '{tool_name:"Bash",tool_input:{command:"git add -A"},cwd:env.HOME}' \
   | jq -r .hookSpecificOutput.permissionDecisionReason
 ```
 
-Loaded prints the install path, then a reason starting `` `git add -A` is
-blocked``. A reason starting `[dotfiles copy]` came from a copy, not the
-plugin; `plugin ABSENT` or an error from `sh` means it is not installed.
+Loaded prints the install path, then a reason starting
+``  `git add -A` is blocked ``. A reason starting `[dotfiles copy]` came from a
+copy, not the plugin; `plugin ABSENT` or an error from `sh` means it is not
+installed.
 
 ## Change what the metrics readouts show
 
@@ -305,19 +339,19 @@ own home: edit `lib-metrics-fmt.jq` for the row, `metrics_format.py` and
 `metrics-live.py` for the block. An edit to the jq changes nothing in the block.
 
 | File | What it owns |
-| --- | --- |
+| -- | -- |
 | `session-metrics.jq` | the measurement — tokens, turns, decisions, time |
 | `metrics-live.py` | writes the cache; prints the event block, up to four lines (`block()` sets their order) |
 | `statusline-metrics.py` | prints the one-line statusline row |
 | `lib-metrics-fmt.jq` | **the statusline row**: its fields and their order |
 | `metrics_format.py` | **the event block's text fields**: dollars, tokens, the turn and sessions count, git state |
 
-The decision count is measured, never alarmed: `metrics-live.py` has no
-decision line on screen or to the model. The decisions-per-session-hour ratio
-(session clock, first prompt to last) appears in exactly two places, the
-session-start "Decision load, last 7 days" block and the Stop checkpoint's
-`- decision rate:` line. Do not add it to the statusline or the event block.
-Verify: `grep -c 'decision rate' ~/claude_prompts_scratch/state/global/log/auto/*/*.md | tail -3`
+The decision count is measured, never alarmed: `metrics-live.py` has no decision
+line on screen or to the model. The decisions-per-session-hour ratio (session
+clock, first prompt to last) appears in exactly two places, the session-start
+"Decision load, last 7 days" block and the Stop checkpoint's `- decision rate:`
+line. Do not add it to the statusline or the event block. Verify:
+`grep -c 'decision rate' ~/claude_prompts_scratch/state/global/log/auto/*/*.md | tail -3`
 after a session with two or more prompts.
 
 A decision is tagged `junk` in the session record when a non-retracted human
@@ -348,8 +382,8 @@ metrics-preview.sh --fields
 It runs the real scripts — not a copy of their jq — against your newest
 transcript, and prints: the compile check, the two paths that must stay silent,
 the event block for all three event types, the statusline row, each field with
-its width, and a column ruler. Exit status is non-zero if any check fails, so
-it also works as a pre-commit or CI step:
+its width, and a column ruler. Exit status is non-zero if any check fails, so it
+also works as a pre-commit or CI step:
 
 ```bash
 metrics-preview.sh --quiet
@@ -358,13 +392,13 @@ metrics-preview.sh --quiet
 Silent and exit 0 when everything passes; prints only the failures otherwise.
 
 The two silence checks are there because a regression in either is invisible
-during a session rather than noisy: a leak on the `prompt` event turns the
-block into model context instead of display, and a leak in the git-command
-filter runs a transcript-wide jq pass after every `ls`.
+during a session rather than noisy: a leak on the `prompt` event turns the block
+into model context instead of display, and a leak in the git-command filter runs
+a transcript-wide jq pass after every `ls`.
 
-Widths worth knowing: the block's header pads to 30 columns, and the desktop
-UI prefixes **each line** with `PostToolUse:<tool> says:` — 50 characters on
-its own for a long MCP tool name — then wraps around 75. `--fields` shows which
+Widths worth knowing: the block's header pads to 30 columns, and the desktop UI
+prefixes **each line** with `PostToolUse:<tool> says:` — 50 characters on its
+own for a long MCP tool name — then wraps around 75. `--fields` shows which
 field is eating the budget when a line wraps.
 
 ## Compare or turn off the friction shadow
@@ -384,19 +418,19 @@ mkdir -p ~/.local/state/friction-shadow && touch ~/.local/state/friction-shadow/
 ```
 
 A call already running ends within 14 seconds. Off everywhere: set
-`friction_shadow.enabled` to `false` in `config.json`; live once it merges
-and `~/.claude` syncs.
+`friction_shadow.enabled` to `false` in `config.json`; live once it merges and
+`~/.claude` syncs.
 
 Verify: `--report` ends with `Off on this machine`.
 
 ## Check a repo's prose budgets
 
-`prose-budget` reads `docs/budgets.json` (or `.prose-budgets.json`), walking
-up from the current directory; a repo with neither is skipped. The commit
-hook runs `--staged` and denies the commit on findings. `--base` is not yet
-wired into this repository's CI — `ci.yml`'s `tool-tests` job only runs the
-engine's own test suite — so a finding that a local commit lets through (`--file`,
-`--only`, an uncommitted skip) has no CI backstop today.
+`prose-budget` reads `docs/budgets.json` (or `.prose-budgets.json`), walking up
+from the current directory; a repo with neither is skipped. The commit hook runs
+`--staged` and denies the commit on findings. `--base` is not yet wired into
+this repository's CI — `ci.yml`'s `tool-tests` job only runs the engine's own
+test suite — so a finding that a local commit lets through (`--file`, `--only`,
+an uncommitted skip) has no CI backstop today.
 
 ```bash
 prose-budget --tree                     # every tree rule, whole repo
@@ -406,16 +440,16 @@ prose-budget --tree --file docs/x.md    # one file, as the edit hook does
 ```
 
 Exit 0 is clean, 1 lists findings as `file:line: rule: message`, 2 is a bad
-config. Cut the prose first; the config, never the engine, is where a limit
-that is genuinely wrong gets changed (the `narration` message prints the hash
-to grandfather).
+config. Cut the prose first; the config, never the engine, is where a limit that
+is genuinely wrong gets changed (the `narration` message prints the hash to
+grandfather).
 
 A config change that weakens the guard — a cap raised, an exemption added, a
-rule switched off — is itself a finding unless it is the only thing in the
-diff. A raise MAY ride in the same PR as the work that needs it, with the
-reason in the PR body; the `mixed-loops-ok` label, which the user SHOULD add,
-makes the shared workflow pass `--allow-relax` (headroom still applies). Landing it
-alone also passes:
+rule switched off — is itself a finding unless it is the only thing in the diff.
+A raise MAY ride in the same PR as the work that needs it, with the reason in
+the PR body; the `mixed-loops-ok` label, which the user SHOULD add, makes the
+shared workflow pass `--allow-relax` (headroom still applies). Landing it alone
+also passes:
 
 ```bash
 git add docs/budgets.json && git commit          # nothing else staged
@@ -435,8 +469,8 @@ prose-budget --tree; echo "exit $?"     # 0, and one "OK" line
 ## Prune stale Stop-hook salvage refs
 
 The Stop hook's salvage pushes `refs/heads/wip/<session-id>` to origin, and
-nothing else deletes them. Run on a machine with the state repo checked out:
-the checkpoint is how a ref is proven landed.
+nothing else deletes them. Run on a machine with the state repo checked out: the
+checkpoint is how a ref is proven landed.
 
 ```bash
 prune-wip-refs           # preview
@@ -460,11 +494,11 @@ Verify: `cron-jobs status` shows its last run at exit 0, today.
 
 ## Prune old session scratch dirs
 
-A scheduled job runs `prune-scratch --delete` every six hours. It deletes
-Claude Code's per-session scratch dirs untouched for 10 days, unless a
-process is inside one or a git checkout in it holds uncommitted or unpushed
-work. Those it holds, never deletes, and lists in
-`~/.local/state/prune-scratch/held.json`; a session start names them.
+A scheduled job runs `prune-scratch --delete` every six hours. It deletes Claude
+Code's per-session scratch dirs untouched for 10 days, unless a process is
+inside one or a git checkout in it holds uncommitted or unpushed work. Those it
+holds, never deletes, and lists in `~/.local/state/prune-scratch/held.json`; a
+session start names them.
 
 Preview:
 
@@ -472,22 +506,24 @@ Preview:
 ~/.claude/bin/prune-scratch
 ```
 
-Verify: the summary line reads `would remove N session dir(s), SIZE; M held`, and `cron-jobs status` shows the job's last run at exit 0.
+Verify: the summary line reads `would remove N session dir(s), SIZE; M held`,
+and `cron-jobs status` shows the job's last run at exit 0.
 
 ## See what needs a hand
 
-One list of what needs a hand on this machine; a session start counts it, the `needs-a-hand` skill triages it.
+One list of what needs a hand on this machine; a session start counts it, the
+`needs-a-hand` skill triages it.
 
 ```bash
 ~/.claude/bin/needs-a-hand             # local only, well under a second
 ~/.claude/bin/needs-a-hand --github    # also GitHub: tens of seconds
 ```
 
-A job item's detail is in that job's log, `~/.local/state/jobs/NAME.log`. First-seen
-dates live in `~/.local/state/needs-a-hand/items.json`.
+A job item's detail is in that job's log, `~/.local/state/jobs/NAME.log`.
+First-seen dates live in `~/.local/state/needs-a-hand/items.json`.
 
-Verify: after the fix, the item is gone from the next run; an empty list
-prints `needs a hand: nothing` and exits 0.
+Verify: after the fix, the item is gone from the next run; an empty list prints
+`needs a hand: nothing` and exits 0.
 
 ## Open the metrics dashboard
 
@@ -503,46 +539,51 @@ metrics-db --quiet && metrics-dashboard    # warm: seconds; prints the page path
 ```
 
 `--github` also re-pulls issues and PRs (about a minute cold, a few dozen API
-calls). `--rescan-typing` rereads every transcript. The scan fills `typing` (one row per
-transcript) and `typed_prompts` (one row per typed prompt, with its
-timestamp) together, and replaces a transcript's rows whole when it
-changes. A session with no transcript on this machine is counted from the
-state repo's typed-words archive, which every machine adds to nightly, so
-another machine's typing shows up a day late. A typed slash command counts as a touch;
-headless sessions count in the sessions tile and are listed apart.
+calls). `--rescan-typing` rereads every transcript. The scan fills `typing` (one
+row per transcript) and `typed_prompts` (one row per typed prompt, with its
+timestamp) together, and replaces a transcript's rows whole when it changes. A
+session with no transcript on this machine is counted from the state repo's
+typed-words archive, which every machine adds to nightly, so another machine's
+typing shows up a day late. A typed slash command counts as a touch; headless
+sessions count in the sessions tile and are listed apart.
 
-`--github` also collects the CI review checks' `headless-run` artifacts (claude-review,
-claude-maxims, claude-arete: one row per check per run) from every non-archived repo
-into `metrics/headless-runs/<run id prefix>/ci-<run id>.jsonl`, incrementally (a run already
-collected is skipped), because Actions expires artifacts after 90 days. The dashboard's
-"CI review checks" section reads view `ci_checks` (deduped by repo, run and check, trusted
-runs only): total, runs and mean per check, dollars per week, and cuts by repo and model.
-The cost is `total_cost_usd` from the CLI, not an estimate. Cold backfill: one list call per
-repo plus one download per artifact, about 130 calls for 79 artifacts; warm, one call per repo.
-What every headless run records, and who prices which kind: `docs/headless-run-costs.md`.
+`--github` also collects the CI review checks' `headless-run` artifacts
+(claude-review, claude-maxims, claude-arete: one row per check per run) from
+every non-archived repo into
+`metrics/headless-runs/<run id prefix>/ci-<run id>.jsonl`, incrementally (a run
+already collected is skipped), because Actions expires artifacts after 90 days.
+The dashboard's "CI review checks" section reads view `ci_checks` (deduped by
+repo, run and check, trusted runs only): total, runs and mean per check, dollars
+per week, and cuts by repo and model. The cost is `total_cost_usd` from the CLI,
+not an estimate. Cold backfill: one list call per repo plus one download per
+artifact, about 130 calls for 79 artifacts; warm, one call per repo. What every
+headless run records, and who prices which kind: `docs/headless-run-costs.md`.
 
-`--github` also lists, with a warning at the end of the run and in table `unpriced_workflows`,
-every workflow that runs Claude (`claude-code-action`, `claude -p`) and records no cost: neither
-the shared `headless-run-cost` action, a `headless-run` upload nor a call of the shared
-`claude-review.yml`. One contents listing per repo plus one fetch per workflow file whose blob sha
-is not in `metrics/dashboard/workflow-verdicts.json`; warm, one call per repo. Exit status is unchanged.
+`--github` also lists, with a warning at the end of the run and in table
+`unpriced_workflows`, every workflow that runs Claude (`claude-code-action`,
+`claude -p`) and records no cost: neither the shared `headless-run-cost` action,
+a `headless-run` upload nor a call of the shared `claude-review.yml`. One
+contents listing per repo plus one fetch per workflow file whose blob sha is not
+in `metrics/dashboard/workflow-verdicts.json`; warm, one call per repo. Exit
+status is unchanged.
 
-A scheduled job in dotfiles' `~/.config/jobs` rebuilds both every four hours, and it is
-the only scheduled harvest of the CI artifacts before they expire. `~/.local/bin/cron-jobs install`
-puts it on a machine.
+A scheduled job in dotfiles' `~/.config/jobs` rebuilds both every four hours,
+and it is the only scheduled harvest of the CI artifacts before they expire.
+`~/.local/bin/cron-jobs install` puts it on a machine.
 
-Verify: `cron-jobs status` shows its last run at exit 0, and the page's header shows a `built`
-time within the last four hours.
+Verify: `cron-jobs status` shows its last run at exit 0, and the page's header
+shows a `built` time within the last four hours.
 
-Without the job, harvest by hand well inside every 90 days (3m39s on
-NucBoxK12, 2026-11-06, mostly GitHub calls):
+Without the job, harvest by hand well inside every 90 days (3m39s on NucBoxK12,
+2026-11-06, mostly GitHub calls):
 
 ```bash
 ~/.claude/bin/metrics-db --github --quiet
 ```
 
-`spend --refresh` does the same GitHub load and harvest of CI review artifacts, so a grind
-walk's `spend --by pr --refresh` shows the CI cost of PRs opened since the last scheduled run.
+`spend --refresh` does the same GitHub load and harvest of CI review artifacts,
+so a grind walk's `spend --by pr --refresh` shows the CI cost of PRs opened
+since the last scheduled run.
 
 ## See what is using the GitHub API quota
 
@@ -554,22 +595,23 @@ said at session start. For a reading this minute:
 github-meter
 ```
 
-`github-meter` runs every five minutes from dotfiles' `~/.config/jobs` and costs no
-quota. The `gh` shim notes each call's tool and subcommand, never its arguments, in
-`~/.local/state/github-limits/calls/`; both are local to the machine and kept 100 days.
-A call that skips the shim (an MCP server, CI, another machine) shows as "not seen on
-this machine". Thresholds are in `lib/ghquota.py`.
+`github-meter` runs every five minutes from dotfiles' `~/.config/jobs` and costs
+no quota. The `gh` shim notes each call's tool and subcommand, never its
+arguments, in `~/.local/state/github-limits/calls/`; both are local to the
+machine and kept 100 days. A call that skips the shim (an MCP server, CI,
+another machine) shows as "not seen on this machine". Thresholds are in
+`lib/ghquota.py`.
 
 Verify: `cron-jobs status` shows `github-meter` at exit 0.
 
 ## See the board's cards
 
 `cards-page` prints every board card as one dark HTML page, read live from the
-board: Agora queue (`human-ruling`) and Click work (`human-click`) as cards
-that show their question, what happens unanswered and their named links, in
-bands (now, waiting, parked); then Agent's work (`agent`) as a table by repo
-with each repo's cards folded. The dashboard's "Cards" tab is the same view
-as of its build.
+board: Agora queue (`human-ruling`) and Click work (`human-click`) as cards that
+show their question, what happens unanswered and their named links, in bands
+(now, waiting, parked); then Agent's work (`agent`) as a table by repo with each
+repo's cards folded. The dashboard's "Cards" tab is the same view as of its
+build.
 
 ```bash
 cards-page > "$TMPDIR/cards.html"    # --repo NAME keeps one repo; then open the file in a browser
@@ -579,8 +621,9 @@ Exit 1, and a note on the page, when the board could not be read.
 
 ## Bring the telemetry stack up or down
 
-Claude Code sends metrics and events over OTLP gRPC to `localhost:4317`, the exporter's default; the stack in
-home-automation's `telemetry/` folder receives them. Prompts and tool details are not sent.
+Claude Code sends metrics and events over OTLP gRPC to `localhost:4317`, the
+exporter's default; the stack in home-automation's `telemetry/` folder receives
+them. Prompts and tool details are not sent.
 
 ```bash
 docker compose --project-directory ~/home-automation/telemetry up -d
@@ -593,7 +636,8 @@ Verify, after one Claude session: the query returns at least one series.
 curl -s 'http://localhost:8428/api/v1/series?match[]={__name__=~"claude_code[._].*"}'
 ```
 
-On a machine pointing elsewhere, export `OTEL_EXPORTER_OTLP_ENDPOINT` in the shell profile (dotfiles).
+On a machine pointing elsewhere, export `OTEL_EXPORTER_OTLP_ENDPOINT` in the
+shell profile (dotfiles).
 
 ## Read the pickup list
 
@@ -603,25 +647,24 @@ pickup-list --all            # every ready item
 pickup-list find <word>
 ```
 
-To continue an item, `/pickup` in a new session, or `pickup-list take <id>`
-by hand. A question for the user is a board card (`/card-write`); the user's
-words in a curia sitting land in that curia's `roll.md`, by `curia-roll.py`.
+To continue an item, `/pickup` in a new session, or `pickup-list take <id>` by
+hand. A question for the user is a board card (`/card-write`); the user's words
+in a curia sitting land in that curia's `roll.md`, by `curia-roll.py`.
 
-Verify: `pickup-list` lists a session's hand-off as soon as it is written,
-and `pickup-list show <id>` prints it.
+Verify: `pickup-list` lists a session's hand-off as soon as it is written, and
+`pickup-list show <id>` prints it.
 
 ## Check a curia's roll is recording
 
-`curia-roll.py` runs on every prompt, queued ones included, and after
-every AskUserQuestion dialog. When the session is named in a curia's
-`LIVE` file, it appends the prompt verbatim to that curia's `roll.md`
-under a stamp heading. A dialog becomes one entry of its free-text
-answers and typed notes; a picked option label and a dismissal stay out,
-as do task notifications, other sessions' messages and the app's worktree
-and fork notices. It skips a curia folder with no `digest.md`: there
-`roll.md` is still the curated document, and appending prompts would
-corrupt it. The hook prints nothing and always exits 0, so a roll that
-silently stopped looks the same as one that works. Check the roll itself:
+`curia-roll.py` runs on every prompt, queued ones included, and after every
+AskUserQuestion dialog. When the session is named in a curia's `LIVE` file, it
+appends the prompt verbatim to that curia's `roll.md` under a stamp heading. A
+dialog becomes one entry of its free-text answers and typed notes; a picked
+option label and a dismissal stay out, as do task notifications, other sessions'
+messages and the app's worktree and fork notices. It skips a curia folder with
+no `digest.md`: there `roll.md` is still the curated document, and appending
+prompts would corrupt it. The hook prints nothing and always exits 0, so a roll
+that silently stopped looks the same as one that works. Check the roll itself:
 
 ```bash
 d="$(python3 ~/.claude/lib/state.py state_dir)/curia/<id>"
@@ -630,26 +673,26 @@ tail -n 8 "$d/roll.md"
 ```
 
 Verify: the last `### <stamp>` heading is the time of the prompt just sent
-(`20261002t054107z`: UTC date and time, no separators, lower-case `t` and
-`z`; GitHub anchors it as `#20261002t054107z`), and the fenced text beneath
-it is that prompt. After a dialog answered in your own words, the last
-entry is those words alone, one blank line between answers. No entry
-means one of four things: the hook is not wired for that event
-(`jq '.hooks.PostToolUse[] | select(.matcher=="AskUserQuestion")'
-~/.claude/settings.json` prints nothing), the session
-id in `LIVE` is not this one, `digest.md` is missing, or
-`~/.claude/hooks/curia-roll.py` is absent (`dotsync`).
+(`20261002t054107z`: UTC date and time, no separators, lower-case `t` and `z`;
+GitHub anchors it as `#20261002t054107z`), and the fenced text beneath it is
+that prompt. After a dialog answered in your own words, the last entry is those
+words alone, one blank line between answers. No entry means one of four things:
+the hook is not wired for that event
+(`jq '.hooks.PostToolUse[] | select(.matcher=="AskUserQuestion")' ~/.claude/settings.json`
+prints nothing), the session id in `LIVE` is not this one, `digest.md` is
+missing, or `~/.claude/hooks/curia-roll.py` is absent (`dotsync`).
 
 ## Set the auth token for the PR review workflows
 
-`claude-code-review.yml` runs on every PR via `anthropics/claude-code-action@v1`,
-authenticating through the `claude_code_oauth_token` input, which reads the
-`CLAUDE_CODE_OAUTH_TOKEN` secret. The OAuth token bills against a Claude
-subscription rather than metered API credit.
+`claude-code-review.yml` runs on every PR via
+`anthropics/claude-code-action@v1`, authenticating through the
+`claude_code_oauth_token` input, which reads the `CLAUDE_CODE_OAUTH_TOKEN`
+secret. The OAuth token bills against a Claude subscription rather than metered
+API credit.
 
-This is a **GitHub repo secret, not a sops secret.** Nothing about it lives
-in this repo: `secrets/`, `.sops.yaml` and the bootstrap are not involved. It
-is set once per repository, and no machine setup does it for you.
+This is a **GitHub repo secret, not a sops secret.** Nothing about it lives in
+this repo: `secrets/`, `.sops.yaml` and the bootstrap are not involved. It is
+set once per repository, and no machine setup does it for you.
 
 **1 — Mint the token.** From Claude Code on a machine already logged in:
 
@@ -657,8 +700,8 @@ is set once per repository, and no machine setup does it for you.
 claude setup-token
 ```
 
-It prints a long-lived token tied to your subscription. It is not an API key
-and will not work in `ANTHROPIC_API_KEY`.
+It prints a long-lived token tied to your subscription. It is not an API key and
+will not work in `ANTHROPIC_API_KEY`.
 
 **2 — Set it.** Never paste a token onto the command line — it lands in shell
 history. Let `gh` prompt, or pipe it in:
@@ -694,8 +737,8 @@ nothing about the workflow changed, re-run `claude setup-token` and set the
 secret again — same procedure, no other cleanup.
 
 This repo is public. Actions secrets are not exposed to workflows triggered by
-forked PRs, so this is safe under the current setup — true here because only
-the owner pushes.
+forked PRs, so this is safe under the current setup — true here because only the
+owner pushes.
 
 CodeRabbit is configured by `.coderabbit.yaml` and authenticates as a GitHub
 App. It needs no secret, so none of this affects it.
@@ -707,7 +750,7 @@ In a Claude Code session, what agents post on GitHub is authored by the
 type in are untouched.
 
 | Call | Runs as |
-|---|---|
+| -- | -- |
 | `gh ...` in a session (hooks and headless runs too) | the App, through `bin/gh-agent` |
 | `gh api user`, `gh auth ...`, `gh pr merge` | you: who you are, your credentials and a merge by hand; an agent merges through `prt queue`, as the App |
 | GitHub MCP server | the App, through `bin/github-mcp-headers` |
@@ -722,9 +765,9 @@ App's commands (it lacks write access), so `prt` and `pr-label-audit` post
 Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
 `~/.claude/bin` first on the PATH the Claude app starts sessions with (dotfiles'
 `.zprofile`). Apply on a Mac: `yadm status` shows no ` M .zprofile` (if it does,
-`yadm checkout -- .zprofile`), then quit and relaunch the Claude app. Check, in a
-session: `~/.claude/bin/self-check`; its `gh for agents` row reads `OK`, or `FAIL`
-naming the `gh` in the way and the fix.
+`yadm checkout -- .zprofile`), then quit and relaunch the Claude app. Check, in
+a session: `~/.claude/bin/self-check`; its `gh for agents` row reads `OK`, or
+`FAIL` naming the `gh` in the way and the fix.
 
 Which identity is live:
 
@@ -741,7 +784,7 @@ undo: `gh-agent --agent-help`.
 ## Find the pull requests waiting on you
 
 | View | What it lists |
-| --- | --- |
+| -- | -- |
 | https://github.com/pulls/reviews | The ones that are your turn |
 | https://github.com/pulls?q=is%3Apr+is%3Aopen+archived%3Afalse+user%3Amark-brannan+sort%3Aupdated-desc | Every open one, in every repo you own |
 
@@ -757,14 +800,14 @@ Bring it up to date now, or see what it would change:
 ~/.claude/bin/prt requests --dry-run
 ```
 
-To take one off the list yourself, review it or remove yourself as reviewer:
-it stays off until a new commit lands and it is still your turn.
+To take one off the list yourself, review it or remove yourself as reviewer: it
+stays off until a new commit lands and it is still your turn.
 
 ## Pick up what the CI fixer left
 
-A review thread the CI fixer answers "Left for the author" is never taken
-by the fixer again. The `prt-sweep` job starts a background `/prt` session
-on those pull requests, and only when one of them has work an agent can do.
+A review thread the CI fixer answers "Left for the author" is never taken by the
+fixer again. The `prt-sweep` job starts a background `/prt` session on those
+pull requests, and only when one of them has work an agent can do.
 
 ```bash
 ~/.claude/bin/prt --left --dry-run     # which pull requests, and each one's next step
@@ -781,8 +824,8 @@ spend is under `limits.prt` in `config.json`.
 The search above only finds pull requests the label *reached*. Two silent
 failures keep it away: a repository that never defined the label (Mergify's
 label action is then a no-op and reports nothing), and a repository with no
-`ci-gate / gate` check (the rule never matches). Both look exactly like "no
-work waiting". Run the audit to tell them apart.
+`ci-gate / gate` check (the rule never matches). Both look exactly like "no work
+waiting". Run the audit to tell them apart.
 
 ```bash
 ~/dotfiles/.local/bin/pr-label-audit
@@ -792,7 +835,7 @@ Read-only by default — it reports, it never labels, pushes or merges. Override
 the account with `PR_LABEL_AUDIT_OWNER=<owner>`. Three flags, combinable:
 
 | Flag | What it does |
-| --- | --- |
+| -- | -- |
 | `--json` | One JSON object per open PR (mergeable, labels, head sha, unresolved threads, failing checks, and the `section` it fell in), then one `repos_missing_fixup_hard` object. With `--pr` that fleet-wide object is omitted |
 | `--pr owner/repo#n` | The same report for one pull request, text or `--json`. Drafts print a note on stderr and nothing else |
 | `--refresh` | The one write: posts `@mergifyio refresh` on every PR in the two "label disagrees with reality" sections below. Skips a PR whose last comment is already that, from this account, within 24h |
@@ -801,7 +844,7 @@ It prints up to seven diagnostic sections, each with its own fix, and then
 `## Your turn` with the pull requests that really are yours:
 
 | Section | What to do |
-| --- | --- |
+| -- | -- |
 | Repositories whose labels could not be read | The lookup failed — neither confirmed missing nor present. Re-run; if it persists, `gh auth status`, or the repo was renamed/archived. Do **not** create the label on the strength of this |
 | Repositories that do not define the label | `gh label create awaiting-human -R mark-brannan/<repo> -d "Green and thread-free: it is your turn"` — the command is in the output |
 | Repositories that do not define `fixup-hard` | Same failure, different rule: a fixer session that gives up has nowhere to say so. The `gh label create` command is in the output |
@@ -817,10 +860,10 @@ Verify:
 ```
 
 Every run ends with a `## Your turn (N)` line, so that line alone means the
-audit completed and found nothing wrong — not that it failed. A run that
-prints nothing, or exits non-zero with `the GitHub query failed`, is a
-credential or rate-limit problem: check `gh auth status`. An empty section is
-omitted rather than printed empty, so the heading count varies by day.
+audit completed and found nothing wrong — not that it failed. A run that prints
+nothing, or exits non-zero with `the GitHub query failed`, is a credential or
+rate-limit problem: check `gh auth status`. An empty section is omitted rather
+than printed empty, so the heading count varies by day.
 
 The audit refuses rather than under-reports: it follows the search cursor, and
 if the account ever exceeds GitHub search's 1000-result ceiling it exits
@@ -842,18 +885,17 @@ From a checkout of the branch:
 ```
 
 One line per claim: `live` or `stale`, the session, the machine, the age, the
-card. `live` means assume the other session is still working — don't push to
-the branch. `stale` means the session died without releasing it; the next
-`claim` on that card deletes it, so there is nothing to clean up by hand.
-`free` means the card carries no claim at all.
-`no card` means the branch has no PR and no pointer issue, so there is nowhere
-to stamp: `branch-home-gate.py` will say the same thing at the end of the
-session.
+card. `live` means assume the other session is still working — don't push to the
+branch. `stale` means the session died without releasing it; the next `claim` on
+that card deletes it, so there is nothing to clean up by hand. `free` means the
+card carries no claim at all. `no card` means the branch has no PR and no
+pointer issue, so there is nowhere to stamp: `branch-home-gate.py` will say the
+same thing at the end of the session.
 
 Fleet-wide, the `claimed` label is the cheap filter — `pr-label-audit --json`
 reports it per PR. The first claim on a repo creates the label (the issues
-endpoint creates a label it is asked for), so a repo where it never appears
-is one where no session has ever claimed a card, not one missing setup.
+endpoint creates a label it is asked for), so a repo where it never appears is
+one where no session has ever claimed a card, not one missing setup.
 
 Verify the whole loop by hand: open a second session on the same branch and it
 prints a warning naming the first at start-up; `/wrapup` the first and
@@ -861,8 +903,8 @@ prints a warning naming the first at start-up; `/wrapup` the first and
 
 ## Re-sign a PR's commits by hand
 
-A PR blocked on unsigned commits ("Commits must have verified signatures"),
-on the machine that holds the signing key. Name the PR; no checkout needed:
+A PR blocked on unsigned commits ("Commits must have verified signatures"), on
+the machine that holds the signing key. Name the PR; no checkout needed:
 
 ```bash
 sign-commits owner/repo#n --dry-run
@@ -876,10 +918,10 @@ rebase or amend, run it for real:
 sign-commits owner/repo#n
 ```
 
-That runs the command and `git push --force-with-lease`. Anything else the
-brief recommends (a conflict, a hand-resolved merge, no key here) it prints
-and leaves alone, exit 1; do that step by hand. It worked when `pr-blockers
-<owner/repo#n>` no longer names an unsigned commit.
+That runs the command and `git push --force-with-lease`. Anything else the brief
+recommends (a conflict, a hand-resolved merge, no key here) it prints and leaves
+alone, exit 1; do that step by hand. It worked when `pr-blockers <owner/repo#n>`
+no longer names an unsigned commit.
 
 A commit can be signed and still refused (a key GitHub does not hold, an author
 email no account owns). The brief counts it as signed, so `sign-commits` names
@@ -888,13 +930,13 @@ each such commit with its remedy and exits 1; do that step by hand.
 ## Waive the mixed-loops gate on a PR
 
 `mixed-loops-ok` lets a design document and the implementation it governs land
-in one PR (`.github/workflows/mixed-loops-guard.yml`). Human-applied:
-the languette plugin's `guard-bypass-labels` blocks a session from adding it by
-`gh` or MCP.
+in one PR (`.github/workflows/mixed-loops-guard.yml`). Human-applied: the
+languette plugin's `guard-bypass-labels` blocks a session from adding it by `gh`
+or MCP.
 
-A design file whose change is mechanical (an image, format only, a
-rename the code makes too) does not count, and the log says so:
-`neutral: <path> (<rule>)`. Read that before reaching for the label.
+A design file whose change is mechanical (an image, format only, a rename the
+code makes too) does not count, and the log says so: `neutral: <path> (<rule>)`.
+Read that before reaching for the label.
 
 ```bash
 gh pr edit <PR#> --repo mark-brannan/dotfiles --add-label mixed-loops-ok
@@ -921,16 +963,16 @@ It runs with no dialog. It takes a body file only from a scratchpad, at most
 65536 characters, and has the languette guards judge the equivalent
 `gh pr comment --body-file` call before it posts; a refusal prints the guard's
 reason and posts nothing. `issue` in place of `pr` comments on an issue;
-`--marker <text>` edits the newest own comment holding that text instead.
-The rules are in the script's header.
+`--marker <text>` edits the newest own comment holding that text instead. The
+rules are in the script's header.
 
----
+______________________________________________________________________
 
 ## Notices stopped
 
-The statusline row, the event block or a hook's notes went quiet, or show
-stale numbers. In the session, or in any terminal with the session id (bare,
-it lists the newest):
+The statusline row, the event block or a hook's notes went quiet, or show stale
+numbers. In the session, or in any terminal with the session id (bare, it lists
+the newest):
 
 ```bash
 ~/.claude/bin/self-check
@@ -938,13 +980,13 @@ it lists the newest):
 
 One table: the live `~/.claude` clone's branch and sha against `origin/main`,
 its dirty files, this session's hook records by event and the last one, the
-metrics cache's last event, and the metrics hook run by hand on this
-session's transcript with its stderr kept. Exit 1 when any row is `FAIL`.
+metrics cache's last event, and the metrics hook run by hand on this session's
+transcript with its stderr kept. Exit 1 when any row is `FAIL`.
 
 - `live ~/.claude` FAIL → the clone is off `main` or behind it, so no fix has
   reached the hooks. `git -C ~/.claude reflog -10` says how it got there;
-  `git -C ~/.claude checkout main && git -C ~/.claude pull --ff-only` puts
-  it back.
+  `git -C ~/.claude checkout main && git -C ~/.claude pull --ff-only` puts it
+  back.
 - `metrics hook by hand` FAIL → its stderr is the bug; every wiring hides it.
 - `hook records` FAIL → nothing is wired; see
   [A hook didn't fire in a cloud session](#a-hook-didnt-fire-in-a-cloud-session).
@@ -964,7 +1006,8 @@ ls -d /workspace/claude_prompts_scratch/.git ~/claude_prompts_scratch/.git 2>/de
 Cloud session: [attach it](#attach-the-state-repo-to-a-running-session). Real
 machine: clone it to one of the searched paths, or export
 `CLAUDE_STATE_REPO=/path/to/it`. Anything already written to
-`~/.claude/state/global` can be copied across by hand; nothing does that for you.
+`~/.claude/state/global` can be copied across by hand; nothing does that for
+you.
 
 ## A hook didn't fire in a cloud session
 
@@ -978,13 +1021,13 @@ grep -n 'the-hook-name' ~/.claude/settings.json  # is it wired?
 - Nothing in `~/.claude/hooks/` → the setup script did not run. The seed skips
   entirely unless `CLOUD_SESSION=1` or `CLAUDE_CODE_REMOTE=true`, so a paste
   blob missing the `CLOUD_SESSION=1` prefix is a silent no-op.
-- Wired in settings but absent from `~/.claude/hooks/` → it is not in
-  `INSTALL`. See [adding a file to the seed](#add-a-file-to-the-cloud-seed).
-  This is the common one, and it is silent by design.
+- Wired in settings but absent from `~/.claude/hooks/` → it is not in `INSTALL`.
+  See [adding a file to the seed](#add-a-file-to-the-cloud-seed). This is the
+  common one, and it is silent by design.
 - Present and wired → run it by hand (`bash ~/.claude/hooks/<name>.sh`). A
-  convenience hook's settings entry ends in `|| true` and most redirect
-  stderr, so one that errors every time looks identical to one that is not
-  wired. A gate hook that errors denies every Bash call instead and says so.
+  convenience hook's settings entry ends in `|| true` and most redirect stderr,
+  so one that errors every time looks identical to one that is not wired. A gate
+  hook that errors denies every Bash call instead and says so.
 
 The seed is not the only path that works: a repo carrying its own
 `.claude/settings.json` gets its project settings loaded in a cloud session even
@@ -992,7 +1035,8 @@ with no user-scope settings at all. What the seed buys is the *other* repos.
 
 ## A cloud session is running an old rule
 
-The seed checkouts at `~/.local/share/claude-seed` are a real clone, so ask them:
+The seed checkouts at `~/.local/share/claude-seed` are a real clone, so ask
+them:
 
 ```bash
 git -C ~/.local/share/claude-seed log --oneline -1
@@ -1007,13 +1051,13 @@ purpose; that is a stale session, not a broken one.
 
 ## A deleted hook keeps running
 
-`~/.claude/hooks` is a symlink to `~/.claude-config/current/hooks`
-(and `rules`, `bin` and `lib` the same), so a file dropped from `INSTALL` simply isn't
-in the next staged release — there is no separate prune step to fall out of
-sync, unlike the per-file-copy design this replaced. If a stale hook is still
-running, check first that its directory is actually in `OWNED_DIRS` in
-`bin/cloud-session-setup.sh` — a file outside those directories is
-linked individually and a rename can leave the old name behind:
+`~/.claude/hooks` is a symlink to `~/.claude-config/current/hooks` (and `rules`,
+`bin` and `lib` the same), so a file dropped from `INSTALL` simply isn't in the
+next staged release — there is no separate prune step to fall out of sync,
+unlike the per-file-copy design this replaced. If a stale hook is still running,
+check first that its directory is actually in `OWNED_DIRS` in
+`bin/cloud-session-setup.sh` — a file outside those directories is linked
+individually and a rename can leave the old name behind:
 
 ```bash
 ls -la ~/.claude/hooks   # should be a symlink -> ~/.claude-config/current/hooks
@@ -1022,8 +1066,8 @@ cat ~/.claude/.sync-status.json   # sha/installed_at of what's actually live
 
 If the symlink target is stale (points at a release dir other than
 `~/.claude-config/current`'s own target, or is missing), re-run the installer:
-`CLOUD_SESSION=1 sh ~/.local/share/claude-seed/bin/cloud-session-setup.sh`.
-If the hook's directory isn't in `OWNED_DIRS` at all, add it there — that's the
+`CLOUD_SESSION=1 sh ~/.local/share/claude-seed/bin/cloud-session-setup.sh`. If
+the hook's directory isn't in `OWNED_DIRS` at all, add it there — that's the
 structural fix, not a one-off `rm`.
 
 ## PR checks fail immediately with an empty credential

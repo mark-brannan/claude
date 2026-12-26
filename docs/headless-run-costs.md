@@ -1,9 +1,9 @@
 # Headless run costs
 
-Every Claude run that leaves no session transcript still has its cost on
-record next to the sessions', so `spend` shows what the bots cost. Sessions
-with transcripts are priced by the session metrics hooks; this document covers
-the rest, wherever its code lives, including outside this repo.
+Every Claude run that leaves no session transcript still has its cost on record
+next to the sessions', so `spend` shows what the bots cost. Sessions with
+transcripts are priced by the session metrics hooks; this document covers the
+rest, wherever its code lives, including outside this repo.
 
 ## The record
 
@@ -21,12 +21,13 @@ ones.
 
 Rows land in the state repo's `metrics/headless-runs`, `metrics-db` loads them
 into `headless_runs`, and `spend --by bot` rolls them up by `what`. The cost
-lands on the PR a row names; a row from a fork, or from an uploader `spend` does not trust, is costed with no PR.
+lands on the PR a row names; a row from a fork, or from an uploader `spend` does
+not trust, is costed with no PR.
 
 ## The inventory
 
 | Kind of run | Where its code lives | What records it |
-|---|---|---|
+| -- | -- | -- |
 | Agent-decision consistency check | this repo, `bin/agent-decision` | the tool writes the row locally |
 | PR attention scorer | this repo, `bin/pr-attention` | the tool writes the row locally |
 | Local `claude -p` runs | this repo | not this mechanism: transcripts exist and the session hooks price them |
@@ -38,10 +39,10 @@ lands on the PR a row names; a row from a fork, or from an uploader `spend` does
 ## How a CI run is priced
 
 After its Claude step, the workflow calls the shared cost action in
-mark-brannan/.github (`headless-run-cost`, not yet written: mark-brannan/claude#219) and uploads the `headless-run`
-artifact. `metrics-db --github` collects every repo's artifacts into the state
-repo. Actions expires artifacts after 90 days, so collection runs inside that
-window.
+mark-brannan/.github (`headless-run-cost`, not yet written:
+mark-brannan/claude#219) and uploads the `headless-run` artifact.
+`metrics-db --github` collects every repo's artifacts into the state repo.
+Actions expires artifacts after 90 days, so collection runs inside that window.
 
 ## A new one cannot go unpriced
 

@@ -7,34 +7,33 @@ disable-model-invocation: true
 # Worklist
 
 Read-only. Run `~/.claude/bin/worklist [project]` — add `--fresh` when the user
-asks for current state rather than what the cache holds — read its output,
-add judgment only where a bucket needs it (a dependency the script can't
-see, which ready item you'd start first if asked), and stop. Never file,
-label, tick or edit anything from here: a sweep, a reconcile and "what's
-stale" are all this command plus a report, and they never touch a board,
-epic or log.
+asks for current state rather than what the cache holds — read its output, add
+judgment only where a bucket needs it (a dependency the script can't see, which
+ready item you'd start first if asked), and stop. Never file, label, tick or
+edit anything from here: a sweep, a reconcile and "what's stale" are all this
+command plus a report, and they never touch a board, epic or log.
 
 `--milestone <title>` scopes the Ready, Blocked and Untriaged buckets to open
 issues on that milestone, and stops treating it as deferred — its unlabelled
-issues become the Untriaged table with no `(deferred to a milestone: N)`
-suffix. PR buckets, stranded branches, salvaged edits, the board sections and the `counts:`
-line are unscoped either way, and so is the cache and the fetch behind it:
-the filter is applied at render time, so one cache serves both views.
+issues become the Untriaged table with no `(deferred to a milestone: N)` suffix.
+PR buckets, stranded branches, salvaged edits, the board sections and the
+`counts:` line are unscoped either way, and so is the cache and the fetch behind
+it: the filter is applied at render time, so one cache serves both views.
 `--json` applies the same filter to every record's issue nodes and changes
 nothing else.
 
 ## Output shape
 
-The script prints it as markdown; don't rewrite it into another format!
-First line is a heading that contains the project name
-then `as of HH:MMZ` (`cached N min` when served from cache),
-then the repo set and the account-wide counts, then these buckets.
-An empty bucket prints `none` — that is "checked, nothing there", not a failure.
+The script prints it as markdown; don't rewrite it into another format! First
+line is a heading that contains the project name then `as of HH:MMZ`
+(`cached N min` when served from cache), then the repo set and the account-wide
+counts, then these buckets. An empty bucket prints `none` — that is "checked,
+nothing there", not a failure.
 
 Each GitHub bucket (everything but Needs ruling and Board) renders as a
-`Ref | Item | Notes` table, capped at 5 rows in `--brief` and 1000000
-otherwise, with a `+N more` row past the cap. Needs ruling and Board stay
-plain bullets — they're prose cards, not tabular data:
+`Ref | Item | Notes` table, capped at 5 rows in `--brief` and 1000000 otherwise,
+with a `+N more` row past the cap. Needs ruling and Board stay plain bullets —
+they're prose cards, not tabular data:
 
 ```
 Pickup                    ready work items, newest first, from
@@ -65,18 +64,18 @@ Done                      items at `done`, any owner, at most 8: the agent
 Board                     the `## Claude's` cards, at most 8
 ```
 
-Every row carries its repo; the full view links the Ref cell, `--brief`
-prints it as bare text. Failure lines are per cause — `no gh`, `gh
-unauthenticated`, `<repo>: 403 — attach the repo`, `network` — and a bucket
-missing for one of those reasons is not an empty bucket; say so.
-`Board: BROKEN STORE -- <cause>` under the stamp (exit 3) means the work-item
-store could not be read: no cards are shown because none could be, not
-because there are none. Say so first, with the cause.
+Every row carries its repo; the full view links the Ref cell, `--brief` prints
+it as bare text. Failure lines are per cause — `no gh`, `gh unauthenticated`,
+`<repo>: 403 — attach the repo`, `network` — and a bucket missing for one of
+those reasons is not an empty bucket; say so. `Board: BROKEN STORE -- <cause>`
+under the stamp (exit 3) means the work-item store could not be read: no cards
+are shown because none could be, not because there are none. Say so first, with
+the cause.
 
 ## After reporting
 
-Stop. Don't recommend a single item unless asked — the point is to hand
-over the list so the user can pick what fits the moment (one session, a
-subagent, or a stream of several). If asked which one you'd start, give one
-sentence naming it before any explanation, per standing orders, and
-estimate the model and difficulty to accomplish it if it is a one-shot task.
+Stop. Don't recommend a single item unless asked — the point is to hand over the
+list so the user can pick what fits the moment (one session, a subagent, or a
+stream of several). If asked which one you'd start, give one sentence naming it
+before any explanation, per standing orders, and estimate the model and
+difficulty to accomplish it if it is a one-shot task.

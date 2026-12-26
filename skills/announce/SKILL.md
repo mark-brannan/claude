@@ -12,8 +12,8 @@ has the Echos read it aloud.
 ## Two tiers
 
 - **alarm** speaks now. For a hazard that grows while it waits.
-- **nudge** speaks after a wait: 10 minutes by default, `--after MINUTES`
-  to change it. Any prompt the user submits cancels every pending nudge.
+- **nudge** speaks after a wait: 10 minutes by default, `--after MINUTES` to
+  change it. Any prompt the user submits cancels every pending nudge.
 
 ## Usage
 
@@ -25,11 +25,11 @@ has the Echos read it aloud.
 ~/home-automation/bridge/announce check TEXT
 ```
 
-`check` runs the text through the same screen `alarm` and `nudge` use and
-sends nothing. `--to` names an Echo and may repeat; without it, every configured Echo.
+`check` runs the text through the same screen `alarm` and `nudge` use and sends
+nothing. `--to` names an Echo and may repeat; without it, every configured Echo.
 
 | Exit | Meaning |
-|---|---|
+| -- | -- |
 | 0 | sent, or a dry run |
 | 1 | Home Assistant refused it or could not be reached |
 | 2 | bad usage, or the text was refused |
@@ -37,13 +37,13 @@ sends nothing. `--to` names an Echo and may repeat; without it, every configured
 ## Writing the text
 
 - **Length:** one or two sentences, at most 30 words, 200 characters hard cap.
-- **Tone:** plain and calm. What is happening, where, and the one thing to
-  do. No jokes, no apology, no "urgent" stacked on "urgent".
-- **Ears:** a guest or a neighbour may hear it. Never a secret, password,
-  token, key, URL, email address, account or card number, file path or id;
-  no health, money or another person's business. Say "check the screen" and
-  put the detail there. The screen refuses the words password, token, secret,
-  api key and pin code themselves, and any web address, long number, file
-  path or markdown; `check` says which.
+- **Tone:** plain and calm. What is happening, where, and the one thing to do.
+  No jokes, no apology, no "urgent" stacked on "urgent".
+- **Ears:** a guest or a neighbour may hear it. Never a secret, password, token,
+  key, URL, email address, account or card number, file path or id; no health,
+  money or another person's business. Say "check the screen" and put the detail
+  there. The screen refuses the words password, token, secret, api key and pin
+  code themselves, and any web address, long number, file path or markdown;
+  `check` says which.
 - **Speech:** Alexa reads it aloud: words, not markdown, symbols or
   abbreviations it will spell out.
