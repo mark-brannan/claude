@@ -161,7 +161,8 @@ reversal of a ruling in plain clothes. **A reversal is never Pencil**
 and the thread stays open. **A bot finding against a governing document's
 substance is never an edit** (2026-10-09; languette#112 shipped one, d6227e9
 reverted it): you do not change the design doc, decisions file, ADR, curia,
-rules file, CLAUDE.md, AGENTS.md or standing orders on a bot's word. It becomes a Decide
+rules file, CLAUDE.md, AGENTS.md or standing orders on a bot's word. It
+becomes a Decide
 line and the thread stays open. Typos and broken links in one are yours. A
 `[nit]` against one is never a Decide line: a plain error in it is fixed, a nit
 against the wording converges the way the PR-ownership rules say. Find what the

@@ -102,7 +102,8 @@ whatever it says.
 1. **Resolve the one target** as Step 1 of `arete-check` does, and read every
    touched file whole: every file, not a listed set, since a governing variable
    can live anywhere. For a PR, add its body and commit messages, where the
-   declarations live. Add the repo's rules files (`CLAUDE.md`, `AGENTS.md`, a `rules/`
+   declarations live. Add the repo's rules files (`CLAUDE.md`, `AGENTS.md`,
+   a `rules/`
    directory) and any design document, curia or ledger the target names, for
    what each touched file is judged by.
 
@@ -222,7 +223,8 @@ report:
 {"verdict":"substantive","criteria":[2,5,8],"governing":true,"files":{"CLAUDE.md":"substantive","bin/mixed-loops-screen.py":"substantive",".github/workflows/review.yml":"substantive","hooks/stop.py":"form","docs/plan.md":"mu"}}
 ```
 
-`governing` is true when any touched file is a governing document: a CLAUDE.md or AGENTS.md,
+`governing` is true when any touched file is a governing document: a CLAUDE.md
+or AGENTS.md,
 a `rules/` or `.claude/rules` file, an ADR, a decisions file, a curia folder, a
 SKILL.md, a skill's `checks/`, `areas.md` or rubric, a design document (`docs/`,
 a `*-requirements.md`, a document a curia, ADR or rules file names as a design).
