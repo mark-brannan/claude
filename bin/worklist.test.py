@@ -328,9 +328,11 @@ class World:
 
 def once(f):
     """f runs once for each set of arguments, however many scenes ask at a time."""
-    lock, kept = threading.Lock(), functools.cache(f)
+    guard, locks, kept = threading.Lock(), {}, functools.cache(f)
 
     def ask(*args):
+        with guard:
+            lock = locks.setdefault(args, threading.Lock())
         with lock:
             return kept(*args)
     return ask
@@ -394,6 +396,7 @@ class Scene(unittest.TestCase):
 
 def load_tests(loader, tests, pattern):
     """Every scene at once when the whole file runs; a named test plays only its own."""
+    # The two timed scenes overlap: the hung one sleeps through the 5 s the stale one works in.
     first, pool = concurrent.futures.ThreadPoolExecutor(2), concurrent.futures.ThreadPoolExecutor(AT_ONCE)
     scenes = Scene.__subclasses__()
     timed = [s for s in scenes if s.timed]
@@ -1382,6 +1385,7 @@ class OversizedBoard(Scene):
 
     def test_oversized_board_no_argv_overflow(self):
         self.lacks(self.json.out, r"Argument list too long")
+
 
 if __name__ == "__main__":
     unittest.main()
