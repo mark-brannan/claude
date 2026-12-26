@@ -649,7 +649,7 @@ class StopContinuityTest(unittest.TestCase):
 
     # ------------------------------------------------- the session's item
     def session_item(self):
-        # Requirements section 14, cases 14.1 to 14.6, 14.10, 14.11, 14.13 and 14.15. stop-item.py decides;
+        # Requirements section 14, cases 14.1 to 14.6, 14.10, 14.11, 14.13, 14.15 and 14.16. stop-item.py decides;
         # every write goes through bin/work-item. Session ids here start with
         # eight hex, as a real one does: the store names its writer by them.
         w = self.world("items")
