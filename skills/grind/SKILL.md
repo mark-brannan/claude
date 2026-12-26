@@ -211,7 +211,7 @@ says which; `pace` and `drain` read `percentUsed` and cannot run: say so in one
 line and stop.
 
 Those dollars count CI's review runs, and the batch's own dollars, priced from
-this host's transcripts, do not. CI's part is measured from the same output,
+its sessions' transcripts, do not. CI's part is measured from the same output,
 `jq '([.bot[].cost] | add) / ([.day[].cost] | add)'`, a share, and the batch's
 target is the budget less that share of it.
 
@@ -221,11 +221,12 @@ The budget is a target, and the batch's own dollars say where it stands against
 it: what its own sessions have spent since the order (this session's survey and
 filing, its drivers, their workers), as
 `~/.claude/bin/grind-watch spend --since <the order> <parent-id>...` splits it,
-priced from the transcripts. The target is the budget in dollars less CI's share
-(above). The margin is `limits.grind.margin_share` of the target, at most
-`limits.grind.margin_max_pct` points in dollars by the ratio. A `drain` has no
-target, taper or wrap-up band: its margin is 0, so the run band holds until its
-hard stop at the target, and its proposal's target line reads
+priced from the transcripts here, and for a driver on another box from the
+running dollars it logs on its parent. The target is the budget in dollars less
+CI's share (above). The margin is `limits.grind.margin_share` of the target, at
+most `limits.grind.margin_max_pct` points in dollars by the ratio. A `drain` has
+no target, taper or wrap-up band: its margin is 0, so the run band holds until
+its hard stop at the target, and its proposal's target line reads
 `drain: no bands · hard stop at $<target>`. What it leaves at the reset is lost,
 so it has nothing to slow for. Percent, dollar and `pace` orders keep every
 band.
@@ -515,7 +516,9 @@ log lines, each after its parent's id, and the tool's own `METER`, `WAITING`,
   the split. Each line below is written with
   `~/.claude/bin/work-item log <parent-id>`, once per parent; a reading that has
   passed more than one band does each in order. A meter read that fails is
-  logged and made again at the next line; the band does not wait on it.
+  logged and made again at the next line; the band does not wait on it. A line
+  with `reads low:` names drivers on other boxes whose logged dollars are old or
+  missing: the band stands, and the grind log's line carries the names.
 
   - **Run.** A started plan that has ended (`walk=`, `status=done`) or parked
     (`WAITING`, a `LAPSED` past its restarts) is replaced: the next bench plan
