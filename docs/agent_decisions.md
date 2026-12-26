@@ -1619,3 +1619,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261225t042054z
 - kept the 300 s tarball limit in bin/pr-judge, not config.json Undo: move 300 to limits.pr_judge in config.json ([#732](https://github.com/mark-brannan/claude/pull/732#discussion_r5052483872)) ([#732](https://github.com/mark-brannan/claude/pull/732))
+
+### 20261226t070013z
+- Markdown source is wrapped with mdformat (--wrap 80 --number --compact-tables) over prettier, which pads tables and adds 88 KB to files agents read; lib/pr_judge.md and docs/agent_decisions.md are left out. Undo: revert the PR ([#733](https://github.com/mark-brannan/claude/pull/733))
