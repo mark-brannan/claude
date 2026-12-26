@@ -1,167 +1,34 @@
 name: CI
-
-# Every gating job fans into `ci-gate`, so the ruleset requires one context:
-# `ci-gate / gate`. Add a job here, then add it to the gate's `needs`.
-
 on:
-  pull_request:
-  push:
-    branches: [main]
   workflow_dispatch:
-
-concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
-
 jobs:
-  # The jobs below down to tool-tests are ported from dotfiles' ci.yml, which
-  # holds the reasoning for each; they run the copied layer's suites here.
-  shellcheck:
+  probe:
     runs-on: ubuntu-latest
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: shellcheck
+      - name: old and new in turn
         run: |
-          set -euo pipefail
-          command -v shellcheck || (sudo apt-get update && sudo apt-get install -y shellcheck)
-          shellcheck --severity=warning hooks/*.sh cloud-setup.sh bin/*.sh
-
-  # Every hook settings.json references is seeded by cloud-session-setup.sh
-  # from INSTALL. The check compares the lists, not the files on disk.
-  seeded:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Every settings.json hook is in INSTALL
-        run: |
-          set -euo pipefail
-          { grep -o '\.claude/hooks/[A-Za-z0-9._-]*\.\(sh\|py\)' settings.json \
-              | sed 's|^\.claude/||'
-            grep -ho 'lib-[A-Za-z0-9._-]*\.\(awk\|sh\|jq\)' hooks/*.sh \
-              | sed 's|^|hooks/|'
-            ls lib/*.py | grep -v '\.test\.py$'
-          } | sort -u > /tmp/referenced
-          sed -n '/^INSTALL="/,/^"/p' bin/cloud-session-setup.sh \
-            | grep -o '^\(hooks\|lib\)/[A-Za-z0-9._-]*\.\(sh\|awk\|jq\|py\)' \
-            | sort -u > /tmp/installed
-          missing=$(comm -23 /tmp/referenced /tmp/installed)
-          if [ -n "$missing" ]; then
-            echo "::error::settings.json references hooks, or lib/ has files, that cloud-session-setup.sh never seeds:"
-            echo "$missing"
-            exit 1
-          fi
-          echo "ok: all $(wc -l < /tmp/referenced) referenced hooks and lib files are seeded"
-      - name: settings.json hooks run from \$HOME only
-        run: |
-          set -euo pipefail
-          if grep -q 'CLAUDE_PROJECT_DIR/.claude/hooks' settings.json; then
-            echo "::error::settings.json falls back to \$CLAUDE_PROJECT_DIR for a hook."
-            exit 1
-          fi
-          echo "ok: no \$CLAUDE_PROJECT_DIR hook fallbacks"
-
-  tool-tests:
-    runs-on: ubuntu-latest
-    outputs:
-      why: ${{ steps.suites.outputs.why }} # ci-gate names its check with it
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: sudo apt-get update -q && sudo apt-get install -y -q jq
-      # npm-publish-auth and pr-ownership-context read commands through the
-      # languette plugin's scanner; their suites run it from a pinned languette
-      # release (v0.0.2, the first with `scan`), bumped with the plugin, so a
-      # push to languette's main never runs here unreviewed.
-      # Cost per push: one single-commit fetch, a few seconds.
-      - name: Check out languette
-        env:
-          LANGUETTE_SHA: 58ae556736afaacf0b0ea65dabc86384d5e17b74
-        run: |
-          set -euo pipefail
-          d="$RUNNER_TEMP/languette"
-          git init -q "$d"
-          git -C "$d" fetch -q --depth 1 https://github.com/mark-brannan/languette "$LANGUETTE_SHA"
-          git -C "$d" checkout -q FETCH_HEAD
-          # the install the hooks and their tests read, as Claude Code records it
-          mkdir -p "$HOME/.claude/plugins"
-          jq -n --arg p "$d" '{version:2,plugins:{"languette@languette":[{scope:"user",installPath:$p}]}}' \
-            > "$HOME/.claude/plugins/installed_plugins.json"
-      # lib/wording.test.py runs config.json's rules in the pinned Vale.
-      # Cost per push: one 14 MB release download, about 2 s.
-      - run: bin/vale-install
-      # Four at a time: one at a time the Python suites alone took 89s. Every
-      # suite runs whatever fails, and bin/run-suites says how a red is named.
-      - name: Test suites
-        id: suites
-        run: python3 bin/run-suites -j 4 bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
-
-  # Gherkin scenarios on pytest-bdd: features/<hook>.feature, each scenario a
-  # row of hooks/<hook>-requirements.md's acceptance table, driven by
-  # tests/conftest.py; tests/test_acceptance_ids.py checks the join.
-  # Cost per push: one job, a pip install and under two seconds of pytest.
-  features:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: sudo apt-get update -q && sudo apt-get install -y -q jq
-      - run: python3 -m pip install -q -r requirements-dev.txt
-      - run: python3 -m pytest tests -q -p no:cacheprovider
-
-  # settings.json must not set a languette option key plugin.json (on main)
-  # no longer defines: the plugin ignores it and the guard goes off silently.
-  # Cost per push: one ~3 KB raw.githubusercontent.com fetch, ~5s, one job.
-  languette-options:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Every languette option in settings.json is defined by the plugin
-        run: python3 bin/languette-options-check
-
-  # Every tracked .md is what mdformat would write (.mdformat.toml), so no
-  # review comments on how source wraps. Cost per push: one job, installing uv
-  # and the pinned mdformat, under a minute (estimated).
-  markdown:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: pipx install uv==0.13.6
-      - run: python3 bin/md-format --check
-      - run: python3 bin/md-format.test.py
-
-  nonempty:
-    permissions:
-      contents: read
-    uses: mark-brannan/.github/.github/workflows/nonempty-diff.yml@main
-
-  pr-title:
-    permissions: {}
-    uses: mark-brannan/.github/.github/workflows/pr-title.yml@main
-
-  # A measurement, not a gate, so it stays out of ci-gate's needs.
-  complexity:
-    permissions:
-      contents: read
-      pull-requests: write
-    uses: mark-brannan/.github/.github/workflows/complexity.yml@main
-
-  ci-gate:
-    needs: [shellcheck, seeded, tool-tests, features, languette-options, markdown, nonempty, pr-title]
-    if: always()
-    permissions: {}
-    uses: mark-brannan/.github/.github/workflows/ci-gate.yml@main
-    with:
-      results: ${{ toJSON(needs) }}
+          nproc; python3 --version; git --version
+          for i in 1 2 3; do
+            for s in bin/wi-old.py bin/work-item.test.py lib/state-old.py lib/state.test.py; do
+              echo "== $i $s"
+              (time python3 $s --durations 12) 2>&1 | grep -E '^[0-9.]+s |^Ran|^OK|^FAILED|^real|^user|^sys'
+            done
+          done
+          python3 - <<'X'
+          import subprocess,time,tempfile,os
+          d=tempfile.mkdtemp()
+          def t(n,c):
+              v=[]
+              for i in range(15):
+                  a=time.perf_counter(); subprocess.run(c,shell=True,cwd=d,capture_output=True); v.append(time.perf_counter()-a)
+              print(n, round(sorted(v)[7]*1000,1),'ms')
+          t('sh','true'); t('git version','git version'); t('python','python3 -c pass'); t('py stdlib','python3 -c "import pathlib,subprocess,calendar"')
+          subprocess.run('git init -q; git config user.name t; git config user.email t@t',shell=True,cwd=d)
+          t('commit','git commit -q --allow-empty -m x'); t('commit nofsync','git -c core.fsync=none commit -q --allow-empty -m x')
+          X
