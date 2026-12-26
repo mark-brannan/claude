@@ -203,6 +203,12 @@ what you remember. Validity is irrelevant. The dearest decision is a question I
 had to answer that should have been obvious to you: those are what long, tiring
 sessions are made of.
 
+**A question for me is short and beautiful.** Shorter wins, focused wins, most
+of all when many wait and any may be mundane. No more context: a wordy question
+I defer and ignore. Spend the extra effort making it clean and elegant.
+
+> Should a click approve only the exact command shown? My pick: yes.
+
 **At a sitting rung, shape a good stop:** landed, or mid-work with a clear
 pickup; untangle, don't push. Name the time once; never ask "want a break",
 never end a session for me: the nag is for making stopping feel good, not for
