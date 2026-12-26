@@ -36,6 +36,10 @@
 # take's own log lines move nothing, or every child would read as moved; a
 # merge from the child's own plan is no move, anyone else's change beside it is.
 # kept: a plan built and not yet taken or done, its children counted.
+# One budget over every box: a driver with no transcript here is counted from
+# its newest spent= line, once however often it logged; one priced here never
+# is, so no session counts twice; a figure missing or old is named, never a
+# silent zero. TwoBoxTest runs it whole, two clones of one origin.
 # Temporary directories, a stub `gh` and a made-up registry: no network, no session.
 import contextlib
 import importlib.machinery
@@ -43,6 +47,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -105,10 +110,12 @@ class Base(unittest.TestCase):
         return out.getvalue().splitlines()
 
     def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None, jobs=None, at=None, idle=30,
-              meter=None, leases=None):
+              meter=None, leases=None, **kw):
         """One pass by a watch armed afresh: each parent's seen file is read anew.
-        live is the registry's verdict per session, leases the lease per parent."""
+        live is the registry's verdict per session, leases the lease per parent;
+        every driver's transcripts are here unless here says otherwise."""
         self.reads = []
+        kw.setdefault("here", lambda sid: True)
 
         def read_state(ref):
             self.reads.append(ref)
@@ -118,7 +125,8 @@ class Base(unittest.TestCase):
                                                read_state=read_state, stop_usd=stop_usd,
                                                cost=lambda sid: (costs or {}).get(sid),
                                                job=lambda sid: (jobs or {}).get(sid), now=at or self.now, idle=idle,
-                                               meter_minutes=meter, lease=lambda p, f=True: (leases or {}).get(p, "live")))
+                                               meter_minutes=meter, lease=lambda p, f=True: (leases or {}).get(p, "live"),
+                                               **kw))
 
     def agent(self, name, records, age_minutes, raw=""):
         path = self.agents / "workflows" / "wf_1" / f"agent-{name}.jsonl"
@@ -561,7 +569,8 @@ class ToolTest(Base):
         self.item(P1, "2026-12-04T10:00:01Z a driver_session=s-live")
         r = self.run_tool("batch", "--meter", "--once", P1)
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertRegex(r.stdout.splitlines()[0], r"^METER \d\d:\d\dZ 0\.00$")
+        self.assertRegex(r.stdout.splitlines()[0], r"^METER \d\d:\d\dZ 0\.00 \| .*s-live no figure$",
+                         "no transcript here and nothing logged is said, never a bare zero")
         self.assertNotIn("METER", self.run_tool("batch", "--meter", "--once", P1).stdout)
         r = self.run_tool("wrapping", P1)
         self.assertEqual((r.returncode, r.stdout), (0, "clear\n"))
@@ -682,7 +691,7 @@ class SpendTest(Base):
         def attribute(drivers):
             asked.append(set(drivers))
             return 30.0, 100.0
-        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p, f=True: "live", cost=lambda s: 5.0,
+        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p, f=True: "live", cost=lambda s: 5.0, here=lambda s: True,
                                               job=lambda s: None, now=1796378400, meter_minutes=10,
                                               attribute=attribute))
         self.assertEqual(out, ["METER 10:00Z 5.00 batch 30.00 others 70.00"])
@@ -693,7 +702,7 @@ class SpendTest(Base):
         # the bands read the account meter, which other sessions moved.
         path = self.item(P1, "2026-12-04T10:00:01Z a driver_session=s1")
         parents = {P1: (path, gw.Seen(str(self.tmp / "p1.seen")))}
-        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p, f=True: "live", cost=lambda s: 5.0,
+        out = self.said(lambda: gw.batch_pass(parents, 0, liveness=lambda s: "live", lease=lambda p, f=True: "live", cost=lambda s: 5.0, here=lambda s: True,
                                               job=lambda s: None, now=1796378400, meter_minutes=10,
                                               attribute=lambda d: (3.0, 500.0), bands=(20.0, 4.0)))
         self.assertEqual(out, ["METER 10:00Z 5.00 batch 3.00 others 497.00 band run"])
@@ -706,6 +715,205 @@ class SpendTest(Base):
 
     def test_a_drain_runs_until_its_hard_stop(self):
         self.assertEqual([gw.band(usd, 50.0, 0.0) for usd in (0, 49.99, 50, 60)], ["run", "run", "hard", "hard"])
+
+
+T0 = 1796378400  # 2026-12-04T10:00:00Z
+
+
+class AwayTest(Base):
+    """Drivers whose transcripts are on another box, counted from the figures they log."""
+    FAR, NEXT, NEAR = "9a1b2c3d-0000", "077c62eb-0000", "aaaa1111-0000"
+
+    def meter(self, paths, at, local=(3.0, 10.0), here=(), late=45, costs=None):
+        with contextlib.suppress(FileNotFoundError):
+            for p in paths:
+                (self.tmp / (p + ".seen")).unlink()
+        out = self.batch(paths, at=at, meter=10, since=T0, attribute=lambda d: local, bands=(20.0, 4.0),
+                         here=lambda sid: sid in {h[:8] for h in here}, late=late, costs=costs)
+        return next(l for l in out if l.startswith("METER"))
+
+    def test_a_driver_with_no_transcript_here_moves_the_band(self):
+        started = f"2026-12-04T10:00:01Z a driver_session={self.FAR}"
+        first = "2026-12-04T10:15:00Z 9a1b2c3d spent=8.00usd"
+        paths = {P1: self.item(P1, started, first)}
+        self.assertEqual(self.meter(paths, T0 + 1200),
+                         "METER 10:20Z 8.00 batch 11.00 others 7.00 band run | logged elsewhere 8.00")
+        paths = {P1: self.item(P1, started, first, "2026-12-04T10:30:00Z 9a1b2c3d spent=17.50usd")}
+        self.assertEqual(self.meter(paths, T0 + 2400),
+                         "METER 10:40Z 17.50 batch 20.50 others 7.00 band target | logged elsewhere 17.50",
+                         "the later figure replaces the first")
+
+    def test_a_session_priced_here_ignores_what_it_logged(self):
+        paths = {P1: self.item(P1, f"2026-12-04T10:00:01Z a driver_session={self.NEAR}",
+                               "2026-12-04T10:15:00Z aaaa1111 spent=17.50usd")}
+        self.assertEqual(self.meter(paths, T0 + 1200, here=[self.NEAR], costs={self.NEAR: 3.0}),
+                         "METER 10:20Z 3.00 batch 3.00 others 7.00 band run")
+
+    def test_a_relayed_driver_and_its_successor_each_count_once(self):
+        log = (f"2026-12-04T10:00:01Z a driver_session={self.FAR}", "2026-12-04T10:15:00Z 9a1b2c3d spent=5.00usd",
+               "2026-12-04T10:30:00Z 9a1b2c3d spent=6.00usd",
+               f"2026-12-04T10:31:00Z a driver_session={self.NEXT} relayed_from=9a1b2c3d",
+               "2026-12-04T13:00:00Z 077c62eb spent=4.00usd")
+        away = gw.away_spend([gw.log_lines(self.item(P1, *log))], T0, T0 + 3 * 3600, here=lambda s: False)
+        self.assertEqual({s: (a.usd, a.wrong) for s, a in away.items()}, {"9a1b2c3d": (6.0, ""), "077c62eb": (4.0, "")},
+                         "one that ended is old by its own end, not by now")
+
+    def test_a_missing_or_an_old_figure_is_named(self):
+        paths = {P1: self.item(P1, f"2026-12-04T10:00:01Z a driver_session={self.FAR}",
+                               "2026-12-04T10:15:00Z 9a1b2c3d spent=8.00usd"),
+                 P2: self.item(P2, f"2026-12-04T10:00:01Z a driver_session={self.NEXT}")}
+        self.assertTrue(self.meter(paths, T0 + 60 * 60).endswith(
+            "| logged elsewhere 8.00, reads low: 077c62eb no figure"), "45 minutes is not yet old")
+        self.assertTrue(self.meter(paths, T0 + 61 * 60).endswith(
+            "| logged elsewhere 8.00, reads low: 077c62eb no figure, 9a1b2c3d 46m old"))
+
+    def test_only_what_was_spent_inside_the_window_counts(self):
+        log = gw.log_lines(self.item(P1, f"2026-12-04T09:00:01Z a driver_session={self.FAR}",
+                                     "2026-12-04T09:50:00Z 9a1b2c3d spent=5.00usd",
+                                     "2026-12-04T10:05:00Z 9a1b2c3d spent=7.00usd"))
+        away = gw.away_spend([log], T0, T0 + 600, here=lambda s: False)["9a1b2c3d"]
+        self.assertEqual((away.usd, away.total), (2.0, 7.0))
+        ended = gw.log_lines(self.item(P2, f"2026-12-04T08:00:01Z a driver_session={self.NEXT}",
+                                       "2026-12-04T09:00:00Z a status=done evidence=walk.md"))
+        away = gw.away_spend([ended], T0, T0 + 600, here=lambda s: False)
+        self.assertEqual(gw.reads_low(away), "", "a driver that ended before the window spent nothing in it")
+
+    def test_the_budget_stop_counts_the_logged_dollars(self):
+        paths = {P1: self.item(P1, f"2026-12-04T10:00:01Z a driver_session={self.FAR}",
+                               f"2026-12-04T10:01:00Z a driver_session={self.NEAR}",
+                               "2026-12-04T10:15:00Z 9a1b2c3d spent=60.00usd")}
+        self.assertEqual(self.batch(paths, stop_usd=100, costs={self.NEAR: 40.0}, at=T0 + 1200,
+                                    here=lambda sid: sid == "aaaa1111"), ["STOP budget 100.00"])
+
+    def test_a_spent_line_does_not_hide_an_idle_driver(self):
+        paths = {P1: self.item(P1, f"2026-12-04T10:00:00Z a driver_session={self.NEAR}",
+                               "2026-12-04T10:30:00Z aaaa1111 spent=2.00usd")}
+        self.assertEqual(self.batch(paths, jobs={self.NEAR: {"state": "working", "tempo": "idle"}}, at=T0 + 1860),
+                         [f"IDLE {P1} {self.NEAR} 31m"])
+
+    def test_the_driver_logs_on_its_step_and_once_after_the_close(self):
+        def logs(at, *lines):
+            made = []
+            path = self.item(P1, *lines)
+            self.said(lambda: gw.driver_pass(gw.Seen(self.seen_file), [], 5, None, None, None, at, parent=path,
+                                             session=self.FAR, every=15, spent=lambda: made.append(1)))
+            return len(made)
+        mine, other = "2026-12-04T10:00:00Z 9a1b2c3d spent=1.00usd", "2026-12-04T10:14:00Z 077c62eb spent=9.00usd"
+        done = "2026-12-04T10:05:00Z 9a1b2c3d status=done evidence=walk.md"
+        self.assertEqual(logs(T0), 1, "none yet")
+        self.assertEqual(logs(T0, other), 1, "another session's is not its own")
+        self.assertEqual(logs(T0 + 899, mine, other), 0)
+        self.assertEqual(logs(T0 + 900, mine, other), 1)
+        self.assertEqual(logs(T0 + 360, mine, done), 1, "the last figure, whatever the step")
+        self.assertEqual(logs(T0 + 9000, mine, done, "2026-12-04T10:06:00Z 9a1b2c3d spent=2.00usd"), 0)
+
+
+class TwoBoxTest(unittest.TestCase):
+    """Two boxes, each its own home and state clone, one origin. The driver runs on
+    `far`; `near`, where the batch is watched, has none of its transcripts."""
+    DRIVER, BATCH = "9a1b2c3d-0000-0000-0000-000000000000", "077c62eb-2979-4277-b798-0d0fd9e9bb8d"
+    CARD = f"state/global/items/{P1}.md"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        for d in ("sessions", "proc", "far-home", "near-home"):
+            (self.tmp / d).mkdir()
+        self.env = {k: v for k, v in os.environ.items() if k not in ("WORK_ITEM_DIR", "XDG_CACHE_HOME")}
+        self.env.update(GIT_CONFIG_GLOBAL="/dev/null", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t", TMPDIR=str(self.tmp),
+                        CLAUDE_SESSIONS_DIR=str(self.tmp / "sessions"), CLAUDE_PROC_ROOT=str(self.tmp / "proc"),
+                        CLAUDE_JOBS_DIR=str(self.tmp / "jobs"), XDG_STATE_HOME=str(self.tmp / "xdg"))
+        self.git("init", "-q", "--bare", "-b", "main", "origin.git")
+        self.git("clone", "-q", "origin.git", "far")
+        card = self.tmp / "far" / self.CARD
+        card.parent.mkdir(parents=True)
+        self.since = time.time() - 600
+        at = lambda s: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.since + s))  # noqa: E731
+        card.write_text(BRIEF + f"{at(0)} 077c62eb status=ready owner=agent driver=workflow\n"
+                                f"{at(1)} 077c62eb driver_session={self.DRIVER}\n")
+        (self.tmp / "far" / ".gitattributes").write_text("state/global/items/*.md merge=union\n")  # the state repo's own
+        for args in (("add", "."), ("commit", "-qm", "init"), ("push", "-q", "origin", "HEAD:main")):
+            self.git(*args, cwd="far")
+        self.git("clone", "-q", "origin.git", "near")
+        self.work_item("far", self.DRIVER, "claim", P1)
+        agents = self.tmp / "far-home" / ".claude" / "projects" / "p" / self.DRIVER / "subagents"
+        agents.mkdir(parents=True)
+        self.main = agents.parent.with_suffix(".jsonl")
+        self.main.write_text(json.dumps(usage(at(60), "m1", OPUS)) + "\n")
+        (agents / "agent-1.jsonl").write_text(json.dumps(usage(at(120), "m2", SONNET)) + "\n")
+        self.rate = lambda m: gw.claude_costing.rates(m)["output"]
+        self.usd = self.rate(OPUS) + self.rate(SONNET)
+
+    def git(self, *args, cwd="."):
+        return subprocess.run(["git", *args], cwd=self.tmp / cwd, env=self.env, check=True, capture_output=True,
+                              text=True).stdout
+
+    def run_as(self, box, sid, tool, *args):
+        env = dict(self.env, HOME=str(self.tmp / f"{box}-home"), CLAUDE_STATE_REPO=str(self.tmp / box),
+                   CLAUDE_CODE_SESSION_ID=sid)
+        r = subprocess.run([sys.executable, str(tool), *args], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def work_item(self, box, sid, *args):
+        return self.run_as(box, sid, TOOL.parent / "work-item", *args)
+
+    def driver(self):
+        return self.run_as("far", self.DRIVER, TOOL, "driver", "--session", self.DRIVER, "--parent", P1, "--once")
+
+    def batch(self, target):
+        shutil.rmtree(self.tmp / "near-home" / ".cache", ignore_errors=True)
+        out = self.run_as("near", self.BATCH, TOOL, "batch", "--meter", "--once", "--since", str(self.since),
+                          "--target-usd", str(target), "--margin-usd", "1", P1).splitlines()
+        return next(l for l in out if l.startswith("METER"))
+
+    def spent(self):
+        return [l for l in self.git("--git-dir", "origin.git", "show", f"main:{self.CARD}").splitlines()
+                if " spent=" in l]
+
+    def test_a_driver_on_another_box_moves_the_band_here(self):
+        self.assertRegex(self.batch(self.usd), r" batch 0\.00 others 0\.00 band run \| logged elsewhere 0\.00, "
+                                               r"reads low: 9a1b2c3d no figure$")
+        self.assertEqual(self.driver(), "", "the figure is logged, not printed")
+        self.assertRegex(self.spent()[0], rf"^\S+Z 9a1b2c3d spent={self.usd:.2f}usd$",
+                         "its agents included, and no machine named")
+        self.batch(self.usd)  # this pass fetches; the clone never pulls
+        self.assertRegex(self.batch(self.usd), rf" batch {self.usd:.2f} others 0\.00 band target "
+                                               rf"\| logged elsewhere {self.usd:.2f}$")
+        self.driver()
+        self.assertEqual(len(self.spent()), 1, "inside the step, no second line")
+        out = self.run_as("near", self.BATCH, TOOL, "spend", "--since", str(self.since), P1).splitlines()
+        self.assertRegex(out[1], rf"^  9a1b2c3d  \$ +{self.usd:.2f}  fable \$ +\?  batch  logged \d\d:\d\dZ$")
+        self.assertEqual(out[-1], f"batch ${self.usd:.2f} of ${self.usd:.2f} (100%) others $0.00")
+        far = self.run_as("far", self.BATCH, TOOL, "spend", "--since", str(self.since), P1).splitlines()
+        self.assertEqual(far[-1], out[-1], "where its transcripts are, its logged figure is not added to them")
+
+    def test_the_close_logs_the_last_dollars(self):
+        self.driver()
+        self.work_item("far", self.DRIVER, "log", P1, "status=done", "evidence=o/r#1")
+        with open(self.main, "a") as f:
+            f.write(json.dumps(usage("2026-12-04T10:00:00Z", "m3", OPUS)) + "\n")
+        self.driver()
+        self.assertEqual([l.split()[2] for l in self.spent()],
+                         [f"spent={self.usd:.2f}usd", f"spent={self.usd + self.rate(OPUS):.2f}usd"])
+
+    def test_the_drivers_own_lines_still_reach_origin_beside_its_figures(self):
+        self.driver()
+        self.work_item("far", self.DRIVER, "log", P1, "child=1", "outcome=merged", "pr=o/r#1")
+        self.git("add", "state/", cwd="far")
+        self.git("commit", "-qm", "State: a Stop", cwd="far")
+        self.run_as("far", self.DRIVER, TOOL.parent / "state-push")  # the Stop hook's own push
+        for card in (self.git("--git-dir", "origin.git", "show", f"main:{self.CARD}"),
+                     (self.tmp / "far" / self.CARD).read_text()):
+            self.assertEqual((card.count(" child=1 outcome=merged"), card.count(" spent=")), (1, 1), card)
+
+    def test_a_stop_logged_here_reaches_a_driver_whose_clone_has_not_pulled(self):
+        self.work_item("near", self.BATCH, "log", "--origin", P1, "stop=hard", "batch", "20.00")
+        self.git("fetch", "-q", "origin", cwd="far")
+        self.assertEqual(self.driver(), "STOP hard\n")
+        self.assertNotIn("stop=hard", (self.tmp / "far" / self.CARD).read_text())
 
 
 class RatioTest(unittest.TestCase):

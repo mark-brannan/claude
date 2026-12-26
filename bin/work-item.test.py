@@ -683,6 +683,33 @@ class ChildLeaseTest(unittest.TestCase):
         r = self.wi("one", B, "fold", item)
         self.assertEqual("no", dict(l.split("=", 1) for l in r.stdout.splitlines())["holder_stale"], r.stdout)
 
+    def test_07d_log_origin_lands_on_origins_copy_alone(self):
+        path = f"state/global/items/{self.CHILD}.md"
+        items = {m: self.T / m / "state/global/items" for m in ("one", "two")}
+        env = {m: {"WORK_ITEM_DIR": str(items[m])} for m in items}
+        for m in items:
+            items[m].mkdir(parents=True)
+            (items[m] / f"{self.CHILD}.md").write_text(f"# C\n\n## Brief\n{LINK}\n\n## Log\n"
+                                                       "2026-12-04T10:00:00Z 077c62eb status=open owner=agent\n")
+        log = lambda m, sid, *a: self.wi(m, sid, "log", "--origin", self.CHILD, *a, **env[m])  # noqa: E731
+        r = log("one", A, "spent=1.00usd")
+        self.assertEqual(0, r.returncode)
+        self.assertIn("logged here only", r.stderr, "origin has no such card yet")
+        self.assertIn("spent=1.00usd", (items["one"] / f"{self.CHILD}.md").read_text())
+        g = lambda *a: subprocess.run(["git", *a], cwd=self.T / "one", env=self.env["one"], check=True,  # noqa: E731
+                                      capture_output=True, text=True).stdout
+        for args in (("add", "state"), ("commit", "-qm", "card"), ("pull", "-q", "--no-rebase", "origin", "main"),
+                     ("push", "-q", "origin", "HEAD:main")):
+            g(*args)
+        r = log("two", B, "spent=2.00usd")
+        self.assertEqual((0, ""), (r.returncode, r.stderr))
+        self.assertNotIn("spent=2.00usd", (items["two"] / f"{self.CHILD}.md").read_text())
+        g("fetch", "-q", "origin")
+        lines = g("show", f"origin/main:{path}").splitlines()
+        self.assertRegex(lines[-2], r" 077c62eb spent=1\.00usd$")
+        self.assertRegex(lines[-1], r" 9a1b2c3d spent=2\.00usd$")
+        self.assertEqual(2, log("one", A, "status=ready").returncode, "a status moves under the lock")
+
     def test_08_unreachable_origin_fails_the_claim(self):
         subprocess.run(["git", "remote", "set-url", "origin", str(self.T / "gone.git")],
                        cwd=self.T / "two", check=True)

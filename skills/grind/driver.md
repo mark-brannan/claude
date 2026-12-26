@@ -266,7 +266,8 @@ state once, `--timeout 0`.
 A hung agent sends no notification, so the driver never waits on notifications
 alone. Once the Workflow is running, one `Monitor` at the longest timeout it
 takes, armed again each time it expires and stopped when the script returns; it
-prints no line twice:
+prints no line twice, and logs this session's running dollars on the parent
+(`spent=`), which is how a batch watched from another box counts them:
 
 ```sh
 ~/.claude/bin/grind-watch driver --session <session id> --parent <parent-id> --clock <clock, epoch seconds>
@@ -336,4 +337,6 @@ The close adds the cards a child carries: for each child merged and each report
 written, every agent-owned card it carries is logged
 `status=done evidence=<PR or report path>`; a card owned otherwise is named in
 the walk. A card that is not claimed is claimed before it is logged done:
-`work-item` takes `done` from `claimed` only.
+`work-item` takes `done` from `claimed` only. Last, once the parent is logged
+done, the watch's line without `--clock` and with `--once` logs the walk's
+dollars too.
