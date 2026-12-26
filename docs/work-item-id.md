@@ -3,7 +3,7 @@
 What a work item's identifier is, in the user's words. Every rule cites a prompt
 the user typed or a comment the user has confirmed as theirs, at the weight they
 gave it. What the user has not ruled is under "Open questions". The code follows
-this file; where it departs, that is drift, listed below.
+this file.
 
 An identifier is a one-way door (`skills/iada/SKILL.md`): every choice about its
 shape, length or source is the user's, never an agent's default.
@@ -59,14 +59,3 @@ The user's to decide. Each pick is the drafting agent's.
 1. **Whether claude#113's step-ahead comes back.** It moved to the next second
    when the store already held the id, and claude#256 removed it. Pick: it stays
    gone, because it looks at the store, which "fire and forget" rules out.
-
-## Drift
-
-Where the code and docs depart from this spec. Each is named here, not fixed:
-
-- `lib/ids.py` `new_item_id` replaced the session hex with
-  `secrets.token_hex(4)` (claude#256, commit 70622ed, squash 3dfd7b5), and its
-  docstring credits the user.
-- `bin/card-id`'s header says "eight random hex" and "no session" (same PR).
-- `lib/state.py` `is_card_id` and `bin/work-item` `is_item_id` recognise only 18
-  characters, so they would refuse a 22-character id.

@@ -62,6 +62,32 @@ run() {  # run <cwd> [args...] -> sets OUT, RC; fresh state + notify log
   RC=$?
 }
 
+# A case whose npm stays up and prints no URL only sees the wait window expire,
+# so it runs with an empty window. Its stub touches $UP, and the case goes on
+# only once it has: npm is running, not merely spawned.
+UP="$WORK/npm-up"
+await() {  # await <what> <command...> -> poll until it succeeds; a failed check after 5s
+  local what=$1 n=0
+  shift
+  until "$@"; do
+    [ "$n" -lt 250 ] || { bad "gave up after 5s waiting for $what"; return 1; }
+    sleep 0.02; n=$((n + 1))
+  done
+}
+up() { await "npm to start" test -e "$UP"; }
+run_held() { rm -f "$UP"; NPM_PUBLISH_BG_WAIT=0 run "$@"; [ "$RC" != 0 ] || up; }
+# A publish with an empty window, run from the current directory.
+no_wait() { NPM_PUBLISH_BG_WAIT=0 "$SCRIPT"; }
+
+pid_in() {  # pid_in <cwd> -> the pid the last publish there recorded
+  cat "$NPM_PUBLISH_BG_STATE/$(cd "$1" && pwd | cksum | cut -d' ' -f1).pid" 2>/dev/null
+}
+exited() { ! kill -0 "$1" 2>/dev/null; }
+gone() {  # gone <pid> -> return once it has exited
+  [ -n "$1" ] || { bad "no pid recorded to wait for"; return 1; }
+  await "pid $1 to exit" exited "$1"
+}
+
 # --- an auth URL is pushed out of band, never returned on stdout ----------
 URL='https://www.npmjs.com/auth/cli/deadbeef-0000'
 stub_npm "sleep 0.2; echo 'npm notice Authenticate your account at:'; echo '$URL'; sleep 5"
@@ -124,7 +150,7 @@ EOF
 chmod +x "$STUB/open-linger"
 stub_npm "echo '$URL'"
 NPM_PUBLISH_BG_OPEN="$STUB/open-linger" run "$WORK/pkg-linger"
-sleep 0.5  # npm is gone; only the "browser" is left
+gone "$(pid_in "$WORK/pkg-linger")"  # only the "browser" is left
 run "$WORK/pkg-linger"
 if [ "$RC" = 0 ]; then ok
 else bad "a lingering browser must not hold the publish lock" "rc=$RC out=$OUT"; fi
@@ -144,12 +170,12 @@ if grep -q 'No approval URL' <<<"$OUT"; then ok
 else bad "stdout should say no approval URL appeared" "$OUT"; fi
 
 # --- one publish per directory -------------------------------------------
-stub_npm "sleep 30"
-run "$WORK/pkg-d"
+stub_npm ": >'$UP'; sleep 30"
+run_held "$WORK/pkg-d"
 if [ "$RC" = 0 ]; then ok; else bad "first publish should start" "rc=$RC"; fi
 first_pid=$(cat "$NPM_PUBLISH_BG_STATE"/*.pid 2>/dev/null | head -n1)
 
-run "$WORK/pkg-d"
+run_held "$WORK/pkg-d"
 if [ "$RC" != 0 ] && grep -q 'already running' <<<"$OUT"; then ok
 else bad "a second publish from the same cwd should be refused" "rc=$RC out=$OUT"; fi
 [ -n "$first_pid" ] && kill "$first_pid" 2>/dev/null
@@ -157,16 +183,16 @@ else bad "a second publish from the same cwd should be refused" "rc=$RC out=$OUT
 # --- a dead pid's lock is reclaimed --------------------------------------
 stub_npm "sleep 0.2; echo '+ pkg@1.0.0'"
 run "$WORK/pkg-e"
-sleep 1  # let it finish so its pid is gone
+gone "$(pid_in "$WORK/pkg-e")"
 run "$WORK/pkg-e"
 if [ "$RC" = 0 ]; then ok
 else bad "a lock whose process has died should be reclaimed" "rc=$RC out=$OUT"; fi
 
 # --- a different directory is not blocked by another's lock --------------
-stub_npm "sleep 30"
-run "$WORK/pkg-f"
+stub_npm ": >'$UP'; sleep 30"
+run_held "$WORK/pkg-f"
 held=$(cat "$NPM_PUBLISH_BG_STATE"/*.pid 2>/dev/null | head -n1)
-run "$WORK/pkg-g"
+run_held "$WORK/pkg-g"
 if [ "$RC" = 0 ]; then ok
 else bad "a lock is per-directory, not global" "rc=$RC out=$OUT"; fi
 [ -n "$held" ] && kill "$held" 2>/dev/null
@@ -181,7 +207,7 @@ mkdir -p "$WORK/pkg-race"
 RACE_OUT="$WORK/race-out"
 rm -rf "$RACE_OUT"; mkdir -p "$RACE_OUT"
 for i in $(seq 1 8); do
-  ( cd "$WORK/pkg-race" && "$SCRIPT" >"$RACE_OUT/$i.out" 2>&1; echo $? >"$RACE_OUT/$i.rc" ) &
+  ( cd "$WORK/pkg-race" && no_wait >"$RACE_OUT/$i.out" 2>&1; echo $? >"$RACE_OUT/$i.rc" ) &
 done
 wait
 winners=$(grep -l '^0$' "$RACE_OUT"/*.rc 2>/dev/null | wc -l)
@@ -199,10 +225,11 @@ raced=$(cat "$NPM_PUBLISH_BG_STATE"/*.pid 2>/dev/null | head -n1)
 for impl in flock mkdir; do
   export NPM_PUBLISH_BG_LOCK=$impl
   export NPM_PUBLISH_BG_STATE="$WORK/state-kill-$impl"
-  stub_npm "exec sleep 30"  # one process, as real npm is
-  run "$WORK/pkg-kill-$impl"
-  kill -9 "$(cat "$NPM_PUBLISH_BG_STATE"/*.pid 2>/dev/null | head -n1)" 2>/dev/null
-  sleep 0.3
+  stub_npm ": >'$UP'; exec sleep 30"  # one process, as real npm is
+  run_held "$WORK/pkg-kill-$impl"
+  holder=$(pid_in "$WORK/pkg-kill-$impl")
+  kill -9 "$holder" 2>/dev/null
+  gone "$holder"
   stub_npm "sleep 0.2; echo '+ pkg@1.0.0'"
   run "$WORK/pkg-kill-$impl"
   if [ "$impl" = flock ]; then
@@ -222,14 +249,17 @@ done
 for impl in flock mkdir; do
   export NPM_PUBLISH_BG_LOCK=$impl
   export NPM_PUBLISH_BG_STATE="$WORK/state-dead-$impl"
-  stub_npm "exec sleep 30"  # one process, as real npm is
+  stub_npm ": >'$UP'; exec sleep 30"  # one process, as real npm is
   mkdir -p "$WORK/pkg-dead-$impl"
-  ( cd "$WORK/pkg-dead-$impl" && "$SCRIPT" >/dev/null 2>&1 )
-  kill -9 "$(cat "$NPM_PUBLISH_BG_STATE"/*.pid 2>/dev/null | head -n1)" 2>/dev/null
-  sleep 0.3
+  rm -f "$UP"
+  ( cd "$WORK/pkg-dead-$impl" && no_wait >/dev/null 2>&1 )
+  up
+  holder=$(pid_in "$WORK/pkg-dead-$impl")
+  kill -9 "$holder" 2>/dev/null
+  gone "$holder"
   DEAD_OUT="$WORK/dead-$impl"; rm -rf "$DEAD_OUT"; mkdir -p "$DEAD_OUT"
   for i in $(seq 1 8); do
-    ( cd "$WORK/pkg-dead-$impl" && "$SCRIPT" >/dev/null 2>&1; echo $? >"$DEAD_OUT/$i.rc" ) &
+    ( cd "$WORK/pkg-dead-$impl" && no_wait >/dev/null 2>&1; echo $? >"$DEAD_OUT/$i.rc" ) &
   done
   wait
   w=$(grep -l '^0$' "$DEAD_OUT"/*.rc 2>/dev/null | wc -l)
@@ -279,7 +309,7 @@ else bad "the state directory must be owner-only" "mode=$(mode "$NPM_PUBLISH_BG_
 ARGS_LOG="$WORK/args"
 stub_npm "printf '%s\n' \"\$*\" >'$ARGS_LOG'; echo '+ pkg@1.0.0'"
 run "$WORK/pkg-h" --access public --tag next
-sleep 0.5
+gone "$(pid_in "$WORK/pkg-h")"
 if grep -q -- '--access public --tag next' "$ARGS_LOG" 2>/dev/null; then ok
 else bad "arguments should be passed through to npm publish" "$(cat "$ARGS_LOG" 2>/dev/null)"; fi
 
