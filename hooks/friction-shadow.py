@@ -47,7 +47,7 @@ import lock  # noqa: E402
 import memfloor  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
-from redaction import redact  # noqa: E402
+from redaction import Unavailable, redact  # noqa: E402
 
 NAME = "friction-shadow"
 SWITCH = "FRICTION_SHADOW"
@@ -270,13 +270,14 @@ def ask(p, system):
     cmd = [os.environ.get("FRICTION_SHADOW_CLAUDE", "claude"), "-p", "--model", MODEL, "--setting-sources", "",
            "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1",
            "--output-format", "json", "--system-prompt", system]
+    body = message(p)  # before the CLI starts: with no filter it raises
     started, pipe = time.monotonic(), subprocess.PIPE
     try:
         with tempfile.TemporaryDirectory() as d, subprocess.Popen(
                 cmd, stdin=pipe, stdout=pipe, stderr=pipe, text=True, cwd=d, env={**os.environ, SWITCH: "off"},
                 start_new_session=True) as r:
             try:
-                stdout, stderr = r.communicate(message(p), timeout=CALL_SECS)
+                stdout, stderr = r.communicate(body, timeout=CALL_SECS)
             except BaseException:
                 with contextlib.suppress(OSError):
                     os.killpg(r.pid, signal.SIGKILL)  # what it started too, which r.kill() would leave running
@@ -398,6 +399,9 @@ def label_some(sid, sd, path, failed, pick):
         try:
             got = label(p, system, lambda row: jsonl.append(f"{sd}/metrics/headless-runs/{NAME}.jsonl",
                                                             {**row, "session_id": sid}))
+        except Unavailable as e:  # this machine's lack, not the prompt's: no try is counted
+            hooktrace.trace(NAME, "redact", e, sid, "Stop", once=True)
+            break
         except Exception as e:
             failed[p["uuid"]] = failed.get(p["uuid"], 0) + 1
             hooktrace.trace(NAME, "model call", e, sid, "Stop", once=True)
