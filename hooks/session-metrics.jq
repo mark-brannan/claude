@@ -690,9 +690,9 @@ def tier($prompt):
       # first-named order -- a `state/global/curia/<id>` path, `/curia <id>`
       # or `confer <id>`.
       # Prompts only, never tool commands or file paths: a session that
-      # cats or lists a curia has not sat on it, and stamping its floor
-      # there would be a lie in the record.
-      # Candidates only: the hook keeps the ones whose digest exists.
+      # cats or lists a curia has not sat on it. The ids are candidates, kept
+      # in the session record to say which curiae a session sat on; no hook
+      # reads them, and one may name no folder.
       # A prompt that is all fence or paste (a hand-off) keeps its first line.
       last_prompt: ([ $E[].value | select(typed_prompt) | typed_text
                       | select(test("\\S") and (test("^\\s*<(task-notification|agent-message|system-reminder|local-command-)") | not)) ]
