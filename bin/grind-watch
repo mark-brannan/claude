@@ -23,7 +23,12 @@
 # stdout line per event, each line once ever. What a watch has printed is kept
 # in $XDG_CACHE_HOME/grind-watch (~/.cache without it), a file per parent and
 # per driver-session, so a watch armed again prints only what is new. --once
-# makes one pass and exits. Those files are all the tool writes.
+# makes one pass and exits. Those files, and a driver's `spent=` line below,
+# are all the tool writes.
+#
+# A parent's log is read here with the lines only origin's copy has, as of
+# the last fetch, so a stop= or a spent= from another box counts before this
+# clone pulls it.
 #
 # batch is the batch session's watch over its plans' parent cards, read where
 # `work-item dir` says:
@@ -87,6 +92,14 @@
 #                                the margin, hard from there. A drain gives
 #                                --margin-usd 0: run, then hard at its
 #                                budget. The account meter never moves it.
+#                                With a driver whose transcripts are not on
+#                                this box, its logged dollars (`driver`,
+#                                below) are in <total> and in batch, and the
+#                                line ends
+#                                  | logged elsewhere <usd>[, reads low: <who>]
+#                                <who> being each such driver with no figure
+#                                yet, or one more than three times
+#                                limits.grind.spent_minutes old while it works.
 #
 # driver is a driver's watch over its own Workflow:
 #   STALL <agent> <tool> <call>  a transcript under --agents (default: the
@@ -113,6 +126,12 @@
 #                                after the parent's status=done; a renewal
 #                                origin refuses for any other reason is
 #                                tried again next pass.
+#   With --parent it also logs, and does not print, what the session has
+#   spent so far, its sub-agents and Workflow agents included:
+#     <time> <session> spent=<dollars>usd
+#   on the parent, straight to origin (`work-item log --origin`), every
+#   limits.grind.spent_minutes and once more after the parent's status=done.
+#   A running total: the newest line is the session's figure, never a sum.
 #
 # stopped is the stop check an admission agent and a worker make before they
 # start: `stopped: clock` at or past --clock, `stopped: <log line>` for the
@@ -135,6 +154,10 @@
 # this one, CLAUDE_CODE_SESSION_ID) or a driver_session= of a <parent-id>;
 # then `batch $X of $Y (P%) others $Z`. The meter counts every session;
 # this says which part was the batch's, so nothing else is blamed on it.
+# A driver of a <parent-id> with no transcript on this box is a `batch` row
+# from its newest spent= line, less the newest from before --since; a session
+# with one is priced from it, and its spent= lines are not read. A row whose
+# figure is old or missing says so, and so does the last line, `reads low:`.
 #
 # ratio is this week's dollars per meter point: `spend --since` the later of
 # --resets-at less seven days and the newest reset this week that --reset
@@ -191,6 +214,8 @@
 # read. Python 3 stdlib only.
 import argparse
 import calendar
+import collections
+import functools
 import glob
 import json
 import math
@@ -210,6 +235,7 @@ try:
     import claude_costing  # noqa: E402
     import config  # noqa: E402
     import ids  # noqa: E402
+    import lease as leaselib  # noqa: E402
     import sidlive  # noqa: E402
     import state  # noqa: E402
     from status import FAIL, OK  # noqa: E402
@@ -222,6 +248,7 @@ KEY = re.compile(r"[A-Za-z0-9][\w.-]*")  # a parent id or a session id, as a fil
 LOG = re.compile(r"[0-9T:Z-]+ [^ ]+ (.*)")
 EVENT = re.compile(r"(?:stall|stop|wrap|walk)=|status=done|child=[^ ]+ outcome=denied")
 DRIVER = re.compile(r"(?:^| )driver_session=([^ ]+)")
+SPENT = re.compile(r"spent=(\d+(?:\.\d+)?)usd\b")
 WAITS = re.compile(r"outcome=(?:left|waiting|denied) pr=([^ ]+)")
 REF = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
@@ -313,14 +340,29 @@ def item_path(items, parent):
 
 
 def log_lines(path):
+    """An item's log, as parse_log has it; [] when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            return parse_log(f.read())
+    except OSError:
+        return []
+
+
+def card_lines(path):
+    """log_lines, and in time order with them the lines only origin's copy has,
+    as this clone last fetched it."""
+    mine = log_lines(path)
+    items, name = os.path.split(path)
+    held = set(mine)
+    more = [row for row in parse_log(leaselib.line_at(items, leaselib.tracking(items), "./" + name) or "")
+            if row not in held]
+    return sorted(mine + more, key=lambda row: utc(row[0]) or 0) if more else mine
+
+
+def parse_log(text):
     """An item's log as (line, facts): the lines under `## Log`, facts being
     the text after the timestamp and the session. The brief is never read, so
     a brief that names a log word is not an event."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        return []
     out, in_log = [], False
     for line in text.splitlines():
         if line.startswith("## "):
@@ -448,22 +490,76 @@ def band(mine, target, margin):
     return "hard"
 
 
+def transcripts_here(sid):
+    """True when a transcript of the session, by its first eight, is on this box."""
+    name = glob.escape(sid[:8])
+    return any(glob.iglob(os.path.join(glob.escape(projects_root()), "*", name + "*")))
+
+
+# A driver with no transcript here: its newest logged figure, the part of it since
+# the window opened, that line's epoch second (None: no figure), and what is wrong with it.
+Away = collections.namedtuple("Away", "total usd at wrong")
+
+
+def away_spend(logs, since, now, here=transcripts_here, late=45):
+    """{first eight of the session: Away} for each driver the parents' logs name
+    that is not priced from transcripts here. late is the minutes past which a
+    working driver's figure, or an ended one's at its end, is called old."""
+    figures, ended, working = {}, {}, set()
+    for log in logs:
+        driver = None
+        for line, facts in log:
+            at, named, spent = utc(line) or 0, DRIVER.search(facts), SPENT.match(facts)
+            if driver and (named or facts.startswith("status=done")):
+                ended[driver] = max(at, ended.get(driver, 0))
+                driver = None
+            if named:
+                driver = named.group(1)[:8]
+                figures.setdefault(driver, [])
+            if spent:
+                figures.setdefault(line.split()[1][:8], []).append((at, float(spent.group(1))))
+        working.update([driver] if driver else [])
+    out = {}
+    for sid, rows in figures.items():
+        if here(sid):
+            continue
+        rows.sort()
+        end = now if sid in working else ended.get(sid, now)
+        at, total = rows[-1] if rows else (None, 0.0)
+        before = [usd for t, usd in rows if t < since]
+        wrong = ""
+        if end >= since:
+            age = int((end - at) // 60) if rows else 0
+            wrong = "no figure" if not rows else f"{age}m old" if age > late else ""
+        out[sid] = Away(total, max(total - (before[-1] if before else 0.0), 0.0), at, wrong)
+    return out
+
+
+def reads_low(away):
+    """`, reads low: <who>` when a figure in away is old or missing, else ""."""
+    who = [f"{sid} {a.wrong}" for sid, a in sorted(away.items()) if a.wrong]
+    return ", reads low: " + ", ".join(who) if who else ""
+
+
 def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop_usd=None, cost=None,
                job=driver_job, now=None, idle=30, meter_minutes=None, attribute=None, bands=None,
-               lease=parent_lease):
+               lease=parent_lease, since=0, here=transcripts_here, late=45):
     """One pass over the parents: {parent id: (item path, its Seen)}. lease, given a
     parent id and whether to fetch, reads its lease on origin; liveness, this machine's registry, names
     WAITING only. attribute, given
     the drivers' sessions, returns (the batch's dollars, everyone's) for the METER line;
-    bands, (target, margin) in dollars, adds the band those dollars stand in."""
-    waits, sessions = set(), set()
+    bands, (target, margin) in dollars, adds the band those dollars stand in.
+    since, here and late are away_spend's, for the drivers on other boxes."""
+    waits, sessions, logs = set(), set(), []
     fetched = False  # one origin fetch per pass; the lease reads after it share the tip
     now = time.time() if now is None else now
     sidlive.reread()  # sidlive caches the registry per process; each pass reads it fresh
     for parent, (path, seen) in parents.items():
         done, sid, newest = False, "-", None
-        for line, facts in log_lines(path):
-            newest = utc(line) or newest
+        logs.append(card_lines(path))
+        for line, facts in logs[-1]:
+            if not SPENT.match(facts):  # the watch wrote it, not the driver
+                newest = utc(line) or newest
             if EVENT.match(facts):
                 seen.say(f"{parent} {line}")
             done = done or facts.startswith("status=done")
@@ -485,8 +581,18 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
         if word in ("lapsed", "free") and not seen.note(f"l1 {parent} {sid}"):
             seen.say(f"LAPSED {parent} {sid}")
     seens = [seen for _, seen in parents.values()]
+
+    @functools.cache
+    def away():
+        return away_spend(logs, since, now, here, late)
+
+    def whole():
+        """Every driver-session's dollars, its whole life's."""
+        logged = {sid: a.total for sid, a in away().items() if a.at}
+        priced = map(cost or live_cost, sorted(s for s in sessions if s[:8] not in logged))
+        return sum(c for c in priced if c is not None) + sum(logged.values())
     if stop_usd is not None and not any(l.startswith("STOP budget") for seen in seens for l in seen.lines):
-        total = sum(c for c in map(cost or live_cost, sorted(sessions)) if c is not None)
+        total = whole()
         if total >= stop_usd:
             line = f"STOP budget {total:.2f}"
             print(line, flush=True)
@@ -502,13 +608,16 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
     if meter_minutes is not None:
         last = max((int(m.group(1)) for seen in seens for m in map(METER.fullmatch, seen.lines) if m), default=None)
         if last is None or now - last >= meter_minutes * 60:
-            total = sum(c for c in map(cost or live_cost, sorted(sessions)) if c is not None)
-            line = time.strftime("METER %H:%MZ", time.gmtime(now)) + f" {total:.2f}"
+            line = time.strftime("METER %H:%MZ", time.gmtime(now)) + f" {whole():.2f}"
+            logged = sum(a.usd for a in away().values())
             if attribute:
-                mine, everyone = attribute(sessions)
+                mine, everyone = (usd + logged for usd in attribute(sessions))
                 line += f" batch {mine:.2f} others {everyone - mine:.2f}"
                 if bands:
                     line += f" band {band(mine, *bands)}"
+            low = reads_low(away())
+            if logged or low:
+                line += f" | logged elsewhere {logged:.2f}{low}"
             print(line, flush=True)
             for seen in seens:
                 seen.note(f"METER at {int(now)}")
@@ -598,13 +707,13 @@ def read_since(path, since, msgs):
                 claude_costing.add_usage(e, msgs)
 
 
-def window_spend(since, root=None):
+def window_spend(since, root=None, session=None):
     """{session id: (dollars, Fable's part)} spent since the epoch second, priced from
-    every transcript written since then."""
+    every transcript written since then, or from one session's."""
     root = root or projects_root()
-    r = glob.escape(root)
-    paths = (glob.glob(os.path.join(r, "*", "*.jsonl"))
-             + glob.glob(os.path.join(r, "*", "*", "subagents", "**", "*.jsonl"), recursive=True))
+    r, name = glob.escape(root), glob.escape(session) if session else "*"
+    paths = (glob.glob(os.path.join(r, "*", name + ".jsonl"))
+             + glob.glob(os.path.join(r, "*", name, "subagents", "**", "*.jsonl"), recursive=True))
     by = {}
     for path in paths:
         try:
@@ -630,20 +739,27 @@ def split_spend(spent, batch):
     return rows, sum(r[1] for r in rows if r[3]), sum(r[1] for r in rows)
 
 
-def spend_report(spent, batch, since, name=lambda sid: None):
+def spend_report(spent, batch, since, name=lambda sid: None, away=None):
     rows, mine, total = split_spend(spent, batch)
+    away = {sid: a for sid, a in (away or {}).items() if a.usd or a.wrong}
     out = [time.strftime("spend since %Y-%m-%dT%H:%MZ", time.gmtime(since))
            + f", priced from transcripts: ${total:.2f} in {len(rows)} sessions"]
     for sid, usd, fable, me in rows:
         out.append(f"  {sid[:8]}  ${usd:>8.2f}  fable ${fable:>7.2f}  {'batch' if me else 'other'}  {name(sid) or ''}".rstrip())
+    for sid, a in sorted(away.items(), key=lambda row: (-row[1].usd, row[0])):
+        usd = f"{a.usd:>8.2f}" if a.at else f"{'?':>8}"
+        said = time.strftime("logged %H:%MZ", time.gmtime(a.at)) if a.at else "elsewhere"
+        out.append(f"  {sid}  ${usd}  fable ${'?':>7}  batch  {said}{', ' + a.wrong if a.wrong else ''}")
+    logged = sum(a.usd for a in away.values())
+    mine, total = mine + logged, total + logged
     share = 100 * mine / total if total else 0.0
-    out.append(f"batch ${mine:.2f} of ${total:.2f} ({share:.0f}%) others ${total - mine:.2f}")
+    out.append(f"batch ${mine:.2f} of ${total:.2f} ({share:.0f}%) others ${total - mine:.2f}{reads_low(away)}")
     return out
 
 
 def driver_sessions(paths):
     """Every driver_session= the parents log, predecessors included."""
-    return {m.group(1) for path in paths for _, facts in log_lines(path) for m in [DRIVER.search(facts)] if m}
+    return {m.group(1) for path in paths for _, facts in card_lines(path) for m in [DRIVER.search(facts)] if m}
 
 
 def grind_logs():
@@ -1004,8 +1120,37 @@ def kept_plans(items, now):
     return out
 
 
-def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, renew=None):
-    """renew, given with parent, renews its lease: (lost, holder) as renew_lease."""
+def session_dollars(session):
+    """What a session on this box has spent, its agents included, or None with no transcript."""
+    return window_spend(0, session=session).get(session, (None, None))[0]
+
+
+def log_spent(parent, session):
+    """Log the session's running dollars on the parent, straight to origin. A log
+    that fails is tried again next pass, since no line says it was made."""
+    usd = session_dollars(session)
+    if usd is None:
+        return
+    try:
+        subprocess.run([WORK_ITEM, "log", "--origin", parent, f"spent={usd:.2f}usd"], text=True, capture_output=True,
+                       timeout=120, env=dict(os.environ, CLAUDE_CODE_SESSION_ID=session))
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def spent_due(log, session, now, every):
+    """True when the session's newest spent= line is every minutes old or missing, or,
+    once the parent is done, older than that."""
+    last = max((utc(line) or 0 for line, facts in log if SPENT.match(facts) and line.split()[1] == session[:8]),
+               default=None)
+    done = max((utc(line) or 0 for line, facts in log if facts.startswith("status=done")), default=None)
+    return last is None or (now - last >= every * 60 if done is None else last < done)
+
+
+def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, renew=None, session="", every=15,
+                spent=None):
+    """renew, given with parent, renews its lease: (lost, holder) as renew_lease.
+    spent, given with parent, logs session's dollars on it, called when spent_due."""
     for d in dirs:
         for path in sorted(glob.glob(os.path.join(glob.escape(d), "**", "agent-*.jsonl"), recursive=True)):
             try:
@@ -1025,8 +1170,8 @@ def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, re
         seen.say("STOP clock")
     if stop_usd is not None and cost is not None and cost >= stop_usd:
         seen.say("STOP budget")
-    done = False
-    for _, facts in log_lines(parent) if parent else []:
+    done, log = False, card_lines(parent) if parent else []
+    for _, facts in log:
         done = done or facts.startswith("status=done")
         if facts.startswith("wrap="):
             seen.say("WRAP")
@@ -1036,6 +1181,8 @@ def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, re
         lost, holder = renew()
         if lost:
             seen.say(f"LOST {holder}")
+    if parent and spent and spent_due(log, session, now, every):
+        spent()
 
 
 def minutes_of(name, what="minutes"):
@@ -1052,6 +1199,11 @@ def stall_minutes():
     return minutes_of("stall_minutes")
 
 
+def late_minutes():
+    """A logged figure's age past which it is called old: three of a driver's own steps."""
+    return 3 * minutes_of("spent_minutes")
+
+
 def loop(once, one_pass):
     """Passes until killed; the Monitor's timeout is what ends a watch."""
     every = interval(60)
@@ -1066,7 +1218,7 @@ def stopped(path, clock, now):
     """(exit code, line) for the stop check."""
     if clock is not None and now >= clock:
         return 1, "stopped: clock"
-    for line, facts in log_lines(path):
+    for line, facts in card_lines(path):
         if facts.startswith("stop="):
             return 1, f"stopped: {line}"
     return 0, "clear"
@@ -1074,7 +1226,7 @@ def stopped(path, clock, now):
 
 def wrapping(path):
     """(exit code, line) for the wrap-up check."""
-    for line, facts in log_lines(path):
+    for line, facts in card_lines(path):
         if facts.startswith(("wrap=", "stop=hard")):
             return 1, f"wrapping: {line}"
     return 0, "clear"
@@ -1174,8 +1326,11 @@ def main(argv):
     if a.cmd == "spend":
         since = epoch_arg(a.since)
         paths = [item_path(items_dir(), p) for p in a.parents]
+        for p in a.parents[:1]:
+            parent_lease(p)  # its fetch: card_lines reads origin's copy
         batch = set(a.session or [os.environ.get("CLAUDE_CODE_SESSION_ID") or "-"]) | driver_sessions(paths)
-        for line in spend_report(window_spend(since), batch, since, lambda sid: live_field(sid, "repo")):
+        away = away_spend(map(card_lines, paths), since, time.time(), late=late_minutes()) if paths else {}
+        for line in spend_report(window_spend(since), batch, since, lambda sid: live_field(sid, "repo"), away):
             print(line)
         return 0
     if a.cmd == "ratio":
@@ -1212,7 +1367,7 @@ def main(argv):
         items = items_dir()
         parents = {parent: (item_path(items, parent), Seen.of(parent)) for parent in a.parents}
         every = minutes_of("meter_minutes") if a.meter else None
-        attribute, bands = None, None
+        attribute, bands, since = None, None, 0
         if (a.target_usd is None) != (a.margin_usd is None):
             die("--target-usd and --margin-usd go together")
         if a.target_usd is not None:
@@ -1226,13 +1381,16 @@ def main(argv):
             own = set(a.session or [os.environ.get("CLAUDE_CODE_SESSION_ID") or "-"])
             attribute = lambda drivers: split_spend(window_spend(since), own | drivers)[1:]  # noqa: E731
         return loop(a.once, lambda: batch_pass(parents, a.pr_cap, stop_usd=a.stop_usd, idle=a.idle_minutes,
-                                               meter_minutes=every, attribute=attribute, bands=bands))
+                                               meter_minutes=every, attribute=attribute, bands=bands,
+                                               since=since, late=late_minutes()))
     minutes, seen = stall_minutes(), Seen.of(key(a.session, "session id"))
     parent = item_path(items_dir(), a.parent) if a.parent else None
     return loop(a.once, lambda: driver_pass(seen, agents_dirs(a.agents, a.session), minutes, a.clock,
                                             a.stop_usd, live_cost(a.session) if a.stop_usd is not None else None,
                                             time.time(), parent=parent,
-                                            renew=lambda: renew_lease(a.parent, a.session)))
+                                            renew=lambda: renew_lease(a.parent, a.session),
+                                            session=a.session, every=minutes_of("spent_minutes"),
+                                            spent=lambda: log_spent(a.parent, a.session)))
 
 
 if __name__ == "__main__":

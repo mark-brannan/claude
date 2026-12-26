@@ -9,7 +9,8 @@
 #                                                  the one item homed there: print
 #                                                  its id, creating it only if none
 #   work-item brief <id> [--points <n>] <text>|-   replace the brief, log `briefed`
-#   work-item log <id> <word>...                   append one log line
+#   work-item log [--origin] <id> <word>...        append one log line; --origin to
+#                                                  origin's copy, one push, no status=
 #   work-item claim <id>                           take it: `status=claimed`; a
 #                                                  grind item's is a lease on origin too
 #   work-item renew <id>                           renew this session's lease on a
@@ -55,6 +56,10 @@
 # WORK_ITEM_STALE_SECS (an hour) silent on the item; a GATE --
 # a write that cannot land, or is refused, exits non-zero (1 refused, 2 usage).
 # Writes are plain files in the state repo; the Stop hook commits and pushes.
+# `log --origin` is for a line another machine must read before this one's
+# next Stop: it is pushed onto origin's copy of the card and reaches this
+# tree with the next pull. Where origin has no such card, or cannot be
+# reached, the line is written here instead and stderr says so.
 #
 # A grind item -- a child (an item with a parent), the unit several machines
 # take from one queue (docs/distributed-grind.md §3), or a batch parent (one
@@ -412,6 +417,30 @@ class Lease:
         if o.rc:
             sys.stderr.write(f"work-item: {item_id}'s lease is not renewed: "
                              + (f"{o.was.holder} holds it\n" if o.was else "there is none; claim it again\n"))
+
+
+def log_on_origin(it, sid, line):
+    """True when the line landed on origin's copy of the card, in one push."""
+    try:
+        lease = Lease(it.id)
+        path = os.path.relpath(os.path.realpath(it.path), os.path.realpath(lease.repo))
+        done = lease.lib.Outcome
+
+        def decide(text):
+            if text is None:
+                return done(1, "no card", None), None, None
+            end = "" if text.endswith("\n") else "\n"
+            return (done(0, "logged", None), f"{text}{end}{iso(time.time())} {sid} {line}\n",
+                    f"{LABEL}: log {it.id} ({sid})")
+        try:
+            why = "" if lease.lib.publish(lease.repo, path, decide).rc == 0 else "origin has no such card"
+        except lease.lib.Unreachable as e:
+            why = str(e)
+    except Exit as e:
+        why = str(e)
+    if why:
+        sys.stderr.write(f"work-item: {it.id} logged here only, for the next Stop to push: {why}\n")
+    return not why
 
 
 def fold(path, cutoff=""):
@@ -938,7 +967,8 @@ def main(argv):
         sys.stderr.write("".join(l[4:] + "\n" for l in head[:head.index("#")]))
         return 2
     fetch = cmd == "lease" and args[:1] == ["--fetch"]
-    args = args[1:] if fetch else args
+    origin = cmd == "log" and args[:1] == ["--origin"]
+    args = args[1:] if fetch or origin else args
     it = Item(args[0] if args else "").need()
     args = args[1:]
     if cmd == "show":
@@ -985,6 +1015,10 @@ def main(argv):
         if to == "done" and not evidence:
             refuse("status=done needs evidence=<link>: the PR, commit, roll anchor or "
                    "decisions line that shows it")
+        if origin and to:
+            die("log --origin takes no status=: a status moves under this machine's lock")
+        if origin and log_on_origin(it, sid, line):
+            return 0
         it.lock()
         f = it.facts()
         if to:
