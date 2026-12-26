@@ -9,7 +9,7 @@ script can subtract them from what GitHub says the human did (dotfiles#553).
 A write is a verb in GH_WRITES (pr, issue, label, release, workflow, run and
 repo), `gh api` with a non-GET method (or fields, which make it a POST), and
 a `git push` that is not --dry-run, -n or --help. Everything else returns at
-once. `gh-agent`, by name or path, is read as `gh`.
+once. `gh` and `gh-agent` count by name or path.
 
 One line per write, in the state dir's metrics/gh-writes/<session>.jsonl:
     {"ts": "2026-01-01T00:00:00Z", "session_id": "...", "repo": "o/r",
@@ -238,8 +238,8 @@ def strip_prefix(toks, depth=0):
 
 
 def is_gh(word):
-    """`gh`, or `gh-agent` (bin/gh-agent, which runs gh) by name or path."""
-    return word == "gh" or os.path.basename(word) == "gh-agent"
+    """`gh` or `gh-agent` (bin/gh-agent, which runs gh), by name or path."""
+    return os.path.basename(word) in ("gh", "gh-agent")
 
 
 def flag_value(args, names):
