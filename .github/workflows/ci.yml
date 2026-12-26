@@ -101,7 +101,9 @@ jobs:
       # suite runs whatever fails, and bin/run-suites says how a red is named.
       - name: Test suites
         id: suites
-        run: python3 bin/run-suites -j 4 bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
+        run: |
+          shopt -s nullglob # hooks/ has no shell suite now; one added later still runs
+          python3 bin/run-suites -j 4 bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
 
   # Gherkin scenarios on pytest-bdd: features/<hook>.feature, each scenario a
   # row of hooks/<hook>-requirements.md's acceptance table, driven by
