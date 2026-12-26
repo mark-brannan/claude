@@ -7,9 +7,11 @@ state repo's metrics/hook-errors/, sharded by session like the other metrics
 files, and hooks/session-start-hook-errors.py and bin/self-check read it back.
 The one home for the writer (claude#241); every ported hook calls trace().
 
-Row: {"ts", "hook", "event", "session_id", "stage", "error"}.
+Row: {"ts", "hook", "event", "session_id", "stage", "error", "host"}. The state
+repo is shared, so host says whose error it is; a row from before it has none.
 """
 import os
+import socket
 import sys
 import time
 
@@ -19,6 +21,10 @@ import when
 
 SUBDIR = "metrics/hook-errors"
 ERROR_MAX = 500
+
+
+def this_host():
+    return socket.gethostname().split(".")[0]
 
 
 def _seen(path, hook, stage, error):
@@ -40,7 +46,7 @@ def trace(hook, stage, err, session_id="", event="", once=False, state_dir=None)
     sid = str(session_id or os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
     error = f"{type(err).__name__}: {err}"[:ERROR_MAX]
     row = {"ts": when.stamp(), "hook": hook, "event": event, "session_id": sid,
-           "stage": stage, "error": error}
+           "stage": stage, "error": error, "host": this_host()}
     line = jsonl.dumps(row)
     try:
         sd = state_dir or state.state_dir()

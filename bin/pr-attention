@@ -106,14 +106,25 @@ def gh(*args, raw=False, timeout=90):
     return None if p.returncode else p.stdout if raw else p.stdout.decode("utf-8", "replace")
 
 
+def only_checks_refused(errors):
+    """True when every error is GitHub refusing this token one check run, as it
+    does in a private repo; the node comes back null and the rest is whole."""
+    return bool(errors) and all(e.get("type") == "FORBIDDEN" and "statusCheckRollup" in (e.get("path") or []) for e in errors)
+
+
 def graphql(query, **v):
     args = ["api", "graphql", "-f", f"query={query}"]
     for k, x in v.items():
         args += ["-F" if isinstance(x, int) else "-f", f"{k}={x}"] if x is not None else []
-    out = gh(*args)
-    if out is None:
-        raise RuntimeError("GitHub refused a GraphQL read")
-    return json.loads(out)["data"]
+    p = subprocess.run(["gh", *args], capture_output=True, timeout=90)  # gh exits 1 on any error, the data still on stdout
+    try:
+        got = json.loads(p.stdout)
+    except ValueError:
+        got = {}
+    if got.get("data") and (not p.returncode or only_checks_refused(got.get("errors"))):
+        return got["data"]
+    why = "; ".join(dict.fromkeys(str(e.get("message")) for e in got.get("errors") or [])) or p.stderr.decode("utf-8", "replace").strip()
+    raise RuntimeError(f"GitHub refused a GraphQL read: {why[:300] or 'no reason given'}")
 
 
 def search(q):
@@ -137,17 +148,25 @@ def by_owner(node, owner):
         and not SIGNED.search(node.get("body") or "")
 
 
+def checks(pr):
+    """(the head's rollup, its checks GitHub served, how many it refused)."""
+    roll = ((pr["commits"]["nodes"] or [{}])[0].get("commit") or {}).get("statusCheckRollup") or {}
+    nodes = (roll.get("contexts") or {}).get("nodes") or []
+    read = [c for c in nodes if c]
+    return roll, read, len(nodes) - len(read)
+
+
 def finished(pr):
     """Open, and nothing on it is an agent's to do: what is left is the owner's."""
     if pr["isDraft"] or pr["isCrossRepository"] or pr["mergeable"] == "CONFLICTING":
         return False
-    roll = ((pr["commits"]["nodes"] or [{}])[0].get("commit") or {}).get("statusCheckRollup") or {}
+    roll, read, refused = checks(pr)
     if roll.get("state") in ("PENDING", "EXPECTED"):
         return False
-    bad = [c.get("name") or c.get("context") or "" for c in (roll.get("contexts") or {}).get("nodes") or []
+    bad = [c.get("name") or c.get("context") or "" for c in read
            if (c.get("conclusion") or c.get("state")) in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED")]
     if roll.get("state") in ("FAILURE", "ERROR") and not (
-            bad and all(prt.LABEL_GUARDS.search(f"check failing: {b}") for b in bad)):
+            bad and not refused and all(prt.LABEL_GUARDS.search(f"check failing: {b}") for b in bad)):
         return False
     first = [(t["comments"]["nodes"] or [{}])[0] for t in pr["reviewThreads"]["nodes"] if not t["isResolved"]]
     return all(not prt.is_bot(c.get("author")) or prt.JUDGMENT.search(c.get("body") or "") for c in first)
@@ -364,6 +383,9 @@ def gather(want, words, pictured=PICTURES, by_rule=True):
     pr = graphql(DETAIL, o=owner, r=name, n=n)["repository"]["pullRequest"]
     repo, unread = f"{owner}/{name}", []
     paths = [f["path"] for f in pr["files"]["nodes"]]
+    refused = checks(pr)[2]
+    if refused:
+        unread.append(f"{refused} of the PR's checks (GitHub refused them)")
 
     def cut(what, text):
         if len(text) > CAPS[what]:
