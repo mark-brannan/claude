@@ -56,7 +56,7 @@ whatever it says.
 ## Steps
 
 1. **Resolve the one target** as Step 1 of `arete-check` does, and read every
-   touched file whole. Add the repo's rules files (`CLAUDE.md`, a `rules/`
+   touched file whole. Add the repo's rules files (`CLAUDE.md`, `AGENTS.md`, a `rules/`
    directory) and, for a PR, the code it calls and is called by, as far as a
    `grep` for each new name reaches.
 
