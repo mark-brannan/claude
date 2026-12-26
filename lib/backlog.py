@@ -1,24 +1,43 @@
-"""The board's cards as HTML, read from the board through work-item list each
-time; nothing is stored. One renderer for every page that shows them:
-metrics-dashboard's tab, bin/cards-page, and any local server that shells out
-to it.
+"""The backlog as HTML and as text: the board's cards, read through work-item
+list each time, against the grades the last survey saved (lib/grades.py).
+Nothing here starts an agent. One renderer for every page that shows them:
+metrics-dashboard's tab, bin/backlog, and any local server that shells out to
+it.
 
-The page answers three questions, in this order: what is waiting on a
-decision, what is waiting on a pair of hands, and what the agent has queued.
-A card shows what its brief says, not only its title: the question, what
-happens if nobody answers, by when, how long it takes. A link is never the
-title: each one is listed under its card with what it points at (a pull
-request, an issue, a named document, a session checkpoint), in the words the
-card's writer gave it."""
+The page opens on what the agent's queue would cost, then answers three
+questions, in this order: what is waiting on a decision, what is waiting on a
+pair of hands, and what the agent has queued. A card shows what its brief
+says, not only its title: the question, what happens if nobody answers, by
+when, how long it takes. A link is never the title: each one is listed under
+its card with what it points at (a pull request, an issue, a named document, a
+session checkpoint), in the words the card's writer gave it.
+
+A price is a range because a worker session's cost is measured two ways that
+disagree: spend per merged PR, and what finished agent cards cost. A card
+nobody sized is priced by its own dollar estimate, or counted as unpriced."""
 import datetime as dt
 import html
+import json
+import os
 import re
+import sqlite3
+import statistics
+import subprocess
+import sys
+from dataclasses import dataclass, field
+
+import agent_est
+import grades as grade_store
 
 # (owner, label). The label shows the owner as it is written in code beside it.
 SECTIONS = (("human-ruling", "Agora queue"), ("human-click", "Click work"), ("agent", "Agent's work"))
 OWNERS = {o for o, _ in SECTIONS}
 ASK_CAP = 260      # characters of a card's question shown
 OPEN_ROWS = 12     # cards a band shows before the rest fold under "N more"
+RATE_DAYS = 28     # the window a worker session's cost is measured over
+# (grade, label, whether an agent's dollars would go there)
+GRADES = (("green", "Ready for an agent", True), ("amber", "Needs one answer first", True),
+          ("red", "Yours, not an agent's", False), ("dead", "Dead, to sweep", False), ("", "Not graded", True))
 
 # Labels a brief's writer puts before a field (skills/card-write). Matched at
 # a word start; a field runs to the next label.
@@ -31,7 +50,6 @@ _URL = re.compile(r"https?://[^\s)>\]]+")
 _GH = re.compile(r"https://github\.com/([\w.-]+)/([\w.-]+)/(issues|pull)/(\d+)")
 _BLOB = re.compile(r"https://github\.com/[\w.-]+/([\w.-]+)/(?:blob|tree)/[^/]+/([^#?]+)")
 _EST = re.compile(r"~?\s*([0-9]+(?:\.[0-9]+)?)\s*(min|h|hr|hours?)\b")
-_USD = re.compile(r"\bEstimate \$([0-9]+(?:\.[0-9]+)?)|\ballocation=\$?([0-9]+(?:\.[0-9]+)?)")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _PICKUP = re.compile(r"\bsession [0-9a-f]{8}\b")
 
@@ -65,6 +83,7 @@ CSS = (".cards{max-width:68rem;font-size:14px;line-height:1.5}"
        ".cards th{font-weight:normal;color:var(--muted,#888);text-align:right;padding:2px 10px;border-bottom:1px solid var(--grid,#2c2f36)}"
        ".cards td{padding:2px 10px;text-align:right;color:var(--ink2,#bbb)}.cards th:first-child,.cards td:first-child{text-align:left;color:var(--ink,#ddd)}"
        ".cards ul.q{margin:.2rem 0 .7rem;padding-left:1.2rem}.cards ul.q li{margin:.15rem 0}"
+       ".cards .in{margin-left:1.2rem}"
        ".cards .dim{color:var(--muted,#777);font-size:12px}.cards code{font-size:12px}")
 
 
@@ -180,7 +199,7 @@ def parse(rows):
             lead = lead[len(title):].strip(" :—-")
         links = _links(brief)
         est = _EST.search(fields.get("est", ""))
-        usd = _USD.search(brief)
+        usd = agent_est.BRIEF_RE.search(brief)
         until = _plain(fields.get("until", ""), 80)
         due = _DATE.search(until)
         try:
@@ -195,7 +214,7 @@ def parse(rows):
             "title": title, "ask": _plain(fields.get("decide", ""), ASK_CAP) or _plain(lead, ASK_CAP),
             "links": links, "link": links[0]["url"] if links else "",
             "est": f"{est.group(1)} {est.group(2)}" if est else "",
-            "usd": float(usd.group(1) or usd.group(2)) if usd else None,
+            "usd": float(usd.group(1)) if usd else None,
             "until": until, "due": due.group(0) if due else "", "waiting": f[1] != "agent" and _waiting(brief),
             "recommend": _plain(fields.get("recommend", ""), 300), "default": _plain(fields.get("default", ""), 300),
             "undo": _plain(fields.get("undo", ""), 200), "risk": _plain(fields.get("risk", ""), 200),
@@ -204,19 +223,116 @@ def parse(rows):
             "model": _plain(fields.get("model", "")).split(" ")[0].strip(".,").lower(),
             "effort": _plain(fields.get("effort", "")).split(" ")[0].strip(".,").lower(),
             "pickup": f[1] == "agent" and bool(_PICKUP.search(title)),
+            "grade": "", "sessions": None, "what": "", "touched": False, "parent": "", "parent_title": "",
         })
     return out
 
 
+@dataclass
+class Board:
+    """What a page is drawn from. rate: a worker session's (low, high) dollars,
+    None when unmeasured. github: the last survey's grade of each issue and PR
+    still open that no card carries."""
+    cards: list
+    err: str | None = None
+    rate: tuple | None = None
+    github: list = field(default_factory=list)
+
+
+def grade(cards, known):
+    """Set each agent card's grade, its share of the unit's size, and whether
+    the card was touched after it was graded."""
+    for c in cards:
+        g = known.get(c["id"]) if c["owner"] == "agent" else None
+        if g:
+            c.update(grade=g["grade"], sessions=g["sessions"], what=g["what"], touched=c["updated"] > g["at"], graded=g["at"])
+
+
+def _read_items(cards):
+    """Each agent card's parent and logged estimate, from its item file. A
+    parent with open children keeps no price of its own: theirs is its price."""
+    import state
+    d = state.items_dir()
+    def text(i):
+        try:
+            with open(os.path.join(d, i + ".md"), encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return ""
+    titles = {}
+    for c in cards:
+        if c["owner"] != "agent":
+            continue
+        log = text(c["id"]).partition("\n## Log\n")[2]
+        up = re.findall(r"\bparent=([0-9a-f]+)", log)
+        if up:
+            c["parent"] = up[-1]
+            if up[-1] not in titles:
+                head = next((ln[2:] for ln in text(up[-1]).splitlines() if ln.startswith("# ")), "")
+                titles[up[-1]] = _plain(head, 100) or up[-1]
+            c["parent_title"] = titles[up[-1]]
+        est = agent_est.ESTIMATE_RE.findall(log)
+        if est:
+            c["usd"] = float(est[-1])
+    for c in cards:
+        if c["id"] in titles:
+            c["usd"] = None
+
+
+def session_rate():
+    """A worker session's (low, high) dollars over RATE_DAYS: spend per merged
+    PR, and the mean of the finished agent cards with a measured cost. Either
+    alone when the other is unmeasured; None with neither."""
+    out = []
+    try:
+        tool = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "bin", "spend")
+        r = subprocess.run([sys.executable, tool, "--since", f"{RATE_DAYS}d", "--by", "pr", "--json"],
+                           capture_output=True, text=True, timeout=30)
+        merged = [v["cost"] for v in json.loads(r.stdout)["pr"].values() if v["state"] == "MERGED"]
+        out += [statistics.mean(merged)] if merged else []
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        pass
+    db = agent_est.default_db()
+    if db and os.path.exists(db):
+        cx = sqlite3.connect(db)
+        try:
+            done = [c["actual_usd"] for c in agent_est.measured(cx, RATE_DAYS) if c["kind"] == "child" and agent_est.counts(c)]
+            out += [statistics.mean(done)] if len(done) >= agent_est.TRUST_N else []
+        except sqlite3.Error:
+            pass
+        finally:
+            cx.close()
+    return (min(out), max(out)) if out else None
+
+
+def _open_github(known):
+    """The graded issues and PRs no card carries, less those GitHub has closed
+    as of the metrics db's last refresh."""
+    shut, db = set(), agent_est.default_db()
+    if db and os.path.exists(db):
+        cx = sqlite3.connect(db)
+        try:
+            shut = {f"{r}#{n}" for r, n in cx.execute("select repo, number from gh_items where state != 'OPEN'")}
+        except sqlite3.Error:
+            pass
+        finally:
+            cx.close()
+    return [{"id": i, **g} for i, g in known.items() if "#" in i and not g["carried"] and i not in shut]
+
+
 def load(repo=None):
-    """(cards, err) from the live board; repo keeps only cards homed there."""
+    """The live board, graded and priced; repo keeps only what is homed there."""
     import state
     rows, err = state.item_rows()
-    cards = parse(rows)
+    cards, known = parse(rows), grade_store.load()
+    grade(cards, known)
+    _read_items(cards)
+    gh = _open_github(known)
     if repo:
         want = repo.rsplit("/", 1)[-1].lower()
         cards = [c for c in cards if _group(c).lower() == want]
-    return cards, err
+        gh = [g for g in gh if g["id"].partition("#")[0].rsplit("/", 1)[-1].lower() == want]
+    return Board(cards, err, session_rate(), gh)
 
 
 def _group(c):
@@ -278,54 +394,154 @@ def _quick_first(c):
     return (m is None, m or 0, c["made"])
 
 
-def _agent(cs, now, open_groups):
-    """The agent's lane: a table of what is queued where, then each repo's
-    cards one line apiece, folded; session pickups are counted apart."""
+def _cost(cs, rate):
+    """(low, high, cards with no price)."""
+    lo = hi = none = 0
+    for c in cs:
+        if c["sessions"] is not None and rate:
+            lo, hi = lo + c["sessions"] * rate[0], hi + c["sessions"] * rate[1]
+        elif c["usd"]:
+            lo, hi = lo + c["usd"], hi + c["usd"]
+        else:
+            none += 1
+    return lo, hi, none
+
+
+def _usd(lo, hi):
+    if not hi:
+        return "–"
+    lo, hi = (f"${v:,.2f}" if hi < 20 else f"${v:,.0f}" for v in (lo, hi))
+    return lo if lo == hi else f"{lo}–{hi}"
+
+
+def summary(b):
+    """One row per grade over the agent's cards: (grade, label, cards,
+    sessions, cost, unpriced, touched since graded). The page and the terminal
+    show the same rows."""
+    agent, out = [c for c in b.cards if c["owner"] == "agent"], []
+    for g, label, priced in GRADES:
+        cs = [c for c in agent if c["grade"] == g]
+        lo, hi, none = _cost(cs, b.rate) if priced else (0, 0, 0)
+        out.append((g, label, len(cs), sum(c["sessions"] or 0 for c in cs), _usd(lo, hi), none, sum(c["touched"] for c in cs)))
+    return out
+
+
+def _basis(b):
+    """How the prices were made, one sentence each."""
+    ats = sorted({c["graded"][:10] for c in b.cards if c.get("graded")})
+    when_ = f"Graded {ats[0]}." if len(ats) == 1 else f"Graded {ats[0]} to {ats[-1]}." if ats else "No survey has been saved."
+    price = (f"A worker session is priced at {_usd(*b.rate)}, measured over {RATE_DAYS} days: spend per merged PR, "
+             "and the mean cost of a finished agent card." if b.rate else "No price per session could be measured.")
+    return f"{when_} {price} Session sizes are the survey's guesses; a card nobody sized counts at its own estimate, if it has one."
+
+
+def _github_line(b):
+    if not b.github:
+        return ""
+    n = {g: [i for i in b.github if i["grade"] == g] for g, _, _ in GRADES}
+    s = sum(i["sessions"] or 0 for i in n["green"])
+    cost = f", {_usd(s * b.rate[0], s * b.rate[1])}" if b.rate else ""
+    return (f"GitHub issues and PRs, not added above because some are the same work as a card: {len(n['green'])} ready "
+            f"(~{s:.0f} sessions{cost}), {len(n['amber'])} need an answer, {len(n['red'])} yours, {len(n['dead'])} dead.")
+
+
+def text(b):
+    """The summary for a terminal."""
+    rows = [("", "cards", "sessions", "cost", "no price", "changed since")]
+    for g, label, n, s, cost, none, touched in summary(b):
+        rows.append((label, str(n), f"~{s:.0f}" if s else "–", cost, str(none or "–"), str(touched or "–")))
+    w = [max(len(r[i]) for r in rows) for i in range(6)]
+    out = ["  ".join([r[0].ljust(w[0])] + [r[i].rjust(w[i]) for i in range(1, 6)]) for r in rows]
+    return "\n".join(out + ["", _basis(b)] + ([_github_line(b)] if b.github else []))
+
+
+def _summary_html(b):
     e = html.escape
+    trs = "".join(f'<tr><td>{f"""<a href="#backlog-{g or 'ungraded'}">{e(label)}</a>""" if n else e(label)}</td><td>{n}</td>'
+                  f'<td>{f"~{s:.0f}" if s else ""}</td><td><b>{cost}</b></td><td>{none or ""}</td><td>{touched or ""}</td></tr>'
+                  for g, label, n, s, cost, none, touched in summary(b))
+    gh = _github_line(b)
+    return ('<h2>What the agent\'s queue would cost</h2><table><tr><th></th><th>cards</th><th>worker sessions</th><th>cost</th>'
+            f'<th>no price</th><th>changed since graded</th></tr>{trs}</table><p class=why>{e(_basis(b))}</p>'
+            + (f"<p class=why>{e(gh)}</p>" if gh else ""))
+
+
+def _line(c, now, rate, grade_=True):
+    """An agent card on one line. Under its unit's heading (grade_ off) the
+    heading carries the grade and the price."""
+    e = html.escape
+    lo, hi, none = _cost([c], rate)
+    label = next(lb for g, lb, _ in GRADES if g == c["grade"]).lower()
+    bits = [b for b in (label if grade_ else "", "" if none or c["grade"] in ("red", "dead") or not grade_ and c["what"] else _usd(lo, hi),
+                        " ".join(x for x in (c["model"], c["effort"]) if x), _age(c["made"], now),
+                        "changed since graded" if c["touched"] else "", "blocked" if c["status"] == "blocked" else "",
+                        "session pickup" if c["pickup"] else "") if b]
+    links = " · ".join(f'<a href="{e(k["url"])}" title="{e(k["kind"])}">{e(k["name"])}</a>' for k in c["links"][:3])
+    return f'<li title="{e(c["id"])}">{e(c["title"])} <span class=dim>{e(" · ".join(bits))}</span> {links}</li>'
+
+
+def _fold(head, n, body, open_=False):
+    return (f'<details{" open" if open_ else ""}><summary>{html.escape(head)} <span class=n>{html.escape(n)}</span></summary>{body}</details>')
+
+
+def _count(cs, rate):
+    lo, hi, _ = _cost([c for c in cs if c["grade"] not in ("red", "dead")], rate)
+    return f"{len(cs)} card{'s' if len(cs) != 1 else ''}" + (f" · {_usd(lo, hi)}" if hi else "")
+
+
+def _agent(b, now, open_groups):
+    """The agent's lane three ways, each folded to its cards: by grade, under
+    the work, question or reason the survey gave; by repo; by parent."""
+    e, order = html.escape, [g for g, _, _ in GRADES]
+    cs = [c for c in b.cards if c["owner"] == "agent"]
     if not cs:
         return "<p class=dim>None.</p>"
-    groups = {}
-    for c in cs:
-        groups.setdefault(_group(c), []).append(c)
-    ranked = sorted(groups.items(), key=lambda kv: (-sum(not c["pickup"] for c in kv[1]), kv[0]))
+    cs = sorted(cs, key=lambda c: c["made"], reverse=True)
+    def group(rows, key):
+        out = {}
+        for c in rows:
+            out.setdefault(key(c), []).append(c)
+        return out
+    def ul(rows, grade_=True):
+        return f'<ul class=q>{"".join(_line(c, now, b.rate, grade_) for c in rows)}</ul>'
+    parts = ["<h3>By grade</h3>"]
+    for g, label, _ in GRADES:
+        mine = [c for c in cs if c["grade"] == g]
+        if not mine:
+            continue
+        units = sorted(group(mine, lambda c: c["what"]).items(), key=lambda kv: -len(kv[1]))
+        body = "".join(_fold(what, _count(rows, b.rate), ul(rows, False)) if what else ul(rows, False) for what, rows in units)
+        parts.append(_fold(label, _count(mine, b.rate), f'<div class=in id="backlog-{g or "ungraded"}">{body}</div>'))
+    parts.append("<h3>By repo</h3>")
+    ranked = sorted(group(cs, _group).items(), key=lambda kv: (-sum(c["grade"] != "dead" for c in kv[1]), kv[0]))
     trs = []
-    for g, gs in ranked:
-        work = [c for c in gs if not c["pickup"]]
-        usd = sum(c["usd"] or 0 for c in work)
-        oldest = max((_days(c["made"], now) or 0 for c in gs), default=0)
-        trs.append(f"<tr><td>{e(g)}</td><td>{len(work)}</td><td>{len(gs) - len(work) or ''}</td>"
-                   f"<td>{sum(c['status'] == 'blocked' for c in gs) or ''}</td>"
-                   f"<td>{f'${usd:,.0f}' if usd else ''}</td><td>{oldest} d</td></tr>")
-    parts = ["<table><tr><th>repo</th><th>work cards</th><th>session pickups</th><th>blocked</th>"
-             f"<th>estimated</th><th>oldest</th></tr>{''.join(trs)}</table>"]
-    for i, (g, gs) in enumerate(ranked):
-        gs.sort(key=lambda c: c["made"], reverse=True)
-        gs.sort(key=lambda c: (c["pickup"], c["status"] == "blocked"))
-        li = []
-        for c in gs:
-            bits = [b for b in (" ".join(x for x in (c["model"], c["effort"]) if x),
-                                f'${c["usd"]:,.2f}' if c["usd"] else "", _age(c["made"], now),
-                                "blocked" if c["status"] == "blocked" else "",
-                                "session pickup" if c["pickup"] else "") if b]
-            links = " · ".join(f'<a href="{e(k["url"])}" title="{e(k["kind"])}">{e(k["name"])}</a>' for k in c["links"][:3])
-            li.append(f'<li title="{e(c["id"])}">{e(c["title"])} <span class=dim>{e(" · ".join(bits))}</span> {links}</li>')
-        n_work = sum(not c["pickup"] for c in gs)
-        parts.append(f'<details{" open" if i < open_groups else ""}><summary>{e(g)} <span class=n>{n_work} work'
-                     f'{f", {len(gs) - n_work} pickups" if len(gs) > n_work else ""}</span></summary>'
-                     f'<ul class=q>{"".join(li)}</ul></details>')
+    for name, gs in ranked:
+        green = [c for c in gs if c["grade"] == "green"]
+        trs.append(f"<tr><td>{e(name)}</td>" + "".join(f"<td>{sum(c['grade'] == g for c in gs) or ''}</td>" for g in order)
+                   + f"<td>{_usd(*_cost(green, b.rate)[:2]) if green else ''}</td><td>{max(_days(c['made'], now) or 0 for c in gs)} d</td></tr>")
+    parts.append("<table><tr><th>repo</th><th>ready</th><th>needs an answer</th><th>yours</th><th>dead</th><th>not graded</th>"
+                 f"<th>cost of the ready</th><th>oldest</th></tr>{''.join(trs)}</table>")
+    for i, (name, gs) in enumerate(ranked):
+        gs = sorted(gs, key=lambda c: order.index(c["grade"]) if c["grade"] else 0.5)  # an ungraded card may be ready
+        parts.append(_fold(name, _count(gs, b.rate), ul(gs), i < open_groups))
+    under = group([c for c in cs if c["parent"]], lambda c: c["parent"])
+    if under:
+        parts.append(f"<h3>By parent</h3><p class=why>{sum(map(len, under.values()))} of these cards came from a larger piece of work.</p>")
+        for _, gs in sorted(under.items(), key=lambda kv: -sum(c["grade"] != "dead" for c in kv[1])):
+            parts.append(_fold(gs[0]["parent_title"], _count(gs, b.rate), ul(gs)))
     return "".join(parts)
 
 
-def fragment(cards, open_groups=None, now=None):
-    """The cards as one <div class=cards>: a count strip, then a section per
-    owner. The user's two sections are bands by what can be done now, each
-    card a block that carries its question; the agent's is a table and one
-    line per card. open_groups: how many of the agent's repos start unfolded
+def fragment(b, open_groups=None, now=None):
+    """The backlog as one <div class=cards>: a count strip, what the agent's
+    queue would cost, then a section per owner. The user's two sections are bands by what can be done now, each
+    card a block that carries its question; the agent's is one line per card,
+    folded by grade, repo and parent. open_groups: how many of the agent's repos start unfolded
     (default none)."""
     now = now or dt.datetime.now(dt.timezone.utc)
     today = now.strftime("%Y-%m-%d")
     e = html.escape
-    by = {o: [c for c in cards if c["owner"] == o] for o in OWNERS}
+    by = {o: [c for c in b.cards if c["owner"] == o] for o in OWNERS}
 
     def bands(cs):
         live = [c for c in cs if c["status"] != "blocked"]
@@ -339,9 +555,9 @@ def fragment(cards, open_groups=None, now=None):
              (sum(c["due"] != "" and c["due"] <= today for c in both), "past the date they name"),
              (sum((_minutes(c["est"]) or 99) <= 5 for c in both), "estimated at 5 min or less"),
              (f'{max((_days(c["made"], now) or 0 for c in r_now), default=0)} d', "oldest open decision"),
-             (sum(not c["pickup"] for c in by["agent"]), "cards queued for the agent"))
+             (summary(b)[0][4], f"to run the {summary(b)[0][2]} cards ready for an agent"))
     parts = [f"<style>{CSS}</style><div class=cards><div class=sum>"
-             + "".join(f"<div><b>{v}</b><span>{e(k)}</span></div>" for v, k in tiles) + "</div>"]
+             + "".join(f"<div><b>{v}</b><span>{e(k)}</span></div>" for v, k in tiles) + "</div>", _summary_html(b)]
     later, park = "Each waits on the date or the issue its `until` names.", "Blocked or deferred; nothing to do until that lifts."
     for owner, label in SECTIONS:
         parts.append(f'<h2>{e(label)} (<code>{owner}</code>) <span class=n>{len(by[owner])}</span></h2>')
@@ -360,19 +576,19 @@ def fragment(cards, open_groups=None, now=None):
                     + _band("Waiting", later, k_later, now, today, wait, 0)
                     + _band("Parked", park, k_park, now, today, rows, 0))
         else:
-            body = _agent(by["agent"], now, open_groups or 0)
+            body = _agent(b, now, open_groups or 0)
         parts.append(body or "<p class=dim>None.</p>")
     parts.append("</div>")
     return "".join(parts)
 
 
-def page(cards, title="Cards", err=None, refresh=None):
+def page(b, title="Backlog", refresh=None):
     """A whole dark page around fragment(); refresh in seconds adds a reload."""
     stamp = dt.datetime.now().strftime("%H:%M")
     meta = f'<meta http-equiv="refresh" content="{int(refresh)}">' if refresh else ""
-    note = f'<p style="color:#e0a050">Board not read: {html.escape(err)}</p>' if err else ""
+    note = f'<p style="color:#e0a050">Board not read: {html.escape(b.err)}</p>' if b.err else ""
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">{meta}'
             f'<meta name="viewport" content="width=device-width,initial-scale=1"><title>{html.escape(title)}</title>'
             '<style>body{background:#14161a;color:#ddd;font:15px/1.6 system-ui;margin:1.5rem}'
             'h1{font-weight:500;font-size:20px;margin:0}.top{color:#888;font-size:13px}</style></head><body>'
-            f'<h1>{html.escape(title)}</h1><div class=top>the board as of {stamp}</div>{note}{fragment(cards)}</body></html>')
+            f'<h1>{html.escape(title)}</h1><div class=top>the board as of {stamp}</div>{note}{fragment(b)}</body></html>')

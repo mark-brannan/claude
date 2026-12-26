@@ -146,6 +146,14 @@ class DashboardFixture(unittest.TestCase):
         cx.execute("insert or replace into meta values ('gh_refreshed_at', '2026-01-01T00:00:00Z')")
         # Pencil calls as metrics-db reads them off a decisions branch: three now, one in the 28 days before.
         cx.executemany("insert into pencil values (?, 'acme/widgets', 'a call')", [(day(1),), (day(2),), (day(3),), (day(40),)])
+        # Three dialogs by hand this week (5.5 h), one before; a question and one nobody settled are left out.
+        cx.executemany("insert into dialogs values (?, ?, ?, 's', null, 'alpha', 'Bash', ?, 'guard-a', ?, ?)", [
+            ("c1", day(1), day(1), 0, 3600, "hand"), ("c2", day(1), day(1), 0, 7200, "hand"), ("c3", day(2), day(2), 0, 9000, "hand"),
+            ("c4", day(9), day(9), 0, 60, "hand"), ("c5", day(1), day(1), 1, 9000, "hand"), ("c6", day(1), day(1), 0, 9000, "nobody")])
+        cx.executemany("insert into languette_verdicts values (?, ?, 's', 'Bash', 'deny', ?)",
+                       [(f"d{n}", day(1), f"guard-g{n % 6}") for n in range(12)])
+        cx.executemany("insert into dialogs_now values (?, 'alpha', ?, ?, ?)",
+                       [("stuck-one", day(1), "guard-<b>x", 0), ("asks-one", day(1), "no rule", 1)])
         # One heavy caller, one light, and spend nothing here made.
         cx.executemany("insert into gh_quota values (?, 'app', 'graphql', ?, 6550)", [(day(1), 5895), (day(2), 100)])
         cx.executemany("insert into gh_quota_use values (?, 'app', 'graphql', ?, ?, ?)",
@@ -183,6 +191,13 @@ class DashboardFixture(unittest.TestCase):
         self.assertIn("brief-child title", self.page)
         self.assertNotIn("guess-child title", self.page)  # unmeasured cards are counted, not listed
 
+    def test_stalls_count_what_a_person_answered(self):
+        self.assertEqual(self.tile("dialogs answered by hand, 7d"), "3")
+        self.assertEqual(self.tile("hours waited at them, 7d"), "5.5")
+        self.assertEqual(self.tile("sessions at a permission dialog, at build"), "1")
+        self.assertIn("guard-&lt;b&gt;x", self.page)
+        self.assertRegex(self.page, r"g0: 2\ng1: 2\ng2: 2\ng3: 2\nother: 4\ntotal: 12")
+
     def tile(self, label):
         m = re.search(r'<div class="tile"><b>([^<]*)</b><span>' + re.escape(label) + r"</span>", self.page)
         self.assertIsNotNone(m, f"no tile {label!r}")
@@ -210,7 +225,7 @@ class RenderTest(DashboardFixture):
         self.assertIn('class="good"', md.delta(3, 1, "up"))
 
     def test_github_api_names_the_share_used_and_the_dear_caller(self):
-        panel = self.page.split('id="p-api"')[1].split('id="p-cards"')[0]
+        panel = self.page.split('id="p-api"')[1].split('id="p-backlog"')[0]
         self.assertIn("<b>90%</b><span>highest share of an hourly budget, 7d", panel)
         self.assertIn("<b>9%</b><span>spent by something not seen on this machine", panel)
         self.assertIn('<td>greedy-tool</td><td>agent App, GraphQL</td><td class="num">10</td><td class="num">5,300</td><td class="num">530.0</td>',
