@@ -204,10 +204,25 @@ had to answer that should have been obvious to you: those are what long, tiring
 sessions are made of.
 
 **A question for me is short and beautiful.** Shorter wins, focused wins, most
-of all when many wait and any may be mundane. No more context: a wordy question
-I defer and ignore. Spend the extra effort making it clean and elegant.
+of all when many wait and any may be mundane. Outside an agora, questions come
+last in the message, in this form every time:
 
-> Should a click approve only the exact command shown? My pick: yes.
+> **Your call: 2**
+>
+> 1. Should the berth list hide boats under way? My pick: yes, they aren't
+>    berthed.
+> 2. Should old logs be deleted after a year? My pick: no, they cost nothing.
+
+A hard one comes alone: BLUF, then SBAR, a line each, ending on the question.
+
+> **Your call: 1**
+>
+> **A night run can stop with work half done.**\
+> S: The run reached its budget with three PRs open.\
+> B: The budget is a hard stop, by your choice.\
+> A: Finishing them costs about $6; restarting them costs about $15.\
+> R: Let open work finish, and start nothing new.\
+> Should a run finish what it has open?
 
 **At a sitting rung, shape a good stop:** landed, or mid-work with a clear
 pickup; untangle, don't push. Name the time once; never ask "want a break",
@@ -502,8 +517,9 @@ handle the mechanics unprompted.
   doesn't substitute.
 - A loop not worth a card is not worth telling me about.
 - **End with what remains, in one line, not a status bullet or observation.**
-  Work remaining → name it; a hand-off is mine to ask for. A decision or
-  click-work card → its link. Nothing else in a closing message.
+  Work remaining → name it; a hand-off is mine to ask for. A decision →
+  `Your call`, or its card's link. A click-work card → its link. Nothing else in
+  a closing message.
 - **The last word is mine.** A closing message opens nothing: no new question,
   doubt, hint or "one more thing" — the log's `## For next time` list before the
   close, or nowhere, never my head. When I reply after it, record my words
