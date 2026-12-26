@@ -1628,3 +1628,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t074833z
 - The wording check's names: lib/wording.py, config key wording, log folder metrics/wording/, bin/vale-install Undo: rename before merge ([#735](https://github.com/mark-brannan/claude/pull/735))
+
+### 20261226t074838z
+- The wording check reads each field of a request (default:, undo:) as its own paragraph, and reports overlapping four-noun matches as one Undo: delete FIELD in lib/wording.py ([#735](https://github.com/mark-brannan/claude/pull/735))
