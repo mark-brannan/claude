@@ -171,6 +171,7 @@ hooks/andon-halt.py
 hooks/no-update-branch.py
 hooks/spend-gate.py
 hooks/dispatch-room-gate.py
+hooks/md-format.py
 hooks/session-start-seed-refresh.py
 hooks/guard-add-repo.py
 hooks/gh-api-ruleset-allow.py
@@ -207,6 +208,7 @@ bin/npm-publish-bg
 bin/prt
 bin/pr-blockers
 bin/dispatch-room
+bin/md-format
 "
 
 # --- what is wholly owned by this installer -------------------------------

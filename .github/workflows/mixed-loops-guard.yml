@@ -11,7 +11,7 @@ name: Mixed loops guard
 # The standing order is the "Double-loop learning"
 # section of CLAUDE.md.
 #
-# Design set: every CLAUDE.md, rules/, docs/, hooks/*-requirements.md, any ADR path, and the curia
+# Design set: every CLAUDE.md and AGENTS.md, rules/, docs/, hooks/*-requirements.md, any ADR path, and the curia
 # and agora skills -- the loop-two artifacts. A row added to docs/jargon.md is
 # screened out: a local term's entry lands with the code that first uses it.
 # Implementation set: anything with a shebang (bin/), .jq and .py files, workflows,

@@ -129,6 +129,19 @@ jobs:
       - name: Every languette option in settings.json is defined by the plugin
         run: python3 bin/languette-options-check
 
+  # Every tracked .md is what mdformat would write (.mdformat.toml), so no
+  # review comments on how source wraps. Cost per push: one job, installing uv
+  # and the pinned mdformat, under a minute (estimated).
+  markdown:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: pipx install uv==0.13.6
+      - run: python3 bin/md-format --check
+      - run: python3 bin/md-format.test.py
+
   nonempty:
     permissions:
       contents: read
@@ -146,7 +159,7 @@ jobs:
     uses: mark-brannan/.github/.github/workflows/complexity.yml@main
 
   ci-gate:
-    needs: [shellcheck, seeded, tool-tests, features, languette-options, nonempty, pr-title]
+    needs: [shellcheck, seeded, tool-tests, features, languette-options, markdown, nonempty, pr-title]
     if: always()
     permissions: {}
     uses: mark-brannan/.github/.github/workflows/ci-gate.yml@main

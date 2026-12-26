@@ -69,6 +69,10 @@ class Rules(unittest.TestCase):
         for path in ("docs/jargon-rules.md", "docs/old/jargon.md", "CLAUDE.md"):
             self.assertEqual(run(modified(path, ["a"], ["a", row]) + IMPL)[0], [path], "only that one file is exempt")
 
+    def test_agents_md_is_design_at_any_depth(self):
+        for path in ("AGENTS.md", "web/AGENTS.md"):
+            self.assertEqual(run(modified(path, ["a"], ["b"]) + IMPL)[0], [path])
+
     def test_any_other_jargon_change_beside_code_is_a_mix(self):
         row = "| tide-gate | a | b | c |"
         for name, diff in {
