@@ -120,15 +120,15 @@ Every card: a title, and a brief that is one line — a link, the action in the
 imperative, distinctive enough for a later session to find. **The link is never
 optional** — a card nobody but its author can resolve is not a card; neither is
 an action that cannot be stated without private paths, hosts or ports. Its id is
-minted by `create` (epoch seconds then this session's eight hex, no separator)
-and printed; never type, edit or reuse one, and the brief carries none. Nor does
-it carry the title: `work-item list` draws the card line as `**title**: brief`,
-the facts, then `id:`, so a new card reads like a migrated one, whose brief
-holds the whole line. Name a card by it in a hand-off — "card
-1790836842077c62eb" is enough for the next session. Add `blocked: <dependency>`
-to the brief only when it is actually blocked. There is no list to place a card
-in and `work-item list` reads oldest first, so state urgency in the brief's own
-words; nothing ranks it.
+made with `card-id new` (epoch seconds, this session's eight hex, then four
+random hex, no separator); never type, edit or reuse one, and the brief carries
+none. Nor does it carry the title: `work-item list` draws the card line as
+`**title**: brief`, the facts, then `id:`, so a new card reads like a migrated
+one, whose brief holds the whole line. Name a card by it in a hand-off — "card
+179083684267be36257a62" is enough for the next session. Add
+`blocked: <dependency>` to the brief only when it is actually blocked. There is
+no list to place a card in and `work-item list` reads oldest first, so state
+urgency in the brief's own words; nothing ranks it.
 
 Three calls, and the item exists and is pickable. The caller makes the id
 (`card-id new`, the store never picks one); `create` writes the item `open`, and
