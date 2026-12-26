@@ -247,6 +247,38 @@ class SourcesTest(FixtureTest):
                                    " permission_requests order by ts"),
                          [("Bash", "auto", "git push"), ("Write", "auto", None)])
 
+    def test_dialogs_and_languettes_verdicts_outlive_their_sources(self):
+        now = time.time()
+        at = lambda ago: mdb.when.stamp(now - ago)
+        write_jsonl(self.fx.sd / "metrics" / "permission-requests" / "di" / "dialog-s.jsonl", [
+            {"ts": at(900), "session_id": "dialog-s", "cwd": "/w/alpha", "tool": "Bash", "input": {"command": "x"}},
+            {"ts": at(60), "session_id": "dialog-s", "cwd": "/w/alpha", "tool": "Bash", "input": {"command": "y"}}])
+        use = lambda ago, call, command: {"timestamp": at(ago), "message": {"content": [
+            {"type": "tool_use", "id": call, "name": "Bash", "input": {"command": command}}]}}
+        transcript = self.fx.projects / "-fixture-cwd" / "dialog-s.jsonl"
+        write_jsonl(transcript, [
+            use(900, "c1", "x"),
+            {"timestamp": at(600), "permissionDecision": {"source": "user_temporary"},
+             "message": {"content": [{"type": "tool_result", "tool_use_id": "c1"}]}},
+            use(60, "c2", "y")])  # still open: no row until it is settled
+        record = self.fx.home / ".local/state/languette/decisions.jsonl"
+        env = {"XDG_STATE_HOME": str(self.fx.home / ".local/state")}
+        verdict = lambda call, v, *guards: {"t": at(900), "session": "dialog-s", "tool": "Bash", "call": call, "verdict": v,
+                                            "findings": [{"guard": g, "decision": v} for g in guards]}
+        write_jsonl(record, [verdict("c1", "ask", "guard-a"), verdict("c0", "deny", "guard-b", "guard-c")])
+        self.build("--quiet", extra_env=env)
+        want = ([("c1", "alpha", "guard-a", 300.0, "hand")],
+                [("c0", "deny", "guard-b"), ("c0", "deny", "guard-c"), ("c1", "ask", "guard-a")])
+        got = lambda: (self.fx.q("select call, project, cause, wait_s, settled_by from dialogs"),
+                       self.fx.q("select call, verdict, guard from languette_verdicts order by call, guard"))
+        self.assertEqual(got(), want)
+        self.build("--quiet", extra_env=env)
+        self.assertEqual(got(), want)  # read twice, kept once
+        record.unlink()
+        transcript.unlink()
+        self.build("--quiet", extra_env=env)
+        self.assertEqual(got(), want)
+
     def test_item_events_come_only_from_the_log_section(self):
         self.build("--quiet")
         rows = self.fx.q("select item_id, ts, status, owner, repo, parent, title from item_events order by ts")
