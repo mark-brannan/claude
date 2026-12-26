@@ -1133,7 +1133,7 @@ def log_spent(parent, session):
         return
     try:
         subprocess.run([WORK_ITEM, "log", "--origin", parent, f"spent={usd:.2f}usd"], text=True, capture_output=True,
-                       timeout=120, env=dict(os.environ, CLAUDE_CODE_SESSION_ID=session))
+                       timeout=30, env=dict(os.environ, CLAUDE_CODE_SESSION_ID=session))
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -1181,7 +1181,8 @@ def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, re
         lost, holder = renew()
         if lost:
             seen.say(f"LOST {holder}")
-    if parent and spent and spent_due(log, session, now, every):
+    if parent and spent and spent_due(log, session, now, every) \
+            and seen.note(f"spent-try {session[:8]} {int(now // (every * 60))}"):
         spent()
 
 
