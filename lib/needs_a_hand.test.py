@@ -327,7 +327,7 @@ class Dialogs(Base):
     def rep(self, *dialogs, waiting=()):
         rows = [{"question": False, "by": "hand", "cap": 0, "project": "alpha", "session": "s", "end": NOW, **d}
                 for d in dialogs]
-        return {"now": NOW, "waiting": [{"session": s} for s in waiting], "dialogs": rows}
+        return {"now": NOW, "waiting": [{"session": s, "question": False, "wait": 700} for s in waiting], "dialogs": rows}
 
     def items(self, rep):
         with mock.patch.object(nah.stalls, "gather", return_value=rep):

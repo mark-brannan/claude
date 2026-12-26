@@ -274,10 +274,12 @@ def _cause(row, call, res, calls, guards):
     return "a settings rule" if "rule:" in code else "no rule"
 
 
-def join(rows, guards, since, clock, root=None):
-    """(dialogs, elsewhere): each row whose dialog was still open, or was
+def join(rows, guards, since, clock, root=None, live=()):
+    """(dialogs, elsewhere): each row whose dialog was opened and left, or was
     settled, since then; and how many permission dialogs have no transcript on
-    this machine.
+    this machine. live: the sessions at a dialog now, whose open one is kept
+    however old it is; a stopped session writes nothing, so its transcript is
+    as old as its wait.
 
     A dialog: {"t", "call", "session", "agent", "project", "tool", "question", "cause",
     "wait" (None while unanswered), "end", "by" ("hand" | "nobody" | None),
@@ -293,14 +295,14 @@ def join(rows, guards, since, clock, root=None):
             elsewhere += sum(1 for r in rs if r["t"] >= since and r.get("tool") not in QUESTIONS)
             continue
         path = max(paths, key=os.path.getmtime)
-        if os.path.getmtime(path) < since:
+        if os.path.getmtime(path) < since and sid not in live:
             continue  # nothing in it was settled since
         calls, pairs = _matched(path, rs, clock)
         with calls.f:
             for r, use, res in pairs:
                 call = use["id"] if use else None
                 end = res["t"] if res else None
-                if (end if end is not None else r["t"]) < since:
+                if (end if end is not None else r["t"]) < since and (end is not None or sid not in live):
                     continue
                 nobody = res and res["source"] and not res["source"].startswith("user")
                 ti = use["input"] if use and isinstance(use["input"], dict) else {}
@@ -389,8 +391,8 @@ def gather(state_dir, days=1, now=None, budget=None, root=None):
     since = now - days * DAY
     lang, guards = languette()
     rows = opened(state_dir, since - LOOKBACK) if state_dir else []
-    dialogs, elsewhere = join(rows, guards, since, clock, root)
     at = waiting(now)
+    dialogs, elsewhere = join(rows, guards, since, clock, root, {w["session"] for w in at})
     for w in at:
         mine = [d for d in dialogs if d["session"] == w["session"] and d["wait"] is None]
         w["cause"] = max(mine, key=lambda d: d["t"])["cause"] if mine else "not on record"
@@ -406,9 +408,12 @@ def by_hand(rep, days):
 def overdue(rep, floor):
     """The permission dialogs that sat over `floor` seconds with nobody
     answering: answered late, settled by no one (less the call's own run), or
-    open now. Each with its wait filled in."""
-    at = {w["session"]: w for w in rep["waiting"]}
-    out = []
+    open now. Each with its wait filled in. A waiting session whose dialog is
+    not in the log still counts, on the registry's word."""
+    at = {w["session"] for w in rep["waiting"]}
+    logged = {d["session"] for d in rep["dialogs"] if d["wait"] is None}
+    out = [{**w, "end": None} for w in rep["waiting"]
+           if not w["question"] and w["session"] not in logged and w["wait"] > floor]
     for d in rep["dialogs"]:
         if d["question"]:
             continue

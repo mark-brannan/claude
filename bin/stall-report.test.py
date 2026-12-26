@@ -228,6 +228,22 @@ class Overdue(Base):
         self.call(600, sid="open")
         self.assertEqual(self.waits(), [301, 600])
 
+    def test_the_longest_stall_is_not_lost_with_its_window(self):
+        self.registry(200000, sid="stuck")
+        self.dialog(200000, sid="stuck")
+        self.call(200000, sid="stuck", call="c", reason="guard-secrets: a value here")
+        old = self.now - 200000
+        os.utime(self.home / ".claude/projects/-home-u-alpha/stuck.jsonl", (old, old))
+        rep = self.gather()
+        [d] = stalls.overdue(rep, 300)
+        self.assertEqual((round(d["wait"]), d["cause"], d["end"]), (200000, "guard-secrets", None))
+        self.assertEqual(rep["waiting"][0]["cause"], "guard-secrets")
+
+    def test_a_waiting_session_whose_dialog_was_never_logged(self):
+        self.registry(900, sid="unlogged")
+        [d] = stalls.overdue(self.gather(), 300)
+        self.assertEqual((round(d["wait"]), d["cause"], d["project"]), (900, "not on record", "alpha"))
+
     def test_a_dialog_nobody_settled_is_not_charged_for_the_commands_run(self):
         auto = {"decision": "accept", "source": "config"}
         self.dialog(4000)
