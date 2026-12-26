@@ -81,7 +81,7 @@ def _call(part):
     inp = part.get("input") if isinstance(part.get("input"), dict) else {}
     what = next((str(inp[k]) for k in ("command", "file_path", "path", "pattern", "query", "url", "description", "prompt")
                  if inp.get(k)), "")
-    safe = _redact(" ".join(what.split()))
+    safe = _redact(what)  # the raw text: a pattern may need the line breaks a collapse would remove
     return _cut(f"{name}: {' '.join(safe.split())}".rstrip(": ")) if safe is not None else name
 
 
