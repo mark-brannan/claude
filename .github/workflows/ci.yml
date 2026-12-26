@@ -128,7 +128,7 @@ jobs:
 
   # Every tracked .md is what mdformat would write (.mdformat.toml), so no
   # review comments on how source wraps. Cost per push: one job, installing uv
-  # and the pinned mdformat, well under a minute.
+  # and the pinned mdformat, under a minute (estimated).
   markdown:
     runs-on: ubuntu-latest
     steps:
