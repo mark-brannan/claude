@@ -5,7 +5,7 @@ screening out design files whose change is mechanical.
 Usage: mixed-loops-screen.py <base-ref>
        mixed-loops-screen.py --diff -      (a unified diff on stdin)
 
-Design set: every CLAUDE.md, rules/, docs/, hooks/*-requirements.md, *.adr.md,
+Design set: every CLAUDE.md and AGENTS.md, rules/, docs/, hooks/*-requirements.md, *.adr.md,
 and the curia and agora skills. Implementation set: .jq, .py, workflows,
 hooks/, settings.json, and anything whose first two bytes are a shebang.
 Tests and everything else are neutral.
@@ -39,7 +39,7 @@ import string
 import subprocess
 import sys
 
-DESIGN = ("CLAUDE.md", "*/CLAUDE.md", "rules/*", "docs/*", "hooks/*-requirements.md",
+DESIGN = ("CLAUDE.md", "*/CLAUDE.md", "AGENTS.md", "*/AGENTS.md", "rules/*", "docs/*", "hooks/*-requirements.md",
           "*.adr.md", "skills/curia/*", "skills/agora/*")
 JARGON = "docs/jargon.md"
 TESTS = ("*.test.*", "*.examples.sh", "tests/*", "*/tests/*", "test_*.py", "*/test_*.py")

@@ -31,7 +31,8 @@ The hooks need Python 3.11 or later.
 | In the repo | Live | Loads |
 | -- | -- | -- |
 | `CLAUDE.md` | `~/.claude/CLAUDE.md` | the standing orders, in every session |
-| `.claude/CLAUDE.md` | `~/.claude/.claude/CLAUDE.md` | the repo map, only in this repo, its worktrees and `~/.claude` |
+| `AGENTS.md` | `~/.claude/AGENTS.md` | the repo map, for any agent working in this repo |
+| `.claude/CLAUDE.md` | `~/.claude/.claude/CLAUDE.md` | imports `AGENTS.md` for Claude Code, only in this repo, its worktrees and `~/.claude` |
 | `settings.json`, `hooks/` | `~/.claude/settings.json`, `~/.claude/hooks/` | every session; hooks always run from the live clone |
 | `config.json` | `~/.claude/config.json` | the state repo's name and search places, and the plan figures |
 | `rules/`, `skills/` | `~/.claude/rules/`, `~/.claude/skills/` | every session, by path or by name |
