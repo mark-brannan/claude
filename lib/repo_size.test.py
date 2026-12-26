@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -162,6 +163,19 @@ class ClonesTest(unittest.TestCase):
         self.load("r", "young")
         self.assertEqual(self.cx.execute("select * from repo_largest order by lines desc").fetchall(),
                          [("r", "grew.py", 50, 5), ("r", "new.py", 30, None), ("r", "same as it was.py", 20, 20), ("young", "y.py", 3, None)])
+
+    def test_a_clone_that_fails_late_costs_only_the_earlier_size(self):
+        self.commit("r", 30, {"a.py": numbered(5)})
+        self.commit("r", 1, {"a.py": numbered(6)})
+        read = repo_size.Clone.read
+
+        def fails_late(clone, names):
+            if ":" in names[0]:
+                raise subprocess.CalledProcessError(124, ["git", "-C", clone.path, "cat-file"])
+            return read(clone, names)
+        with unittest.mock.patch.object(repo_size.Clone, "read", fails_late):
+            self.assertEqual(self.load("r"), (1, 1))
+        self.assertEqual(self.cx.execute("select * from repo_largest").fetchall(), [("r", "a.py", 6, None)])
 
     def test_tests_and_code_are_compared_apart_and_generated_lines_are_not(self):
         same = numbered(10)

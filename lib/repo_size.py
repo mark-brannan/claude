@@ -149,6 +149,9 @@ class Clone:
         return []
 
     def shallow(self):
+        own = os.path.join(self.path, ".git")
+        if os.path.isdir(own):  # not a worktree: one less process for every clone on every build
+            return os.path.exists(os.path.join(own, "shallow"))
         return self.git("rev-parse", "--is-shallow-repository").strip() == b"true"
 
     def read(self, names):
@@ -236,6 +239,22 @@ def load_repo(cx, repo, path, now):
     return None
 
 
+def load_largest(cx, paths):
+    """The biggest code files of all these repos, with their size 28 days ago."""
+    biggest = sorted((-lines, repo, path) for repo, largest in cx.execute(
+        "select a.repo, s.largest from repo_at a join repo_snap s using (repo, commit_sha) where a.at = '0'")
+        for lines, path in json.loads(largest))[:BIGGEST]
+    past = dict(cx.execute("select repo, commit_sha from repo_at where at = '28'"))
+    for repo in {r for _, r, _ in biggest}:
+        names = {f"{past[repo]}:{p}": (n, p) for n, r, p in biggest if r == repo}
+        try:
+            texts = Clone(paths[repo]).read(list(names)) if past[repo] else {}
+        except CalledProcessError:  # the files keep their row, with no earlier size
+            texts = {}
+        cx.executemany("insert into repo_largest values (?,?,?,?)", [
+            (repo, p, -n, len(lines_of(texts[name])) if name in texts else None) for name, (n, p) in names.items()])
+
+
 def load(cx, home, roots, now=None):
     """Read every standard repo's clone, found by name under roots. Returns (repos read, repos listed)."""
     now = now or time.time()
@@ -262,13 +281,5 @@ def load(cx, home, roots, now=None):
             paths[repo] = path
         cx.execute("insert into repo_listed values (?,?)", (repo, unread))
         cx.commit()  # a first run is long; the next one starts from what this one measured
-    biggest = sorted((-lines, repo, path) for repo, largest in cx.execute(
-        "select a.repo, s.largest from repo_at a join repo_snap s using (repo, commit_sha) where a.at = '0'")
-        for lines, path in json.loads(largest))[:BIGGEST]
-    past = dict(cx.execute("select repo, commit_sha from repo_at where at = '28'"))
-    for repo in {r for _, r, _ in biggest}:
-        names = {f"{past[repo]}:{p}": (n, p) for n, r, p in biggest if r == repo}
-        texts = Clone(paths[repo]).read(list(names)) if past[repo] else {}
-        cx.executemany("insert into repo_largest values (?,?,?,?)", [
-            (repo, p, -n, len(lines_of(texts[name])) if name in texts else None) for name, (n, p) in names.items()])
+    load_largest(cx, paths)
     return len(paths), len(repos)
