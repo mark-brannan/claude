@@ -27,13 +27,14 @@ from unittest import mock
 sys.dont_write_bytecode = True  # no __pycache__ left beside the tools
 from prt_harness import (
     ACTIONS, BOT, CLAUDE, CLEAR, CONFIG, CS, FIXES, HUMAN, NEXT, PRS, PRT, REPO, SID, UNJUDGED, PrtBase, load_prt,
-    ROOT, node, page, rest_fixtures, run_prt,
+    ROOT, node, page, rest_fixtures, run_or_stub, run_prt,
 )
 
 
 class PrtTest(PrtBase):
     def test_00_the_program_and_the_in_process_run_answer_alike(self):
-        """What run_prt stands in for: prt as a program, its gh the stub on PATH."""
+        """What run_prt stands in for: prt as a program, its gh the stub on PATH; and
+        what a forked tool stands in for: the tool as a program."""
         reached = False
         for args in ([*FIXES, "--dry-run", "--json", "--run", "prt-same"], ["queue", f"https://github.com/{REPO}/pull/1"],
                      [*FIXES, "--dry-run", "--cap", "fifteen"], ["--help"]):
@@ -44,6 +45,13 @@ class PrtTest(PrtBase):
             self.assertEqual(here, program, args)
             reached = reached or bool(self.calls())
         self.assertTrue(reached, "no in-process run reached the stub")
+        store = str(ROOT / "bin" / "work-item")
+        for words in ([str(CS), "read", f"https://github.com/{REPO}/pull/5"], [str(CS), "card-claim"],
+                      [store, "list"], [store, "fold", "nope"], [store]):
+            program, forked = (run([sys.executable, *words], env=self.env, capture_output=True, text=True)
+                               for run in (subprocess.run, run_or_stub))
+            self.assertEqual((forked.returncode, forked.stdout, forked.stderr),
+                             (program.returncode, program.stdout, program.stderr), words)
 
     def test_01_dry_run_plans_a_next_step_for_every_pr_and_writes_nothing(self):
         out = json.loads(self.prt("--repo", REPO, "--dry-run", "--json"))
@@ -305,8 +313,8 @@ class PrtTest(PrtBase):
         self.assertEqual(self.writes(), [])
 
     def test_05_launch_claims_first_and_a_second_run_finds_them_claimed(self):
-        subprocess.run([sys.executable, str(CS), "card-claim", f"https://github.com/{REPO}/pull/6", "f" * 32],
-                       env=self.env, check=True, capture_output=True)
+        run_or_stub([sys.executable, str(CS), "card-claim", f"https://github.com/{REPO}/pull/6", "f" * 32],
+                    env=self.env, check=True, capture_output=True)
         before = len(self.writes())
         first = self.plan(*FIXES)
         self.assertEqual(first[6]["next"], "wait")
@@ -367,8 +375,8 @@ class PrtTest(PrtBase):
         return items, add
 
     def fold(self, items, i):
-        out = subprocess.run([sys.executable, str(ROOT / "bin" / "work-item"), "fold", i], check=True, text=True,
-                             capture_output=True, env={**self.env, "WORK_ITEM_DIR": str(items)}).stdout
+        out = run_or_stub([sys.executable, str(ROOT / "bin" / "work-item"), "fold", i], check=True, text=True,
+                          capture_output=True, env={**self.env, "WORK_ITEM_DIR": str(items)}).stdout
         return dict(l.split("=", 1) for l in out.splitlines())
 
     def test_05b_a_new_run_closes_the_triage_and_unstick_cards_of_a_pr_that_merged_or_closed(self):
