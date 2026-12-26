@@ -1144,7 +1144,7 @@ def spent_due(log, session, now, every):
     last = max((utc(line) or 0 for line, facts in log if SPENT.match(facts) and line.split()[1] == session[:8]),
                default=None)
     done = max((utc(line) or 0 for line, facts in log if facts.startswith("status=done")), default=None)
-    return last is None or (now - last >= every * 60 if done is None else last < done)
+    return last is None or (now - last >= every * 60 if done is None else last <= done)
 
 
 def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, renew=None, session="", every=15,
