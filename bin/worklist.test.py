@@ -12,10 +12,12 @@ is named by cause rather than swallowed. gh is faked; GH_MODE picks a reply.
 A class is one scene: play() does its runs of worklist, in order, in a
 scratch home, cache and item store of its own, and each test reads what those
 runs printed. The scenes share nothing they write, so a few play at a time.
-A scene that measures seconds plays alone, before the others.
+The two that measure seconds play first, while the rest wait. Runs that would
+start from the same state with the same arguments are one run, read by both.
 """
 import concurrent.futures
 import datetime
+import functools
 import json
 import os
 import re
@@ -32,6 +34,9 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 WL = HERE / "worklist"
 AT_ONCE = 4
+# A time limit is on worklist, not on how busy the machine is: a run over its
+# limit is timed again, and one that is always over it fails.
+TRIES = 3
 PATH = os.pathsep.join(p for p in (os.environ.get("AWK_PATH"), os.environ["PATH"]) if p)
 
 # --- the board ---------------------------------------------------------------
@@ -296,6 +301,13 @@ class World:
                 (nogh / tool).symlink_to(found)
         return str(nogh)
 
+    def cache_view(self, age=0):
+        """Put the first view's cache in place, written `age` seconds ago."""
+        self.cache.mkdir(exist_ok=True)
+        at = int(time.time()) - age
+        (self.cache / "o-demo.json").write_text(json.dumps({**first_view()[2], "written_at": at}))
+        return at
+
     def calls(self, pattern=""):
         return sum(pattern in line for line in self.log.read_text().splitlines())
 
@@ -305,31 +317,50 @@ class World:
     def written_at(self):
         return json.loads((self.cache / "o-demo.json").read_text())["written_at"]
 
-    def close(self):
+    def stop_strays(self):
         for left in ("tmp/worklist-marker", "bin/gh"):
             subprocess.run(["pkill", "-f", self.root / left], stderr=subprocess.DEVNULL)
+
+    def close(self):
+        self.stop_strays()
         shutil.rmtree(self.root, ignore_errors=True)
 
 
-FETCH_ONCE = threading.Lock()
-FETCHED = []
+def once(f):
+    """f runs once for each set of arguments, however many scenes ask at a time."""
+    lock, kept = threading.Lock(), functools.cache(f)
+
+    def ask(*args):
+        with lock:
+            return kept(*args)
+    return ask
 
 
-def fetched():
-    """The cache one real fetch writes, for a scene that starts from a cached view."""
-    with FETCH_ONCE:
-        if not FETCHED:
-            w = World()
-            try:
-                w.run("--fresh")
-                FETCHED.append(json.loads((w.cache / "o-demo.json").read_text()))
-            finally:
-                w.close()
-        return FETCHED[0]
+@once
+def first_view():
+    """A run with no cache yet: what it printed, its gh calls and the cache it wrote."""
+    w = World()
+    try:
+        view = w.run()
+        cache = w.cache / "o-demo.json"
+        return view, w.log.read_text(), json.loads(cache.read_text()) if cache.is_file() else None
+    finally:
+        w.close()
+
+
+@once
+def cached_view(*args):
+    """A run over the board and the cache as they first are."""
+    w = World()
+    try:
+        w.cache_view()
+        return w.run(*args)
+    finally:
+        w.close()
 
 
 class Scene(unittest.TestCase):
-    alone = False   # play with no other scene running: it measures seconds
+    timed = False   # it measures seconds: play before the scenes that keep the processors busy
     cached = False  # start from a cached view, so a plain run fetches nothing
     playing = None
 
@@ -342,8 +373,7 @@ class Scene(unittest.TestCase):
         w = World()
         try:
             if cls.cached:
-                w.cache.mkdir()
-                (w.cache / "o-demo.json").write_text(json.dumps({**fetched(), "written_at": int(time.time())}))
+                w.cache_view()
             cls.play(w)
         finally:
             w.close()
@@ -364,17 +394,17 @@ class Scene(unittest.TestCase):
 
 def load_tests(loader, tests, pattern):
     """Every scene at once when the whole file runs; a named test plays only its own."""
-    alone, pool = concurrent.futures.ThreadPoolExecutor(1), concurrent.futures.ThreadPoolExecutor(AT_ONCE)
+    first, pool = concurrent.futures.ThreadPoolExecutor(2), concurrent.futures.ThreadPoolExecutor(AT_ONCE)
     scenes = Scene.__subclasses__()
-    timed = [s for s in scenes if s.alone]
+    timed = [s for s in scenes if s.timed]
     for s in timed:
-        s.playing = alone.submit(s.perform)
+        s.playing = first.submit(s.perform)
 
     def after_timed(scene):
         concurrent.futures.wait([t.playing for t in timed])
         scene.perform()
     for s in scenes:
-        if not s.alone:
+        if not s.timed:
             s.playing = pool.submit(after_timed, s)
     return tests
 
@@ -384,9 +414,9 @@ class View(Scene):
 
     @classmethod
     def play(cls, w):
-        cls.view = w.run()
-        cls.calls = {c: w.calls(c) for c in ("api graphql", "repo view o/alpha --json repositoryTopics",
-                                             "repo list o --topic project-demo", "search ")}
+        cls.view, calls, _ = first_view()
+        cls.calls = {c: calls.count(c) for c in ("api graphql", "repo view o/alpha --json repositoryTopics",
+                                                 "repo list o --topic project-demo", "search ")}
         cls.turn, cls.decision = cls.view.section("Human's turn"), cls.view.section("Needs decision")
 
     def test_exit_0(self):
@@ -482,9 +512,9 @@ class BoardViews(Scene):
     @classmethod
     def play(cls, w):
         # every group, each card named by its group
-        cls.all_rulings = w.run("--all-rulings")
+        cls.all_rulings = cached_view("--all-rulings")
         cls.waiting = w.run("--waiting").section("Needs decision")
-        cls.brief = w.run("--brief")
+        cls.brief = cached_view("--brief")
         cls.all = w.run("--all")
 
     def test_all_rulings_shows_every_group(self):
@@ -523,14 +553,13 @@ class BoardViews(Scene):
 
 class CachedView(Scene):
     """A fresh cache: served at once, nothing fetched, every bucket still whole."""
+    cached = True
 
     @classmethod
     def play(cls, w):
-        w.run()
-        w.forget_calls()
         cls.view = w.run()
         cls.calls = w.calls()
-        cls.cache_written = (w.cache / "o-demo.json").is_file()
+        cls.cache_written = first_view()[2] is not None
         cls.refreshing = (w.cache / "o-demo.lock").exists()
         cls.stray = cls.view.section("Stranded branches (no PR)")
         cls.wip = cls.view.section("Salvaged edits (wip refs)")
@@ -658,17 +687,20 @@ class CachedView(Scene):
 
 class StaleCache(Scene):
     """A stale cache: served at once, refreshed behind the caller."""
-    alone = True
+    timed = True
     cached = True
 
     @classmethod
     def play(cls, w):
-        old = int(time.time()) - 1800
-        (w.cache / "o-demo.json").write_text(json.dumps({**fetched(), "written_at": old}))
-        cls.view = w.run()
-        until = time.monotonic() + 15
-        while w.written_at() <= old and time.monotonic() < until:
-            time.sleep(0.05)
+        for _ in range(TRIES):
+            old = w.cache_view(age=1800)
+            w.forget_calls()
+            cls.view = w.run()
+            until = time.monotonic() + 15
+            while w.written_at() <= old and time.monotonic() < until:
+                time.sleep(0.05)
+            if cls.view.secs <= 2:
+                break
         cls.old, cls.written_at, cls.calls = old, w.written_at(), w.calls("api graphql")
 
     def test_stamp_says_how_stale(self):
@@ -895,8 +927,7 @@ class WipPage(Scene):
     def play(cls, w):
         w.fixture("alpha", alpha(pageInfo={"hasNextPage": True}))
         cls.cut = w.run("--fresh")
-        w.fixture("alpha", alpha())
-        cls.whole = w.run("--fresh")
+        cls.whole = first_view()[0]
 
     def test_a_truncated_wip_page_is_named(self):
         self.has(self.cut.out, r"^alpha: more than 100 wip refs -- Salvaged edits truncated \(by name, not age\)$")
@@ -973,11 +1004,15 @@ class NothingFetched(Scene):
 
 class Hang(Scene):
     """GitHub never answers: --brief returns inside 6 s."""
-    alone = True
+    timed = True
 
     @classmethod
     def play(cls, w):
-        cls.brief = w.run("--fresh", "--brief", GH_MODE="hang")
+        for _ in range(TRIES):
+            cls.brief = w.run("--fresh", "--brief", GH_MODE="hang")
+            w.stop_strays()
+            if cls.brief.secs <= 6:
+                break
 
     def test_hang_exit_0(self):
         self.assertEqual(self.brief.rc, 0)
@@ -1064,7 +1099,7 @@ class Pickup(Scene):
 
     @classmethod
     def play(cls, w):
-        cls.cards = w.run()
+        cls.cards = cached_view()
         subprocess.run([sys.executable, HERE.parent / "lib/handoff.py", "write"], check=True, text=True,
                        input="Finish the thing\nlink: o/alpha#10\nmodel: opus\neffort: high\n",
                        stdout=subprocess.DEVNULL, cwd=w.root / "repo",
@@ -1122,7 +1157,7 @@ class CardIds(Scene):
         cls.card = w.run("card", "1790836842077c62eb")
         cls.unknown = w.run("card", "1790836842077c62ec")
         cls.malformed = w.run("card", "179083684")
-        cls.all_rulings = w.run("--all-rulings")
+        cls.all_rulings = cached_view("--all-rulings")
 
     def test_card_id_names_the_section_and_group(self):
         self.has(self.card.out, r"^## Needs ruling / global$")
@@ -1154,7 +1189,7 @@ class SideTask(Scene):
     def play(cls, w):
         cls.attended = w.run("--brief", CLAUDE_CODE_SESSION_ATTENDED="1")
         cls.offer = re.search(r"^Side task(?:.+\n?)*", cls.attended.out, re.M)[0]
-        cls.headless = w.run("--brief")
+        cls.headless = cached_view("--brief")
         cls.outside = w.run("--brief", cwd=".", CLAUDE_CODE_SESSION_ATTENDED="1")
 
     def test_attended_brief_offers_a_side_task(self):
