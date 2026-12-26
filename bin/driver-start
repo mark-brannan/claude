@@ -65,7 +65,8 @@
 # its state repo checkout). Refused (exit 1), with nothing started or claimed,
 # when the box cannot be reached, its state repo has no such parent yet, its
 # bin/dispatch-room finds no room, or it is logged out as above. There the
-# first turn is always read before the claim. Its finished sessions are not
+# first turn is read, for up to --wait seconds, before the claim. Its
+# finished sessions are not
 # reaped: a Mac's service exits with its last session, and one started over
 # SSH is logged out. The box's name is printed, never logged on the parent.
 #
@@ -201,7 +202,9 @@ def service_login():
     auth = re.findall(r"\bauth: (.*)", text[starts[-1]:]) if starts else []
     if not auth:
         return "unknown"
-    return "out" if auth[-1].startswith("no token found") else "in"
+    if auth[-1].startswith("no token found"):
+        return "out"
+    return "in" if re.match(r"scheduling proactive refresh|token found", auth[-1]) else "unknown"
 
 
 def cure(service):
@@ -462,6 +465,7 @@ def host_cwd(item, cwd):
             "from here and pulled there" % (HOST, item, last_line(r.stderr) or "work-item failed"))
     home = os.path.expanduser("~")
     if cwd:
+        cwd = os.path.abspath(cwd)
         cwd = "~/" + os.path.relpath(cwd, home) if (cwd + "/").startswith(home + "/") else cwd
         if on_box(["test", "-d", cwd]).returncode:
             die("no such directory on %s: %s" % (HOST, cwd), 2)
