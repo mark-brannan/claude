@@ -4,7 +4,7 @@
 # can open it from the Claude Desktop app, claude.ai/code or a phone, and
 # nothing to paste. Scoping's §6 runs it on the yes.
 #
-#   driver-start [--cwd <dir>] [--wait <seconds>] [--relay] <parent-id>
+#   driver-start [--host <ssh name>] [--cwd <dir>] [--wait <seconds>] [--relay] <parent-id>
 #
 # Refused (exit 1) when the parent cannot be read, or its lease on origin is
 # live: one driver per yes. Liveness is the lease alone, read at origin's tip
@@ -32,9 +32,13 @@
 # is running and listed by name. Exit 2 on bad arguments; a `claude --bg`
 # that fails passes its code through; a driver_session that cannot be logged
 # exits 1 after the attach lines, since the session is already running.
-# Refused (exit 1) too when `claude auth status` says the CLI is logged out:
-# a background session has only the CLI's own login, and would start, stop at
-# its first turn and still be reported as running.
+# Refused (exit 1) too when the new session would be logged out, since it would
+# start, stop at its first turn and still be reported as running. `claude --bg`
+# hands the session to the background service, so a running service's own log
+# says (`claude daemon status` names it); with none running the start would
+# make one from here, so `claude auth status` here says. When neither can say,
+# the session's first turn is read before anything is claimed, and one asking
+# for a login is stopped. None of this sees whether gh is logged in there.
 # First it stops this box's finished background sessions
 # (bin/reap-idle-sessions), so their memory is room. Refused (exit 1), with
 # the numbers, when lib/memfloor.py's refusal() finds no room: RAM plus swap,
@@ -52,6 +56,18 @@
 # the parent is claimed again, or, when that is refused, the claim command is
 # said on stderr. The old driver ends after it, with no hand-off to write.
 # confer-start and handoff-start reuse start() for their sessions.
+#
+# --host starts the session on another box, by its ssh name: every `claude`
+# call runs there over SSH, in its login shell. The parent's facts, lease and
+# claim stay here, in the new session's name, since a Mac's keychain is locked
+# to SSH and git there cannot reach origin. --cwd is then a directory on that
+# box (one under this home is taken as the same place under that one; default:
+# its state repo checkout). Refused (exit 1), with nothing started or claimed,
+# when the box cannot be reached, its state repo has no such parent yet, its
+# bin/dispatch-room finds no room, or it is logged out as above. There the
+# first turn is always read before the claim. Its finished sessions are not
+# reaped: a Mac's service exits with its last session, and one started over
+# SSH is logged out. The box's name is printed, never logged on the parent.
 #
 # The name, <name>, is "Driver <parent-id>: <slug> <date>", so the session list
 # says what the batch is about: <slug> is --about (what scoping planned, in
@@ -78,11 +94,41 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 WORK_ITEM = os.path.join(HERE, "work-item")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[78]")
 LINK = re.compile(r"https://claude\.ai/code/session_[A-Za-z0-9]+")
+HOST = ""  # --host: the ssh name of the box `claude` runs on, "" for this one
+SSH = ["ssh", "-nT", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
+       "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "--"]
+REACHED = "driver-start-reached"  # printed there first: what precedes it is the login shell's
 
 
 def die(msg, code=1):
     sys.stderr.write("%s: %s\n" % (os.path.basename(sys.argv[0]), msg))
     sys.exit(code)
+
+
+def there(word):
+    """<word> quoted for the other box's shell, a leading ~/ as its home."""
+    return '"$HOME"/' + shlex.quote(word[2:]) if word.startswith("~/") else shlex.quote(word)
+
+
+def on_box(argv, cwd=None, timeout=None):
+    """Run <argv> on the box the session starts on: here, or HOST over SSH.
+    The result's `reached` is False when HOST never ran it."""
+    if not HOST:
+        r = subprocess.run(argv, text=True, capture_output=True, cwd=cwd, timeout=timeout)
+        r.reached = True
+        return r
+    script = "echo %s; %s%s" % (REACHED, "cd %s && " % there(cwd) if cwd else "",
+                                " ".join(there(w) for w in argv))
+    r = subprocess.run(SSH + [HOST, 'exec "$SHELL" -lc ' + shlex.quote(script)], text=True,
+                       errors="replace", capture_output=True, timeout=timeout)
+    _, mark, out = r.stdout.partition(REACHED + "\n")
+    r.reached = bool(mark)
+    r.stdout = out
+    return r
+
+
+def last_line(text):
+    return (text.strip().splitlines() or [""])[-1].strip()
 
 
 def parent_facts(parent):
@@ -130,7 +176,7 @@ def session_name(parent, text, about):
 
 def session_uuid(short):
     """The full session id `claude agents --json` lists for <short>, or ""."""
-    r = subprocess.run(["claude", "agents", "--json"], text=True, capture_output=True)
+    r = on_box(["claude", "agents", "--json"])
     try:
         rows = json.loads(r.stdout) if r.returncode == 0 else []
     except ValueError:
@@ -141,29 +187,81 @@ def session_uuid(short):
     return ""
 
 
+def service_login():
+    """Whether the background service `claude --bg` hands a session to is
+    logged in: "in", "out", "unknown", or "none" when no service runs. Read
+    from the last `auth:` line it logged since it started."""
+    r = on_box(["claude", "daemon", "status"], timeout=30)
+    pid = re.search(r"^pid:\s+(\d+)", r.stdout, re.M)
+    if not pid:
+        return "none"
+    log = re.search(r"^log:\s+(\S.*)$", r.stdout, re.M)
+    text = on_box(["cat", log.group(1).strip()], timeout=30).stdout if log else ""
+    starts = [m.end() for m in re.finditer(r"daemon start\b.*\bpid=%s\b" % pid.group(1), text)]
+    auth = re.findall(r"\bauth: (.*)", text[starts[-1]:]) if starts else []
+    if not auth:
+        return "unknown"
+    return "out" if auth[-1].startswith("no token found") else "in"
+
+
+def cure(service):
+    """How to log in the box a session would start on; <service>: one is running."""
+    if last_line(on_box(["uname"]).stdout) != "Darwin":
+        return "In a terminal%s: claude auth login" % (" on %s" % HOST if HOST else "")
+    return ("macOS locks the login keychain to SSH and cron, and a service started from there stays "
+            "logged out. On that Mac's own desktop, in a terminal: %s`claude --bg hello`, then "
+            "start this again within the hour (the service exits with its last session)"
+            % ("`claude daemon stop --any` (it ends the background sessions there), then " if service else ""))
+
+
 def require_login():
-    """Die when the claude CLI says it is logged out: a background session
-    uses the CLI's own login, not the app's, and `claude --bg` still exits 0
-    for a session that then stops at its first turn. An answer that cannot
-    be read refuses nothing."""
+    """Die when a background session would start logged out: `claude --bg`
+    still exits 0 for one, which then stops at its first turn. True when the
+    login was read; False when nothing could say, which refuses nothing."""
     try:
-        r = subprocess.run(["claude", "auth", "status"], text=True, capture_output=True, timeout=20)
-        status = json.loads(r.stdout)
+        service = service_login()
+        if service == "none":
+            r = on_box(["claude", "auth", "status"], timeout=20)
+            status = json.loads(r.stdout)
+            if not isinstance(status, dict) or status.get("loggedIn") is not False:
+                return isinstance(status, dict) and status.get("loggedIn") is True
     except (OSError, subprocess.TimeoutExpired, ValueError):
-        return
-    if isinstance(status, dict) and status.get("loggedIn") is False:
-        die("the claude CLI on this box is logged out, so a background session would stop "
-            "at its first turn; nothing started. In a terminal: claude auth login")
+        return False
+    if service in ("none", "out"):
+        die("%s on %s is logged out, so a background session would stop at its first turn; "
+            "nothing started. %s" % ("the claude CLI" if service == "none" else "Claude's background service",
+                                     HOST or "this box", cure(service == "out")))
+    return service == "in"
 
 
-def remote_link(short, wait):
-    """The session's claude.ai/code link from its terminal output, or ""."""
+def wants_login(short):
+    """Whether the session <short> stopped to ask for a login, as its job file says."""
+    d = "~/.claude/jobs" if HOST else os.environ.get("CLAUDE_JOBS_DIR") or os.path.expanduser("~/.claude/jobs")
+    try:
+        job = json.loads(on_box(["cat", "%s/%s/state.json" % (d, short)]).stdout)
+    except ValueError:
+        return False
+    return isinstance(job, dict) and str(job.get("needs") or "").startswith("login required")
+
+
+def stop_session(short):
+    """Stop the session just started; the words that say whether it did."""
+    if on_box(["claude", "stop", short]).returncode == 0:
+        return "so it is stopped"
+    return "and stopping it failed: run `claude stop %s`%s" % (short, " on %s" % HOST if HOST else "")
+
+
+def remote_link(short, wait, login=False):
+    """The session's claude.ai/code link from its terminal output, or "";
+    with <login>, None as soon as the session asks for a login."""
     end = time.monotonic() + wait
     while True:
-        r = subprocess.run(["claude", "logs", short], text=True, capture_output=True)
+        r = on_box(["claude", "logs", short])
         m = LINK.search(ANSI.sub("", r.stdout or ""))
         if m:
             return m.group(0)
+        if login and wants_login(short):
+            return None
         left = end - time.monotonic()
         if left <= 0:
             return ""
@@ -282,23 +380,26 @@ def start(item, text, name, prompt, key, facts, cwd, wait, relay=False, extra=""
     with <claim> claim <item> as it, log `<key>=<session uuid>` on <item>,
     and print how to attach. Refused when <text> already carries <key>=,
     unless <relay> and the caller is the session it names, or <replace> (its
-    lease has lapsed). A claim refused stops the session. Returns the exit
-    code."""
+    lease has lapsed). A claim refused, or a session that asks for a login,
+    stops the session. Returns the exit code."""
     held = held_by(text, key)
     if held and not (relay or replace):
         die("%s already has one, session %s: one session per yes" % (item, held))
-    require_login()
+    known = require_login()
 
     cmd = ["claude", "--bg", "--remote-control", name, "-n", name]
     for k in ("model", "effort"):
         if facts.get(k):
             cmd += ["--" + k, facts[k]]
     cmd.append(prompt)
-    print("$ " + shlex.join(cmd), flush=True)
-    r = subprocess.run(cmd, text=True, capture_output=True, cwd=cwd)
+    print("$ " + ("ssh %s " % HOST if HOST else "") + shlex.join(cmd), flush=True)
+    r = on_box(cmd, cwd=cwd)
     if r.returncode:
         sys.stderr.write(r.stdout + r.stderr)
         reclaim(item, relay)
+        if HOST and r.reached and r.returncode == 255:
+            die("the connection to %s dropped during the start; nothing is claimed, but \"%s\" may be "
+                "running there: `claude agents` on it says" % (HOST, name), 255)
         die("claude --bg failed", r.returncode)
     m = re.search(r"backgrounded\W+([0-9a-f]{8})", ANSI.sub("", r.stdout))
     if not m:
@@ -317,28 +418,62 @@ def start(item, text, name, prompt, key, facts, cwd, wait, relay=False, extra=""
             time.sleep(1.0)
             sid = session_uuid(short)
         if not sid:
-            subprocess.run(["claude", "stop", short], text=True, capture_output=True)
+            stopped = stop_session(short)
             reclaim(item, relay)
-            die("%s: the session id of the new session %s could not be read, so it is stopped"
-                % (item, short))
+            die("%s: the session id of the new session %s could not be read, %s"
+                % (item, short, stopped))
     sid = sid or short
+    link = ""
+    if HOST or not known:
+        link = remote_link(short, wait, login=True)
+        if link is None:
+            stopped = stop_session(short)
+            reclaim(item, relay)
+            die("the new session %s on %s is logged out, %s; nothing claimed. %s"
+                % (short, HOST or "this box", stopped, cure(True)))
     lost = claim_as(item, sid) if claim else ""
     if lost:
-        subprocess.run(["claude", "stop", short], text=True, capture_output=True)
+        stopped = stop_session(short)
         reclaim(item, relay)
-        die("%s: the claim for the new session %s was refused, so it is stopped: %s" % (item, sid, lost))
+        die("%s: the claim for the new session %s was refused, %s: %s" % (item, sid, stopped, lost))
     w = subprocess.run([WORK_ITEM, "log", item, "%s=%s" % (key, sid)] + extra.split(),
                        text=True, capture_output=True)
     if w.returncode:
         sys.stderr.write("%s: %s not logged on %s: %s\n"
                          % (os.path.basename(sys.argv[0]), key, item, w.stderr.strip()))
 
-    link = remote_link(short, wait)
+    if known and not HOST:
+        link = remote_link(short, wait)
     print("%s started: %s, session %s" % (name.split()[0].lower().rstrip(":"), name, sid))
     print("  Claude Desktop: the session list, \"%s\"" % name)
     print("  browser:        %s" % (link or "claude.ai/code, \"%s\" (no link yet)" % name))
-    print("  this terminal:  claude attach %s" % short)
+    print("  %-15s claude attach %s" % ("on %s:" % HOST if HOST else "this terminal:", short))
     return 1 if w.returncode else 0
+
+
+def host_cwd(item, cwd):
+    """Die unless HOST can be reached, has <item> and has room. Returns the
+    directory there to start in: <cwd>, or its state repo checkout."""
+    r = on_box(["~/.claude/bin/work-item", "show", item])
+    if not r.reached:
+        die("cannot reach %s over SSH: %s; nothing started" % (HOST, last_line(r.stderr) or "exit %d" % r.returncode))
+    if r.returncode:
+        die("%s cannot read work item %s: %s; nothing started. A new item gets there once it is pushed "
+            "from here and pulled there" % (HOST, item, last_line(r.stderr) or "work-item failed"))
+    home = os.path.expanduser("~")
+    if cwd:
+        cwd = "~/" + os.path.relpath(cwd, home) if (cwd + "/").startswith(home + "/") else cwd
+        if on_box(["test", "-d", cwd]).returncode:
+            die("no such directory on %s: %s" % (HOST, cwd), 2)
+    else:
+        cwd = on_box(["python3", "-c", "import os, sys; sys.path.insert(0, os.path.expanduser('~/.claude/lib')); "
+                      "import state; print(state.state_repo() or '')"]).stdout.strip()
+        if not cwd:
+            die("no state repo checkout found on %s: name a directory there with --cwd" % HOST, 2)
+    r = on_box(["~/.claude/bin/dispatch-room"])
+    if r.returncode:
+        die("%s: %s" % (HOST, last_line(r.stdout) or last_line(r.stderr) or "dispatch-room failed; not starting"))
+    return cwd
 
 
 def check_args(a, item):
@@ -349,19 +484,29 @@ def check_args(a, item):
 
 
 def main():
+    global HOST
     ap = argparse.ArgumentParser(prog="driver-start")
     ap.add_argument("parent")
-    ap.add_argument("--cwd", default=os.getcwd())
+    ap.add_argument("--host", default="")
+    ap.add_argument("--cwd", default="")
     ap.add_argument("--wait", type=float, default=45.0)
     ap.add_argument("--about", default="")
     ap.add_argument("--relay", action="store_true")
     a = ap.parse_args()
+    if a.host and not re.fullmatch(r"\w[\w.@-]*", a.host, re.A):
+        die("not an ssh name: %r" % a.host, 2)
+    HOST, far_cwd = a.host, a.cwd
+    a.cwd = os.getcwd() if HOST else a.cwd or os.getcwd()
     check_args(a, a.parent)
-    reap_idle()
+    if not HOST:
+        reap_idle()
     text, facts = parent_facts(a.parent)
     held = "" if a.relay else held_by(text, "driver_session")
     lapsed = "" if a.relay else check_lease(a.parent, held)
-    require_memory(room=not (a.relay or lapsed))
+    if HOST:
+        a.cwd = host_cwd(a.parent, far_cwd)
+    else:
+        require_memory(room=not (a.relay or lapsed))
     # The batch's name rides on the log, so a successor keeps it.
     kept = re.findall(r"\bdriver_about=(\S+)", text)
     about = a.about or (kept[-1] if (a.relay or lapsed) and kept else "")

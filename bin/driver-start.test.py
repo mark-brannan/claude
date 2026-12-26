@@ -16,6 +16,11 @@
 # batch's name and logs it, and claims the parent back when the successor
 # cannot start, or says how when that is refused. Under the memory floor
 # (a faked /proc/meminfo), a start or a relay is refused with the numbers.
+# --host: every `claude` call runs on the other box, a second home behind a
+# fake `ssh`, and every work-item write here; each refusal starts and claims
+# nothing; a session whose first turn asks for a login is stopped unclaimed.
+# The running background service's log decides the login before
+# `claude auth status` does.
 # `claude` and `work-item` are stubs; the tool runs from a copy beside the
 # work-item stub, as it finds its own work-item.
 import json
@@ -45,6 +50,7 @@ case "$1" in
     printf 'Starting background service\342\200\246\nbackgrounded \302\267 3aa1df25\n  claude agents             list sessions\n' ;;
   auth) [ -n "$STUB_LOGGED_OUT" ] && { echo '{"loggedIn": false, "authMethod": "none"}'; exit 1; }
     echo '{"loggedIn": true}' ;;
+  daemon) [ -n "$STUB_SERVICE" ] && printf 'pid:     77\nversion: 2\nlog:     %s\n' "$STUB_SERVICE" || echo 'not running' ;;
   agents) [ -n "$STUB_AGENTS" ] && { echo "$STUB_AGENTS"; exit 0; }
     echo '[{"id": "0000aaaa", "sessionId": "x"}, {"id": "3aa1df25", "sessionId": "3aa1df25-b265-443b-8cc2-40e2313ef52c"}]' ;;
   logs) [ -z "$STUB_NO_LINK" ] && printf '\033[1m/remote-control is active \302\267 at \033[4mhttps://claude.ai/code/session_01YKXwAD8LvCtzSVyNvDgUcb\033[0m\n' ;;
@@ -70,6 +76,25 @@ case "$1" in
     exit 0 ;;
 esac
 '''
+
+# ssh stub: logs its arguments, one a line; $STUB_SSH_DOWN makes the box
+# unreachable; else runs the command as sshd would, with the far box's home
+# and a bare PATH, which its .profile (it also prints a banner) completes.
+FAKE_SSH = r'''#!/bin/sh
+printf '%s\n' "$@" >> "$STUB_LOG.ssh"
+[ -n "$STUB_SSH_DOWN" ] && { echo "ssh: connect to host far-box port 22: Connection timed out" >&2; exit 255; }
+for last; do :; done
+cd "$STUB_FAR" && HOME="$STUB_FAR" SHELL=/bin/sh PATH=/usr/bin:/bin exec /bin/sh -c "$last"
+'''
+FAR = {
+    ".profile": 'PATH="$HOME/bin:$PATH"\necho "Welcome to the far box"\n',
+    "bin/claude": '#!/bin/sh\nSTUB_LOG="$STUB_LOG.far" exec "$STUB_CLAUDE" "$@"\n',
+    "bin/uname": '#!/bin/sh\necho "${STUB_UNAME:-Linux}"\n',
+    ".claude/bin/work-item": '#!/bin/sh\n[ -z "$STUB_FAR_NO_ITEM" ] || { echo "no such item" >&2; exit 2; }\necho ok\n',
+    ".claude/bin/dispatch-room": '#!/bin/sh\n[ -z "$STUB_FAR_FULL" ] && echo "room: 7 GB" && exit 0\n'
+                                 'echo "no room: 1.3 GB available, under the 2.0 GB floor; not starting"; exit 1\n',
+    ".claude/lib/state.py": "import os\ndef state_repo(): return os.path.expanduser('~/state')\n",
+}
 
 ITEM = """# Drive the 2026-11-06 hooks-guards + languette batch: 6 children
 
@@ -165,8 +190,161 @@ class DriverStart(unittest.TestCase):
         r = self.run_tool(PARENT, STUB_LOGGED_OUT="1")
         self.assertEqual(r.returncode, 1)
         self.assertIn("claude auth login", r.stderr)
-        self.assertEqual(self.calls(), ["auth status"])
+        self.assertEqual(self.calls(), ["daemon status", "auth status"])
         self.assertEqual(self.logged(), [])
+
+    # A running service holds the login the new session gets; pid 77 is the
+    # stub's, and an older service's lines are not its.
+    def service(self, *auth, pid=77):
+        log = self.tmp / "daemon.log"
+        lines = ["daemon start --- version=2 pid=12 origin=transient", "auth: no token found, will re-check"]
+        lines += ["daemon start --- version=2 pid=%d origin=transient" % pid] + ["auth: " + a for a in auth]
+        log.write_text("".join("[2026-12-26T14:30:01.6Z] [supervisor] %s\n" % x for x in lines))
+        return str(log)
+
+    OUT = "no token found, will re-check keychain every 30s"
+    IN = "scheduling proactive refresh in 28559s"
+
+    def test_a_logged_out_service_is_refused_though_this_shell_is_logged_in(self):
+        r = self.run_tool(PARENT, STUB_SERVICE=self.service(self.OUT))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("background service on this box is logged out", r.stderr)
+        self.assertFalse([c for c in self.calls() if c.startswith("--bg")])
+        self.assertEqual((self.logged(), self.moves()), ([], []))
+
+    def test_a_logged_in_service_starts_though_this_shell_is_logged_out(self):
+        for auth in ((self.IN,), (self.OUT, "token found via keychain re-check")):
+            r = self.run_tool(PARENT, STUB_LOGGED_OUT="1", STUB_SERVICE=self.service(*auth))
+            self.assertEqual(r.returncode, 0, r.stderr)
+
+    def needs_login(self, home):
+        job = home / "3aa1df25"
+        job.mkdir(parents=True)
+        (job / "state.json").write_text('{"state": "blocked", "needs": "login required \u2014 run /login"}')
+        return str(home)
+
+    def test_a_service_that_does_not_say_has_its_first_turn_read_before_the_claim(self):
+        env = dict(STUB_SERVICE=self.service(pid=78), STUB_LOGGED_OUT="1", STUB_NO_LINK="1")
+        self.assertEqual(self.run_tool(PARENT, **env).returncode, 0)
+        self.assertEqual(self.moves(), ["claim:" + UUID])
+        Path(str(self.item) + ".moves").unlink()
+        Path(str(self.item) + ".log").unlink()
+        r = self.run_tool(PARENT, CLAUDE_JOBS_DIR=self.needs_login(self.tmp / "jobs"), **env)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is logged out, so it is stopped; nothing claimed", r.stderr)
+        self.assertIn("stop 3aa1df25", self.calls())
+        self.assertEqual((self.logged(), self.moves()), ([], []))
+
+    # --host
+    def on_far(self, *args, **env):
+        far = self.tmp / "far home"
+        if not far.exists():
+            for name, text in FAR.items():
+                p = far / name
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(text)
+                p.chmod(0o755)
+            (far / "state").mkdir()
+            ssh = self.tmp / "stubs" / "ssh"
+            ssh.write_text(FAKE_SSH)
+            ssh.chmod(0o755)
+        self.far = far
+        return subprocess.run([sys.executable, str(self.tool), "--host", "far-box", "--wait", "0", *args],
+                              text=True, capture_output=True,
+                              env=dict(self.env, STUB_FAR=str(far),
+                                       STUB_CLAUDE=str(self.tmp / "stubs" / "claude"), **env))
+
+    def far_calls(self, verb):
+        p = Path(str(self.claude_log) + ".far")
+        return [c for c in (p.read_text().splitlines() if p.exists() else []) if c.startswith(verb)]
+
+    def test_host_starts_there_and_claims_here(self):
+        self.item.write_text(ITEM % ("opus", "high"))
+        r = self.on_far("--about", "it's $HOME; `x`", PARENT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        n = "Driver %s: it-s-home-x 2026-11-06" % PARENT
+        self.assertEqual(self.far_calls("--bg"), ["--bg --remote-control %s -n %s --model opus --effort high /pickup %s"
+                                                  % (n, n, PARENT)])
+        self.assertEqual(self.calls(), [], "no claude call runs here")
+        self.assertEqual(self.moves(), ["claim:" + UUID])
+        self.assertEqual(self.logged(), ["%s driver_session=%s driver_about=it-s-home-x" % (PARENT, UUID)])
+        self.assertIn("driver started: %s, session %s" % (n, UUID), r.stdout)
+        self.assertIn("https://claude.ai/code/session_", r.stdout)
+        self.assertNotIn("Welcome", r.stdout)
+        cwd = Path(str(self.claude_log) + ".far.pwd").read_text().strip()
+        self.assertEqual(cwd, str((self.far / "state").resolve()))
+
+    def test_host_never_waits_at_a_prompt(self):
+        self.on_far(PARENT)
+        sent = Path(str(self.claude_log) + ".ssh").read_text().splitlines()
+        self.assertIn("BatchMode=yes", sent)
+        self.assertTrue(any(x.startswith("ConnectTimeout=") for x in sent))
+        self.assertEqual(sent[sent.index("--") + 1], "far-box")
+
+    def test_host_cwd_under_this_home_is_the_same_place_there(self):
+        home = self.tmp / "near"
+        home.mkdir()
+        self.on_far(PARENT, HOME=str(home))
+        (self.far / "it's here").mkdir()
+        r = self.on_far("--cwd", str(home / "it's here"), PARENT, HOME=str(home))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(Path(str(self.claude_log) + ".far.pwd").read_text().splitlines()[-1],
+                         str((self.far / "it's here").resolve()))
+        self.assertEqual(self.on_far("--cwd", "/no/such", PARENT).returncode, 2)
+
+    def test_host_refusals_start_and_claim_nothing(self):
+        for why, env in {
+            "cannot reach far-box over SSH: ssh: connect to host far-box port 22: Connection timed out":
+                {"STUB_SSH_DOWN": "1"},
+            "far-box cannot read work item %s: no such item" % PARENT: {"STUB_FAR_NO_ITEM": "1"},
+            "far-box: no room: 1.3 GB available": {"STUB_FAR_FULL": "1"},
+            "the claude CLI on far-box is logged out": {"STUB_LOGGED_OUT": "1"},
+            "background service on far-box is logged out": {"STUB_SERVICE": self.service(self.OUT)},
+            "its lease on origin is c0ffee00's": {"STUB_LEASE": self.LIVE},
+        }.items():
+            with self.subTest(why):
+                r = self.on_far(PARENT, **env)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn(why, r.stderr)
+                self.assertEqual(self.far_calls("--bg"), [])
+                self.assertEqual((self.logged(), self.moves()), ([], []))
+
+    def test_a_mac_gets_the_desktop_cure(self):
+        for env in ({"STUB_LOGGED_OUT": "1"}, {"STUB_SERVICE": self.service(self.OUT)}):
+            r = self.on_far(PARENT, STUB_UNAME="Darwin", **env)
+            self.assertIn("On that Mac's own desktop", r.stderr)
+            self.assertEqual("daemon stop" in r.stderr, "STUB_SERVICE" in env, "only a running service is stopped")
+
+    def test_host_session_that_asks_for_a_login_is_stopped_unclaimed(self):
+        self.on_far(PARENT, STUB_SSH_DOWN="1")
+        self.needs_login(self.far / ".claude" / "jobs")
+        env = dict(STUB_SERVICE=self.service(self.IN), STUB_NO_LINK="1")
+        r = self.on_far(PARENT, **env)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("on far-box is logged out, so it is stopped; nothing claimed", r.stderr)
+        self.assertEqual(self.far_calls("stop"), ["stop 3aa1df25"])
+        self.assertEqual((self.logged(), self.moves()), ([], []))
+        r = self.on_far("--relay", PARENT, STUB_HOLDER="aaaaaaaa", CLAUDE_CODE_SESSION_ID="aaaaaaaa-1", **env)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.moves(), ["release", "claim:aaaaaaaa-1"], "the old driver keeps the parent")
+
+    def test_host_passes_a_failing_bg_code(self):
+        r = self.on_far(PARENT, STUB_BG_RC="3")
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual((self.logged(), self.moves()), ([], []))
+
+    def test_host_dropped_during_the_start_says_one_may_run(self):
+        r = self.on_far(PARENT, STUB_BG_RC="255")
+        self.assertEqual(r.returncode, 255)
+        self.assertIn("may be running there", r.stderr)
+        self.assertEqual((self.logged(), self.moves()), ([], []))
+
+    def test_an_option_is_no_ssh_name(self):
+        self.on_far(PARENT, STUB_SSH_DOWN="1")
+        for host in ("-oProxyCommand=touch x", "a b", "$(x)"):
+            r = self.run_tool("--host=" + host, PARENT)
+            self.assertEqual(r.returncode, 2)
+            self.assertIn("not an ssh name", r.stderr)
 
     def test_under_the_memory_floor_is_refused_with_the_numbers(self):
         (self.proc / "meminfo").write_text(MEMINFO % (round(1.4 * GIB), round(0.2 * GIB)))
