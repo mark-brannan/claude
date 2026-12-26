@@ -26,6 +26,8 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
 - [Prune stale worktrees](#prune-stale-worktrees)
 - [Prune old session scratch dirs](#prune-old-session-scratch-dirs)
 - [See what needs a hand](#see-what-needs-a-hand)
+- See what is stuck at a permission dialog, and what languette denied:
+  `~/.claude/bin/stall-report`
 - [Open the metrics dashboard](#open-the-metrics-dashboard)
 - Open the board page of cards, curia and reports:
   `~/.claude/bin/board-page ensure`; `stop` first after an update
