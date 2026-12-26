@@ -103,11 +103,11 @@ def marked_comments(markers, lines):
                 if inside or s in ("", "}"):  # "}" closes a JSX {/* comment */}
                     n += 1
                     break
+            elif opens and s.lstrip("{ ").startswith(opens):
+                inside, s = True, s.partition(opens)[2]
             elif to_end and s.startswith(to_end):
                 n += 1
                 break
-            elif opens and s.lstrip("{ ").startswith(opens):
-                inside, s = True, s.partition(opens)[2]
             else:
                 break
     return n
