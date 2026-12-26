@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live smoke for worklist: runs it against the real board and real GitHub.
-# Local only (needs gh auth and the state repo); CI runs worklist.test.sh.
+# Local only (needs gh auth and the state repo); CI runs worklist.test.py.
 # Run: bash bin/worklist.live.sh
 # Statuses are lib/status.py's words: OK, FAIL.
 set -uo pipefail
