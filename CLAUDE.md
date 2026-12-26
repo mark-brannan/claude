@@ -218,8 +218,8 @@ last in the message, as one running list:
 > 10 others: 4 merged, 6 in progress.
 
 - **Under each, why you ask me instead of taking your pick:** one to three
-  facts, a line each. None to give: it is toil, so take the pick and don't ask.
-  Judgment stays mine whatever your pick; say what makes it judgment.
+  facts, a line each, from the rule that makes it mine: "PR ownership" in
+  `~/.claude/rules/code.md` for a PR, "Open loops" for the rest.
 - **A number stays with its question** until I answer, and is never reused. The
   list comes whole, and only when a question on it changes.
 - **A hard one is marked *hard*;** its BLUF and SBAR come when I say its number.
