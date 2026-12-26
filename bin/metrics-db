@@ -78,7 +78,6 @@ try:
     import when  # noqa: E402
     import card_time  # noqa: E402
     import agent_est  # noqa: E402
-    import stalls  # noqa: E402
 except ImportError:
     sys.exit("metrics-db: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -320,6 +319,7 @@ STALL_DAYS = 7  # settled dialogs re-read on a run that already has some; the fi
 
 def load_stalls(cx, sd, projects):
     """dialogs and languette_verdicts gain what is new; dialogs_now is this moment's."""
+    import stalls  # it imports state, which state_dir() must be the first to try
     days = STALL_DAYS if cx.execute("select 1 from dialogs limit 1").fetchone() else 3650
     rep = stalls.gather(sd, days=days, root=projects)
     done = [(d["call"], when.stamp(d["t"]), when.stamp(d["end"]), d["session"], d["agent"], d["project"], d["tool"],

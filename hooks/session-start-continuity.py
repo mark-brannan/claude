@@ -179,15 +179,14 @@ def stall_line(home):
     if not os.path.isfile(tool):
         return ""
     try:
-        p = subprocess.Popen([sys.executable, tool, "--brief", "--budget", str(STALL_CAP - 1)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        p = subprocess.Popen([sys.executable, tool, "--brief", "--budget", str(STALL_CAP - 1)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, start_new_session=True)
         try:
             out, err = p.communicate(timeout=STALL_CAP)
         except subprocess.TimeoutExpired:
             kill(p)
             raise
-        if p.returncode == 2:  # out of budget: no line, no trace
-            return ""
         if p.returncode:
             raise RuntimeError(f"exit {p.returncode}: {err.decode('utf-8', 'replace').strip()[-200:]}")
     except Exception as e:  # noqa: BLE001 -- one line of the brief never costs the rest
