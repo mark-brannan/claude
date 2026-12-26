@@ -1694,3 +1694,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t195724z
 - worklist tests: a run over its time limit is timed again, up to three times; the 2 s and 6 s limits are unchanged Undo: set TRIES = 1 in bin/worklist.test.py ([#763](https://github.com/mark-brannan/claude/pull/763))
+
+### 20261226t200242z
+- the compile-once test helper sits in tests/, not lib/, since everything in lib/ is installed on every machine Undo: move the file and fix two imports ([#762](https://github.com/mark-brannan/claude/pull/762))
