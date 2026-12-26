@@ -58,8 +58,9 @@
 # Writes are plain files in the state repo; the Stop hook commits and pushes.
 # `log --origin` is for a line another machine must read before this one's
 # next Stop: it is pushed onto origin's copy of the card and reaches this
-# tree with the next pull. Where origin has no such card, or cannot be
-# reached, the line is written here instead and stderr says so.
+# tree with the next pull, beside the lines appended here, by the state
+# repo's own `items/*.md merge=union`. Where origin has no such card, or
+# cannot be reached, the line is written here instead and stderr says so.
 #
 # A grind item -- a child (an item with a parent), the unit several machines
 # take from one queue (docs/distributed-grind.md §3), or a batch parent (one

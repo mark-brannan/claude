@@ -833,6 +833,7 @@ class TwoBoxTest(unittest.TestCase):
         at = lambda s: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self.since + s))  # noqa: E731
         card.write_text(BRIEF + f"{at(0)} 077c62eb status=ready owner=agent driver=workflow\n"
                                 f"{at(1)} 077c62eb driver_session={self.DRIVER}\n")
+        (self.tmp / "far" / ".gitattributes").write_text("state/global/items/*.md merge=union\n")  # the state repo's own
         for args in (("add", "."), ("commit", "-qm", "init"), ("push", "-q", "origin", "HEAD:main")):
             self.git(*args, cwd="far")
         self.git("clone", "-q", "origin.git", "near")
@@ -891,13 +892,22 @@ class TwoBoxTest(unittest.TestCase):
 
     def test_the_close_logs_the_last_dollars(self):
         self.driver()
-        time.sleep(1.1)  # stamps are whole seconds
         self.work_item("far", self.DRIVER, "log", P1, "status=done", "evidence=o/r#1")
         with open(self.main, "a") as f:
             f.write(json.dumps(usage("2026-12-04T10:00:00Z", "m3", OPUS)) + "\n")
         self.driver()
         self.assertEqual([l.split()[2] for l in self.spent()],
                          [f"spent={self.usd:.2f}usd", f"spent={self.usd + self.rate(OPUS):.2f}usd"])
+
+    def test_the_drivers_own_lines_still_reach_origin_beside_its_figures(self):
+        self.driver()
+        self.work_item("far", self.DRIVER, "log", P1, "child=1", "outcome=merged", "pr=o/r#1")
+        self.git("add", "state/", cwd="far")
+        self.git("commit", "-qm", "State: a Stop", cwd="far")
+        self.run_as("far", self.DRIVER, TOOL.parent / "state-push")  # the Stop hook's own push
+        for card in (self.git("--git-dir", "origin.git", "show", f"main:{self.CARD}"),
+                     (self.tmp / "far" / self.CARD).read_text()):
+            self.assertEqual((card.count(" child=1 outcome=merged"), card.count(" spent=")), (1, 1), card)
 
     def test_a_stop_logged_here_reaches_a_driver_whose_clone_has_not_pulled(self):
         self.work_item("near", self.BATCH, "log", "--origin", P1, "stop=hard", "batch", "20.00")
