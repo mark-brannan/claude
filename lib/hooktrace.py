@@ -32,18 +32,18 @@ def _seen(path, hook, stage, error):
     return False
 
 
-def trace(hook, stage, err, session_id="", event="", once=False):
+def trace(hook, stage, err, session_id="", event="", once=False, state_dir=None):
     """Record one swallowed error. once: skip it when the session already
     traced the same hook, stage and error, for an error that would repeat on
-    every call (a bad setting). stderr only when the write fails too.
-    Never raises."""
+    every call (a bad setting). state_dir: for a caller that was handed one.
+    stderr only when the write fails too. Never raises."""
     sid = str(session_id or os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
     error = f"{type(err).__name__}: {err}"[:ERROR_MAX]
     row = {"ts": when.stamp(), "hook": hook, "event": event, "session_id": sid,
            "stage": stage, "error": error}
     line = jsonl.dumps(row)
     try:
-        sd = state.state_dir()
+        sd = state_dir or state.state_dir()
         if not sd:
             raise OSError("no state dir")
         path = state.state_shard_path(f"{sd}/{SUBDIR}", f"{sid or 'unknown'}.jsonl", sid)
