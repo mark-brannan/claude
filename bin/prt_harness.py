@@ -352,7 +352,8 @@ class Forks:
         # Compiled code is kept in the test's folder: prt and the tools write none, so
         # every run compiled lib/ again.
         cls.held, sys.pycache_prefix = sys.pycache_prefix, str(folder / "pycache")
-        for p in [*(p for p in (ROOT / "lib").rglob("*.py") if ".test." not in p.name), PRT, ROOT / "bin" / "pr-blockers"]:
+        code = [p for p in ROOT.glob("lib/**/*.py") if ".test." not in p.name]
+        for p in [*code, PRT, ROOT / "bin" / "pr-blockers"]:
             py_compile.compile(str(p), importlib.util.cache_from_source(str(p)), doraise=True)
         listener = socket.socket(socket.AF_UNIX)
         listener.bind(cls.path)
