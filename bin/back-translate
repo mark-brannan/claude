@@ -420,7 +420,7 @@ def main(argv=None):
             return 3
         except Unread as e:
             missed += 1
-            print(f"## {code(name)}\n\nNot read:{plain(str(e))}\n", flush=True)
+            print(f"## {code(name)}\n\nNot read: {plain(str(e))}\n", flush=True)
             print(f"{NAME}: {target}: {e}", file=sys.stderr)
     return 1 if missed else 0
 
