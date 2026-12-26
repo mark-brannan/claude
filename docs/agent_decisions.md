@@ -1670,3 +1670,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t173700z
 - back-translate runs Opus at high effort, capped at 1 USD and 600 s a call; its prompt file is left alone by md-format Undo: --model, --effort, limits.back_translate in config.json; take the prompt off .mdformat.toml's list ([#750](https://github.com/mark-brannan/claude/pull/750))
+
+### 20261226t175021z
+- priced-queue: an entry is a file in a folder, named by its path; no id is minted priced-queue: new config keys queues.<name> (entries, dir) and limits.priced_queue, caps guessed priced-queue: a refused text is held in refused.json and not sent again until its content changes or a person deletes the file priced-queue: a reply that omits an entry or names an unknown price is thrown away whole priced-queue: ranks on Opus at high effort priced-queue: prints the share over seven days and leaves the week's pace to grind-watch Undo: revert or edit bin/priced-queue and config.json queues ([#751](https://github.com/mark-brannan/claude/pull/751))
