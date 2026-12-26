@@ -57,6 +57,11 @@ the ones that stand yourself. Every comment is signed as an agent's, the way the
 code rules say, tagged `[blocker]`, `[should]` or `[nit]`, with the failure
 scenario and the wanted fix.
 
+**Line wrap is the formatter's.** In a repo with `.mdformat.toml` at its root,
+post no finding, in any tag, on how Markdown source is wrapped: a long, short or
+ragged source line. A blank line or a break that changes what renders is still a
+finding.
+
 **A changed rule leaves old lines behind.** Where the diff changes what a
 governing document requires, search the whole repo, not only the files it
 touches, for lines the new text contradicts: skills, docs, rules, hooks, scripts

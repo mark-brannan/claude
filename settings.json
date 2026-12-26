@@ -315,6 +315,16 @@
         ]
       },
       {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/md-format.py\"; [ -f \"$h\" ] && python3 \"$h\" || true",
+            "timeout": 90
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",

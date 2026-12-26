@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Wrap a repo's Markdown source with mdformat: the one home of the formatter's
+pinned versions, run by the markdown CI job and hooks/md-format.py.
+
+Usage: md-format [--check] [file...]
+
+No file means every tracked .md. Run inside the repo. A repo with no
+.mdformat.toml at its root is left alone (exit 0); the options and the files
+left out live in that file. Needs uv. Exit 0 clean or written, 1 not formatted
+(--check) or mdformat failed, 2 usage or no formatter.
+"""
+import os
+import shutil
+import subprocess
+import sys
+
+CONFIG = ".mdformat.toml"
+# 3.13: mdformat reads the config's `exclude` from that version on.
+UV = ["tool", "run", "--python", ">=3.13", "--with", "mdformat-gfm==1.0.0",
+      "--with", "mdformat-frontmatter==2.3.0", "mdformat@1.0.0"]
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True).stdout
+
+
+def main(argv):
+    check = argv[:1] == ["--check"]
+    files = argv[1:] if check else argv
+    if any(f.startswith("-") for f in files):
+        sys.stderr.write(__doc__)
+        return 2
+    top = git("rev-parse", "--show-toplevel").rstrip("\n")
+    if not top or not os.path.isfile(os.path.join(top, CONFIG)):
+        return 0
+    if not files:
+        files = [os.path.join(top, f) for f in git("-C", top, "ls-files", "-z", "--", "*.md").split("\0") if f]
+    # A symlink would be written through, to a file that may be outside the repo.
+    files = [os.path.abspath(f) for f in files if os.path.isfile(f) and not os.path.islink(f)]
+    if not files:
+        return 0
+    uv = shutil.which("uv") or os.path.expanduser("~/.local/bin/uv")
+    if not os.path.isfile(uv):
+        sys.stderr.write("md-format: uv is not installed, so nothing was formatted\n")
+        return 2
+    return subprocess.run([uv, *UV, *(["--check"] if check else []), *files]).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
