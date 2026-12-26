@@ -9,7 +9,14 @@ paths:
 # Code
 
 Loads when Claude works with source files. Personal conventions only —
-project-specific facts belong in that project's own CLAUDE.md.
+project-specific facts belong in that project's own AGENTS.md.
+
+## Project instructions
+
+- **A repo's project instructions live in `AGENTS.md`,** which other agents
+  read too; its project `CLAUDE.md` is only the line `@AGENTS.md`
+  (`@../AGENTS.md` from `.claude/`). The import is what loads it in Claude Code:
+  a prose "See AGENTS.md" does not.
 
 ## Git
 
