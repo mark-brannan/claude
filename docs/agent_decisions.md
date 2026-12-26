@@ -1688,3 +1688,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t192857z
 - tooling: the prt tests fork their tools from a small parent process rather than running them inside the test's own process Undo: a revert ([#761](https://github.com/mark-brannan/claude/pull/761))
+
+### 20261226t193229z
+- the secret filter alone runs under a newer Python, not the whole Stop hook REDACTION_PYTHON_DIRS replaces the places searched for a newer Python, for tests friction-shadow writes no record when no filter can run Undo: revert the PR ([#764](https://github.com/mark-brannan/claude/pull/764))
