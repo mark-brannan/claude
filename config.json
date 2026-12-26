@@ -128,6 +128,12 @@
       "usd_full": 3,
       "seconds_full": 900
     },
+    "priced_queue": {
+      "source": "bin/priced-queue's caps on its one call a ranking; all pencil. entry_chars is how much of an entry the ranking reads before it is cut, and the cut is said",
+      "usd_per_call": 1,
+      "seconds_per_call": 600,
+      "entry_chars": 8000
+    },
     "pr_attention": {
       "source": "bin/pr-attention's caps and the audit page's bands; all pencil. usd_per_pr caps each call to the model, and a PR can take up to three (its score, a second look with the marks that lower one, its own label). usd_per_run stops a pass, not a score. high and low are the scores read as needing the owner and not; low_confidence and unread_cap are confidences. min_marks is how many of the owner's marks a hit rate needs; examples_chars is the room their marks get in each scorer's record: those that raise a score first, those that lower one in what is left. lowering_marks is how many PRs under one label must be marked as not needing the owner, with no mark against, before the scorer sees those marks. cutoff is where a score would start to hold a PR: null, and nothing reads it but the page, until the owner sets one",
       "cutoff": null,
@@ -167,10 +173,15 @@
     "visual_large": "agent-check",
     "repos": {"signalk-noaa-space-weather": {"visual": "owner-yes", "visual_large": "owner-yes"}}
   },
+  "queues": {
+    "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs and the prices. A queue's budget is plan.shares under the same name, a percent of plan.week_usd",
+    "p-np": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue"}
+  },
   "plan": {
     "week_usd": 2000,
     "fable_week_usd": 510,
     "resets": "Tuesday 14:00 UTC",
+    "shares": {"p-np": 10},
     "source": "estimated: /usage on 2026-11-05 showed $947 priced at 47% of the all-models week and Fable's $253 at 50% of its own"
   }
 }

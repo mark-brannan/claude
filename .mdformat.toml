@@ -14,6 +14,7 @@ exclude = [
   "lib/friction_shadow.md",
   "lib/pr_attention.md",
   "lib/pr_judge.md",
+  "lib/priced_queue.md",
   "skills/curia/template.md",
 ]
 
