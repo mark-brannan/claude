@@ -267,7 +267,7 @@ def _matched(path, rows, clock):
 
 def _cause(row, call, res, calls, guards):
     """languette's guard, "a settings rule", or "no rule"."""
-    by = (calls.asked_by(call) if call else "") or guards.get(call, "")
+    by = (calls.asked_by(call) if call else "") or (guards.get(call, "") if call else "")
     if by:
         return by
     code = res["code"] if res else ""
@@ -356,8 +356,8 @@ def languette(paths=None):
                         out["guards"].setdefault(g, Counter())[verdict] += 1
                         out["rows"].append((str(r.get("call") or f"{r.get('session')} {r.get('t')}"), r.get("t"),
                                             r.get("session"), r.get("tool"), verdict, g))
-                        if verdict == "ask":
-                            calls.setdefault(r.get("call"), g)
+                        if verdict == "ask" and r.get("call"):
+                            calls.setdefault(r["call"], g)
     return out, calls
 
 
