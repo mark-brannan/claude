@@ -232,6 +232,18 @@ class LogGhWritesTest(unittest.TestCase):
         r = self.one("url=$(gh pr create --title t)", stdout="https://github.com/o/r/pull/9\n")
         self.assertEqual(r["target"], "https://github.com/o/r/pull/9")
 
+    def test_gh_agent_alone(self):
+        for agent in ("gh-agent", "~/.claude/bin/gh-agent"):
+            r = self.one(f"{agent} pr comment 7 -b x -R o/r")
+            self.assertEqual((r["verb"], r["target"], r["repo"]), ("pr comment", "7", "o/r"), agent)
+            self.log.unlink()
+
+    def test_gh_agent_after_xargs(self):
+        for agent in ("gh-agent", "~/.claude/bin/gh-agent"):
+            r = self.one(f"echo 6 | xargs -I{{}} {agent} pr comment {{}} -b x")
+            self.assertEqual((r["verb"], r["target"]), ("pr comment", "{}"), agent)
+            self.log.unlink()
+
     def test_no_state_dir_returns_without_raising(self):
         spec = importlib.util.spec_from_file_location("log_gh_writes", HOOK)
         hook = importlib.util.module_from_spec(spec)
