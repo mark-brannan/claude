@@ -1664,3 +1664,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t173645z
 - back-translate keeps its readings and flags in the Lean project, back-translation/<Name>.jsonl, only ever added to Undo: --keep, or the default in main() of bin/back-translate ([#750](https://github.com/mark-brannan/claude/pull/750))
+
+### 20261226t173654z
+- back-translate shows flags in GitHub's red caution box, and a flag never changes the exit code Undo: one line in section() for the box; a code of its own from main() for the exit ([#750](https://github.com/mark-brannan/claude/pull/750))
