@@ -143,6 +143,7 @@ lib/cards.py
 lib/view_server.py
 lib/secret_names.py
 lib/try_it.py
+lib/wording.py
 bin/view-server
 hooks/curia-roll.py
 hooks/curia_words.py
@@ -682,6 +683,19 @@ for spec in $PLUGINS; do
     warn "  FAILED plugin $plugin from $repo"; failed=$((failed + 1))
   fi
 done
+
+# =========================================================================
+# Vale — the pinned release binary lib/wording.py runs. A session without it
+# loses a report and no guard, so a failure is said and not counted; the
+# wording log says it too, on every text left unchecked.
+# =========================================================================
+if [ "$DRY_RUN" = yes ]; then
+  say "would install the pinned Vale at ~/.local/bin/vale"
+elif said=$("$SEED/bin/vale-install" 2>&1); then
+  [ -n "$said" ] && say "$said"
+else
+  warn "  $said"
+fi
 
 # =========================================================================
 # Status — written last, so its mere presence with complete:true means the

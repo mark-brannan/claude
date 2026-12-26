@@ -237,6 +237,10 @@ claude plugin marketplace add mark-brannan/languette && claude plugin install la
 ```
 
 ```bash
+~/.claude/bin/vale-install    # the wording check's Vale, checksum pinned
+```
+
+```bash
 grep -q '.claude/bin' ~/.profile || printf '\nPATH="$HOME/.claude/bin:$PATH"\n' >> ~/.profile; export PATH="$HOME/.claude/bin:$PATH"
 ```
 
