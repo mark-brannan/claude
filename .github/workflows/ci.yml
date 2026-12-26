@@ -135,7 +135,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: pipx install uv
+      - run: pipx install uv==0.13.6
       - run: python3 bin/md-format --check
       - run: python3 bin/md-format.test.py
 
