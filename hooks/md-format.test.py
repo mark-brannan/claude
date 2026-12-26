@@ -4,12 +4,15 @@ appends one line, so no network and no uv.
 
     python3 hooks/md-format.test.py
 """
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 HOOK = os.path.join(HERE, "md-format.py")
@@ -115,6 +118,30 @@ class Hook(unittest.TestCase):
         self.write("a.md", "long\n", "a")
         self.git("add", "a.md")
         self.assertIn("not wrapped", self.run_hook("git commit -m x")["additionalContext"])
+
+    def test_a_timeout_is_said_and_nothing_writes_afterwards(self):
+        late = f"import time\ntime.sleep(2)\nopen({os.path.join(self.repo, 'a.md')!r}, 'a').write('late')\n"
+        with open(self.fake, "w") as f:
+            f.write(f"import subprocess, sys\nsubprocess.run([sys.executable, '-c', {late!r}])\n")
+        self.write("a.md", "long\n", "a")
+        self.git("add", "a.md")
+        spec = importlib.util.spec_from_file_location("md_format_hook", HOOK)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+        hook.TIMEOUT = 1
+        with mock.patch.dict(os.environ, MD_FORMAT=self.fake):
+            said = hook.wrap(self.repo, set())
+        self.assertIn("timed out", "\n".join(said))
+        time.sleep(2)
+        self.assertEqual(self.read("a.md"), "a\nlong\n")
+
+    def test_a_failure_to_stage_is_said(self):
+        self.write("a.md", "long\n", "a")
+        self.git("add", "a.md")
+        self.write(".git/index.lock", "")
+        out = self.run_hook("git commit -m x")
+        self.assertIn("could not stage", out["additionalContext"])
+        self.assertIn("rewrapped", out["additionalContext"])
 
 
 if __name__ == "__main__":

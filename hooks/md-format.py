@@ -17,6 +17,7 @@ MD_FORMAT names another formatter (the tests').
 import hashlib
 import importlib.util
 import os
+import signal
 import subprocess
 import sys
 
@@ -120,6 +121,20 @@ def digest(path):
         return hashlib.sha256(f.read()).digest()
 
 
+def formatter(top, files):
+    """Run bin/md-format on files; what went wrong, else None."""
+    tool = os.environ.get("MD_FORMAT") or os.path.join(HERE, "..", "bin", "md-format")
+    p = subprocess.Popen([sys.executable, tool, *files], cwd=top, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    try:
+        err = p.communicate(timeout=TIMEOUT)[1]
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, signal.SIGKILL)  # the whole group: uv's child would go on writing
+        p.communicate()
+        return f"timed out after {TIMEOUT} s"
+    return (err.strip()[-600:] or f"exit {p.returncode}") if p.returncode else None
+
+
 def wrap(top, adding):
     """Format one repo's files; the lines to tell the agent."""
     staged = {os.path.join(top, p) for p in names(top, "diff", "--cached", "--name-only", "--diff-filter=ACMR")}
@@ -130,15 +145,16 @@ def wrap(top, adding):
     if not files:
         return said
     before = {f: digest(f) for f in files}
-    tool = os.environ.get("MD_FORMAT") or os.path.join(HERE, "..", "bin", "md-format")
-    p = subprocess.run([sys.executable, tool, *files], cwd=top, stdin=subprocess.DEVNULL,
-                       capture_output=True, text=True, timeout=TIMEOUT)
-    if p.returncode:
-        said.append("md-format: not wrapped, and CI will say so: " + (p.stderr.strip()[-600:] or f"exit {p.returncode}"))
+    wrong = formatter(top, files)
+    if wrong:
+        said.append(f"md-format: not wrapped, and CI will say so: {wrong}")
     changed = [f for f in files if digest(f) != before[f]]
     restage = [f for f in changed if f in staged and f not in dirty]
     if restage:
-        gitrun.run("-C", top, "add", "--", *restage, check=True)
+        added = gitrun.run("-C", top, "add", "--", *restage)
+        if added.returncode:
+            said.append("md-format: could not stage the wrapped files, so the commit takes them unwrapped: "
+                        + added.stderr.strip()[-600:])
     if changed:
         said.append("md-format rewrapped " + ", ".join(os.path.relpath(f, top) for f in changed)
                     + f" in {top}; read a file again before editing it.")

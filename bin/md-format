@@ -6,7 +6,7 @@ Usage: md-format [--check] [file...]
 
 No file means every tracked .md. Run inside the repo. A repo with no
 .mdformat.toml at its root is left alone (exit 0); the options and the files
-left out live in that file. Needs uv. Exit 0 clean or written, 1 not formatted
+left out live in that file. Needs uv, or pipx to fetch it. Exit 0 clean or written, 1 not formatted
 (--check) or mdformat failed, 2 usage or no formatter.
 """
 import os
@@ -40,10 +40,15 @@ def main(argv):
     if not files:
         return 0
     uv = shutil.which("uv") or os.path.expanduser("~/.local/bin/uv")
-    if not os.path.isfile(uv):
-        sys.stderr.write("md-format: uv is not installed, so nothing was formatted\n")
+    pipx = shutil.which("pipx")
+    if os.path.isfile(uv):
+        run = [uv]
+    elif pipx:
+        run = [pipx, "run", "uv"]  # a CI agent job has pipx and no uv
+    else:
+        sys.stderr.write("md-format: neither uv nor pipx is installed, so nothing was formatted\n")
         return 2
-    return subprocess.run([uv, *UV, *(["--check"] if check else []), *files]).returncode
+    return subprocess.run([*run, *UV, *(["--check"] if check else []), *files]).returncode
 
 
 if __name__ == "__main__":
