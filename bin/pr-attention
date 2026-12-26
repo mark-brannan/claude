@@ -109,11 +109,11 @@ def gh(*args, raw=False, timeout=90):
 def only_checks_refused(errors):
     """True when every error is GitHub refusing this token one check run, as it
     does in a private repo; the node comes back null and the rest is whole. A
-    wider refusal (the rollup itself) nulls what checks() cannot count."""
+    refusal any wider (the rollup itself) nulls what checks() cannot count."""
     def one_run(path):
-        i = path.index("statusCheckRollup") if "statusCheckRollup" in path else len(path)
-        return path[i + 1:i + 3] == ["contexts", "nodes"] and len(path) == i + 4
-    return bool(errors) and all(e.get("type") == "FORBIDDEN" and one_run(e.get("path") or []) for e in errors)
+        i = path.index("statusCheckRollup") if "statusCheckRollup" in path else -1
+        return i >= 0 and path[i + 1:i + 3] == ["contexts", "nodes"] and len(path) == i + 4
+    return bool(errors) and all(e.get("type") == "FORBIDDEN" and one_run(list(e.get("path") or [])) for e in errors)
 
 
 def graphql(query, **v):

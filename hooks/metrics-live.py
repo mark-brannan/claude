@@ -625,9 +625,9 @@ class Hook:
     def save_nag(self):
         # Under the lock engine() took before the read. A run that waited it
         # out and went on without it still never blocks: a lock held by a
-        # concurrent invocation of this same session skips this write, and that skip
-        # is traced. One whose holder has since finished saves over the holder's
-        # write from an unlocked read, untraced.
+        # concurrent invocation of this same session skips this write, and that
+        # skip is traced. One whose holder has since finished saves over the
+        # holder's write from an unlocked read, untraced.
         if not self.nag_locked and not state.state_lock(f"{self.live}/{self.sid}.lock"):
             trace("nag_lock", Failed(f"held past {self.k.nag_lock_wait_ms} ms; this run's nag state was not saved"))
             return
