@@ -1,4 +1,4 @@
-# Curia: \<the question, one line>
+# Curia: <the question, one line>
 
 <!-- This is digest.md, the design: a narrative a reader follows cold,
      shaped like an ADR. The user's words are in roll.md beside it, raw,
@@ -12,20 +12,13 @@
 
 - id: `<id>`
 - opened: <date>, on the user's order: <reference to the words that ordered it>
-- origin: \<link to the card that petitioned the agora, or the doc section that
-  raised it>
-- related: \<ids of open curiae this one touches, comma-separated, or none; ids
-  only, derived by lint>
-- repo: \<owner/repo this curia governs, or none; /scoping on either the curia
-  or the repo reads both>
+- origin: <link to the card that petitioned the agora, or the doc section that raised it>
+- related: <ids of open curiae this one touches, comma-separated, or none; ids only, derived by lint>
+- repo: <owner/repo this curia governs, or none; /scoping on either the curia or the repo reads both>
 - model: Fable · effort: high
-- adr: \<links to the ADRs, one per promoted Design section or one for the
-  whole, or none>
-- issue: \<owner/repo#n of the curia's private [Epic] issue in the state repo,
-  filed at opening>
-- read-from: \<roll.md#<stamp> · agent_decisions.md#<stamp>: where an agent
-  starts reading each append-only file; none until the first close; lint moves
-  each forward to the last stamp Where this stands cites>
+- adr: <links to the ADRs, one per promoted Design section or one for the whole, or none>
+- issue: <owner/repo#n of the curia's private [Epic] issue in the state repo, filed at opening>
+- read-from: <roll.md#<stamp> · agent_decisions.md#<stamp>: where an agent starts reading each append-only file; none until the first close; lint moves each forward to the last stamp Where this stands cites>
 - status: open
 
 ## Where this stands
@@ -37,18 +30,13 @@
      sitting opens on, the size line status writes. Never make a fresh
      session re-read the history. -->
 
-Not yet sat. The first sitting reads the origin and opens on the question as
-posed.
+Not yet sat. The first sitting reads the origin and opens on the question
+as posed.
 
-- **The user's last words:** (none yet; then a reference,
-  `<id>/roll.md#<stamp>`)
-- **Unsettled:** the question as posed above (then pointers: an open question's
-  number, a Design section's number)
-- **The one big thing:** the question as posed above (then what the next
-  sitting's proposal is for)
-- **Size:** (none yet; then the line the status facet writes: the counts, words
-  at open per section and together against 1,500, context at first question as a
-  bare figure)
+- **The user's last words:** (none yet; then a reference, `<id>/roll.md#<stamp>`)
+- **Unsettled:** the question as posed above (then pointers: an open question's number, a Design section's number)
+- **The one big thing:** the question as posed above (then what the next sitting's proposal is for)
+- **Size:** (none yet; then the line the status facet writes: the counts, words at open per section and together against 1,500, context at first question as a bare figure)
 
 ## The problem
 
@@ -79,7 +67,7 @@ posed.
      the user's to debate (2026-10-07; the curia's ledger holds the stamp). -->
 
 | Noun or identifier | Meaning | Ancestor concept | Standing | Stamp |
-| -- | -- | -- | -- | -- |
+|---|---|---|---|---|
 
 ## Open questions
 
@@ -89,11 +77,12 @@ posed.
      entry or input that holds it; the full text of a long one lives under
      inputs/, linked. -->
 
-1. **What form does this curia need to take?** Open-ended until the user says,
-   or the dialogue takes a shape the agent is confident matches one (SKILL.md,
-   Form): working-backwards, problem-then-solution, bdd, mvp-and-narrative,
-   success-metric, or a mix; each but problem-then-solution adds its own file
-   beside this one. The user may change it later.
+1. **What form does this curia need to take?** Open-ended until the user
+   says, or the dialogue takes a shape the agent is confident matches one
+   (SKILL.md, Form): working-backwards, problem-then-solution, bdd,
+   mvp-and-narrative, success-metric, or a mix; each but
+   problem-then-solution adds its own file beside this one. The user may
+   change it later.
 
 ## Notes and inputs
 
