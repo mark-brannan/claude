@@ -13,7 +13,7 @@
 #            its path; dropping a file in adds it. README.md is not one.
 #   dir      queue.json   the last ranking, whole; `rank` alone writes it
 #            runs.jsonl   a row a run, only added
-#            prices.json  what one unit of work costs, each with where from
+#            prices.json  what one unit of work costs: {unit: {what, usd, guess, from, minutes?}}
 #            refused.json the last ranking the API refused, until one succeeds
 # The share is config.json `plan.shares.<queue>`, a percent of `plan.week_usd`.
 #
@@ -78,6 +78,8 @@ class Queue:
     def __init__(self, name):
         self.name, root = name, state.state_repo()
         cfg = config.get(f"queues.{name}")
+        if not isinstance(cfg, dict):
+            raise config.ConfigError(f"config.json has no queue {name}")
         if not root:
             raise config.ConfigError("no state repo on this machine")
         self.root, self.dir = Path(root), Path(root) / cfg["dir"]
@@ -111,9 +113,16 @@ class Queue:
         return out
 
     def prices(self):
+        """{unit: {what, usd, guess, from[, minutes]}}; Unranked for a file that is not that."""
         try:
-            return json.loads((self.dir / "prices.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError) as e:
+            got = json.loads((self.dir / "prices.json").read_text(encoding="utf-8"))
+            for k, p in got.items():
+                if not (isinstance(p, dict) and isinstance(p.get("what"), str) and isinstance(p.get("from"), str)
+                        and isinstance(p.get("guess"), bool) and type(p.get("usd")) in (int, float)
+                        and type(p.get("minutes") or 0) in (int, float)):
+                    raise ValueError(f"unit {k!r} needs what, usd, guess and from (minutes optional)")
+            return got
+        except (OSError, ValueError, AttributeError) as e:
             raise Unranked(f"no usable prices.json: {e}") from e
 
     def read(self, name):
@@ -230,7 +239,8 @@ def rank(q, a):
     no = q.read("refused.json")
     if no.get("sha") == sha:
         raise Refused(no["request_id"], no["ts"])
-    if q.read("queue.json").get("sha") == sha and not a.again:
+    last = q.read("queue.json")
+    if last.get("sha") == sha and last.get("by") == f"{a.model} {a.effort}" and not a.again:
         return
     try:
         reply, usd = ask(text, a.model, a.effort)
