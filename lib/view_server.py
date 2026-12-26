@@ -14,7 +14,7 @@ loads, and reloads when it changes, on each request. A plugin defines:
     home() -> Path                      optional: the folder ``/`` opens on
 
 Built in: the health path (``HEALTH``, answering ``SIGNATURE``) and ``/backlog``, the board live
-from ``backlog page`` (``/cards``, its old address, redirects there). Every request not addressed to ``localhost`` or ``127.0.0.1`` is refused, so a
+from ``backlog page`` (``/cards``, its old address, still answers). Every request not addressed to ``localhost`` or ``127.0.0.1`` is refused, so a
 page on another site cannot reach the server through a rebound DNS name. Which files are sent, dot files
 included, is the plugin's rule, except that a credential-shaped name (``secret_names``) is never sent,
 whatever a plugin allows.
@@ -201,14 +201,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == HEALTH:
             return self._page(SIGNATURE, "text/plain")
-        if path == OLD_BACKLOG:
-            query = urlsplit(self.path).query
-            self.send_response(301)
-            self.send_header("Location", BACKLOG + (f"?{query}" if query else ""))
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return None
-        if path == BACKLOG:
+        if path in (BACKLOG, OLD_BACKLOG):
             q = parse_qs(urlsplit(self.path).query)
             repo = q.get("repo", [""])[0]
             parts = repo.split("/")  # not one pattern across the slash: CodeQL reads that as backtracking

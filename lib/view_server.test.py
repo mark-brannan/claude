@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # Tests for view_server.py. Run: python3 lib/view_server.test.py
-import http.client
 import os
 import socket
 import subprocess
@@ -106,18 +105,12 @@ class Served(unittest.TestCase):
         tool.write_text("import sys\nprint('<p>' + ' '.join(sys.argv[1:]) + '</p>')\n")
         vs._backlog_cache.clear()
         with mock.patch.dict(os.environ, {"VIEW_SERVER_BACKLOG": str(tool)}):
-            status, body = self.get("/backlog?repo=mark-brannan/workshop&embed=1")
-        self.assertEqual(status, 200)
-        self.assertIn(b"page --repo mark-brannan/workshop --fragment", body)
+            for address in ("/backlog", "/cards"):  # /cards is the old address
+                status, body = self.get(f"{address}?repo=mark-brannan/workshop&embed=1")
+                self.assertEqual(status, 200)
+                self.assertIn(b"page --repo mark-brannan/workshop --fragment", body)
         for bad in ("../x", "x;rm%20-rf"):
             self.assertEqual(self.get(f"/backlog?repo={bad}")[0], 400)
-
-    def test_the_old_address_redirects_with_its_query(self):
-        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        c.request("GET", "/cards?repo=o/r&embed=1", headers={"Host": "localhost"})
-        r = c.getresponse()
-        self.assertEqual((r.status, r.headers["Location"]), (301, "/backlog?repo=o/r&embed=1"))
-        c.close()
 
     def test_backlog_without_the_tool_say_so_instead_of_failing(self):
         vs._backlog_cache.clear()
