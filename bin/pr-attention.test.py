@@ -287,7 +287,7 @@ class Pulls(unittest.TestCase):
         with answer(1, refused, refused):
             self.assertEqual(cli.graphql("q"), {"search": 1})
         for errors in ((refused, {"type": "NOT_FOUND", "path": path, "message": "gone"}),
-                       ({**refused, "path": ["search"]},), ()):
+                       ({**refused, "path": ["search"]},), ({**refused, "path": path[:-3]},), ()):
             with answer(1, *errors), self.assertRaisesRegex(RuntimeError, "refused a GraphQL read: "):
                 cli.graphql("q")
 

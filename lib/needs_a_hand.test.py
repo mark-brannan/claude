@@ -434,11 +434,11 @@ class Places(Base):
         sr = self.home / "sr"
         (sr / ".git").mkdir(parents=True)
         os.environ["CLAUDE_STATE_REPO"] = str(sr)
-        for host, hook in (("Mac", "theirs"), ("NucBox", "ours")):
+        for host, hook in (("Mac", "theirs"), ("NucBox", "ours"), ("cloud", "vm")):
             with mock.patch.object(hooktrace, "this_host", lambda host=host: host):
                 hooktrace.trace(hook, "main", ValueError("x"), session_id="ab12")
         got = [s for s, _ in self.texts(nah.gather(cfg=self.cfg, host="nucbox"))]
-        self.assertEqual([s for s in got if s.startswith("hook ")], ["hook ours"])
+        self.assertEqual([s for s in got if s.startswith("hook ")], ["hook ours", "hook vm"])
 
     def test_state_repo_rescue_branches(self):
         sr = self.home / "sr"

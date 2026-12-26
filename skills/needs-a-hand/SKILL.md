@@ -90,8 +90,9 @@ for each of `ids`; a hit on any of them covers the item:
 
 That lists open cards. A finished one covers nothing, since the fault is back or
 its fix did not hold: write a new card that links it (`list --all` finds it).
-The exception is a card finished because the user chose to leave the thing as it
-is; that choice still covers the item.
+The exception is a card the user closed as not planned (`reason=not-planned`),
+or a `human-ruling` card whose `done` evidence is the user's word to leave it;
+that choice still covers the item.
 
 Also read the board for the same cause in other words. A hit gets no second
 card; it is "carded" in the digest, with that card's link. A security alert's

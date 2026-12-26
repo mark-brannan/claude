@@ -358,11 +358,8 @@ def _found_lines(d, name, src, sc, ended):
 def hook_items(state_dir, now, host=None):
     """One item per hook that traced on this machine. The error text stays out: it can carry anything,
     and self-check already shows it."""
-    host = (host or hooktrace.this_host()).lower()
     by = {}
-    for r in hooktrace.recent(state_dir, HOOK_WINDOW, now=now):
-        if str(r.get("host") or host).lower() != host:
-            continue
+    for r in hooktrace.recent(state_dir, HOOK_WINDOW, now=now, host=host):
         h = str(r.get("hook", ""))
         by.setdefault(h if HOOK_NAME.fullmatch(h) else "(unnamed)", []).append(r)
     return [item("hooks", f"hook {h}", f"traced {len(rs)} swallowed error(s) in the last day; `self-check` shows them",
