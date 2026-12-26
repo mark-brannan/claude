@@ -335,15 +335,6 @@ def once(f):
             lock = locks.setdefault(args, threading.Lock())
         with lock:
             return kept(*args)
-def once(f):
-    """f runs once for each set of arguments, however many scenes ask at a time."""
-    guard, locks, kept = threading.Lock(), {}, functools.cache(f)
-
-    def ask(*args):
-        with guard:
-            lock = locks.setdefault(args, threading.Lock())
-        with lock:
-            return kept(*args)
     return ask
 
 
