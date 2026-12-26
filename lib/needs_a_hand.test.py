@@ -323,6 +323,33 @@ class Bridge(Base):
         self.assertEqual(self.quiet(), [])
 
 
+class Dialogs(Base):
+    def rep(self, *dialogs, waiting=()):
+        rows = [{"question": False, "by": "hand", "cap": 0, "project": "alpha", "session": "s", "end": NOW, **d}
+                for d in dialogs]
+        return {"now": NOW, "waiting": [{"session": s, "question": False, "wait": 700} for s in waiting], "dialogs": rows}
+
+    def items(self, rep):
+        with mock.patch.object(nah.stalls, "gather", return_value=rep):
+            return [i for i in self.gather() if i["source"].startswith("dialog")]
+
+    def test_one_item_per_cause_dated_from_the_first(self):
+        rep = self.rep({"t": NOW - 9000, "wait": 400, "cause": "guard-a"},
+                       {"t": NOW - 7000, "wait": 7000, "cause": "guard-a"},
+                       {"t": NOW - 700, "wait": None, "end": None, "cause": "no rule", "session": "open"},
+                       {"t": NOW - 700, "wait": 300, "cause": "guard-quick"}, waiting=("open",))
+        a, b = self.items(rep)
+        self.assertEqual((a["source"], a["first_seen"]), ("dialog guard-a", stamp(NOW - 9000)))
+        self.assertTrue(a["text"].startswith("2 dialog(s)") and "1h56" in a["text"], a["text"])
+        self.assertEqual(b["source"], "dialog no rule")
+        self.assertIn("1 open now", b["text"])
+
+    def test_a_join_that_runs_out_of_time_is_an_item(self):
+        with mock.patch.object(nah.stalls, "gather", side_effect=nah.stalls.OutOfTime("past its budget")):
+            [it] = self.gather()
+        self.assertIn("permission dialogs check broke", it["text"])
+
+
 class Store(Base):
     def test_first_seen_survives_a_number_change_and_the_item_drops_when_it_clears(self):
         self.job("clone-ff", exit=10)
