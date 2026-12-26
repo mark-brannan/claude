@@ -204,7 +204,7 @@ def service_login():
         return "unknown"
     if auth[-1].startswith("no token found"):
         return "out"
-    return "in" if re.match(r"scheduling proactive refresh|token found", auth[-1]) else "unknown"
+    return "in" if re.match(r"scheduling proactive refresh|token found|proactive refresh succeeded|token still valid", auth[-1]) else "unknown"
 
 
 def cure(service):
@@ -400,6 +400,8 @@ def start(item, text, name, prompt, key, facts, cwd, wait, relay=False, extra=""
     if r.returncode:
         sys.stderr.write(r.stdout + r.stderr)
         reclaim(item, relay)
+        if HOST and not r.reached:
+            die("cannot reach %s over SSH; nothing started" % HOST, r.returncode)
         if HOST and r.reached and r.returncode == 255:
             die("the connection to %s dropped during the start; nothing is claimed, but \"%s\" may be "
                 "running there: `claude agents` on it says" % (HOST, name), 255)
