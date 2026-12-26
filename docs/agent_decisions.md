@@ -1691,3 +1691,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t193229z
 - the secret filter alone runs under a newer Python, not the whole Stop hook REDACTION_PYTHON_DIRS replaces the places searched for a newer Python, for tests friction-shadow writes no record when no filter can run Undo: revert the PR ([#764](https://github.com/mark-brannan/claude/pull/764))
+
+### 20261226t195724z
+- worklist tests: a run over its time limit is timed again, up to three times; the 2 s and 6 s limits are unchanged Undo: set TRIES = 1 in bin/worklist.test.py ([#763](https://github.com/mark-brannan/claude/pull/763))
