@@ -12,10 +12,13 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, HERE)
+import hooktrace  # noqa: E402
+import redaction  # noqa: E402
 import refusals  # noqa: E402
 import when  # noqa: E402
 
@@ -40,6 +43,13 @@ class Scan(unittest.TestCase):
         call = refusals._call({"name": "Bash", "input": {"command": "x" * 70 + f" curl -H 'Authorization: token {token}'"}})
         self.assertNotIn(token[:12], call)
         self.assertTrue(call.startswith("Bash: "))
+
+    def test_with_no_python_to_redact_with_the_row_keeps_no_text_and_it_is_traced(self):
+        with mock.patch.object(redaction, "redact", side_effect=redaction.Unavailable("none")), \
+                mock.patch.object(hooktrace, "trace") as trace:
+            a, _ = refusals.scan(FIXTURE)
+        self.assertEqual((a["request_id"], a["cut_off"], a["title"]), ("req_A", "Bash", ""))
+        self.assertTrue(trace.called)
 
     def test_sub_agent_mode(self):
         self.assertEqual({r["mode"] for r in refusals.scan(FIXTURE, agent_id="agent-x")}, {"sub-agent"})

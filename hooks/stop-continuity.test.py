@@ -2122,6 +2122,37 @@ exec {shutil.which("git")} "$@"
         self.assertTrue(link and (w.ITEMS / link[1]).is_file(), "a fence with no link gets its session's checkpoint")
         self.assertFalse(w.PICKD.exists(), "9.11: a Stop makes no pickup file")
 
+    def older_python(self):
+        # --- a Python before 3.11, faked by a tomllib that will not import
+        w = self.world("olderpython")
+        _, WORK = w.make_work()
+        old, newer = w.S / "old", w.S / "newer"
+        old.mkdir()
+        newer.mkdir()
+        (old / "tomllib.py").write_text("raise ModuleNotFoundError('tomllib')\n")
+        (newer / "python3.99").symlink_to(sys.executable)
+        value = "abcdef" + "123456789"
+        TPO = w.transcript("older.jsonl", typed("go", WORK),
+                           reply(f"Hand-off:\n\n```\nFinish it.\npassword: {value}\nlink: o/r#3\n```", WORK))
+
+        def stop(sid8, dirs):
+            w.run_hook(f"{sid8}-0000-1111-2222", WORK, tp=TPO, PYTHONPATH=old, REDACTION_PYTHON_DIRS=dirs)
+            self.assertTrue(glob.glob(f"{w.GS}/metrics/sessions/*/{sid8}-*.json"), "the session's record is written")
+            self.assertTrue(w.ckpt(sid8), "and its checkpoint")
+
+        stop("0a11da11", newer)
+        ITEM, = w.items()
+        self.assertIn("password: [redacted]", brief_of(w.item(ITEM)), "a newer Python takes the secret out")
+        self.assertFalse((w.GS / "metrics/hook-errors").exists(), "and nothing is traced")
+        stop("0b22db22", w.S / "none")
+        self.assertEqual(w.items(), [ITEM], "with none, the text is not kept")
+        self.has("and the checkpoint says so", r"^failed: Unavailable: text left out: .*3\.11", w.ckpt("0b22db22"))
+        row = json.loads((w.GS / "metrics/hook-errors/0b/0b22db22-0000-1111-2222.jsonl").read_text())
+        self.assertEqual((row["hook"], row["stage"]), ("stop-continuity", "hand-off"), "and so does the next session's start")
+        for f in w.GS.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(value, read(f), f"no secret in {f}")
+
     # The item a session holds may be the PR's own, and the fence link that PR.
     def fence_on_held_pr(self):
         w = self.world("heldpr")
@@ -2735,7 +2766,7 @@ exec {shutil.which("git")} "$@"
                 "curia_digests",
                 "salvage", "state_push", "state_two_machines", "state_card_being_written", "state_merge", "state_deadline", "state_signing",
                 "state_items",
-                "hand_off_fences", "fence_on_held_pr", "work_repo", "state_paths", "state_debounce",
+                "hand_off_fences", "older_python", "fence_on_held_pr", "work_repo", "state_paths", "state_debounce",
                 "live_lock", "incident", "critical_review",
                 "cut_short", "metrics_files", "session_live", "salvage_refusals", "claim_stamps", "pr_lookup_miss",
                 "state_not_committed")
