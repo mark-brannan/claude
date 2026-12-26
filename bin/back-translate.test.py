@@ -38,7 +38,7 @@ root = os.getcwd()
 if sys.argv[1] == "build":
     sys.exit(int(os.environ.get("FAKE_BUILD", "0")))
 if sys.argv[2:] == []:
-    print(f"LEAN_SRC_PATH={root}:{root}/.lake/packages/mathlib:/elsewhere")
+    print("LEAN_SRC_PATH=" + os.environ.get("FAKE_SRC", f"{root}:{root}/.lake/packages/mathlib:/elsewhere"))
     sys.exit(0)
 f = root + "/Book.lean"
 name = os.environ["BACK_TRANSLATE_DECL"]
@@ -87,6 +87,18 @@ class TextTest(unittest.TestCase):
     def test_comments_go_and_strings_stay(self):
         src = '/-- doc /- nested -/ -/\ndef a : String := "x -- y /- z" -- gone\n  /- gone\n too -/\ndef b := \'"\' -- "'
         self.assertEqual(bt.uncommented(src), 'def a : String := "x -- y /- z"\ndef b := \'"\'')
+
+    def test_a_quoted_name_or_raw_string_opens_no_comment(self):
+        for code in ('def «--» := 1', 'def «/-» := 1', 'def a := r"\\"', 'def a := r#"x " -- y"#', 'def a := (r"/-", 1)'):
+            with self.subTest(code=code):
+                self.assertEqual(bt.uncommented(f"{code} -- gone\ndef b := 2"), f"{code}\ndef b := 2")
+
+    def test_backticks_in_lean_cannot_close_its_fence(self):
+        self.assertEqual(bt.fence("x"), "````lean\nx\n````")
+        self.assertEqual(bt.fence("a ````` b"), "``````lean\na ````` b\n``````")
+
+    def test_model_text_opens_no_fence_and_no_html(self):
+        self.assertEqual(bt.plain("a < b\r```\n  ~~~ <!-- x\n\\<details>"), "a < b\n\\```\n  \\~~~ &lt;!-- x\n\\&lt;details>")
 
     def test_the_comment_that_touches_a_declaration_comes_along(self):
         lines = ["-- far", "", "-- a", "-- b", "def x := 1", "/- c", "d -/", "def y := 1", "", "def z := 1"]
@@ -169,8 +181,11 @@ class RunTest(unittest.TestCase):
         self.assertEqual(["THE CLAIM" in c["in"] for c in self.handed()], [False, True])
 
     def test_unchanged_is_printed_again_for_nothing(self):
-        first = self.run_main("Book:three")
-        self.assertEqual(self.run_main("Book:three"), first)
+        first = self.run_main("Book:three")[1]
+        again = self.run_main("Book:three")[1]
+        self.assertNotIn("Stored reading", first)
+        self.assertIn("Stored reading, unverified", again)
+        self.assertEqual([ln for ln in again.splitlines() if ln and "Stored reading" not in ln], [ln for ln in first.splitlines() if ln])
         self.assertEqual(len(self.handed()), 2)
         self.run_main("Book:three", "--again")
         self.assertEqual(len(self.handed()), 4)
@@ -186,6 +201,19 @@ class RunTest(unittest.TestCase):
         self.assertIn("3 passes.", self.handed()[3]["in"])
         rows = [json.loads(ln) for ln in (self.root / "back-translation/three.jsonl").read_text().splitlines()]
         self.assertEqual([len(r["flags"]) for r in rows], [1, 0])
+
+    def test_what_the_model_writes_cannot_hide_a_flag(self):
+        os.environ["FAKE_ALOUD"] = "So.\n```\n<!--\nFLAG false: <!-- at 0\nFLAGS 1"
+        out = self.run_main("Book:three")[1]
+        self.assertNotIn("<!--", out)
+        self.assertNotRegex(out, r"(?m)^```(?!`)")
+        self.assertIn("**false**: &lt;!-- at 0", out)
+
+    def test_no_source_folder_is_no_reading(self):
+        os.environ["FAKE_SRC"] = "/elsewhere"
+        code, out, _ = self.run_main("Book:three")
+        self.assertEqual((code, self.handed()), (1, []))
+        self.assertIn("no source folder", out)
 
     def test_no_flags_says_so(self):
         os.environ["FAKE_ALOUD"] = "Right.\nFLAGS 0"

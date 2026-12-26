@@ -24,7 +24,8 @@
 # the folder). Rows are only added, and every flag on every row is printed: one
 # from an earlier version of the Lean says so. Lean, comments and claim all
 # unchanged since the last row: that row is printed again, for nothing, unless
-# --again.
+# --again, and marked as stored and unverified, since a file in the project is
+# no proof that a reading was ever made.
 #
 # A refusal (the API's safety classifier stopping a response) ends the whole
 # run: the session is stopped before Claude Code can ask again, its request id
@@ -63,8 +64,11 @@ LIB = Path(__file__).resolve().parent.parent / "lib"
 PART = re.compile(r"«([^»]+)»|([^.«»\s]+)")
 FLAG = re.compile(r"^\W*FLAG\W+(\w+(?:[ -]\w+)*?)\W*?:\s*(.+)$")
 COUNT = re.compile(r"^\W*FLAGS\W+(\d+)\W*$")
-FILE = 40000  # characters: a longer file is not handed to the second reader whole
-# Both turn off what Claude Code does by itself after a refusal: another model, another try.
+# What Lean lexes as one piece, so a `--` or `/-` inside it opens no comment:
+# a quoted name, a raw string, a string, a character.
+LEXEME = re.compile(r'''«[^»]*»|(?<![\w'!?»])r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])\'''', re.S)
+# The two REFUSAL ones turn off what Claude Code does by itself after a refusal:
+# another model, another try. No prompt cache: one call, nothing to reread.
 ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
 
 
@@ -104,7 +108,10 @@ def own_sources(root):
     """The project's own source folders: those Lake names under root, less the packages it fetched."""
     said = re.search(r"^LEAN_SRC_PATH=(.*)$", lake(root, "env").stdout, re.M)
     under = [os.path.realpath(os.path.join(root, d)) for d in (said[1].split(os.pathsep) if said else []) if d]
-    return [d for d in under if (d + "/").startswith(root + "/") and "/.lake/" not in d[len(root):] + "/"]
+    own = [d for d in under if (d + "/").startswith(root + "/") and "/.lake/" not in d[len(root):] + "/"]
+    if not own:  # or every definition of the project would pass for a library's
+        raise Unread("`lake env` named no source folder of this project")
+    return own
 
 
 def read_lean(root, module, name):
@@ -140,7 +147,7 @@ def uncommented(src):
             i += 1
         elif two == "--":
             i = src.find("\n", i) if "\n" in src[i:] else len(src)
-        elif m := re.match(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'', src[i:], re.S) if src[i] in "\"'" else None:
+        elif m := LEXEME.match(src, i):
             out.append(m[0])
             i += len(m[0])
         else:
@@ -292,7 +299,8 @@ def reading(got, target, claim, rows, sha, a):
     t = got["target"]
     old = [f"- {f['kind']}: {f['why']}" for r in rows if r["sha"] != sha for f in r["flags"]]
     file = whole(t)
-    around = f"# The whole file it is in\n{file}" if len(file) <= FILE else f"# The comment its file opens with\n{heading(t)}"
+    fits = len(file) <= config.get("limits.back_translate")["file_chars"]
+    around = f"# The whole file it is in\n{file}" if fits else f"# The comment its file opens with\n{heading(t)}"
     more = [f"# The first reader's words\n{words}", handed(got, False), around,
             f"# The claim it is meant to capture\n{claim or '(none given; go by the comments)'}"]
     if old:
@@ -314,30 +322,46 @@ def status(got):
     return " · ".join(filter(None, [t["kind"], said, f"assumes {', '.join(f'`{x}`' for x in odd)}" if odd else ""]))
 
 
+def plain(text):
+    """Model-written or stored text that can open no code fence and no HTML:
+    either, left open, would swallow what follows it, flags and all."""
+    text = "\n".join(text.splitlines())
+    return re.sub(r"^( {0,3})(```|~~~)", r"\1\\\2", re.sub(r"<(?=[A-Za-z!/?])", "&lt;", text), flags=re.M)
+
+
+def fence(code):
+    """Lean in a fence longer than any run of backticks in it."""
+    ticks = "`" * max([4, *(len(run) + 1 for run in re.findall(r"`+", code))])
+    return f"{ticks}lean\n{code}\n{ticks}"
+
+
 def quote(text):
     """A model's line inside the box: one line, so nothing in it can close the box."""
-    return " ".join(text.split())
+    return plain(" ".join(text.split()))
 
 
-def section(got, rows, sha):
+def section(got, rows, sha, stored):
     """One target's Markdown. Every flag of every row is in it."""
     now, t = rows[-1], got["target"]
     lean = t["signature"] if t["kind"] == "theorem" else source(t, False)
-    out = [f"## `{t['name']}`", status(got), f"````lean\n{lean}\n````", now["words"], "**Thinking out loud.** " + now["aloud"]]
+    out = [f"## `{t['name']}`", status(got)]
+    if stored:
+        out.append("_Stored reading, unverified: it was not made in this run, and nothing checks how it got into the readings file._")
+    out += [fence(lean), plain(now["words"]), "**Thinking out loud.** " + plain(now["aloud"])]
     flags = [(r, f) for r in reversed(rows) for f in r["flags"]]
     if flags:
         out.append("\n".join(["> [!CAUTION]", "> A reader's suspicions, not proofs. Each one stays here.", ">"] + [
             f"> - **{quote(f['kind']).replace('_', ' ')}**: {quote(f['why'])}"
-            + ("" if r is now else f" _(raised {r['ts'][:10]}{', on an earlier version' if r['sha'] != sha else ', by an earlier reading'})_")
+            + ("" if r is now else f" _(raised {quote(r['ts'][:10])}{', on an earlier version' if r['sha'] != sha else ', by an earlier reading'})_")
             for r, f in flags]))
     else:
         out.append("No flags.")
     if now["note"]:
-        out.append(now["note"])
+        out.append(plain(now["note"]))
     if got["rests_on"]:
         shown = "\n\n".join(source(d, False) for d in got["rests_on"])
-        out.append(f"<details><summary>The {len(got['rests_on'])} definitions it rests on</summary>\n\n````lean\n{shown}\n````\n\n</details>")
-    out.append(f"<sub>🤖 {now['by']} · {now['ts'][:10]} · ${now['usd']:.2f}</sub>")
+        out.append(f"<details><summary>The {len(got['rests_on'])} definitions it rests on</summary>\n\n{fence(shown)}\n\n</details>")
+    out.append(f"<sub>🤖 {quote(now['by'])} · {quote(now['ts'][:10])} · ${now['usd']:.2f}</sub>")
     return "\n\n".join(out)
 
 
@@ -377,17 +401,18 @@ def main(argv=None):
             got = read_lean(root, module, name)
             sha = hashlib.sha256("\n".join([handed(got, False), heading(got["target"]), claim]).encode()).hexdigest()[:16]
             rows = [r for r in jsonl.read(file) if r["target"] == target] if file.exists() else []
-            if a.again or not rows or rows[-1]["sha"] != sha:
+            stored = not (a.again or not rows or rows[-1]["sha"] != sha)
+            if not stored:
                 rows.append(reading(got, target, claim, rows, sha, a))
                 jsonl.append(str(file), rows[-1])
-            print(section(got, rows, sha) + "\n", flush=True)
+            print(section(got, rows, sha, stored) + "\n", flush=True)
         except Refused as e:
             print(stopped(e.row, target, a.targets[i + 1:]), flush=True)
             print(f"{NAME}: refused, {e.row['category']}, {e.row['request_id']}: the run ends here", file=sys.stderr)
             return 3
         except Unread as e:
             missed += 1
-            print(f"## `{name}`\n\nNot read: {e}\n", flush=True)
+            print(f"## `{name}`\n\nNot read: {plain(str(e))}\n", flush=True)
             print(f"{NAME}: {target}: {e}", file=sys.stderr)
     return 1 if missed else 0
 
