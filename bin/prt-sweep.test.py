@@ -11,6 +11,7 @@ import unittest
 from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 sys.dont_write_bytecode = True
 TOOL = Path(__file__).resolve().parent / "prt-sweep"
@@ -32,8 +33,13 @@ def reply(out="", code=0, err=""):
     return SimpleNamespace(stdout=out, stderr=err, returncode=code)
 
 
+def not_read():
+    raise AssertionError("the first turn is read only when the login is unknown")
+
+
 class Sweep(unittest.TestCase):
-    def go(self, argv, prt, claude=reply("backgrounded · 1a2b3c4d"), room=None, login=lambda: None):
+    def go(self, argv, prt, claude=reply("backgrounded · 1a2b3c4d"), room=None, login=lambda: None,
+           turn=lambda *a, **k: not_read()):
         self.calls = []
 
         def run(cmd):
@@ -41,7 +47,7 @@ class Sweep(unittest.TestCase):
             return prt if cmd[0].endswith("/prt") else claude
         out, err = io.StringIO(), io.StringIO()
         with redirect_stdout(out), redirect_stderr(err):
-            code = ps.main(argv, run=run, no_room=lambda: room, require_login=login, now=NOW)
+            code = ps.main(argv, run=run, no_room=lambda: room, require_login=login, now=NOW, first_turn=turn)
         return code, out.getvalue(), err.getvalue()
 
     def started(self):
@@ -88,6 +94,15 @@ class Sweep(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             self.go([], reply(plan(fix=1)), login=logged_out)
         self.assertEqual((e.exception.code, self.started()), (1, []))
+
+    def test_an_unknown_login_is_read_from_the_first_turn(self):
+        with mock.patch.object(ps.ds, "stop_session", return_value="so it is stopped") as stop, \
+                mock.patch.object(ps.ds, "cure", return_value=""):
+            for link, want in (("https://claude.ai/code/session_x", 0), ("", 0), (None, 1)):
+                code, out, err = self.go([], reply(plan(fix=1)), login=lambda: False, turn=lambda *a, **k: link)
+                self.assertEqual(code, want)
+                self.assertEqual("started" in out, not want)
+        stop.assert_called_once_with("1a2b3c4d")
 
     def test_an_unreadable_plan_fails_and_starts_nothing(self):
         for prt in (reply("not json"), reply("", 1, "gh: rate limited"), reply("[]")):
