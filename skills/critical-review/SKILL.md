@@ -62,6 +62,12 @@ post no finding, in any tag, on how Markdown source is wrapped: a long, short or
 ragged source line. A blank line or a break that changes what renders is still a
 finding.
 
+**A length limit is a SHOULD.** A finding that text runs past a length limit a
+rule states (a rendered line over 110 characters, a count of words or lines) is
+a nit, posted only in a review that also posts a `[blocker]` or a `[should]`. A
+review that needs nothing else substantive leaves it out, on a thread and in the
+summary. SHOULD is the BCP 14 key word here, not the `[should]` tag.
+
 **A changed rule leaves old lines behind.** Where the diff changes what a
 governing document requires, search the whole repo, not only the files it
 touches, for lines the new text contradicts: skills, docs, rules, hooks, scripts
