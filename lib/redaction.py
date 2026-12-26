@@ -155,17 +155,20 @@ def filter_elsewhere(text):
         got = ask(_worker, text)
         if got is not None:
             return got
+    tried = []
     for python in newer_pythons():
         try:
             _worker = subprocess.Popen([python, "-IB", os.path.abspath(__file__)], stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError:
             continue
+        tried.append(python)
         got = ask(_worker, text)
         if got is not None:
             return got
     raise Unavailable("text left out: taking secrets out of it needs Python 3.11 or later, this is "
-                      f"{sys.version_info[0]}.{sys.version_info[1]}, and no newer python3.x that works was found")
+                      f"{sys.version_info[0]}.{sys.version_info[1]}, and "
+                      + (f"none of {', '.join(tried)} answered" if tried else "no newer python3.x was found"))
 
 
 def redact(text):
