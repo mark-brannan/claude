@@ -492,7 +492,9 @@ def fold(path, cutoff=""):
     for f in sorted(log, key=lambda f: f[0]):
         t, s = f[0], f[1]
         created = created or t
-        updated = seen[s] = t
+        updated = t
+        if not f[2].startswith(("waits=", "waited=")):  # a job's word on the session (grind-watch waits), not its own
+            seen[s] = t
         if f[2] == "briefed":
             briefed += 1
         for w in f[2:]:
@@ -1026,7 +1028,7 @@ def main(argv):
             it.move(sid, to)
         it.append(sid, line)
         it.unlock()
-        if is_grind(f) and f["holder"] == sid:
+        if is_grind(f) and f["holder"] == sid and not origin:
             try:  # no state repo or config: the line has landed
                 if to in ("ready", "done"):
                     Lease(it.id).drop(sid, it.id)

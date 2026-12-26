@@ -683,6 +683,17 @@ class ChildLeaseTest(unittest.TestCase):
         r = self.wi("one", B, "fold", item)
         self.assertEqual("no", dict(l.split("=", 1) for l in r.stdout.splitlines())["holder_stale"], r.stdout)
 
+    def test_07e_a_logged_wait_is_no_sign_of_life(self):
+        fold = lambda: dict(l.split("=", 1) for l in self.wi("one", A, "fold", self.OTHER).stdout.splitlines())  # noqa: E731
+        self.assertEqual(0, self.wi("one", A, "claim", self.OTHER).returncode)
+        lease, last = self.on_origin(self.OTHER), fold()["holder_last"]
+        time.sleep(1.1)
+        r = self.wi("one", A, "log", "--origin", self.OTHER, "waits=WAITING since=2026-12-04T10:00:00Z",
+                    WORK_ITEM_RENEW_SECS="0")
+        self.assertIn("logged here only", r.stderr, "no such card on origin: the local line is the one a lease could ride")
+        self.assertEqual((lease, last), (self.on_origin(self.OTHER), fold()["holder_last"]))
+        self.wi("one", A, "release", self.OTHER)
+
     def test_07d_log_origin_lands_on_origins_copy_alone(self):
         path = f"state/global/items/{self.CHILD}.md"
         items = {m: self.T / m / "state/global/items" for m in ("one", "two")}

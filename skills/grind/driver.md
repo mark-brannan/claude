@@ -293,6 +293,13 @@ prints no line twice, and logs this session's running dollars on the parent
   and start it again with `resumeFromRunId` and the hung child ended
   `left: hung`. Finished agents replay from the journal; one cut off mid-work
   starts again, and a worker finds its branch as its prompt says.
+- `REFUSAL <agent> <category> <request> <cut off>`: the API's safety classifier
+  refused a request in that agent, and `<cut off>` did not run. A cause of its
+  own, never a stall or a failure: log
+  `refusal=<request> category=<category> agent=<agent>` on the parent. The agent
+  goes on as Claude Code lets it; one that ends without its outcome ends
+  `left: refused`, named in the hand-off. Nothing retries, rewords or routes
+  around a refusal.
 - `LOST <holder>`: session `<holder>` holds the parent's lease now, so it is the
   batch's driver. Stop the Workflow, resume nothing and log nothing more on the
   parent: the successor resumes the children from their branches and PRs.
