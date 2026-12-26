@@ -1667,3 +1667,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t173654z
 - back-translate shows flags in GitHub's red caution box, and a flag never changes the exit code Undo: one line in section() for the box; a code of its own from main() for the exit ([#750](https://github.com/mark-brannan/claude/pull/750))
+
+### 20261226t173700z
+- back-translate runs Opus at high effort, capped at 1 USD and 600 s a call; its prompt file is left alone by md-format Undo: --model, --effort, limits.back_translate in config.json; take the prompt off .mdformat.toml's list ([#750](https://github.com/mark-brannan/claude/pull/750))
