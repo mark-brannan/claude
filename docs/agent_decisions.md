@@ -1706,3 +1706,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t201803z
 - claim-stamp: refresh stays as a command with no caller Undo: delete it ([#765](https://github.com/mark-brannan/claude/pull/765))
+
+### 20261226t203259z
+- session-metrics: curia_refs stays in the session record though no hook reads it now Undo: drop the field and its test ([#765](https://github.com/mark-brannan/claude/pull/765))
