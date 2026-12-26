@@ -217,10 +217,7 @@ class ClaimStampTest(unittest.TestCase):
             r"\A<!-- claim-stamp sid=aaaaaaaa epoch=[0-9]{10} machine=" + machine + r" -->\n"
             r"\*\*Claimed:\*\* `aaaaaaaa` · `claude/claimed` · `" + machine +
             r"` · [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\n\n"
-            r"A session holds this work\. The Stop hook refreshes the timestamp; `/wrapup`\n"
-            r"and the archive verdict delete this comment\. A claim whose session has died or\n"
-            r"parked, or that goes unrefreshed \(minutes from another machine, an hour\n"
-            r"otherwise\), is stale -- the session that wrote it let go without releasing it\.\Z"))
+            r"A session claimed this work at the time above\."))
         self.assertNotIn(host, b, "the machine is a hash, not a name")
         self.assertEqual(out, "", "an uncontested claim says nothing")
         self.assertIn("labels[]=claimed", self.labels())
@@ -326,6 +323,32 @@ class ClaimStampTest(unittest.TestCase):
         self.session("44444444-1", alive=False)
         self.plant(1, "44444444", int(time.time()) - 60)
         self.assertRegex(self.out("read", URL7), r"(?m)^live\t44444444")
+
+    def test_a_lapsed_stamp_holds_while_its_session_holds_the_cards_item(self):
+        self.repo("claude/claimed")
+        items = self.tmp / "items"
+        self.env["WORK_ITEM_DIR"] = str(items)
+        me = {**self.env, "CLAUDE_CODE_SESSION_ID": "11111111-0000", "CLAUDE_CLAIM_STAMP": "off"}
+
+        def wi(*args):
+            subprocess.run([sys.executable, str(HERE.parent / "bin" / "work-item"), *args], env=me, check=True,
+                           capture_output=True)
+        item = "179107089711111111"
+        old = int(time.time()) - 7200
+        self.plant(1, "11111111", old)  # another machine
+        self.plant_local(2, "11111111", old)  # this one, not in its registry
+        self.plant(3, "22222222", old)
+        self.assertEqual(self.out("read", URL7).count("stale\t"), 3, "no item: the window alone says")
+        wi("create", "--id", item, "--home", "o/r#7", "--brief", URL7, "--", "t")
+        self.assertEqual(self.out("read", URL7).count("stale\t"), 3, "an item nobody holds")
+        wi("claim", item)
+        out = self.out("read", URL7)
+        self.assertEqual(len(re.findall(r"(?m)^live\t11111111", out)), 2)
+        self.assertRegex(out, r"(?m)^stale\t22222222", "another session's stamp gains nothing")
+        self.assertIn("session `11111111`", self.out("claim", "-C", str(self.work), "3333333300004444"))
+        self.assertEqual(self.ncomments(), 3, "only the stale stamp is collected")
+        wi("release", item)
+        self.assertNotIn("live\t11111111", self.out("read", URL7), "released: free")
 
     def test_refresh_stays_well_inside_the_grace(self):
         src = (HERE / "claim-stamp.py").read_text()
@@ -435,7 +458,7 @@ class ClaimStampTest(unittest.TestCase):
         self.assertEqual(o["hookSpecificOutput"]["hookEventName"], "SessionStart")
         ctx = o["hookSpecificOutput"]["additionalContext"]
         self.assertTrue(ctx.startswith("## WARNING: this branch is already claimed\n\nsession `77777777`"))
-        self.assertIn(f"The claim is a stamp on {URL7}, refreshed", ctx)
+        self.assertIn(f"The claim is a stamp on {URL7}.", ctx)
         self.assertEqual(self.cs("session-start", stdin="not json")[:2], (0, ""))
 
     def test_usage(self):
@@ -497,8 +520,8 @@ class ClaimStampTest(unittest.TestCase):
         self.assertEqual(self.cs("card-release")[0], 1)
 
     def test_a_card_claim_from_another_machine_keeps_the_hour(self):
-        # prt's made-up sids are never refreshed by a Stop, so the 300 s grace
-        # does not apply to a card claim, in the ledger or as a stamp
+        # prt's made-up sids hold nothing else, so the 300 s grace does not
+        # apply to a card claim, in the ledger or as a stamp
         self.cs("card-claim", CARD, "1111111100002222")
         f = next(self.ledger.glob("*-11111111.tsv"))
         p = f.read_text().rstrip("\n").split("\t")

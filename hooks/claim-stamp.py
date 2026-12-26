@@ -49,22 +49,22 @@ Usage:
   claim-stamp.py card-release <url> [<session-id>] drop one session's claim, or all
   claim-stamp.py card-claims [<url>]               every card claim, `read`'s shape
 
-`refresh` is the one called on every Stop, so it must be free when there is
-nothing to refresh: it reads a per-session record under TMPDIR and returns
-without a single network call when this session has not claimed anything.
-When it has, the refresh is debounced to once per CLAIM_REFRESH_SECS.
+No hook refreshes or releases a stamp: it says when the session claimed the
+card, and the work item says whether the session still holds it. `refresh` is
+for a caller by hand: free when this session has claimed nothing, else
+debounced to once per CLAIM_REFRESH_SECS.
 
 A stamp whose holder has let go is stale -- its session died without
 releasing it. A holder on this machine (the stamp's machine is ours, and the
 session registry here knows the session) is read by lib/state.py's process
 test: dead or parked is stale at once, live or waiting is not, whatever the
 stamp's age. A stamp recording another machine is stale once older than
-CLAIM_GRACE_SECS (default 300, the grace timer; a busy remote turn past it
-reads as gone, and the lease refusal is the backstop). Any other stamp -- a
-session the registry here does not know, such as a sub-agent -- keeps the old
-window: stale once older than CLAIM_STALE_SECS (default 1h), as is every
-board-card claim, whose prt-made sids no Stop refreshes. `claim`
-deletes stale stamps it finds, which is the only garbage collection there
+CLAIM_GRACE_SECS (default 300, the grace timer; the lease refusal is the
+backstop). Any other stamp -- a session the registry here does not know, such
+as a sub-agent -- keeps the old window: stale once older than CLAIM_STALE_SECS
+(default 1h), as is every board-card claim. A stamp past its window still
+holds while the store has its session as the live holder of the work item
+homed at that card (`work-item by-home`). `claim` deletes stale stamps it finds, which is the only garbage collection there
 is; nothing else ever removes a comment a dead session left. Age is taken
 from the epoch in the stamp's own marker, never from the comment's
 updated_at: the stamp is the truth, the comment metadata is not.
@@ -170,21 +170,39 @@ def _verdict(s8):
     return _VERDICT[s8]
 
 
-def holder_gone(s8, machine, age, refreshed=True):
+_HOLDERS = {}
+
+
+def item_holders(card):
+    """The sid8s that hold a work item homed at <owner/repo#n>, live by the
+    store's own rule; once per process per card, and none when the store
+    cannot be read."""
+    if card not in _HOLDERS:
+        out = run([sys.executable, os.path.join(HERE, "..", "bin", "work-item"), "by-home", card])[1]
+        _HOLDERS[card] = {f[2] for f in (ln.split("\t") for ln in out.split("\n")) if len(f) > 2 and f[2]}
+    return _HOLDERS[card]
+
+
+def holder_gone(s8, machine, age, parts, branch_claim=True):
     """True when the stamp's holder has let go. A holder on this machine that
     its registry knows is read by the process test. A holder the stamp records
     on another machine has let go after GRACE_SECS. Any other holder (no
     registry entry here, no other machine on record: a sub-agent, an old
     stamp) keeps the old window, STALE_SECS, and so does a card claim
-    (refreshed=False): prt's made-up sids are never refreshed by a Stop, so
-    a short grace would free a live fixer's claim."""
+    (branch_claim=False): its sid may be one prt made up, which holds nothing
+    else. Past its window a stamp still holds while its session holds the work
+    item homed at the card, parts being the card's (owner, repo, number); None
+    skips that, for the ledger, whose readers list the item holders beside it."""
+    window = STALE_SECS
     if machine == machine_id():
         v = _verdict(s8)
         if v is not None:
             return v in ("dead", "parked")
-    elif refreshed and machine and machine != "?":
-        return age >= GRACE_SECS
-    return age >= STALE_SECS
+    elif branch_claim and machine and machine != "?":
+        window = GRACE_SECS
+    if age < window:
+        return False
+    return not parts or s8 not in item_holders("{}/{}#{}".format(*parts))
 
 
 def record_path(sid):
@@ -293,10 +311,10 @@ def stamp_body(sid, branch):
     return (f"{MARKER} sid={s} epoch={now_epoch()} machine={m} -->\n"
             f"**Claimed:** `{s}` · `{branch}` · `{m}` · {when.stamp()}\n"
             "\n"
-            "A session holds this work. The Stop hook refreshes the timestamp; `/wrapup`\n"
-            "and the archive verdict delete this comment. A claim whose session has died or\n"
-            "parked, or that goes unrefreshed (minutes from another machine, an hour\n"
-            "otherwise), is stale -- the session that wrote it let go without releasing it.")
+            "A session claimed this work at the time above. `/wrapup` and a hand-off delete\n"
+            "this comment. The claim is stale once its session has died or parked. Where that\n"
+            "cannot be seen, it is stale after minutes (another machine) or an hour, unless\n"
+            "the session still holds the work item for this card.")
 
 
 def _body_json(sid, branch):
@@ -351,7 +369,7 @@ def git_branch(d):
 
 
 # ------------------------------------------------------------------ actions
-def warn_held(stamps, sid, branch):
+def warn_held(stamps, sid, branch, parts):
     """The warning a contested claim deserves, or "". Every stamp that is
     neither this session's nor stale is named, with its age in minutes, so
     the reader can tell a session that started a minute ago from one that has
@@ -361,7 +379,7 @@ def warn_held(stamps, sid, branch):
         if s == s8:
             continue
         age = now - epoch_of(e)
-        if holder_gone(s, m, age, k != "card"):
+        if holder_gone(s, m, age, parts, k != "card"):
             continue
         out.append(f"session `{s}` on `{m}` claimed `{branch}` {tdiv(age, 60)} minute(s) ago")
     return "\n".join(out)
@@ -392,10 +410,10 @@ def do_claim(d, sid):
     # whether the branch is free.
     now = now_epoch()
     for cid, s, e, m, k in stamps:
-        if s != sid8(sid) and holder_gone(s, m, now - epoch_of(e), k != "card"):
+        if s != sid8(sid) and holder_gone(s, m, now - epoch_of(e), parts, k != "card"):
             delete_stamp(owner, repo, cid)
 
-    held = warn_held(stamps, sid, branch)
+    held = warn_held(stamps, sid, branch, parts)
 
     # This session's own stamp, if it already has one on this card: patch it
     # rather than post a second. A session that restarts (a new SessionStart
@@ -425,11 +443,9 @@ def do_refresh(sid, d):
     rec = record_path(sid)
     if not os.path.isfile(rec):
         # Nothing claimed: free, no network. The one exception is a session
-        # that the Stop hook released on an archivable turn and that then
-        # carried on working -- the tombstone says so, and the branch is held
-        # again, so it is claimed again. Once per resume, not per turn:
-        # do_claim rewrites the record, and a claim that fails leaves the
-        # tombstone for the next turn.
+        # released without --scan that then carried on working: the
+        # tombstone says so, and the branch is claimed again. A claim that
+        # fails leaves the tombstone for the next call.
         if not os.path.isfile(f"{rec}.released"):
             return
         do_claim(d, sid)
@@ -461,10 +477,9 @@ def do_release(d, sid, scan):
         if cid:
             delete_stamp(owner, repo, cid)
         rm(rec)
-        # A release from the Stop hook is provisional: the session may take
-        # another turn. The tombstone lets refresh re-claim then (see
-        # do_refresh); a --scan release is the deliberate one (/wrapup) and
-        # leaves nothing.
+        # A release without --scan is provisional: the tombstone lets refresh
+        # re-claim (see do_refresh). A --scan release is the deliberate one
+        # (/wrapup) and leaves nothing.
         if scan:
             rm(f"{rec}.released")
         else:
@@ -475,11 +490,8 @@ def do_release(d, sid, scan):
         # session's stamp by its marker, the only identity that survives the
         # record.
         #
-        # Behind --scan because the Stop hook releases on every archivable
-        # turn, and a scan here would be a card lookup per turn for the
-        # overwhelmingly common case of a session that never claimed
-        # anything. A caller that knows it is worth the round trip (/wrapup,
-        # once) asks for it.
+        # Behind --scan because it costs a card lookup: a caller that knows
+        # it is worth the round trip (/wrapup, once) asks for it.
         url = card_url(card_of(d))
         parts = card_parts(url) if url is not None else None
         if not parts:
@@ -531,7 +543,7 @@ def do_read(d, url=""):
     now = now_epoch()
     for _id, s, e, m, k in stamps:
         age = now - epoch_of(e)
-        state = "stale" if holder_gone(s, m, age, k != "card") else "live"
+        state = "stale" if holder_gone(s, m, age, parts, k != "card") else "live"
         print(f"{state}\t{s}\t{m}\t{tdiv(age, 60)}m\t{url}")
     # A card with no stamp says so, so a reader can tell "nobody holds it"
     # from a read that printed nothing because it never ran.
@@ -580,7 +592,7 @@ def card_ledger(url=""):
         if not ok or (url and u != url):
             continue
         age = now - epoch_of(e)
-        st = "stale" if holder_gone(s, m, age, False) else "live"
+        st = "stale" if holder_gone(s, m, age, None, False) else "live"
         out.append(f"{st}\t{s}\t{m}\t{tdiv(age, 60)}m\t{u}")
     return out
 
@@ -711,10 +723,10 @@ def session_start():
 
 {held}
 
-The claim is a stamp on {url or 'the card'}, refreshed by that session's Stop
-hook. It is not stale, so assume the other session is alive: say so to the user in
-one line, name the session and the card, and do not push to this branch until
-you know the other session has let go.
+The claim is a stamp on {url or 'the card'}. It is not stale, so assume the
+other session is alive: say so to the user in one line, name the session and
+the card, and do not push to this branch until you know the other session has
+let go.
 """))
     return 0
 

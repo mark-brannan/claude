@@ -125,9 +125,9 @@ while IFS= read -r repo; do
         ckpt=$matches
         branch=$(sed -n '1s/.*@ `\(.*\)`.*/\1/p' "$ckpt")
 
-        # The PR whose head is the snapshotted branch, never the Resume
-        # block's link: that names what the session acts on next, and a
-        # review session's link is someone else's PR.
+        # The PR whose head is the snapshotted branch, never a link inside
+        # the checkpoint: an old one's Resume block names what the session
+        # acts on next, and a review session's link is someone else's PR.
         if [ -n "$branch" ] && command -v gh >/dev/null 2>&1; then
           pr=$(cd "$repo" && gh pr view "$branch" --json state,url \
                  -q 'select(.state == "MERGED") | .url' 2>/dev/null)
