@@ -313,11 +313,16 @@ toil. A repo surveyor reads each repo's own instructions for who merges there
 and what a worker must keep to, and measures CI's minutes per push from
 `gh run list`.
 
-When the last surveyor is back, `~/.claude/bin/backlog save <scratchpad>/survey`
-keeps the grades in the state repo, where the Backlog page and
-`~/.claude/bin/backlog` price them until the next survey. It names each
-malformed line and saves nothing until all are fixed. Nothing here retires a
-DEAD card: its ids go in the log, and a sweep is its own order.
+When the last surveyor is back, save the grades:
+
+```sh
+~/.claude/bin/backlog save <scratchpad>/survey
+```
+
+It names each malformed line and saves nothing until all are fixed. The Backlog
+page and `~/.claude/bin/backlog` price the queue from them until the next
+survey. Nothing here retires a DEAD card: its ids go in the log, and a sweep is
+its own order.
 
 ## 5. Plans, then stop
 
