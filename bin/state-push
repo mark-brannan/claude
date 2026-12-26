@@ -6,7 +6,11 @@ of a sitting wait for a later Stop that may never come. A scheduled job runs
 this (dotfiles' ~/.config/jobs): when the clone is ahead of origin, it takes the
 push lock and runs the Stop hook's own push. Silent and offline
 when there is nothing to push. Exit 0 pushed or nothing to do, 1 the push
-failed, 2 no state repo.
+failed, 2 no state repo, 3 pushed but `grind-watch waits` failed.
+
+First it runs `grind-watch waits`, which logs a grind driver stuck on this box
+on its plan's card: a driver at its first dialog has no watch of its own yet,
+and this job needs no session.
 
 STATE_PUSH_SECS (default 100) is the run's whole budget, lock wait and every
 git step together; keep it under the job's cap, so a step ends on its own
@@ -14,6 +18,7 @@ rather than being killed mid-pull.
 """
 import os
 import signal
+import subprocess
 import sys
 import time
 import importlib.util
@@ -36,18 +41,38 @@ def ahead():
     return int(p.stdout.strip() or 0) if p.returncode == 0 else 1  # no upstream: let the push say
 
 
+def log_waits(secs):
+    """False when grind-watch waits failed. One cut off at secs is not a failure:
+    what it did not log, the next run does."""
+    try:
+        r = subprocess.run([sys.executable, os.path.join(HERE, "grind-watch"), "waits"],
+                           capture_output=True, text=True, timeout=secs)
+    except subprocess.TimeoutExpired:
+        return True
+    if r.returncode:
+        print(f"state-push: grind-watch waits: exit {r.returncode}: {r.stderr.strip()[-300:]}", file=sys.stderr)
+    return r.returncode == 0
+
+
 def main():
-    SR = state.state_repo()
-    if SR is None:
+    if state.state_repo() is None:
         print("state-push: no state repo", file=sys.stderr)
         return 2
-    os.chdir(SR)
-    if not ahead():
-        return 0
     try:
         budget = int(os.environ.get("STATE_PUSH_SECS") or 100)
     except ValueError:
         budget = 100
+    began = time.monotonic()
+    waits = log_waits(max(1, budget // 3))
+    rc = push(max(1, budget - int(time.monotonic() - began)))
+    return rc if rc or waits else 3
+
+
+def push(budget):
+    SR = state.state_repo()
+    os.chdir(SR)
+    if not ahead():
+        return 0
     hook.set_deadline(budget)
     # A Stop that holds the lock may push; wait a third of the budget at most.
     # Not a failed push, so exit 0, but said: a one-shot caller runs it again.

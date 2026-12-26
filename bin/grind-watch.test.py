@@ -40,6 +40,9 @@
 # its newest spent= line, once however often it logged; one priced here never
 # is, so no session counts twice; a figure missing or old is named, never a
 # silent zero. TwoBoxTest runs it whole, two clones of one origin.
+# A driver stuck on another box: its box logs the wait once and its end once,
+# from a job that needs no session; it prints here once, a driver of this box
+# never twice, and the lines are no sign of life.
 # Temporary directories, a stub `gh` and a made-up registry: no network, no session.
 import contextlib
 import importlib.machinery
@@ -808,6 +811,94 @@ class AwayTest(Base):
         self.assertEqual(logs(T0 + 9000, mine, done, "2026-12-04T10:06:00Z 9a1b2c3d spent=2.00usd"), 0)
 
 
+class StuckTest(Base):
+    """A driver stuck on another box: what its own box logs, and what this one prints."""
+    FAR, NEXT = "9a1b2c3d-0000", "077c62eb-0000"
+    START = f"2026-12-04T10:00:00Z a driver_session={FAR}"
+    OPENED, OVER = "2026-12-04T10:05:00Z", "2026-12-04T10:40:00Z"
+
+    def lines(self, *log, at, verdict="live", job=None, status=None, here=False):
+        """What this box would log on a parent with that log."""
+        path = self.item(P1, self.START, *log)
+        return [l for _, l in gw.stuck_lines(gw.log_lines(path), T0 + at, liveness=lambda s: verdict, job=lambda s: job,
+                                             status_at=lambda s: status and T0 + status, here=lambda s: here)]
+
+    def test_a_dialog_is_logged_once_from_when_it_opened_and_once_when_it_closes(self):
+        opened = f"waits=WAITING since={self.OPENED}"
+        self.assertEqual(self.lines(at=400, verdict="waiting", status=300), [opened])
+        logged = f"2026-12-04T10:06:40Z 9a1b2c3d {opened}"
+        self.assertEqual(self.lines(logged, at=700, verdict="waiting", status=300), [], "the same wait")
+        closed = f"waited=WAITING since={self.OPENED} cleared={self.OVER}"
+        self.assertEqual(self.lines(logged, at=2500, verdict="live", status=2400), [closed], "when it closed, not now")
+        self.assertEqual(self.lines(logged, f"2026-12-04T10:41:40Z 9a1b2c3d {closed}", at=2800, status=2400), [])
+        self.assertEqual(self.lines(logged, at=2500, verdict="waiting", status=2400),
+                         [closed, f"waits=WAITING since={self.OVER}"], "a second dialog is a second wait")
+
+    def test_a_blocked_job_logs_its_short_detail_with_no_secret_and_no_fact(self):
+        job = {"state": "blocked", "updatedAt": "2026-12-04T10:05:00Z",
+               "needs": "status=done? token ghp_" + "a1B2c3D4e5F6g7H8i9J0" + "k1L2m3N4o5P6q7R8 " + "word " * 40}
+        self.assertEqual(self.lines(at=1800, job=job), [], "inside the idle window")
+        line, = self.lines(at=2100, job=job)
+        self.assertTrue(line.startswith(f"waits=BLOCKED since={self.OPENED} status done?"), line)
+        self.assertNotIn("ghp_a1", line)
+        self.assertLessEqual(len(line), len(f"waits=BLOCKED since={self.OPENED} ") + 60)
+        logged = f"2026-12-04T10:35:00Z 9a1b2c3d {line}"
+        self.assertEqual(self.lines(logged, at=2400, job=job, verdict="dead"), [], "its process gone, still blocked")
+        self.assertEqual(self.lines(logged, at=2400, job={"state": "working"}),
+                         [f"waited=BLOCKED since={self.OPENED} cleared={self.OVER}"])
+
+    def test_an_idle_driver_is_idle_since_its_own_last_line(self):
+        job = {"state": "working", "tempo": "idle"}
+        spent = "2026-12-04T10:20:00Z 9a1b2c3d spent=1.00usd"
+        idle = "waits=IDLE since=2026-12-04T10:00:00Z"
+        self.assertEqual(self.lines(spent, at=1800, job=job), [idle])
+        logged = f"2026-12-04T10:30:00Z 9a1b2c3d {idle}"
+        self.assertEqual(self.lines(spent, logged, at=3000, job=job), [], "the wait's own line is no sign of life")
+
+    def test_only_this_boxs_newest_working_driver_starts_a_wait_and_only_its_own_end(self):
+        blocked = {"state": "blocked", "updatedAt": "2026-12-04T10:05:00Z"}
+        waits = f"2026-12-04T10:06:00Z 9a1b2c3d waits=WAITING since={self.OPENED}"
+        self.assertEqual(self.lines(waits, at=3000, verdict="unseen"), [], "another box's wait is not ended here")
+        self.assertEqual(self.lines(at=9000, verdict="dead", job=blocked), [], "a driver long gone starts none")
+        self.assertEqual(self.lines("2026-12-04T10:30:00Z 9a1b2c3d status=done evidence=w", at=9000,
+                                    verdict="waiting", status=300), [])
+        self.assertEqual(self.lines(waits, f"2026-12-04T10:30:00Z a driver_session={self.NEXT}", at=2400),
+                         [f"waited=WAITING since={self.OPENED} cleared={self.OVER}"], "relayed: its wait is over")
+        self.assertEqual(self.lines(waits, at=2400, verdict="unseen", here=True),
+                         [f"waited=WAITING since={self.OPENED} cleared={self.OVER}"], "gone from the registry, but ours")
+
+    def far(self, *log, at, **kw):
+        kw = {"live": {self.FAR: "unseen", self.NEXT: "unseen"}, "here": lambda s: False, **kw}
+        return self.batch({P1: self.item(P1, self.START, *log)}, at=T0 + at, **kw)
+
+    def test_a_wait_logged_elsewhere_is_printed_once_and_so_is_its_end(self):
+        waits = f"2026-12-04T10:06:00Z 9a1b2c3d waits=WAITING since={self.OPENED}"
+        waited = f"2026-12-04T10:41:00Z 9a1b2c3d waited=WAITING since={self.OPENED} cleared={self.OVER}"
+        self.assertEqual(self.far(waits, at=600), [f"WAITING {P1} {self.FAR} 5m elsewhere"])
+        self.assertEqual(self.far(waits, at=660), [])
+        self.assertEqual(self.far(waits, waited, at=2500),
+                         [f"CLEARED {P1} {self.FAR} WAITING 10:05Z to 10:40Z elsewhere"])
+        self.assertEqual(self.far(waits, waited, at=2560), [])
+
+    def test_a_blocked_one_keeps_its_detail_and_a_wait_already_over_says_nothing(self):
+        waits = f"2026-12-04T10:36:00Z 9a1b2c3d waits=BLOCKED since={self.OPENED} which cable?"
+        self.assertEqual(self.far(waits, at=2400), [f"BLOCKED {P1} {self.FAR} 35m elsewhere which cable?"])
+        (self.tmp / (P1 + ".seen")).unlink()
+        waited = f"2026-12-04T10:41:00Z 9a1b2c3d waited=BLOCKED since={self.OPENED} cleared={self.OVER}"
+        self.assertEqual(self.far(waits, waited, at=2500), [])
+
+    def test_a_driver_of_this_box_is_not_told_twice(self):
+        waits = f"2026-12-04T10:06:00Z 9a1b2c3d waits=WAITING since={self.OPENED}"
+        self.assertEqual(self.far(waits, at=600, live={self.FAR: "waiting"}), [f"WAITING {P1} {self.FAR}"])
+        (self.tmp / (P1 + ".seen")).unlink()
+        self.assertEqual(self.far(waits, at=600, here=lambda s: True), [], "nor one the registry has dropped")
+
+    def test_a_logged_wait_does_not_hide_an_idle_driver(self):
+        waits = f"2026-12-04T10:20:00Z 9a1b2c3d waits=WAITING since={self.OPENED}"
+        self.assertEqual(self.far(waits, at=1860, live={}, jobs={self.FAR: {"state": "working", "tempo": "idle"}}),
+                         [f"IDLE {P1} {self.FAR} 31m"])
+
+
 class TwoBoxTest(unittest.TestCase):
     """Two boxes, each its own home and state clone, one origin. The driver runs on
     `far`; `near`, where the batch is watched, has none of its transcripts."""
@@ -908,6 +999,43 @@ class TwoBoxTest(unittest.TestCase):
         for card in (self.git("--git-dir", "origin.git", "show", f"main:{self.CARD}"),
                      (self.tmp / "far" / self.CARD).read_text()):
             self.assertEqual((card.count(" child=1 outcome=merged"), card.count(" spent=")), (1, 1), card)
+
+    def dialog(self, status, at):
+        """The driver's row in far's registry: its status, changed at that second."""
+        (self.tmp / "far-sessions").mkdir(exist_ok=True)
+        (self.tmp / "proc" / "4242").mkdir(exist_ok=True)
+        (self.tmp / "proc" / "4242" / "stat").write_text("4242 (claude) S " + "0 " * 18 + "777 0\n")
+        (self.tmp / "far-sessions" / "4242.json").write_text(json.dumps(
+            {"pid": 4242, "sessionId": self.DRIVER, "procStart": "777", "status": status, "statusUpdatedAt": at * 1000}))
+
+    def test_a_first_dialog_on_another_box_is_printed_here_once_and_its_end(self):
+        def far_job():  # the five-minute job; the driver has armed no watch
+            env, self.env = self.env, dict(self.env, CLAUDE_SESSIONS_DIR=str(self.tmp / "far-sessions"))
+            env.pop("CLAUDE_CODE_SESSION_ID", None)
+            self.run_as("far", "", TOOL.parent / "state-push")
+            self.env = env
+
+        def near():
+            self.git("fetch", "-q", "origin", cwd="near")
+            out = self.run_as("near", self.BATCH, TOOL, "batch", "--once", P1).splitlines()
+            return [l for l in out if l.startswith(("WAITING", "CLEARED"))]
+        opened, over = int(self.since) + 120, int(self.since) + 480
+        lease = self.git("--git-dir", "origin.git", "show", f"main:state/global/grind/queue/{P1}/LEASE")
+        self.dialog("waiting", opened)
+        far_job()
+        far_job()
+        card = self.git("--git-dir", "origin.git", "show", f"main:{self.CARD}")
+        self.assertEqual([l.split(" ", 1)[1] for l in card.splitlines() if " waits=" in l],
+                         [f"9a1b2c3d waits=WAITING since={gw.iso(opened)}"], "once per wait")
+        self.assertRegex(" ".join(near()), rf"^WAITING {P1} {self.DRIVER} \d+m elsewhere$")
+        self.assertEqual(near(), [])
+        self.dialog("busy", over)
+        far_job()
+        clock = lambda t: time.strftime("%H:%MZ", time.gmtime(t))  # noqa: E731
+        self.assertEqual(near(), [f"CLEARED {P1} {self.DRIVER} WAITING {clock(opened)} to {clock(over)} elsewhere"])
+        self.assertEqual(near(), [])
+        self.assertEqual(self.git("--git-dir", "origin.git", "show", f"main:state/global/grind/queue/{P1}/LEASE"),
+                         lease, "and no lease is renewed")
 
     def test_a_stop_logged_here_reaches_a_driver_whose_clone_has_not_pulled(self):
         self.work_item("near", self.BATCH, "log", "--origin", P1, "stop=hard", "batch", "20.00")
