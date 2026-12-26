@@ -1167,6 +1167,9 @@ class Stop:
                 said = f"{last['id']} claimed: this session committed under its own hand-off's link"
         except Exception as e:  # noqa: BLE001 -- a crash here never fails the Stop
             said = f"failed: {e if isinstance(e, getattr(ho, 'Failed', ())) else f'{type(e).__name__}: {e}'}"
+            if isinstance(e, Unavailable):  # true of every session here, so said beyond this one's checkpoint
+                import hooktrace
+                hooktrace.trace("stop-continuity", "hand-off", e, self.sid, "Stop", once=True)
         if said:
             append(self.ckpt, f"\n## Hand-off\n\n{said}\n")
         try:
@@ -2055,7 +2058,7 @@ if __name__ == "__main__":
         import gitrun
         import state
         import when
-        from redaction import redact
+        from redaction import Unavailable, redact
         from secret_names import secret_shaped
         main()
     except SystemExit:

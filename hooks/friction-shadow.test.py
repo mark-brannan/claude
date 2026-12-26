@@ -109,11 +109,14 @@ class Case(unittest.TestCase):
 class NoFilter(Case):
     def test_with_no_python_to_redact_with_nothing_is_sent_or_stored_and_it_is_traced(self):
         self.write(says("hello"), user("a prompt of mine"))
-        with mock.patch.object(fs, "redact", side_effect=RuntimeError("text left out")):
-            self.assertEqual(self.run_it(), 0)
-            self.run_it()
-        self.assertEqual((self.calls(), self.rows()), ([], []))
-        self.assertEqual([r["error"] for r in self.rows("hook-errors")], ["RuntimeError: text left out"])
+        for where in ("redact", "message"):  # no filter from the start, and one lost after the transcript was read
+            with self.subTest(where), mock.patch.object(fs, where, side_effect=fs.Unavailable(where)):
+                for _ in range(fs.TRIES + 1):
+                    self.assertEqual(self.run_it(), 0)
+                self.assertEqual((self.calls(), self.rows()), ([], []))
+        self.assertEqual([r["error"] for r in self.rows("hook-errors")], ["Unavailable: redact", "Unavailable: message"])
+        self.run_it()
+        self.assertEqual(len(self.rows()), 1, "once a filter is there, the prompt is labelled")
 
 
 class Extraction(Case):

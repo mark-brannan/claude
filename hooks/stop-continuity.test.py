@@ -2143,9 +2143,12 @@ exec {shutil.which("git")} "$@"
         stop("0a11da11", newer)
         ITEM, = w.items()
         self.assertIn("password: [redacted]", brief_of(w.item(ITEM)), "a newer Python takes the secret out")
+        self.assertFalse((w.GS / "metrics/hook-errors").exists(), "and nothing is traced")
         stop("0b22db22", w.S / "none")
         self.assertEqual(w.items(), [ITEM], "with none, the text is not kept")
         self.has("and the checkpoint says so", r"^failed: Unavailable: text left out: .*3\.11", w.ckpt("0b22db22"))
+        row = json.loads((w.GS / "metrics/hook-errors/0b/0b22db22-0000-1111-2222.jsonl").read_text())
+        self.assertEqual((row["hook"], row["stage"]), ("stop-continuity", "hand-off"), "and so does the next session's start")
         for f in w.GS.rglob("*"):
             if f.is_file():
                 self.assertNotIn(value, read(f), f"no secret in {f}")
