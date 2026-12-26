@@ -15,7 +15,7 @@ import ast
 import importlib.machinery
 import importlib.util
 import contextlib
-import importlib.util
+import gc
 import io
 import json
 import os
@@ -340,20 +340,19 @@ TOOLS = {str(p): compile(p.read_text(), str(p), "exec") for p in (CS, ROOT / "bi
 class Forks:
     """Runs the TOOLS, each call in a process of its own.
 
-    A tool's process is forked from one that did nothing but load this file, not
-    from the test's: prt calls the tools from threads, and a fork beside running
-    threads can deadlock. The tool then runs as __main__ on real stdin, stdout and stderr,
-    with the caller's environment and nothing of this checkout imported."""
+    A tool's process is forked from one that did nothing but warm up, not from
+    the test's: prt calls the tools from threads, and a fork beside running
+    threads can deadlock."""
     path = None
 
     @classmethod
-    def start(cls, folder):
+    def start(cls, folder, env):
         """Fork the parent of the tools' processes; call it before any thread starts."""
         cls.path = str(folder / "forks")
-        # The compiled lib/ is kept in the test's folder, for prt's runs here and
-        # the tools': the tools turn off writing it, so each run compiled it again.
+        # Compiled code is kept in the test's folder: prt and the tools write none, so
+        # every run compiled lib/ again.
         cls.held, sys.pycache_prefix = sys.pycache_prefix, str(folder / "pycache")
-        for p in [*(ROOT / "lib").glob("*.py"), ROOT / "bin" / "pr-blockers"]:
+        for p in [*(p for p in (ROOT / "lib").rglob("*.py") if ".test." not in p.name), PRT, ROOT / "bin" / "pr-blockers"]:
             py_compile.compile(str(p), importlib.util.cache_from_source(str(p)), doraise=True)
         listener = socket.socket(socket.AF_UNIX)
         listener.bind(cls.path)
@@ -363,8 +362,11 @@ class Forks:
         cls.pid = os.fork()
         if not cls.pid:
             try:
-                cls.serve(listener, os.getppid())
+                cls.serve(listener, os.getppid(), folder / "warm", env)
+            except BaseException:
+                traceback.print_exc()
             finally:
+                sys.stderr.flush()
                 os._exit(1)
         listener.close()
 
@@ -375,7 +377,17 @@ class Forks:
         cls.path, sys.pycache_prefix = None, cls.held
 
     @staticmethod
-    def serve(listener, tests):
+    def serve(listener, tests, store, env):
+        # One run of each tool here, on a store and a ledger of its own, leaves the standard
+        # library loaded and the patterns compiled; run_here forgets what is this checkout's.
+        store.mkdir()
+        (store / "1790000000aaaaaaaa.md").write_text(
+            "# t\n\n## Brief\nx\n\n## Log\n2026-01-01T00:00:00Z abcdef12 status=claimed owner=agent repo=o/r\n")
+        env = {**env, "WORK_ITEM_DIR": str(store), "HOME": str(store)}
+        for words in ([str(ROOT / "bin" / "work-item"), "list"], [str(CS), "card-claims"]):
+            run_here(TOOLS[words[0]], words, env)
+        gc.collect()
+        gc.freeze()  # a collection in a tool's process would copy every page it shares with this one
         signal.signal(signal.SIGCHLD, signal.SIG_IGN)  # the kernel reaps the tools
         listener.settimeout(1)
         while os.getppid() == tests:  # a killed test run leaves nothing behind
@@ -388,7 +400,11 @@ class Forks:
                     listener.close()
                     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
                     with conn.makefile("rb") as f:
-                        reply = run_tool(**json.loads(f.readline()))
+                        argv, env, stdin = json.loads(f.readline())
+                    try:
+                        reply = run_here(TOOLS[argv[0]], argv, env, stdin)
+                    except Exception:  # what python does with a tool that raised
+                        reply = 1, "", traceback.format_exc()
                     conn.sendall(json.dumps(reply).encode())
                 finally:
                     os._exit(0)
@@ -396,58 +412,23 @@ class Forks:
 
     @classmethod
     def run(cls, argv, env, stdin):
-        """(exit code, stdout, stderr) of one run of a tool, in bytes."""
+        """(exit code, stdout, stderr) of one run of a tool."""
         with socket.socket(socket.AF_UNIX) as s:
             s.connect(cls.path)
-            s.sendall(json.dumps({"argv": argv, "env": env, "cwd": os.getcwd(),
-                                  "stdin": stdin.decode("latin-1")}).encode() + b"\n")
+            s.sendall(json.dumps([argv, env, stdin]).encode() + b"\n")
             with s.makefile("rb") as f:
-                code, out, err = json.loads(f.read())
-        return code, out.encode("latin-1"), err.encode("latin-1")
-
-
-def run_tool(argv, env, cwd, stdin):
-    """In a process forked for it: run the tool as python would, and return
-    [exit code, stdout, stderr], the bytes as latin-1 so they pass through JSON."""
-    files = [tempfile.TemporaryFile() for _ in range(3)]
-    files[0].write(stdin.encode("latin-1"))
-    files[0].seek(0)
-    for fd, f in enumerate(files):
-        os.dup2(f.fileno(), fd)
-    sys.stdin, sys.stdout, sys.stderr = open(0), open(1, "w"), open(2, "w")
-    os.environ.clear()
-    os.environ.update(env)
-    os.chdir(cwd)
-    tool, code = argv[0], 0
-    sys.argv, sys.path[0] = argv, os.path.dirname(tool)
-    subprocess.run = run_or_stub
-    main = sys.modules["__main__"] = types.ModuleType("__main__")
-    main.__file__ = tool
-    try:
-        exec(TOOLS[tool], main.__dict__)
-    except SystemExit as e:
-        code = e.code
-        if not isinstance(code, int):
-            sys.stderr.write("" if code is None else f"{code}\n")
-            code = 0 if code is None else 1
-    except BaseException:
-        traceback.print_exc()
-        code = 1
-    sys.stdout.flush()
-    sys.stderr.flush()
-    said = []
-    for f in files[1:]:
-        f.seek(0)
-        said.append(f.read().decode("latin-1"))
-    return [code & 255, *said]
+                said = f.read()
+        if not said:
+            raise RuntimeError(f"the process forked for {' '.join(argv)} died before it answered")
+        return json.loads(said)
 
 
 def ran(cmd, kw, code, out, err):
-    """What subprocess.run(cmd, **kw) returns for that exit code and output, in bytes."""
-    if any(kw.get(k) for k in ("text", "universal_newlines", "encoding", "errors")):
-        out, err = (io.TextIOWrapper(io.BytesIO(b), kw.get("encoding"), kw.get("errors")).read() for b in (out, err))
-    keep = [kw.get("capture_output") or kw.get(k) == subprocess.PIPE for k in ("stdout", "stderr")]
-    out, err = (x if k else None for x, k in zip((out, err), keep))
+    """What subprocess.run(cmd, **kw) returns for that exit code and output."""
+    if not any(kw.get(k) for k in ("text", "universal_newlines", "encoding", "errors")):
+        out, err = (x.encode("utf-8", "surrogateescape") for x in (out, err))
+    out, err = (x if kw.get("capture_output") or kw.get(k) == subprocess.PIPE else None
+                for x, k in ((out, "stdout"), (err, "stderr")))
     if kw.get("check") and code:
         raise subprocess.CalledProcessError(code, cmd, out, err)
     return subprocess.CompletedProcess(cmd, code, out, err)
@@ -460,12 +441,11 @@ def run_or_stub(cmd, *args, **kw):
     words = [str(x) for x in cmd]
     if not args and not kw.get("cwd"):
         if words[0] == "gh" and not kw.get("env"):
-            code, out, err = GH.gh(words[1:])
-            return ran(cmd, kw, code, out.encode(), err.encode())
+            return ran(cmd, kw, *GH.gh(words[1:]))
         if Forks.path and not os.environ.get("PRT_TEST_SPAWN") and words[0] == sys.executable and words[1] in TOOLS:
-            said = kw.get("input") or b""
+            said = kw.get("input") or ""
             return ran(cmd, kw, *Forks.run(words[1:], dict(kw.get("env") or os.environ),
-                                           said.encode() if isinstance(said, str) else said))
+                                           said if isinstance(said, str) else said.decode()))
     if os.environ.get("STUB_AGENT") and cmd and str(cmd[0]).endswith("/gh-agent"):
         # The agent App, as a function too: it logs what it was asked to do.
         words = [str(x) for x in cmd[1:]]
@@ -479,29 +459,34 @@ def run_or_stub(cmd, *args, **kw):
 
 
 def run_prt(args, env, stdin=None):
-    """Run prt once and return (exit code, stdout, stderr).
-
-    The program is executed here as __main__ in a fresh module, under env,
-    and what it loaded from this checkout is forgotten afterwards, so no run
-    sees another's module state or the tests' own copy of a lib module: the
-    same start a new process gives it."""
+    """Run prt once and return (exit code, stdout, stderr)."""
     args = [str(a) for a in args]
     if os.environ.get("PRT_TEST_SPAWN"):
         p = RUN([sys.executable, str(PRT), *args], env=env, input=stdin, capture_output=True, text=True)
         return p.returncode, p.stdout, p.stderr
+    return run_here(PRT_CODE, [str(PRT), *args], env, stdin)
+
+
+def run_here(program, argv, env, stdin=None):
+    """Run a program of this checkout in this process: (exit code, stdout, stderr).
+
+    It is executed here as __main__ in a fresh module, under env,
+    and what it loaded from this checkout is forgotten afterwards, so no run
+    sees another's module state or the tests' own copy of a lib module: the
+    same start a new process gives it."""
     out, err = io.StringIO(), io.StringIO()
     main = types.ModuleType("__main__")
-    main.__file__ = str(PRT)
+    main.__file__ = argv[0]
     def ours(name):
         return name != "__main__" and str(getattr(sys.modules[name], "__file__", None) or "").startswith(str(ROOT))
 
     held = {name: sys.modules.pop(name) for name in list(sys.modules) if ours(name)}
     path, code = list(sys.path), 0
-    with (mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", [str(PRT), *args]),
+    with (mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", argv),
           mock.patch.object(sys, "stdin", io.StringIO(stdin or "")), mock.patch("subprocess.run", run_or_stub),
           contextlib.redirect_stdout(out), contextlib.redirect_stderr(err)):
         try:
-            exec(PRT_CODE, main.__dict__)
+            exec(program, main.__dict__)
         except SystemExit as e:
             code = e.code
             if not isinstance(code, int):  # sys.exit(None) is 0; sys.exit("words") prints them and is 1
@@ -555,7 +540,7 @@ class PrtBase(unittest.TestCase):
         (T / "stub" / "search.json").write_text(json.dumps(
             [{"repository": {"nameWithOwner": r}} for r in ("o/r", "o/s", "o/r")]))
         (T / "stub" / "repos.json").write_text(json.dumps([{"nameWithOwner": r} for r in ("o/r", "o/s", "o/t")]))
-        Forks.start(T)
+        Forks.start(T, cls.env)
         cls.addClassCleanup(Forks.stop)
 
     def prt(self, *args, stdin=None, code=0, env=None):
