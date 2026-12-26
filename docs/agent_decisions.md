@@ -1634,3 +1634,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t074842z
 - A failed Vale download does not mark a cloud session as degraded Undo: count it in failed ([#735](https://github.com/mark-brannan/claude/pull/735))
+
+### 20261226t085902z
+- rules/code.md: new Project instructions section; line 12 and the .claude/ import path follow from it; no subdirectory clause ([#738](https://github.com/mark-brannan/claude/pull/738))
