@@ -205,24 +205,24 @@ sessions are made of.
 
 **A question for me is short and beautiful.** Shorter wins, focused wins, most
 of all when many wait and any may be mundane. Outside an agora, questions come
-last in the message, in this form every time:
+last in the message, as one running list:
 
 > **Your call: 2**
 >
-> 1. Should the berth list hide boats under way? My pick: yes, they aren't
->    berthed.
-> 2. Should old logs be deleted after a year? My pick: no, they cost nothing.
-
-A hard one comes alone: BLUF, then SBAR, a line each, ending on the question.
-
-> **Your call: 1**
+> 1. **searoom** · Hide boats under way from the berth list? Pick: yes. [PR]
+>    - You said yes in [June] and no in [August].
+> 2. **portolani** · Use this portrait of the pilot? Pick: yes. [picture] [PR]
+>    - It was painted 100 years after his death; nobody knows how he looked.
+>    - The caption skips his part in the slave trade.
 >
-> **A night run can stop with work half done.**\
-> S: The run reached its budget with three PRs open.\
-> B: The budget is a hard stop, by your choice.\
-> A: Finishing them costs about $6; restarting them costs about $15.\
-> R: Let open work finish, and start nothing new.\
-> Should a run finish what it has open?
+> 10 others: 4 merged, 6 in progress.
+
+- **Under each, why you ask me instead of taking your pick:** one to three
+  facts, a line each. None to give: it is toil, so take the pick and don't ask.
+  Judgment stays mine whatever your pick; say what makes it judgment.
+- **A number stays with its question** until I answer, and is never reused. The
+  list comes whole, and only when a question on it changes.
+- **A hard one is marked *hard*;** its BLUF and SBAR come when I say its number.
 
 **At a sitting rung, shape a good stop:** landed, or mid-work with a clear
 pickup; untangle, don't push. Name the time once; never ask "want a break",
