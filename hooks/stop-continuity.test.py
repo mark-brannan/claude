@@ -11,6 +11,9 @@
 # because the hook rewrites the whole checkpoint and eating the hand-off the
 # model was told to write would be silent and total.
 #
+# A label that starts with a row's id (`7.1: ...`) is the test of that row of
+# stop-continuity-requirements.md; tests/test_acceptance_ids.py checks the join.
+#
 # The salvage commit's destination (dotfiles#285: a `wip/<session>` ref, never
 # the branch the session's PR is on) and its refusals (dotfiles#196: CI, stale
 # base, revert of the branch's own work; dotfiles#280: a stale untracked
@@ -25,6 +28,7 @@
 import concurrent.futures
 import fcntl
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -322,14 +326,14 @@ class StopContinuityTest(unittest.TestCase):
         w.run_hook(SID, WORK, GH_PRS=PR7)
         CKPT = w.ckpt(SID)
         self.assertTrue(CKPT, "a checkpoint was written")
-        self.assertEqual(verdict(CKPT), "archivable", "clean, pushed, PR: archivable")
+        self.assertEqual(verdict(CKPT), "archivable", "4.1, 6.1: clean, pushed, PR: archivable")
         rec = sessions / SID[:2] / f"{SID}.json"
-        self.assertEqual(jfield(rec, "verdict"), "archivable", "the metrics record says the same")
+        self.assertEqual(jfield(rec, "verdict"), "archivable", "6.1: the metrics record says the same")
         # metrics-live.py refuses a verdict older than its Stop sequence's
         # start, so the record has to say when this one was reached.
         at = jfield(rec, "verdict_at")
         self.assertGreaterEqual(int(at or 0), int(time.time()) - 60,
-                                f"the metrics record stamps verdict_at in epoch seconds, got [{at}]")
+                                f"6.1: the metrics record stamps verdict_at in epoch seconds, got [{at}]")
         self.has("the worktree is recorded for resume-list", rf"^- worktree .{re.escape(str(WORK))}.$", CKPT)
 
         # --- outside any repo -------------------------------------------------
@@ -374,14 +378,14 @@ class StopContinuityTest(unittest.TestCase):
         # and is not counted here; the verdict's `--check` is what must run once.
         n = sum(1 for ln in read(GH_LOG).splitlines()
                 if re.match(r"pr list --head.*branch-home-gate\.py --check", ln))
-        self.assertEqual(n, 1, "the verdict asks gh for the head once per Stop")
+        self.assertEqual(n, 1, "6.10: the verdict asks gh for the head once per Stop")
         item, = made_by(w.ITEMS, "a0b0c0d0")
         self.assertEqual(w.fold(Path(item).stem)["home"], "o/r#7", "and the session's item still learns the PR")
         self.assertFalse(glob.glob(f"{w.TMPDIR}/claude-stop-home.*"), "the home file does not outlive the Stop")
 
         # --- no PR and no pointer ---------------------------------------------
         w.run_hook(SID, WORK)
-        self.has("no home is named", r"^\*\*Verdict:\*\* not archivable: no PR and no pointer", w.ckpt(SID))
+        self.has("6.3: no home is named", r"^\*\*Verdict:\*\* not archivable: no PR and no pointer", w.ckpt(SID))
 
         # --- a dirty worktree, and unpushed commits, named in the contract's order
         with open(WORK / "f", "a") as fh:
@@ -392,7 +396,7 @@ class StopContinuityTest(unittest.TestCase):
             fh.write("four\n")
         w.run_hook(SID, WORK, GH_PRS=PR7)
         self.assertEqual(verdict(w.ckpt(SID)), "not archivable: worktree dirty, 1 commit(s) unpushed",
-                         "dirty before unpushed")
+                         "6.2: dirty before unpushed")
 
     def verdict_branches(self):
         w = self.world("verdict2")
@@ -415,7 +419,7 @@ class StopContinuityTest(unittest.TestCase):
         w.gitq(WORK, "checkout", "-b", "claude/never-pushed")
         commit("five", "local-only")
         self.assertEqual(v(), "not archivable: `claude/never-pushed` has no upstream (never pushed)",
-                         "never pushed is not archivable")
+                         "6.4: never pushed is not archivable")
         w.gitq(WORK, "checkout", "claude/work")
 
         # --- a fresh branch, no upstream, zero commits ahead of main ----------
@@ -423,7 +427,7 @@ class StopContinuityTest(unittest.TestCase):
         # verdict should agree instead of flagging the same branch as
         # never-pushed.
         w.gitq(WORK, "checkout", "-b", "claude/fresh-review", "main")
-        self.assertEqual(v(), "archivable", "zero commits ahead, no upstream: archivable")
+        self.assertEqual(v(), "archivable", "6.5: zero commits ahead, no upstream: archivable")
         w.gitq(WORK, "checkout", "claude/work")
 
         # --- a detached HEAD, on and off a remote branch (#128/#143) ----------
@@ -432,10 +436,10 @@ class StopContinuityTest(unittest.TestCase):
         # out detached, but one that lives nowhere else is exactly the case
         # the verdict exists for.
         w.gitq(WORK, "checkout", "--detach", "origin/claude/work")
-        self.assertEqual(v(), "archivable", "detached on a remote branch: archivable")
+        self.assertEqual(v(), "archivable", "6.6: detached on a remote branch: archivable")
         commit("six", "detached-only")
         self.assertEqual(v(), "not archivable: detached HEAD, no upstream to compare against",
-                         "detached off any remote branch: not archivable")
+                         "6.6: detached off any remote branch: not archivable")
         w.gitq(WORK, "checkout", "claude/work")
 
         # --- @{u} is main, the commit lives on a stack/ branch (mergify stack push)
@@ -444,12 +448,12 @@ class StopContinuityTest(unittest.TestCase):
         commit("seven", "stacked")
         self.assertEqual(v(), "not archivable: 1 commit(s) unpushed", "on no remote branch: not archivable")
         w.gitq(WORK, "push", "origin", "claude/stacked:refs/heads/stack/claude-stacked")
-        self.assertEqual(v(), "archivable", "pushed to stack/, @{u}=main: archivable")
+        self.assertEqual(v(), "archivable", "6.7: pushed to stack/, @{u}=main: archivable")
         w.gitq(WORK, "checkout", "claude/work")
 
         # --- "cannot verify" is never a pass -----------------------------------
         w.run_hook(SID, WORK, GH_FAIL=1)
-        self.has("unverified is not archivable", r"^\*\*Verdict:\*\* not archivable: branch home unverified",
+        self.has("6.8: unverified is not archivable", r"^\*\*Verdict:\*\* not archivable: branch home unverified",
                  w.ckpt(SID))
 
     # -------------------------------------------------------- the resume block
@@ -467,20 +471,20 @@ class StopContinuityTest(unittest.TestCase):
             fh.write("\n## Resume\n\n- next: Finish the resume-list fixtures\n- link: o/r#7\n"
                      "- model: opus\n- effort: high\n")
         CKPT = stop()
-        self.has("the heading survives", r"^## Resume$", CKPT)
-        self.has("next survives", r"^- next: Finish the resume-list fixtures$", CKPT)
-        self.has("effort survives", r"^- effort: high$", CKPT)
-        self.assertEqual(len(re.findall(r"^## Resume$", read(CKPT), re.M)), 1, "exactly one resume block")
-        self.assertEqual(len(re.findall(r"^\*\*Verdict:\*\* ", read(CKPT), re.M)), 1, "exactly one verdict line")
-        self.has("the block did not swallow the rest of the file", r"^## Commits this session$", CKPT)
+        self.has("4.2: the heading survives", r"^## Resume$", CKPT)
+        self.has("4.2: next survives", r"^- next: Finish the resume-list fixtures$", CKPT)
+        self.has("4.2: effort survives", r"^- effort: high$", CKPT)
+        self.assertEqual(len(re.findall(r"^## Resume$", read(CKPT), re.M)), 1, "4.2: exactly one resume block")
+        self.assertEqual(len(re.findall(r"^\*\*Verdict:\*\* ", read(CKPT), re.M)), 1, "4.1: exactly one verdict line")
+        self.has("4.2: the block did not swallow the rest of the file", r"^## Commits this session$", CKPT)
 
         # --- and so does a consumed marker, so the record of who took it stays
         Path(CKPT).write_text(re.sub(r"^- effort: high$",
                                      "- effort: high\n- consumed: session abcd1234 at 2026-09-09T13:00:00Z",
                                      read(CKPT), flags=re.M))
         CKPT = stop()
-        self.has("consumed marker survives", r"^- consumed: session abcd1234", CKPT)
-        self.assertFalse(w.PICKD.exists(), "a Stop makes no pickup file")
+        self.has("4.2: consumed marker survives", r"^- consumed: session abcd1234", CKPT)
+        self.assertFalse(w.PICKD.exists(), "9.11: a Stop makes no pickup file")
 
     # ------------------------------------------- a hand-off written by command
     def hand_offs(self):
@@ -495,12 +499,12 @@ class StopContinuityTest(unittest.TestCase):
             had = w.items()
             item = w.hand_off(sid, f"Finish the fixtures, then open the PR.\nlink: {link}\nmodel: sonnet\n"
                                    "effort: low\nuntil: a line in the body", WORK)
-            self.assertEqual(w.items(), sorted(had + [item]), f"{case}: the hand-off is one new item")
+            self.assertEqual(w.items(), sorted(had + [item]), f"9.12: {case}: the hand-off is one new item")
             before = read(w.item(item))
             for n in ("first", "second"):
                 w.run_hook(sid, WORK, **env)
-                self.assertEqual(read(w.item(item)), before, f"{case}: the {n} Stop leaves the hand-off as written")
-                self.assertEqual(w.items(), sorted(had + [item]), f"{case}: the {n} Stop makes no item beside it")
+                self.assertEqual(read(w.item(item)), before, f"9.12: {case}: the {n} Stop leaves the hand-off as written")
+                self.assertEqual(w.items(), sorted(had + [item]), f"9.12: {case}: the {n} Stop makes no item beside it")
         PRI = item
 
         # --- a session's later hand-off goes to the same item -----------------
@@ -518,12 +522,12 @@ class StopContinuityTest(unittest.TestCase):
         w.gitq(WORK, "add", "late")
         w.gitq(WORK, "commit", "-m", "late")
         w.run_hook(A, WORK, GH_PRS=PR7)
-        self.assertEqual(read(w.item(PRI)), before, "a held hand-off is not touched, though the old session committed")
-        self.assertEqual(w.items(), had, "and nothing is minted beside it")
+        self.assertEqual(read(w.item(PRI)), before, "14.15: a held hand-off is not touched, though the old session committed")
+        self.assertEqual(w.items(), had, "14.15: and nothing is minted beside it")
         w.run_hook(A, WORK, GH_PRS=PR7, tp=w.transcript(
             "late.jsonl", typed("go", WORK), reply("Hand-off:\n\n```\nDo it again.\nlink: o/r#7\n```", WORK)))
         self.assertEqual(read(w.item(PRI)), before, "nor by a fence in the old session's last reply")
-        self.assertFalse(w.PICKD.exists(), "a Stop makes no pickup file")
+        self.assertFalse(w.PICKD.exists(), "9.11: a Stop makes no pickup file")
 
     # ------------------------------------- a session that works its own hand-off
     # Card 179093046079e60170: a session wrote a hand-off, then did the work
@@ -585,18 +589,19 @@ class StopContinuityTest(unittest.TestCase):
         # gh is down here: the PR an earlier Stop found is still this branch's.
         commit("parser")
         stop(GH_FAIL=1)
-        self.assertEqual(state(ITEM), MINE, "a commit on the hand-off's PR branch claims the item")
+        self.assertEqual(state(ITEM), MINE, "9.15: a commit on the hand-off's PR branch claims the item")
         self.assertEqual(brief_of(w.item(ITEM)), H1, "the hand-off's text is kept")
-        self.has("the checkpoint says why", rf"^{ITEM} claimed: this session committed under its own hand-off's link$",
+        self.has("9.15: the checkpoint says why", rf"^{ITEM} claimed: this session committed under its own hand-off's link$",
                  w.ckpt(sid))
         stop(tp=w.transcript("own.jsonl", typed("and now the lexer", WORK)))
         self.assertEqual(state(ITEM), MINE, "a new prompt does not hand it back")
 
         # A new hand-off over the claimed one hands the item back.
         # Its link is a path relative to the checkout's top.
-        self.assertEqual(w.hand_off(sid, "Write the lexer.\nlink: lexer\nmodel: sonnet", WORK), ITEM)
+        self.assertEqual(w.hand_off(sid, "Write the lexer.\nlink: lexer\nmodel: sonnet", WORK), ITEM,
+                         "9.16: a new hand-off over the claimed one is the same item")
         stop()
-        self.assertEqual(state(ITEM), READY, "a new hand-off is there to pick up")
+        self.assertEqual(state(ITEM), READY, "9.16: a new hand-off is there to pick up")
         self.assertEqual(brief_of(w.item(ITEM)).split("\n")[0], "Write the lexer.")
 
         # A path link: only a commit touching that path claims it.
@@ -644,7 +649,7 @@ class StopContinuityTest(unittest.TestCase):
 
     # ------------------------------------------------- the session's item
     def session_item(self):
-        # Requirements section 14, cases 14.1 to 14.6 and 14.10 to 14.13. stop-item.py decides;
+        # Requirements section 14, cases 14.1 to 14.6, 14.10, 14.11, 14.13, 14.15 and 14.16. stop-item.py decides;
         # every write goes through bin/work-item. Session ids here start with
         # eight hex, as a real one does: the store names its writer by them.
         w = self.world("items")
@@ -702,12 +707,12 @@ class StopContinuityTest(unittest.TestCase):
         self.has("14.11: the checkpoint says why", r"^no item: no PR, and the session wrote no hand-off$",
                  w.ckpt("c9c8c7c6"))
 
-        # 14.12: a hand-off is the session's item: a Stop with no PR leaves it.
+        # 9.12: a hand-off is the session's item: a Stop with no PR leaves it.
         H = "Finish the fixture work.\nlink: https://example.invalid/card\nmodel: sonnet\neffort: low"
         NOPR = w.hand_off("c9c8c7c6-0000", H, WORK)
         n5 = nlog(w.item(NOPR))
         w.run_hook("c9c8c7c6-0000-1111-2222", WORK)
-        self.assertEqual(mine("c9c8c7c6"), [str(w.item(NOPR))], "14.12: the hand-off is the session's one item")
+        self.assertEqual(mine("c9c8c7c6"), [str(w.item(NOPR))], "9.12: the hand-off is the session's one item")
         self.assertEqual(nlog(w.item(NOPR)), n5, "14.2: and nothing is logged")
         self.assertEqual(brief_of(w.item(NOPR)), H, "14.6: the brief is the whole hand-off, not the prompt")
         nfold = w.fold(NOPR)
@@ -731,14 +736,14 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual(read(w.item(BESIDE)), before, "14.10: a hand-off whose PR has an item takes no home")
         self.assertEqual(mine("c5c6c7c8"), [str(w.item(BESIDE))], "14.10: and nothing is minted beside it")
 
-        # 14.14: the next session takes the item before the first Stop sees the hand-off.
+        # 14.15: the next session takes the item before the first Stop sees the hand-off.
         TAKEN = w.hand_off("f1f2f3f4-0000", "Finish the taken work.\nlink: https://example.invalid/card\n"
                                             "until: 2026-12-31", WORK)
         wi("f9f8f7f6-0000", "claim", TAKEN)
         before = read(w.item(TAKEN))
         w.run_hook("f1f2f3f4-0000-1111-2222", WORK)
-        self.assertEqual(mine("f1f2f3f4"), [str(w.item(TAKEN))], "14.14: a taken hand-off gets no second item")
-        self.assertEqual(read(w.item(TAKEN)), before, "14.14: and is left to its holder")
+        self.assertEqual(mine("f1f2f3f4"), [str(w.item(TAKEN))], "14.15: a taken hand-off gets no second item")
+        self.assertEqual(read(w.item(TAKEN)), before, "14.15: and is left to its holder")
         self.assertEqual(w.fold(TAKEN)["until"], "2026-12-31", "14.6: a one-word until: is the item's until")
 
         # An until: that is an event, with spaces, cannot be one word: it stays
@@ -751,11 +756,11 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual([efold[k] for k in ("model", "effort", "until")], ["opus", "high", ""],
                          "14.6: and is no until= fact")
 
-        # 14.10: a hand-off whose link is a PR is written onto that PR's item.
+        # 14.16: a hand-off whose link is a PR is written onto that PR's item.
         self.assertEqual(w.hand_off("c1c2c3c4-0000", "Merge it.\nlink: https://github.com/o/r/pull/7", WORK), CREATED_ID)
         w.run_hook("c1c2c3c4-0000-1111-2222", WORK)
-        self.assertEqual(mine("c1c2c3c4"), [], "14.10: a hand-off linking the PR makes no item of its own")
-        self.assertEqual(brief_of(CREATED).split("\n")[0], "Merge it.", "14.10: the PR's item carries it")
+        self.assertEqual(mine("c1c2c3c4"), [], "14.16: a hand-off linking the PR makes no item of its own")
+        self.assertEqual(brief_of(CREATED).split("\n")[0], "Merge it.", "14.16: the PR's item carries it")
 
         # 14.13: the PR's item is done: nothing written, no second item.
         DONE = wi("99990000-aaaa", "create", "--id", "178557840399990000", "--home", "o/r#9",
@@ -849,7 +854,7 @@ class StopContinuityTest(unittest.TestCase):
         # A session id that is not hex: skipped, and the checkpoint says so.
         w.run_hook(SID, WORK, GH_PRS=PR7)
         self.has("a non-hex session id is skipped, and said", r"^skipped: session id ", w.ckpt(SID))
-        self.assertFalse(w.PICKD.exists(), "a Stop makes no pickup file")
+        self.assertFalse(w.PICKD.exists(), "9.11: a Stop makes no pickup file")
 
     # ------------------------------------------------------- curia digests
     def curia_digests(self):
@@ -875,19 +880,19 @@ class StopContinuityTest(unittest.TestCase):
                            'please","timestamp":"2026-09-26T12:00:00.000Z"}')
         w.run_hook(SID, WORK, tp=TP3, GH_PRS=PR7)
         TH = CURD / "digest.md"
-        self.has("the floor block is written", r"^<!-- floor", TH)
+        self.has("10.1: the floor block is written", r"^<!-- floor", TH)
         self.has("the floor carries last-touched and the session", rf"^- last touched: .* session {SID[:8]} ", TH)
         self.has("the floor carries the branch state", r"^- branch: work claude/work \(0 ahead, clean\)", TH)
-        self.has("model text above the floor survives", r"^Model text that must survive\.$", TH)
+        self.has("10.1: model text above the floor survives", r"^Model text that must survive\.$", TH)
         self.assertEqual(read(TH).rstrip("\n").split("\n")[-1], "<!-- /floor -->",
-                         "the floor is the last thing in the digest")
+                         "10.1: the floor is the last thing in the digest")
         self.assertTrue("confer test-question please" not in read(TH) and "(hook)" not in read(TH),
                         "the user's words are not copied into the digest")
 
         BLANKS1 = read(TH).split("\n").count("")
         # A second Stop rewrites, never duplicates.
         w.run_hook(SID, WORK, tp=TP3, GH_PRS=PR7)
-        self.assertEqual(len(re.findall(r"^<!-- floor", read(TH), re.M)), 1, "one floor block after two Stops")
+        self.assertEqual(len(re.findall(r"^<!-- floor", read(TH), re.M)), 1, "10.2: one floor block after two Stops")
         self.assertEqual(read(TH).split("\n").count(""), BLANKS1, "the blank lines do not grow across Stops")
 
         # Reading a digest is not sitting on it: a session whose tool calls
@@ -904,7 +909,7 @@ class StopContinuityTest(unittest.TestCase):
         SID2 = "catsess0-1111-2222-3333"
         before = read(TH)
         w.run_hook(SID2, WORK, tp=TP5, GH_PRS=PR7)
-        self.assertEqual(read(TH), before, "a cat/ls of the digest does not stamp it")
+        self.assertEqual(read(TH), before, "10.4: a cat/ls of the digest does not stamp it")
         self.assertNotIn(f"session {SID2[:8]}", read(TH), "no floor for the reading session")
 
         # A curia not yet moved to digest.md still gets its floor on thread.md.
@@ -912,16 +917,16 @@ class StopContinuityTest(unittest.TestCase):
         OLDD.mkdir(parents=True)
         (OLDD / "thread.md").write_text("# Curia: old question\n\n## Where this stands\n\nOld text.\n")
         TP6 = w.transcript("curia-transcript-old.jsonl",
-                           '{"type":"queue-operation","operation":"enqueue","content":"confer old-question",'
+                           '{"type":"queue-operation","operation":"enqueue","content":"confer old-question, then confer no-such-question",'
                            '"timestamp":"2026-09-26T15:00:00.000Z"}')
         w.run_hook(SID, WORK, tp=TP6, GH_PRS=PR7)
-        self.has("a thread.md-only curia still gets the floor", r"^<!-- floor", OLDD / "thread.md")
+        self.has("10.5: a thread.md-only curia still gets the floor", r"^<!-- floor", OLDD / "thread.md")
         self.assertFalse((OLDD / "digest.md").exists(), "and no digest.md is invented beside it")
         self.assertEqual(read(CURD / "roll.md"), ROLL_BEFORE, "the words log roll.md is never written by the Stop hook")
 
         # A named curia whose digest does not exist is skipped without a write.
         self.assertEqual(sorted(os.listdir(w.GS / "curia")), ["old-question", "test-question"],
-                         "no digest is invented for an unknown id")
+                         "10.5: no digest is invented for an unknown id")
 
     # ------------------------------------------- sc_salvage (dotfiles#196)
     def salvage(self):
@@ -1004,21 +1009,21 @@ class StopContinuityTest(unittest.TestCase):
         snapshot()
         append("f", "dirty")
         CKPT = stop_salvage()
-        self.has("salvage happy path: salvaged to the wip ref and pushed", rf"salvaged to .{WIP}. and pushed it", CKPT)
-        salvaged("salvage happy path", " M f")
+        self.has("7.1: salvage happy path: salvaged to the wip ref and pushed", rf"salvaged to .{WIP}. and pushed it", CKPT)
+        salvaged("7.1: salvage happy path", " M f")
         self.assertEqual(w.git(SORIGIN, "show", f"{WIP}:f").split("\n")[-1], "dirty",
-                         "the wip commit carries the uncommitted content")
+                         "7.1: the wip commit carries the uncommitted content")
         # The signature itself, not %G?: verifying an ssh signature would need
         # an allowedSignersFile this fixture has no reason to carry.
         self.assertRegex(w.git(SWORK, "cat-file", "-p", WIP), re.compile(r"^gpgsig", re.M),
-                         "the salvage commit is signed")
+                         "7.1: the salvage commit is signed")
         # A second Stop in the same session: the ref moves on, still off the branch.
         snapshot()
         append("f", "dirtier")
         stop_salvage()
-        salvaged("a second Stop", " M f")
+        salvaged("7.2: a second Stop", " M f")
         self.assertEqual(w.git(SORIGIN, "show", f"{WIP}:f").split("\n")[-1], "dirtier",
-                         "the second Stop superseded the first on the wip ref")
+                         "7.2: the second Stop superseded the first on the wip ref")
         w.gitq(SWORK, "checkout", "--", "f")
 
         # --- no signing key: refused rather than pushed unsigned (dotfiles#183)
@@ -1030,8 +1035,8 @@ class StopContinuityTest(unittest.TestCase):
         w.git(SWORK, "config", "--unset", "user.signingkey")
         append("f", "unsigned-edit")
         CKPT = stop_salvage()
-        self.has("no signing key: refused", r"refused: commit failed .hook or signing.", CKPT)
-        untouched("no signing key", " M f")
+        self.has("7.3: no signing key: refused", r"refused: commit failed .hook or signing.", CKPT)
+        untouched("7.3: no signing key", " M f")
         w.git(SWORK, "config", "gpg.format", "ssh")
         w.git(SWORK, "config", "user.signingkey", pub)
         w.git(SWORK, "checkout", "-q", "--", "f")
@@ -1043,11 +1048,11 @@ class StopContinuityTest(unittest.TestCase):
         snapshot()
         append("f", "ci-edit")
         CKPT = stop_salvage(GITHUB_ACTIONS="true")
-        self.has("GITHUB_ACTIONS: refused", r"refused: running under CI", CKPT)
-        untouched("GITHUB_ACTIONS", " M f")
+        self.has("7.4: GITHUB_ACTIONS: refused", r"refused: running under CI", CKPT)
+        untouched("7.4: GITHUB_ACTIONS", " M f")
         CKPT = stop_salvage(CI="1")
-        self.has("CI: refused", r"refused: running under CI", CKPT)
-        untouched("CI", " M f")
+        self.has("7.4: CI: refused", r"refused: running under CI", CKPT)
+        untouched("7.4: CI", " M f")
         w.gitq(SWORK, "checkout", "--", "f")
 
         # --- a revert of the branch's own work: refused, files named -----------
@@ -1056,15 +1061,15 @@ class StopContinuityTest(unittest.TestCase):
         snapshot()
         (SWORK / "hookpath").write_text(w.git(SWORK, "show", "origin/main:hookpath") + "\n")
         CKPT = stop_salvage()
-        self.has("revert to base: refused and the file is named",
+        self.has("7.5: revert to base: refused and the file is named",
                  r"refused: the working tree puts .origin/main..s version back over this branch.s changes to: hookpath",
                  CKPT)
-        untouched("revert to base", " M hookpath")
+        untouched("7.5: revert to base", " M hookpath")
         # ... even when a real edit rides along with it: the revert still wins.
         append("f", "more")
         CKPT = stop_salvage()
-        self.has("revert plus a real edit: still refused", r"that is a revert, not new work", CKPT)
-        untouched("revert plus a real edit", " M f\n M hookpath")
+        self.has("7.5: revert plus a real edit: still refused", r"that is a revert, not new work", CKPT)
+        untouched("7.5: revert plus a real edit", " M f\n M hookpath")
         w.gitq(SWORK, "checkout", "--", "f", "hookpath")
         # A file the branch never changed, put back to base's content, is not
         # a revert of anything -- it is simply unchanged, and the tree is not
@@ -1073,8 +1078,8 @@ class StopContinuityTest(unittest.TestCase):
         snapshot()
         (SWORK / "hookpath").write_text("guard: yes, differently\n")
         CKPT = stop_salvage()
-        self.has("a real edit to a branch-changed file: salvaged", rf"salvaged to .{WIP}. and pushed it", CKPT)
-        salvaged("a real edit to a branch-changed file", " M hookpath")
+        self.has("7.6: a real edit to a branch-changed file: salvaged", rf"salvaged to .{WIP}. and pushed it", CKPT)
+        salvaged("7.6: a real edit to a branch-changed file", " M hookpath")
         w.gitq(SWORK, "checkout", "--", "hookpath")
 
         # --- an untracked path base once had: refused, not committed (dotfiles#280)
@@ -1098,9 +1103,9 @@ class StopContinuityTest(unittest.TestCase):
         snapshot()
         append("f", "dirty")
         CKPT = stop_salvage()
-        self.has("stale untracked leftover: refused, path named",
+        self.has("7.7: stale untracked leftover: refused, path named",
                  r"refused: untracked path\(s\) were tracked .* stale\.txt", CKPT)
-        untouched("stale untracked leftover", " M f\n?? stale.txt")
+        untouched("7.7: stale untracked leftover", " M f\n?? stale.txt")
 
         # ... a genuinely new untracked file, never tracked anywhere, still commits.
         (SWORK / "stale.txt").unlink()
@@ -1108,8 +1113,8 @@ class StopContinuityTest(unittest.TestCase):
         (SWORK / "new-file.txt").write_text("brand-new\n")
         snapshot()
         CKPT = stop_salvage()
-        self.has("a genuinely new untracked file: salvaged", rf"salvaged to .{WIP}. and pushed it", CKPT)
-        salvaged("a genuinely new untracked file", "?? new-file.txt")
+        self.has("7.8: a genuinely new untracked file: salvaged", rf"salvaged to .{WIP}. and pushed it", CKPT)
+        salvaged("7.8: a genuinely new untracked file", "?? new-file.txt")
         self.assertEqual(w.git(SORIGIN, "show", f"{WIP}:new-file.txt"), "brand-new", "the new file is on the wip ref")
         (SWORK / "new-file.txt").unlink()
 
@@ -1174,8 +1179,8 @@ class StopContinuityTest(unittest.TestCase):
         (SWORK / "stale.txt").write_text("new content, not history\n")
         snapshot()
         CKPT = stop_salvage()
-        self.has("recreate with new content: salvaged, not refused", rf"salvaged to .{WIP}. and pushed it", CKPT)
-        salvaged("recreate with new content", "?? stale.txt")
+        self.has("7.8: recreate with new content: salvaged, not refused", rf"salvaged to .{WIP}. and pushed it", CKPT)
+        salvaged("7.8: recreate with new content", "?? stale.txt")
         self.assertEqual(w.git(SORIGIN, "show", f"{WIP}:stale.txt"), "new content, not history",
                          "the recreated file carries the new content, not the old")
         (SWORK / "stale.txt").unlink()
@@ -1196,9 +1201,9 @@ class StopContinuityTest(unittest.TestCase):
         snapshot()
         append("f", "stale-edit")
         CKPT = stop_salvage()
-        self.has("behind @{u}: refused", r"refused: .claude/salvage. is 1 commit\(s\) behind .origin/claude/salvage.",
+        self.has("7.9: behind @{u}: refused", r"refused: .claude/salvage. is 1 commit\(s\) behind .origin/claude/salvage.",
                  CKPT)
-        untouched("behind @{u}", " M f")
+        untouched("7.9: behind @{u}", " M f")
 
     # ------------------------------------------------- the state repo push
     def state_push(self):
@@ -1228,9 +1233,9 @@ class StopContinuityTest(unittest.TestCase):
         SRORIGIN, SREPO = w.make_state("state-repo")
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SREPO, FLOCK_CALLED=flock_called)
         self.assertEqual(subject(SRORIGIN), f"State: work session {SID[:8]}",
-                         "no flock: the state repo got the session commit")
+                         "5.2: no flock: the state repo got the session commit")
         self.assertFalse(flock_called.exists(), "no flock: the fake flock was never called")
-        self.assertTrue(push_lock_free(SREPO), "no flock: the push lock is released after the Stop")
+        self.assertTrue(push_lock_free(SREPO), "5.2: no flock: the push lock is released after the Stop")
         self.assertTrue((SREPO / ".git" / "claude-state-push.lock").exists(),
                         "the push lock lives in the clone")
         self.assertFalse((w.TMPDIR / "claude-state-push.lock").exists(),
@@ -1244,7 +1249,9 @@ class StopContinuityTest(unittest.TestCase):
         w.gitq(CREPO, "checkout", "-q", "-b", "claude/harness-named")
         stamp(CREPO).write_text(f"{int(time.time())}\n")
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=CREPO, CLAUDE_CODE_REMOTE="true")
-        self.assertEqual(subject(CORIGIN), f"State: work session {SID[:8]}", "cloud: the commit landed on main")
+        self.assertEqual(subject(CORIGIN), f"State: work session {SID[:8]}", "13.3: cloud, a push a moment ago: pushed all the same")
+        self.assertEqual(jfield(CREPO / "state/global/metrics/sessions" / SID[:2] / f"{SID}.json", "verdict"),
+                         "archivable", "13.3: and the verdict was archivable")
         self.assertEqual(w.git(CORIGIN, "branch", "--list", "claude/*"), "", "cloud: no claude/* branch pushed")
         self.assertEqual(w.git(CREPO, "rev-parse", "--abbrev-ref", "HEAD"), "main",
                          "cloud: the clone is parked on main, nothing unpushed for the harness check")
@@ -1266,16 +1273,16 @@ class StopContinuityTest(unittest.TestCase):
         # In the cloud the clone dies with the VM, so a failed push is a reason.
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SREPO, CLAUDE_CODE_REMOTE="true")
         gd = Path(w.git(SREPO, "rev-parse", "--absolute-git-dir"))
-        self.assertFalse((gd / "rebase-merge").is_dir(), "conflicting pull: no rebase left in progress")
-        self.assertFalse((gd / "rebase-apply").is_dir(), "conflicting pull: no apply-backend rebase left either")
+        self.assertFalse((gd / "rebase-merge").is_dir(), "13.4: conflicting pull: no rebase left in progress")
+        self.assertFalse((gd / "rebase-apply").is_dir(), "13.4: conflicting pull: no apply-backend rebase left either")
         self.assertEqual(subprocess.run(["git", "-C", str(SREPO), "symbolic-ref", "-q", "HEAD"], env=w.base,
                                         capture_output=True).returncode, 0, "conflicting pull: still on main")
         ck = sorted(glob.glob(f"{SREPO}/state/global/log/auto/*/*-work-{SID[:8]}.md"))
         self.assertTrue(ck and "state-repo push failed" in read(ck[0]),
-                        "conflicting pull: the verdict says the push failed")
+                        "13.5: conflicting pull: the verdict says the push failed")
         rec = SREPO / "state" / "global" / "metrics" / "sessions" / SID[:2] / f"{SID}.json"
         self.assertEqual(jfield(rec, "verdict"), "not archivable: state-repo push failed",
-                         "conflicting pull: and so does the metrics record")
+                         "13.5: conflicting pull: and so does the metrics record")
 
         # The local twin: the same failed push on a machine that keeps its
         # clone. The commit is the promise there, and it held
@@ -1286,8 +1293,8 @@ class StopContinuityTest(unittest.TestCase):
         (SREPO / "state" / "global" / "twin.txt").write_text("twin\n")
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SREPO)
         self.assertEqual(w.git(SRORIGIN, "log", "-1", "--format=%s", "main"), "upstream-conflict",
-                         "conflicting pull, local: the push really failed")
-        self.assertEqual(verdict(ck[0]), "archivable", "conflicting pull, local: the verdict stays archivable")
+                         "13.6: conflicting pull, local: the push really failed")
+        self.assertEqual(verdict(ck[0]), "archivable", "13.6: conflicting pull, local: the verdict stays archivable")
         self.assertEqual(jfield(rec, "verdict"), "archivable", "conflicting pull, local: and so does the metrics record")
 
         # A failed push stamps the window too: the push above failed a moment
@@ -1298,7 +1305,7 @@ class StopContinuityTest(unittest.TestCase):
         f0 = fetched()
         (SREPO / "state" / "global" / "more.txt").write_text("more\n")
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SREPO)
-        self.assertEqual(fetched(), f0, "failed push: the next Stop in the window does not try again")
+        self.assertEqual(fetched(), f0, "13.6: failed push: the next Stop in the window does not try again")
 
         # --- a stale rebase-merge dir holding only an autostash is cleared ----
         # A rebase killed before it began leaves just `autostash` behind:
@@ -1347,13 +1354,13 @@ class StopContinuityTest(unittest.TestCase):
         stamp(STALE).unlink(missing_ok=True)
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=STALE, CLAUDE_CODE_REMOTE="true")
         self.assertEqual(w.git(STALE, "rev-list", "--left-right", "--count", "HEAD...origin/main"), "0\t0",
-                         "untracked collision: the clone is even with origin")
+                         "13.7: untracked collision: the clone is even with origin")
         self.assertEqual(subject(SRORIGIN), f"State: work session {SID[:8]}",
                          "untracked collision: the Stop's commit landed")
         self.assertEqual(read(STALE / "drafts" / "collide.md"), "local\n",
-                         "untracked collision: the local bytes are back")
+                         "13.7: untracked collision: the local bytes are back")
         self.assertIn(" M drafts/collide.md", w.git(STALE, "status", "--porcelain"),
-                      "untracked collision: kept as a local change for the next Stop")
+                      "13.7: untracked collision: kept as a local change for the next Stop")
         self.assertFalse((sgd / "claude-pull-aside").exists(), "untracked collision: nothing left aside")
 
         # ... the same through a replayed local commit: it adds the path, a
@@ -1379,7 +1386,7 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual(w.git(STALE, "rev-list", "--left-right", "--count", "HEAD...origin/main"), "0\t0",
                          "replayed collision: the clone is even with origin")
         self.assertEqual(read(STALE / "drafts" / "replayed.md"), "again\n", "replayed collision: local bytes kept")
-        self.assertEqual(read(STALE / "drafts" / "left.md"), "left\n", "killed run's leftover: put back")
+        self.assertEqual(read(STALE / "drafts" / "left.md"), "left\n", "13.8: killed run's leftover: put back")
         self.assertFalse((sgd / "claude-pull-aside").exists(), "killed run's leftover: nothing left aside")
 
         # a leftover the disk has superseded is dropped, never put over it
@@ -1389,8 +1396,8 @@ class StopContinuityTest(unittest.TestCase):
         (STALE / "state" / "global" / "change.txt").write_text("change 3\n")
         stamp(STALE).unlink(missing_ok=True)
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=STALE, CLAUDE_CODE_REMOTE="true")
-        self.assertEqual(read(STALE / "drafts" / "left.md"), "left\n", "superseded leftover: disk copy kept")
-        self.assertFalse((sgd / "claude-pull-aside").exists(), "superseded leftover: dropped, not left aside")
+        self.assertEqual(read(STALE / "drafts" / "left.md"), "left\n", "13.8: superseded leftover: disk copy kept")
+        self.assertFalse((sgd / "claude-pull-aside").exists(), "13.8: superseded leftover: dropped, not left aside")
 
         # ... and when the pull fails anyway (a real conflict), the file set
         # aside goes back untracked with its own bytes.
@@ -1419,7 +1426,7 @@ class StopContinuityTest(unittest.TestCase):
         (SREPO / it).write_text("- [ ] an item https://example.invalid/8\n")
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SREPO)
         self.assertEqual(subprocess.run(["git", "-C", str(SREPO), "cat-file", "-e", f"HEAD:{it}"], env=w.base,
-                                        capture_output=True).returncode, 0, "items/: a new item is committed")
+                                        capture_output=True).returncode, 0, "12.2: items/: a new item is committed")
         self.assertTrue(push_lock_free(SREPO), "items/: the push lock is released")
 
         # --- a detached HEAD is put back on main, nothing stranded ----------
@@ -1973,12 +1980,12 @@ exec {shutil.which("git")} "$@"
         self.assertNotEqual(w.git(SGK, "log", "-1", "--format=%G?"), "N",
                             "state commit, key configured: the commit is signed (%G? is not N)")
         self.assertRegex(w.git(SGK, "cat-file", "-p", "HEAD"), re.compile(r"^gpgsig", re.M),
-                         "state commit, key configured: and it carries a signature header")
+                         "12.1: state commit, key configured: and it carries a signature header")
 
         SGN = sgrepo("nokey")
         w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=SGN)
-        self.assertEqual(subject(SGN), f"State: work session {SID[:8]}", "state commit, no key: the hook still committed")
-        self.assertEqual(w.git(SGN, "log", "-1", "--format=%G?"), "N", "state commit, no key: the commit is unsigned (%G? is N)")
+        self.assertEqual(subject(SGN), f"State: work session {SID[:8]}", "12.1: state commit, no key: the hook still committed")
+        self.assertEqual(w.git(SGN, "log", "-1", "--format=%G?"), "N", "12.1: state commit, no key: the commit is unsigned (%G? is N)")
         self.hasnt("state commit, no key: the verdict is not a commit failure", "state-repo commit failed",
                    sorted(glob.glob(f"{SGN}/state/global/log/auto/*/*{SID[:8]}.md"))[0])
 
@@ -2009,10 +2016,10 @@ exec {shutil.which("git")} "$@"
         shutil.rmtree(SR14 / "state" / "global" / "items")
         (SR14 / "state" / "global" / "items").write_text("not a directory\n")
         TPH = w.transcript("fenced.jsonl", typed("go", WORK), reply("Hand-off:\n\n```\nFinish it.\n```", WORK))
-        self.assertEqual(stop14("e1e2e3e4-0000-1111-2222", TPH), 0, "14.7, refused: exit 0")
-        self.assertEqual(subject(), "State: work session e1e2e3e4", "14.7, refused: the state commit is made and pushed")
+        self.assertEqual(stop14("e1e2e3e4-0000-1111-2222", TPH), 0, "14.7: refused: exit 0")
+        self.assertEqual(subject(), "State: work session e1e2e3e4", "14.7: refused: the state commit is made and pushed")
         for part in ("Hand-off", "Session item"):
-            self.has(f"14.7, refused: the checkpoint says why under {part}",
+            self.has(f"14.7: refused: the checkpoint says why under {part}",
                      rf"^## {part}\n\nfailed: work-item create refused: ", ck14("e1e2e3e4"))
 
         # The step itself crashes: a python3 that dies on it, and only on it.
@@ -2021,9 +2028,9 @@ exec {shutil.which("git")} "$@"
         (w.BIN / "python3").chmod(0o755)
         rc = stop14("f1f2f3f4-0000-1111-2222")
         (w.BIN / "python3").unlink()
-        self.assertEqual(rc, 0, "14.7, crashed: exit 0")
-        self.assertEqual(subject(), "State: work session f1f2f3f4", "14.7, crashed: the state commit is made and pushed")
-        self.has("14.7, crashed: the checkpoint says it did not run", r"^failed: stop-item.py did not run$", ck14("f1f2f3f4"))
+        self.assertEqual(rc, 0, "14.7: crashed: exit 0")
+        self.assertEqual(subject(), "State: work session f1f2f3f4", "14.7: crashed: the state commit is made and pushed")
+        self.has("14.7: crashed: the checkpoint says it did not run", r"^failed: stop-item.py did not run$", ck14("f1f2f3f4"))
 
     # --------------------------------------- a hand-off given only in the chat
     def hand_off_fences(self):
@@ -2057,11 +2064,11 @@ exec {shutil.which("git")} "$@"
                            reply(f"Context is past the rung.\n\n{handoff}\n", WORK))
         B, = stop("bb22bb22", TPB)
         self.assertEqual(prompt("bb22bb22"), "Pick up o/r#5 and land it.", "a prompt that is all fence keeps its first line")
-        self.assertTrue(brief(B).startswith(fence), "a hand-off the last reply gave as a bare fence is the item's brief")
+        self.assertTrue(brief(B).startswith(fence), "9.13: a hand-off the last reply gave as a bare fence is the item's brief")
         f = w.fold(B)
         self.assertEqual((f["status"], f["holder"], f["owner"], f["model"], f["effort"]),
-                         ("ready", "", "agent", "sonnet", "low"), "it is ready, with the model and effort it names")
-        self.has("the checkpoint names the item", rf"^{B}: written from the last reply$", w.ckpt("bb22bb22"))
+                         ("ready", "", "agent", "sonnet", "low"), "9.13: it is ready, with the model and effort it names")
+        self.has("9.13: the checkpoint names the item", rf"^{B}: written from the last reply$", w.ckpt("bb22bb22"))
 
         before = read(w.item(B))
         self.assertEqual(stop("bb22bb22", TPB), [], "a second Stop on the same reply writes no second item")
@@ -2087,10 +2094,10 @@ exec {shutil.which("git")} "$@"
         w.wi("99990000-aaaa", "log", CARD, "status=ready")
         w.wi("dd44dd44-0000", "claim", CARD)
         F, = stop("dd44dd44", TPB)
-        self.assertTrue(brief(F).startswith(fence), "a holder's fence is an item of its own")
-        self.assertEqual(brief(CARD), "see https://example.invalid/1", "the held item keeps its brief")
+        self.assertTrue(brief(F).startswith(fence), "9.14: a holder's fence is an item of its own")
+        self.assertEqual(brief(CARD), "see https://example.invalid/1", "9.14: the held item keeps its brief")
         f = w.fold(CARD)
-        self.assertEqual((f["status"], f["holder"]), ("claimed", "dd44dd44"), "and its claim")
+        self.assertEqual((f["status"], f["holder"]), ("claimed", "dd44dd44"), "9.14: and its claim")
         self.assertEqual(stop("dd44dd44", TPB), [], "and a second Stop makes no third")
 
         # A hand-off from an earlier turn is not this turn's, and a secret in a fence is redacted and capped.
@@ -2113,7 +2120,7 @@ exec {shutil.which("git")} "$@"
         self.assertLessEqual(len(text), 8100, "a fence is capped")
         link = re.fullmatch(r"\[checkpoint\]\((.*)\)", link)
         self.assertTrue(link and (w.ITEMS / link[1]).is_file(), "a fence with no link gets its session's checkpoint")
-        self.assertFalse(w.PICKD.exists(), "a Stop makes no pickup file")
+        self.assertFalse(w.PICKD.exists(), "9.11: a Stop makes no pickup file")
 
     # The item a session holds may be the PR's own, and the fence link that PR.
     def fence_on_held_pr(self):
@@ -2161,7 +2168,7 @@ exec {shutil.which("git")} "$@"
         # Started in the state repo: a repo visited outside it is not where git runs.
         self.assertRegex(title("ee55ee55", typed("tidy the board", SR), reply("Looked.", WORK), reply(ho, SR)),
                          r"\bstate: Tidy the board\.", "a repo outside the folder the session started in is not taken")
-        self.assertFalse((SR / "state/global/pickup").exists(), "a Stop makes no pickup file")
+        self.assertFalse((SR / "state/global/pickup").exists(), "9.11: a Stop makes no pickup file")
 
     def state_paths(self):
         # --- the second commit: every other changed path, bar what is held back (12.5, 12.6)
@@ -2308,9 +2315,9 @@ exec {shutil.which("git")} "$@"
         (DREPO / "state" / "global" / "three.txt").write_text("three\n")
         dstop("debounce-cccc-0000-1111")
         self.assertEqual(w.git(DORIGIN, "log", "-1", "--format=%s", "main"), "peer-stamp",
-                         "debounce: Stops in the window after a pull push nothing")
+                         "13.1, 13.2: debounce: Stops in the window after a pull push nothing")
         self.assertEqual(w.git(DREPO, "rev-list", "--count", "origin/main..main"), "2",
-                         "debounce: but each one committed locally")
+                         "13.1: debounce: but each one committed locally")
         stamp.write_text("1\n")  # the window has passed
         dstop("debounce-dddd-0000-1111")
         self.assertEqual(held(), 4, "debounce: the next Stop past the window carries every held commit")
@@ -2341,8 +2348,8 @@ exec {shutil.which("git")} "$@"
         lock.mkdir(parents=True)
         (lock / "meta").write_text(f"pid={os.getpid()}\nhostname={os.uname().nodename}\n")
         rc = w.run_hook(SID, WORK, timeout=10, GH_PRS=PR7)
-        self.assertNotEqual(rc, 124, "a held live lock never blocks Stop")
-        self.assertTrue(w.ckpt(SID), "the checkpoint is still written when the lock is held")
+        self.assertNotEqual(rc, 124, "3.2: a held live lock never blocks Stop")
+        self.assertTrue(w.ckpt(SID), "3.2: the checkpoint is still written when the lock is held")
         shutil.rmtree(lock)
 
     # ------------------------------- a /critical-review becomes one metrics row
@@ -2431,12 +2438,307 @@ exec {shutil.which("git")} "$@"
         self.assertEqual(box(out), f"📦 archivable. (claude/work {SID3[:8]})", "incident, pushed: and the 📦 line agrees")
         self.assertNotIn("state repo", box(out), "incident, pushed: the 📦 line never names the state repo")
 
+    # ------------------- a Stop cut short, and one that cannot take the push lock
+    def cut_short(self):
+        w = self.world("cutshort")
+        _, WORK = w.make_work()
+        # All a salvage needs, so that none is made says something.
+        pub = w.signing_key()
+        for k, v in (("user.name", "t"), ("user.email", "t@example.invalid"), ("gpg.format", "ssh"),
+                     ("user.signingkey", pub)):
+            w.git(WORK, "config", k, v)
+        (WORK / "f").write_text("unsaved\n")
+        ORIGIN, SR = w.make_state("cut-state")
+        lockf = SR / ".git" / "claude-state-push.lock"
+        env = {"GH_PRS": PR7, "CLAUDE_STATE_REPO": SR, "CLAUDE_STOP_COMMIT": "on", "CI": None, "GITHUB_ACTIONS": None}
+        unfinished = "not archivable: the Stop hook did not finish"
+
+        def ckpt(sid):
+            return w.ckpt(sid, SR / "state/global/log/auto")
+
+        def start(sid):
+            p = subprocess.Popen([sys.executable, str(HOOK)], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, env=w.env(**env))
+            p.stdin.write(w.payload(sid, WORK).encode())
+            p.stdin.close()
+            return p
+
+        def wait_for(ready, what):
+            deadline = time.time() + 60
+            while not ready() and time.time() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(ready(), what)
+
+        fd = os.open(lockf, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            # The wait is 90 s or what the deadline leaves; a cap of 17 s leaves it 2.
+            h0 = w.git(SR, "rev-parse", "HEAD")
+            self.assertEqual(w.run_hook("5a5a5a5a-0000-1111-2222", WORK, STOP_CONTINUITY_SECS="17", **env), 0,
+                             "5.1: the lock never came free: exit 0")
+            self.assertEqual(verdict(ckpt("5a5a5a5a")), unfinished, "5.1: the verdict line is the placeholder")
+            self.assertEqual(w.git(WORK, "for-each-ref", "refs/heads/wip/"), "", "5.1: no salvage")
+            self.assertEqual(w.git(SR, "rev-parse", "HEAD"), h0, "5.1: no state commit")
+
+            # Killed as stop-sequence kills it, between the checkpoint and the verdict.
+            p = start("2a2a2a2a-0000-1111-2222")
+            wait_for(lambda: verdict(ckpt("2a2a2a2a")), "the checkpoint is written before the lock is taken")
+            self.assertIsNone(p.poll(), "the hook is still running, waiting for the lock")
+            p.kill()
+            p.wait()
+            self.assertEqual(verdict(ckpt("2a2a2a2a")), unfinished, "0.2: a killed Stop's verdict says it did not finish")
+        finally:
+            os.close(fd)
+
+        # Killed holding the lock, a push hung under it; that git outlives it.
+        pushing = w.S / "pushing"
+        (w.BIN / "git").write_text(f'#!/bin/sh\nif [ "$1" = push ]; then echo $$ > {pushing}; exec sleep 60; fi\n'
+                                   f'exec {shutil.which("git")} "$@"\n')
+        (w.BIN / "git").chmod(0o755)
+        p = start("3a3a3a3a-0000-1111-2222")
+        try:
+            wait_for(lambda: read(pushing).strip(), "the hook reached its push")
+            self.assertFalse(push_lock_free(SR), "the hook holds the lock as it is killed")
+            p.kill()
+            p.wait()
+            (w.BIN / "git").unlink()
+            (SR / ".git" / "claude-last-state-push").unlink()
+            w.run_hook("3b3b3b3b-0000-1111-2222", WORK, **env)
+            self.assertIn("State: work session 3b3b3b3b", w.git(ORIGIN, "log", "--format=%s", "main"),
+                          "0.3: the next Stop takes the killed one's lock, commits and pushes")
+        finally:
+            p.kill()
+            if read(pushing).strip():
+                os.kill(int(read(pushing)), 9)
+
+    # ------------------------------------------- the metrics a Stop writes
+    def metrics_files(self):
+        w = self.world("metrics")
+        R = w.S / "counted"
+        sh("git", "init", "-q", "-b", "main", str(R), env=w.base)
+
+        def commit(name, **env):
+            (R / name).write_text(name)
+            w.gitq(R, "add", name)
+            subprocess.run(["git", "-C", str(R), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit",
+                            "-qm", name], env=w.env(**env), check=True)
+
+        def session(sid):
+            return w.GS / "metrics" / "sessions" / sid[:2] / f"{sid}.json"
+
+        def tool(name, **inp):
+            return json.dumps({"type": "assistant", "uuid": "a-tool", "timestamp": "2026-09-26T12:00:09.000Z",
+                               "message": {"role": "assistant", "model": "m", "content": [
+                                   {"type": "tool_use", "id": "t1", "name": name, "input": inp}]}})
+
+        bad = w.S / "bad.jsonl"
+        bad.write_text('{"type": "user"\nnot json\n')
+        self.assertEqual(w.run_hook("1c1c1c1c-0000-1111-2222", R, tp=bad), 0, "1.3: a transcript jq cannot parse: exit 0")
+
+        # One commit from long before the session, and a transcript full of the words.
+        commit("old", GIT_AUTHOR_DATE="2020-01-01T00:00:00Z", GIT_COMMITTER_DATE="2020-01-01T00:00:00Z")
+        SAID = "2b2b2b2b-0000-1111-2222"
+        w.run_hook(SAID, R, tp=w.transcript("said.jsonl", typed("now git commit -m it", R), tool(
+            "Bash", command="cat > s.sh <<'E'\ngit commit -m x\nE")))
+        self.assertEqual(jfield(session(SAID), "commits"), "0", "2.2: `git commit` in the transcript is not a commit")
+
+        commit("one")
+        commit("two")
+        MADE = "2a2a2a2a-0000-1111-2222"
+        w.run_hook(MADE, R)
+        since = jfield(session(MADE), "started_at")
+        self.assertTrue(since, "the session has a start")
+        self.assertEqual(jfield(session(MADE), "commits"), "2", "2.1: the commits since the session's start, not the older one")
+        self.assertEqual(jfield(session(MADE), "commits"), w.git(R, "rev-list", "--count", f"--since={since}", "HEAD"),
+                         "2.1: as git counts them")
+
+        ASKED = "2c2c2c2c-0000-1111-2222"
+
+        def asked(question):
+            w.run_hook(ASKED, R, tp=w.transcript("asked.jsonl", typed("go", R), tool(
+                "AskUserQuestion", questions=[{"question": question}])))
+            rows = read(w.GS / "metrics" / "decisions" / ASKED[:2] / f"{ASKED}.jsonl").splitlines()
+            return [json.loads(r)["question"] for r in rows if json.loads(r)["mechanism"] == "AskUserQuestion"]
+        self.assertEqual(asked("Which parser?"), ["Which parser?"], "the first Stop writes the decision")
+        self.assertEqual(asked("Which lexer?"), ["Which lexer?"], "2.3: a later Stop rewrites the file, never appends")
+
+    # ------------------------------ another session's live claim on the branch's card
+    def session_live(self):
+        w = self.world("sessionlive")
+        _, WORK = w.make_work()
+        SELF = "6a6a6a6a-0000-1111-2222"
+
+        def claimed(item, pr, by):  # an item homed at pr, held by session by; SELF's verdict then
+            w.wi("99990000-aaaa", "create", "--id", item, "--home", f"o/r#{pr}", "--brief",
+                 f"see https://example.invalid/{pr}", "a card")
+            w.wi("99990000-aaaa", "log", item, "status=ready")
+            w.wi(by, "claim", item)
+            self.assertEqual(w.fold(item)["holder"], by[:8], "the claim is held")
+            w.run_hook(SELF, WORK, GH_PRS=PR7.replace("/7", f"/{pr}"))
+            return verdict(w.ckpt(SELF))
+        self.assertEqual(claimed("178557840199990000", 7, SELF), "archivable", "6.11: the session's own claim is no reason")
+        self.assertEqual(claimed("178557840299990000", 8, "6b6b6b6b-0000"), "not archivable: session live",
+                         "6.11: another session's live claim on the branch's card is")
+
+    # ------------------------------- what the salvage never commits
+    def salvage_refusals(self):
+        w = self.world("refusals")
+        ORIGIN, WORK = w.make_work()
+        # A key and a name, so that nothing but the refusal stops the commit.
+        pub = w.signing_key()
+
+        def ready(repo):
+            for k, v in (("user.name", "t"), ("user.email", "t@example.invalid"), ("gpg.format", "ssh"),
+                         ("user.signingkey", pub)):
+                w.git(repo, "config", k, v)
+            with open(repo / "f", "a") as fh:
+                fh.write("unsaved\n")
+
+        def stop(repo, auto=None, **env):
+            """One Stop with repo dirty: its checkpoint, once nothing in repo moved."""
+            before = w.git(repo, "rev-parse", "HEAD"), read(repo / "f")
+            w.run_hook(SID, repo, **{"CLAUDE_STOP_COMMIT": "on", "CI": None, "GITHUB_ACTIONS": None, **env})
+            self.assertEqual((w.git(repo, "rev-parse", "HEAD"), read(repo / "f")), before, "left as it was")
+            self.assertEqual(w.git(repo, "for-each-ref", "refs/heads/wip/"), "", "no wip ref")
+            self.assertIn(" M f", w.git(repo, "status", "--porcelain"), "still uncommitted")
+            ck = sorted(glob.glob(f"{auto or w.AUTO}/*/*-{repo.name}-{SID[:8]}.md"))
+            self.assertTrue(ck, "a checkpoint was written")
+            return ck[0]
+        ready(WORK)
+
+        self.hasnt("7.15: switched off: no commit and no note", r"^## Stop-commit$", stop(WORK, CLAUDE_STOP_COMMIT="off"))
+        self.has("7.10: the checkout is $HOME: refused", r"^refused: checkout is \$HOME \(yadm gate\)",
+                 stop(WORK, WORK / ".claude/state/global/log/auto", HOME=WORK))
+        shutil.rmtree(WORK / ".claude")
+
+        w.gitq(WORK, "checkout", "-q", "-b", "feature")
+        self.has("7.12: neither a claude/ branch nor under .claude/worktrees/: refused", r"^refused: .* does not look Claude-made$",
+                 stop(WORK))
+        for branch, args in (("main", ("-f", "main")), ("master", ("-b", "master")), ("HEAD", ("--detach",))):
+            w.gitq(WORK, "checkout", "-q", *args)
+            with open(WORK / "f", "a") as fh:
+                fh.write("unsaved\n")
+            self.has(f"7.11: on {branch}: refused, the work left in place",
+                     rf"^refused: on `{branch}`; uncommitted work left in place$", stop(WORK))
+
+        # Shallow, its origin gone, so the history cannot be fetched.
+        THIN = w.S / "thin"
+        sh("git", "clone", "-q", "--depth", "1", "--no-single-branch", "-b", "claude/work", f"file://{ORIGIN}", str(THIN),
+           env=w.base)
+        self.assertEqual(w.git(THIN, "rev-parse", "--is-shallow-repository"), "true", "the clone is shallow")
+        ready(THIN)
+        ORIGIN.rename(w.S / "gone.git")
+        self.has("7.14: shallow and cannot unshallow: refused", r"^refused: repo is shallow and could not be unshallowed",
+                 stop(THIN))
+
+        ALONE = w.S / "alone"
+        sh("git", "init", "-q", "-b", "claude/alone", str(ALONE), env=w.base)
+        (ALONE / "f").write_text("one\n")
+        w.gitq(ALONE, "add", "f")
+        w.gitq(ALONE, "commit", "-m", "one")
+        ready(ALONE)
+        self.has("7.13: no origin: refused", r"^refused: no origin remote$", stop(ALONE))
+
+    # ------------------------------- the claim stamp on the branch's card
+    def claim_stamps(self):
+        w = self.world("stamps")
+        _, WORK = w.make_work()
+        # claim-stamp's own fake gh: a comment store on disk.
+        spec = importlib.util.spec_from_file_location("claim_stamp_suite", HOOKS / "claim-stamp.test.py")
+        suite = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(suite)
+        (w.BIN / "gh").write_text(suite.STUB)
+        STORE = w.S / "store"
+        (STORE / "comments").mkdir(parents=True)
+        S = "8a8a8a8a-0000-1111-2222"
+        env = {"GH_PRS": PR7, "CLAIM_STORE": STORE, "CLAIM_REFRESH_SECS": "0", "CI": None, "GITHUB_ACTIONS": None}
+
+        def stamps():
+            return {f.name: json.loads(f.read_text())["body"] for f in (STORE / "comments").glob("*.json")}
+        sh(sys.executable, str(HOOKS / "claim-stamp.py"), "claim", "-C", str(WORK), S, env=w.env(**env))
+        (name, body), = stamps().items()
+        aged = re.sub(r"epoch=[0-9]+", "epoch=1", body)
+        self.assertNotEqual(aged, body, "the stamp carries its time")
+        (STORE / "comments" / name).write_text(json.dumps({"id": int(name.split(".")[0]), "body": aged}))
+
+        (WORK / "f").write_text("unsaved\n")
+        w.run_hook(S, WORK, **env)
+        self.assertEqual(verdict(w.ckpt(S)), "not archivable: worktree dirty")
+        self.assertEqual(list(stamps()), [name], "8.2: not archivable: the session's one stamp stays")
+        self.assertNotIn("epoch=1 ", stamps()[name], "8.2: and its time is brought up to now")
+
+        w.gitq(WORK, "checkout", "--", "f")
+        w.run_hook(S, WORK, **env)
+        self.assertEqual(verdict(w.ckpt(S)), "archivable")
+        self.assertEqual(stamps(), {}, "8.1: archivable: the session's stamp is released")
+
+    # ------------------------------------ a PR lookup that just missed
+    def pr_lookup_miss(self):
+        w = self.world("prmiss")
+        _, WORK = w.make_work()
+        # Dirty, so the verdict never asks for the home: a gh call is the lookup's.
+        (WORK / "f").write_text("unsaved\n")
+        S, LOG = "9a9a9a9a-0000-1111-2222", w.S / "gh.log"
+
+        def asked():
+            LOG.write_text("")
+            w.run_hook(S, WORK, GH_LOG=LOG)
+            return read(LOG).count("pr list --head")
+        self.assertGreater(asked(), 0, "with nothing known, the lookup asks")
+        self.assertEqual(asked(), 0, "9.6: a miss under ten minutes old: no gh call")
+        self.assertEqual(read(LOG), "", "9.6: of any kind")
+        os.utime(f"{w.TMPDIR}/claude-pr-miss.{S}", (0, 0))
+        self.assertGreater(asked(), 0, "past ten minutes it asks again")
+
+    # --------------------------------- a Stop that leaves the state repo as it is
+    def state_not_committed(self):
+        w = self.world("notcommitted")
+        _, WORK = w.make_work()
+
+        def stop(sr):
+            """One Stop: (its checkpoint, whether HEAD stayed put)."""
+            h0 = w.git(sr, "rev-parse", "HEAD")
+            w.run_hook(SID, WORK, GH_PRS=PR7, CLAUDE_STATE_REPO=sr)
+            return w.ckpt(SID, sr / "state/global/log/auto"), w.git(sr, "rev-parse", "HEAD") == h0
+
+        _, SR = w.make_state("filtered")
+        (SR / ".gitattributes").write_text("*.enc filter=x\n")
+        w.gitq(SR, "add", ".gitattributes")
+        w.gitq(SR, "commit", "-m", "attributes")
+        ck, still = stop(SR)
+        self.assertTrue(still, "11.1: a filter this clone lacks: no state commit")
+        self.has("11.1: the checkpoint says so", r"^\*\*NOT COMMITTED\*\*", ck)
+        self.assertEqual(verdict(ck), "not archivable: state repo not committed (git filter `x` unconfigured)",
+                         "11.1: and the verdict names the filter")
+        w.git(SR, "config", "filter.x.clean", "cat")
+        self.assertFalse(stop(SR)[1], "once it is configured, the same clone commits")
+
+        # What a Stop writes is ignored here, so it leaves nothing to commit.
+        ORIGIN, SR = w.make_state("unchanged")
+        (SR / ".gitignore").write_text("state/global/*\n")
+        w.gitq(SR, "add", ".gitignore")
+        w.gitq(SR, "commit", "-m", "not yet pushed")
+        ck, still = stop(SR)
+        self.assertEqual((still, verdict(ck)), (True, "archivable"), "12.3: nothing changed: no commit")
+        self.assertEqual(w.git(ORIGIN, "log", "-1", "--format=%s", "main"), "seed", "12.3: and no push")
+
+        _, SR = w.make_state("unsignable")
+        w.git(SR, "config", "gpg.format", "ssh")
+        w.git(SR, "config", "user.signingkey", str(w.S / "no-such-key"))
+        ck, still = stop(SR)
+        self.assertTrue(still, "12.4: signing fails: no unsigned commit")
+        self.assertIn(os.path.relpath(ck, SR), w.git(SR, "diff", "--cached", "--name-only").split("\n"),
+                      "12.4: the state stays staged")
+        self.assertEqual(verdict(ck), "not archivable: state-repo commit failed", "12.4: and the verdict says so")
+
     SECTIONS = ("verdict_basics", "verdict_branches", "resume_block", "hand_offs", "own_handoff", "own_fence", "session_item",
                 "curia_digests",
                 "salvage", "state_push", "state_two_machines", "state_card_being_written", "state_merge", "state_deadline", "state_signing",
                 "state_items",
                 "hand_off_fences", "fence_on_held_pr", "work_repo", "state_paths", "state_debounce",
-                "live_lock", "incident", "critical_review")
+                "live_lock", "incident", "critical_review",
+                "cut_short", "metrics_files", "session_live", "salvage_refusals", "claim_stamps", "pr_lookup_miss",
+                "state_not_committed")
 
     def test_term_stops_the_child_before_the_lock_comes_off(self):
         # A child bounded() started runs in a session of its own, so a TERM
