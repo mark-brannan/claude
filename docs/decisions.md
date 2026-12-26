@@ -5,6 +5,13 @@ the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-26 — a grind order has one budget over every machine that works it, in
+  place of a share set per machine, because each machine prices only its own
+  transcripts, so what a driver on another machine spent went uncounted
+  ([the maintainer's words](https://github.com/mark-brannan/claude_prompts_scratch/blob/0d040000390f9b7dda5106dadccf70a0de4baa01/state/global/grind/2026-12-26-multi-box-prep.md),
+  [claude#744](https://github.com/mark-brannan/claude/pull/744),
+  [distributed grind](distributed-grind.md)).
+
 - 2026-12-22 — agent-written cards in a grind (current thinking): a card an
   agent wrote runs in a grind like any other, and a card or a worker's decision
   is held only for one of the six reasons a finished PR waits, which replaces
