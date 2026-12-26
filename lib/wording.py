@@ -1,0 +1,131 @@
+"""Wording check: run the Vale rules of config.json's `wording.rules` over a
+text an agent wrote for the user, and log what they matched. A report only:
+no function here refuses a write or raises for a failure of Vale.
+
+Imported, never run directly; stdlib only. Vale is the pinned binary that
+bin/vale-install puts on ~/.local/bin. A rule in config.json is Vale's own
+definition (`vale`, https://docs.vale.sh) with the reason and the rewrite a
+report prints; `"on": false` leaves it out.
+
+One row per checked text goes to the state dir's metrics/wording/, sharded by
+session as the other metrics are, a text with no match included:
+
+  {"ts":"2026-12-26T07:00:00Z","session_id":"...","kind":"request",
+   "ref":"<item id>","before":null,"after":"This replaces the plan.",
+   "matches":[{"rule":"ThisFollowedByVerb","text":"This replaces"}]}
+
+`before` is the text this one replaced, null for a first version. A run that
+checked nothing has no matches and an `error`: "vale is not installed".
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+
+import config
+import state
+import when
+
+STYLE = "Wording"
+# A request's fields, `default: ...`. Vale reads lines with no blank line
+# between them as one paragraph, so each field would lengthen one sentence.
+FIELD = re.compile(r"\s+(?=(?:default|undo|until|risk|evidence|judgment|est|kind|link"
+                   r"|repo|model|effort|read_at):\s)")
+SHOWN = 8  # words of a long sentence that a report quotes
+
+
+class Unchecked(Exception):
+    """Vale could not be run, or did not answer."""
+
+
+def binary():
+    """The installed Vale; Unchecked when there is none."""
+    own = os.path.expanduser("~/.local/bin/vale")
+    found = own if os.access(own, os.X_OK) else shutil.which("vale")
+    if not found:
+        raise Unchecked("vale is not installed")
+    return found
+
+
+def rules():
+    """The rules that are on, name -> {vale, why, rewrite}."""
+    return {n: r for n, r in config.get("wording.rules").items() if r.get("on", True)}
+
+
+def run(text, on):
+    """Vale's alerts for text under the rules `on`, in reading order."""
+    vale = binary()
+    with tempfile.TemporaryDirectory(prefix="wording-") as d:
+        style = os.path.join(d, "styles", STYLE)
+        os.makedirs(style)
+        for name, rule in on.items():
+            # JSON is YAML; the message "%s" is the match, or a count
+            with open(os.path.join(style, f"{name}.yml"), "w", encoding="utf-8") as f:
+                json.dump({"message": "%s", "level": "suggestion", **rule["vale"]}, f)
+        ini = os.path.join(d, "vale.ini")
+        with open(ini, "w", encoding="utf-8") as f:
+            f.write(f"StylesPath = {d}/styles\nMinAlertLevel = suggestion\n\n[*]\nBasedOnStyles = {STYLE}\n")
+        try:
+            p = subprocess.run([vale, f"--config={ini}", "--no-global", "--no-exit", "--ext=.md", "--output=JSON"],
+                               input=text, capture_output=True, encoding="utf-8", errors="replace",
+                               timeout=config.get("wording.timeout_seconds"))
+        except subprocess.TimeoutExpired as e:
+            raise Unchecked(f"vale took over {e.timeout} s") from None
+        except OSError as e:
+            raise Unchecked(f"vale did not run: {e}") from None
+    if p.returncode:
+        raise Unchecked(f"vale exited {p.returncode}: {(p.stderr or p.stdout).strip()[:300]}")
+    try:
+        alerts = [a for file in json.loads(p.stdout).values() for a in file]
+        return sorted(alerts, key=lambda a: (a["Line"], a["Span"][0]))
+    except (ValueError, AttributeError, KeyError, TypeError) as e:
+        raise Unchecked(f"vale's answer was not readable: {type(e).__name__}: {e}") from None
+
+
+def check(text):
+    """The matches in text, in reading order: [{rule, text}], and `words`, the
+    count, for a sentence over the limit. Unchecked when Vale gave no answer."""
+    on = rules()
+    text = FIELD.sub("\n\n", text)
+    lines = text.split("\n")
+    out, last = [], {}  # rule -> (line, end, its match)
+    for a in run(text, on) if on else []:
+        rule, n, (start, end) = a["Check"].split(".")[-1], a["Line"], a["Span"]
+        line = lines[n - 1]
+        if on[rule]["vale"]["extends"] == "occurrence":
+            # Vale names the sentence's first word and how many it counted
+            words = " ".join([line[start - 1:], *lines[n:]]).split()
+            out.append({"rule": rule, "text": " ".join(words[:SHOWN]) + " …", "words": int(a["Message"])})
+            continue
+        was = last.get(rule)
+        if was and was[0] == n and start <= was[2]:
+            # a run of five nouns is two overlapping runs of four
+            was[3]["text"] = line[was[1] - 1:end]
+            last[rule] = (n, was[1], end, was[3])
+            continue
+        m = {"rule": rule, "text": a["Match"]}
+        out.append(m)
+        last[rule] = (n, start, end, m)
+    return out
+
+
+def report(matches):
+    """One line a match: the words, the reason, one way to rewrite."""
+    on = rules()
+    return [f'"{m["text"]}"' + (f' ({m["words"]} words)' if "words" in m else "")
+            + f': {on[m["rule"]]["why"]}; {on[m["rule"]]["rewrite"]}' for m in matches]
+
+
+def check_and_log(state_dir, sid, kind, ref, before, after):
+    """Check `after`, write its row under state_dir, and return the matches.
+    Vale missing or failing is an `error` in the row and no matches."""
+    row = {"ts": when.stamp(), "session_id": sid, "kind": kind, "ref": ref,
+           "before": before, "after": after, "matches": []}
+    try:
+        row["matches"] = check(after)
+    except Exception as e:  # noqa: BLE001 -- any failure is a row, never the caller's
+        row["error"] = str(e) if isinstance(e, Unchecked) else f"{type(e).__name__}: {e}"
+    state.append_row(os.path.join(str(state_dir), "metrics", "wording"), sid, row)
+    return row["matches"]

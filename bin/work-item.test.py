@@ -712,5 +712,104 @@ class ChildLeaseTest(unittest.TestCase):
         self.assertLessEqual(len(runs), 4, f"git ran per item: {runs}")
 
 
+
+class WordingTest(unittest.TestCase):
+    """The report on a request's wording: printed after the item is written,
+    and never a reason the item is not. Vale is a stub that matches one word."""
+    ID = "1700000900077c62eb"
+    STUB = """#!/usr/bin/env python3
+import json, sys
+text = sys.stdin.read()
+at = text.find("likely")
+hit = {"Check": "Wording.HedgeAndStackedHedge", "Line": 1, "Span": [at + 1, at + 6], "Match": "likely", "Message": ""}
+print(json.dumps({"stdin.md": [hit] if at >= 0 else []}))
+"""
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.T = Path(t.name)
+        self.tool = WI
+        self.vale = self.T / "home/.local/bin/vale"
+        self.vale.parent.mkdir(parents=True)
+        self.stub(self.STUB)
+
+    def stub(self, text):
+        self.vale.write_text(text)
+        self.vale.chmod(0o755)
+
+    def wi(self, *args, code=0):
+        p = subprocess.run([sys.executable, str(self.tool), *args], capture_output=True, text=True,
+                           env={**os.environ, "HOME": str(self.T / "home"), "TMPDIR": str(self.T),
+                                "CLAUDE_CODE_SESSION_ID": A, "WORK_ITEM_DIR": str(self.T / "items")})
+        self.assertEqual(p.returncode, code, p.stderr)
+        return p
+
+    def request(self, brief, owner="human-ruling"):
+        return self.wi("create", "--id", self.ID, "--owner", owner, "--brief", brief, "Ask")
+
+    def rows(self):
+        return [json.loads(ln) for f in (self.T / "metrics/wording").rglob("*.jsonl") for ln in f.read_text().splitlines()]
+
+    def copy(self):
+        """The tool with its own lib/ and config.json, to change."""
+        root = WI.parent.parent
+        shutil.copytree(root / "lib", self.T / "layer/lib", ignore=shutil.ignore_patterns("*.test.py", "__pycache__"))
+        (self.T / "layer/bin").mkdir()
+        shutil.copy(root / "config.json", self.T / "layer")
+        self.tool = Path(shutil.copy(WI, self.T / "layer/bin"))
+        return self.T / "layer"
+
+    def test_a_match_is_printed_and_the_item_is_written(self):
+        p = self.request(f"It is likely off. {LINK}")
+        self.assertEqual(p.stdout, self.ID + "\n", "stdout is the id alone")
+        self.assertIn('"likely"', p.stderr)
+        self.assertIn(f"It is likely off. {LINK}", (self.T / f"items/{self.ID}.md").read_text())
+
+    def test_a_rewrite_logs_both_versions(self):
+        self.request(f"It is likely off.\n\nSecond part. {LINK}")
+        p = self.wi("brief", self.ID, "--points", "3", f"It is off. {LINK}")
+        self.assertEqual(p.stderr, "", "nothing matched, nothing said")
+        self.wi("brief", self.ID, f"It is on. {LINK}")
+        one, two, three = self.rows()
+        self.assertEqual([m["text"] for m in one["matches"]], ["likely"])
+        self.assertIsNone(one["before"])
+        self.assertEqual((two["before"], two["after"], two["matches"]), (one["after"], f"It is off. {LINK}", []))
+        self.assertEqual(three["before"], two["after"], "the points line is no part of the text")
+        self.assertEqual({(r["ref"], r["session_id"]) for r in self.rows()}, {(self.ID, A)})
+
+    def test_only_a_request_is_checked(self):
+        self.assertEqual(self.request(f"It is likely off. {LINK}", owner="agent").stderr, "")
+        self.wi("brief", self.ID, f"It is likely on. {LINK}")
+        self.wi("log", self.ID, "owner=human-ruling")
+        self.assertEqual(self.rows(), [])
+        self.assertIn("likely", self.wi("brief", self.ID, f"It is likely on. {LINK}").stderr, "now it is one")
+
+    def test_a_replayed_create_is_logged_once(self):
+        self.request(f"It is likely off. {LINK}")
+        self.request(f"It is likely off. {LINK}")
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_vale_that_fails_is_quiet_and_in_the_log(self):
+        self.stub("#!/bin/sh\nexit 2\n")
+        p = self.request(f"It is likely off. {LINK}")
+        self.assertEqual((p.stdout, p.stderr), (self.ID + "\n", ""))
+        self.assertIn("exited 2", self.rows()[0]["error"])
+        self.assertTrue((self.T / f"items/{self.ID}.md").is_file())
+
+    def test_a_check_that_cannot_run_never_fails_the_write(self):
+        (self.copy() / "lib/wording.py").write_text("raise RuntimeError('broken')\n")
+        self.assertIn("broken", self.request(f"It is likely off. {LINK}").stderr)
+        self.assertTrue((self.T / f"items/{self.ID}.md").is_file())
+
+    def test_config_turns_it_off(self):
+        f = self.copy() / "config.json"
+        cfg = json.loads(f.read_text())
+        cfg["wording"]["requests"] = False
+        f.write_text(json.dumps(cfg))
+        self.assertEqual(self.request(f"It is likely off. {LINK}").stderr, "")
+        self.assertEqual(self.rows(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

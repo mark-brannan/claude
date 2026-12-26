@@ -21,6 +21,68 @@
   "friction_shadow": {
     "enabled": true
   },
+  "wording": {
+    "source": "lib/wording.py runs these; pencil, a trial that is measured and adjusted. The rules are those whose samples were true in a trial of 25 Vale rules on 2026-12-24. requests false turns off the check bin/work-item makes on a brief owned human-ruling. In a rule, vale is Vale's own definition (https://docs.vale.sh/checks), why and rewrite are what a report prints, and \"on\": false leaves the rule out",
+    "requests": true,
+    "timeout_seconds": 5,
+    "rules": {
+      "ThisFollowedByVerb": {
+        "why": "\"this\" with no noun",
+        "rewrite": "name the thing it points at",
+        "vale": {"extends": "sequence", "tokens": [{"pattern": "[Tt]his", "tag": "DT"}, {"tag": "VBZ|MD|VBD"}]}
+      },
+      "CompoundVerbForm": {
+        "why": "a compound verb form",
+        "rewrite": "use one verb and say who acts",
+        "vale": {"extends": "sequence", "tokens": [{"tag": "MD", "pattern": "\\w+"}, {"pattern": "(?:be|have|been)", "skip": 1}, {"tag": "VBN|VBG"}]}
+      },
+      "HedgeAndStackedHedge": {
+        "why": "a hedge",
+        "rewrite": "state it, or say what was not checked",
+        "vale": {
+          "extends": "existence",
+          "ignorecase": true,
+          "tokens": [
+            "(?:could|may|might|would) (?:possibly|potentially|perhaps|suggest|seem|appear|arguably)",
+            "possibly", "perhaps", "potentially", "probably", "likely", "apparently", "presumably", "seems?",
+            "appears? to", "somewhat", "I think", "I believe", "I suspect", "roughly", "more or less"
+          ]
+        }
+      },
+      "NounCluster": {
+        "why": "four or more nouns in a row",
+        "rewrite": "join them with a verb or a preposition",
+        "vale": {
+          "extends": "sequence",
+          "tokens": [
+            {"tag": "NN|NNS|NNP|NNPS", "pattern": "[A-Za-z][\\w-]*"},
+            {"tag": "NN|NNS|NNP|NNPS", "pattern": "[A-Za-z][\\w-]*"},
+            {"tag": "NN|NNS|NNP|NNPS", "pattern": "[A-Za-z][\\w-]*"},
+            {"tag": "NN|NNS|NNP|NNPS", "pattern": "[A-Za-z][\\w-]*"}
+          ]
+        }
+      },
+      "LongSentence": {
+        "why": "a long sentence",
+        "rewrite": "split it",
+        "vale": {"extends": "occurrence", "scope": "sentence", "max": 25, "token": "[\\w][\\w'’./_-]*"}
+      },
+      "VocabularyTypicalOfModels": {
+        "why": "a word typical of models",
+        "rewrite": "use the word a person would",
+        "vale": {
+          "extends": "existence",
+          "ignorecase": true,
+          "tokens": [
+            "delv(?:e|es|ed|ing)", "underscor(?:e|es|ed|ing)", "pivotal", "crucial", "leverag(?:e|es|ed|ing)",
+            "seamless(?:ly)?", "robust", "comprehensive", "nuanced?", "landscape", "tapestry", "testament",
+            "showcas(?:e|es|ed|ing)", "foster(?:s|ed|ing)?", "meticulous(?:ly)?", "load-bearing",
+            "surfac(?:e|es|ed|ing)", "lands?", "landed", "genuinely"
+          ]
+        }
+      }
+    }
+  },
   "memory": {
     "floor_gb": 3.0
   },
