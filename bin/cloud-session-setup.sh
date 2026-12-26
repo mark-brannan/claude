@@ -141,6 +141,7 @@ lib/stalls.py
 lib/board_page.py
 lib/pr_attention.py
 lib/backlog.py
+lib/backlog_page.html
 lib/grades.py
 lib/view_server.py
 lib/secret_names.py
