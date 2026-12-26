@@ -4,7 +4,7 @@
 # from file://, survives being mailed to a phone, and reads the same in the
 # dark. Seven tabs, switched by CSS radios: an overview of one number per aim, then
 # the charts behind each (your time, decisions and friction, work landed, cost, GitHub API),
-# and the board's cards: decisions, click work, the agent's queue (lib/cards.py).
+# and the backlog: what it would cost, decisions, click work, the agent's queue (lib/backlog.py).
 # What each figure means: docs/metrics-dashboard-spec.md.
 #
 # Usage: metrics-dashboard [--db FILE] [--out FILE] [--days N]
@@ -22,7 +22,7 @@ try:
     import lanes  # noqa: E402
     import card_time  # noqa: E402
     import agent_est  # noqa: E402
-    import cards  # noqa: E402
+    import backlog  # noqa: E402
 except ImportError:
     sys.exit("metrics-dashboard: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -266,7 +266,7 @@ def kpi(aim, label, vals, tab, unit="", good="down", nd=1):
 
 # Tabs in order: (id, label). The overview's cards point into the others.
 TABS = [("overview", "Overview"), ("time", "Your time"), ("friction", "Decisions & friction"),
-        ("work", "Work landed"), ("cost", "Cost"), ("api", "GitHub API"), ("cards", "Cards")]
+        ("work", "Work landed"), ("cost", "Cost"), ("api", "GitHub API"), ("backlog", "Backlog")]
 
 # --- data ----------------------------------------------------------------------
 def days(n, end):
@@ -296,6 +296,42 @@ CTX = "coalesce(cache_read_tokens, 0) + coalesce(cache_creation_tokens, 0) + coa
 def model_name(m):
     """'claude-opus-5-5' -> 'opus': the family, as the legend has room for."""
     return re.sub(r"^claude-|-[\d-]+$", "", m or "unknown") or m
+
+def stall_figs(q, dkeys):
+    """(tiles, figures) for the time sessions stood at a permission dialog and for what languette
+    refused. Each chart starts on its record's first day: a day before it is unknown, not zero."""
+    hand = {r["d"]: r for r in q("select substr(end_ts, 1, 10) d, count(*) n, sum(wait_s) / 3600.0 h from dialogs "
+                                 "where settled_by = 'hand' and question = 0 group by d")}
+    first = q("select min(substr(end_ts, 1, 10)) d from dialogs")[0]["d"]
+    keys = [d for d in dkeys if first and d >= first]
+    day = lambda col: {d: hand[d][col] if d in hand else 0 for d in keys}
+    every = lambda ks: max(len(ks) // 8, 1)
+    figs = [bars("Permission dialogs answered by hand, per day", keys, [("dialogs", day("n"))], every=every(keys)),
+            bars("Hours sessions waited at them, by the day answered", keys, [("hours", day("h"))], every=every(keys), unit="h")]
+    lfirst = q("select min(substr(ts, 1, 10)) d from languette_verdicts")[0]["d"]
+    lkeys = [d for d in dkeys if lfirst and d >= lfirst]
+    for verdict, title in (("deny", "languette denials per day, by guard"), ("ask", "languette asks per day, by guard")):
+        by = defaultdict(lambda: defaultdict(int))
+        for r in q("select substr(ts, 1, 10) d, guard, count(*) n from languette_verdicts where verdict = ? and ts >= ? group by d, guard",
+                   verdict, dkeys[0]):
+            by[r["guard"].removeprefix("guard-")][r["d"]] = r["n"]
+        order = sorted(by, key=lambda g: (-sum(by[g].values()), g))
+        named = order if len(order) <= 4 else order[:4]
+        for g in order[len(named):]:
+            for d, n in by[g].items(): by["other"][d] += n
+        figs.append(bars(title, lkeys, [(g, by[g]) for g in named + (["other"] if len(order) > len(named) else [])], every=every(lkeys)))
+    now = q("select project, session_id, since, cause, question from dialogs_now order by since")
+    if now:
+        figs.append(table_card("At a dialog when this page was built", ["project", "session", "since", "asked by"],
+                               [[r["project"], r["session_id"][:8], lanes._local(when.epoch(r["since"])).strftime("%a %-d %b %-I:%M %p"),
+                                 "the agent's own question" if r["question"] else r["cause"]] for r in now], labels=4))
+    def week(col, a, b):
+        ks = [d for d in dkeys[a:b] if first and d >= first]
+        return sum(hand[d][col] for d in ks if d in hand) if ks else None
+    hours = [week("h", -7, None), week("h", -14, -7)]
+    return [tile("sessions at a permission dialog, at build", sum(1 for r in now if not r["question"])),
+            tile("dialogs answered by hand, 7d", week("n", -7, None), week("n", -14, -7)),
+            tile("hours waited at them, 7d", *(None if h is None else round(h, 1) for h in hours))], figs
 
 def quota_figs(q, today):
     """GitHub API budgets: (tiles, figures, peak) where peak(lo, hi) is the highest share, in
@@ -772,6 +808,8 @@ def build(db, out, ndays):
 
     quota_tiles, quota_charts, quota_peak = quota_figs(q, today)
     tiles += [("api", t) for t in quota_tiles]
+    stall_tiles, stall_charts = stall_figs(q, dkeys)
+    tiles += [("friction", t) for t in stall_tiles]
 
     # overview: one number per aim, over twelve 7-day windows ending today ---------
     W12 = [((today - dt.timedelta(days=7 * k + 6)).isoformat(), (today - dt.timedelta(days=7 * k)).isoformat()) for k in range(11, -1, -1)]
@@ -819,6 +857,7 @@ def build(db, out, ndays):
             lines("Friction per 100 prompts, weekly", wkeys, [("friction/100", per_prompt("fr", 100.0, 1))], every=4),
             bars("Tool calls refused per week, by who refused", wkeys, [("classifier", series(weekly, "w", "bc")), ("settings rule or hook", series(weekly, "w", "br")), ("you declined", series(weekly, "w", "bu"))], every=4),
         ],
+        "stalls": stall_charts,
         "estimates": estimates_fig(q)[0],
         "agent_estimates": agent_estimates_fig(cx),
         "decisions": [
@@ -884,6 +923,10 @@ def build(db, out, ndays):
         "open": "Issues and PRs are reconstructed from GitHub timestamps, so the history is complete; board cards start when the item store did.",
         "sessions": f"Daily series cover the last {ndays} days; weekly series the whole record.",
         "friction": "Keyboard hours here are the session logs' count of time writing to agents, far below the hours at the desk on the Overview, which start with the radar. Per keyboard hour, so a busier week does not read as a rougher one. Engaged means 60 s or more at the keyboard; a repeat is friction on something already corrected.",
+        "stalls": ("This machine's sessions only: a dialog is timed from its opening to the call's result in the transcript, so an approved "
+                   "command's own run counts in its wait. Questions the agent asked, and dialogs settled with nobody at the prompt, are left out. "
+                   "languette's record keeps about a day and a half; its history here starts when metrics-db first read it. "
+                   "The stall-report tool lists what raised each dialog."),
         "estimates": ("Finished cards of yours whose brief carries est: <n> min|h. Actual is took=<n>min|h on the done line when you gave one; "
                       "otherwise the minutes ActivityWatch saw you present between the first line of the closing session that names the card and its "
                       "done line; the whole window when it saw nothing. Reads short for work done away from Claude, long for a session busy with "
@@ -913,9 +956,9 @@ def build(db, out, ndays):
     }
     notes["desk"] = ("The radar sees you at the desk whichever computer you use. Keys are ActivityWatch's, from every app on the computers "
                      "that export them. A day runs 8am to 8am, so a late night stays whole.")
-    titles = {"desk": "At the desk", "open": "Open work", "sessions": "Sessions", "friction": "Friction", "decisions": "Decisions", "flow": "Decision flow",
+    titles = {"desk": "At the desk", "open": "Open work", "sessions": "Sessions", "friction": "Friction", "stalls": "Stalled at a dialog", "decisions": "Decisions", "flow": "Decision flow",
               "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks", "api": "GitHub API budgets"}
-    layout = {"time": ["desk", "sessions", "typing", "input", "estimates", "agent_estimates"], "friction": ["friction", "decisions", "flow"],
+    layout = {"time": ["desk", "sessions", "typing", "input", "estimates", "agent_estimates"], "friction": ["friction", "stalls", "decisions", "flow"],
               "work": ["open", "agent"], "cost": ["cost", "ci"], "api": ["api"]}
     figs["cost"].insert(0, lanes.window_html(db, model_name))
     section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid{" big" if k == "desk" else ""}">{"".join(figs[k])}</div>'
@@ -923,9 +966,9 @@ def build(db, out, ndays):
     panels = {"overview": (f'<div class="cols"><div>{lanes.sittings_html(desk)}</div><div>{win}<div class="kpis">{"".join(kpis)}</div>{lanes.agents_html(db, desk.end)}<p class="note">Each card is the last 7 days against the 7 before, '
                            'with twelve such windows as its trend; click one for its tab. Green moves the wanted way; '
                            'decisions and merged PRs have no wanted direction, so they stay grey.</p></div></div>')}
-    user, err = cards.load()
-    panels["cards"] = (f'<p class="note">The board as of this build: what waits on a decision, what waits on your hands, what the agent has queued. Live at <code>localhost:8740/cards</code>, or from <code>cards-page</code>.'
-                       f'{" Board not read: " + html.escape(err) if err else ""}</p>' + cards.fragment(user))
+    board = backlog.load()
+    panels["backlog"] = (f'<p class="note">The board as of this build: what the agent&#x27;s queue would cost, what waits on a decision, what waits on your hands. Live at <code>localhost:8740/backlog</code>, or from <code>backlog</code> in a terminal.'
+                       f'{" Board not read: " + html.escape(board.err) if board.err else ""}</p>' + backlog.fragment(board))
     for t, ks in layout.items():
         panels[t] = f'<div class="tiles">{"".join(x for tt, x in tiles if tt == t)}</div>' + "".join(section(k) for k in ks)
     radios = "".join(f'<input type="radio" name="tab" id="tab-{t}"{" checked" if i == 0 else ""}>' for i, (t, _) in enumerate(TABS))

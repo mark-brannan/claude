@@ -13,6 +13,8 @@ below reads one of those places and turns what it finds into items:
            The Joplin bridge, on a machine whose job list runs it, also has its
            own check: its last-run.json older than 15 minutes (BRIDGE_QUIET).
   hooks    hooks that traced a swallowed error in the last day (lib/hooktrace.py)
+  dialogs  permission dialogs that sat over 5 minutes (DIALOG_FLOOR) with nobody
+           answering in the last day, one item per cause (lib/stalls.py)
   state    rescue/* branches in the state repo's clone
   clones   refs/clone-sync/* backups and stashes in config's clone_sync.clones
   github   (opt-in: network) failing workflows on each listed repo's default
@@ -48,6 +50,7 @@ import config
 import gitrun
 import hooktrace
 import lock
+import stalls
 import state
 import when
 
@@ -57,6 +60,8 @@ BRIDGE = "joplin-git-bridge"
 BRIDGE_QUIET = 15 * 60    # seconds without a bridge run before it counts as gone quiet
 LINES_PER_JOB = 20        # exit-10 causes listed per job before one "and N more"
 HOOK_WINDOW = 86400
+DIALOG_FLOOR = 5 * 60     # seconds a permission dialog may sit unanswered
+DIALOG_SECS = 3           # seconds the transcript join may take
 GH_TIMEOUT = 30           # seconds per gh call
 GH_WORKERS = 6
 GIT_TIMEOUT = 10
@@ -355,6 +360,23 @@ def hook_items(state_dir, now):
             for h, rs in sorted(by.items())]
 
 
+# ------------------------------------------------------------------- dialogs
+def dialog_items(state_dir, now):
+    """One item per cause: the guard, a settings rule or no rule that raised the dialogs."""
+    by = {}
+    for d in stalls.overdue(stalls.gather(state_dir, days=1, now=now, budget=DIALOG_SECS), DIALOG_FLOOR):
+        by.setdefault(d["cause"], []).append(d)
+    out = []
+    for cause, ds in sorted(by.items()):
+        worst = max(ds, key=lambda d: d["wait"])
+        still = sum(1 for d in ds if d["end"] is None)
+        text = (f"{len(ds)} dialog(s) sat over {DIALOG_FLOOR // 60} min with nobody answering in the last day, "
+                f"longest {stalls.hm(worst['wait'])} ({worst['project']})"
+                + (f", {still} open now" if still else "") + "; `stall-report` lists them")
+        out.append(item("dialogs", f"dialog {cause}", text, key=cause, since=min(d["t"] for d in ds)))
+    return out
+
+
 # ------------------------------------------------------------------- state repo
 def _refs(repo, *args, gt=GIT_TIMEOUT):
     """[(refname, commit epoch)] from for-each-ref."""
@@ -559,9 +581,10 @@ def collect(home=None, now=None, github=False, run=gh, cfg=None, host=None, gt=G
     gt bounds each local git call, in seconds."""
     home = home or os.path.expanduser("~")
     now = time.time() if now is None else now
-    ran = {"jobs", "hooks", "state", "clones"}
+    ran = {"jobs", "hooks", "dialogs", "state", "clones"}
     found = (_guard(lambda: job_items(home, now, host), "jobs", "jobs")
              + _guard(lambda: hook_items(state.state_dir(), now), "hooks", "hook errors")
+             + _guard(lambda: dialog_items(state.state_dir(), now), "dialogs", "permission dialogs")
              + _guard(lambda: state_items(state.state_repo(), gt), "state", "state repo")
              + _guard(lambda: clone_items(home, cfg, gt), "clones", "clone backups"))
     if github:

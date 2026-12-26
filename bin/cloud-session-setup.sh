@@ -136,9 +136,11 @@ lib/status.py
 lib/ghquota.py
 lib/pr_record.py
 lib/needs_a_hand.py
+lib/stalls.py
 lib/board_page.py
 lib/pr_attention.py
-lib/cards.py
+lib/backlog.py
+lib/grades.py
 lib/view_server.py
 lib/secret_names.py
 lib/try_it.py

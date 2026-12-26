@@ -13,8 +13,8 @@ loads, and reloads when it changes, on each request. A plugin defines:
     page(path: Path) -> bytes | None    an HTML page for a folder request, or None for the plain listing
     home() -> Path                      optional: the folder ``/`` opens on
 
-Built in: the health path (``HEALTH``, answering ``SIGNATURE``) and ``/cards``, the user's board cards
-live from ``cards-page``. Every request not addressed to ``localhost`` or ``127.0.0.1`` is refused, so a
+Built in: the health path (``HEALTH``, answering ``SIGNATURE``) and ``/backlog``, the board live
+from ``backlog page`` (``/cards``, its old address, still answers). Every request not addressed to ``localhost`` or ``127.0.0.1`` is refused, so a
 page on another site cannot reach the server through a rebound DNS name. Which files are sent, dot files
 included, is the plugin's rule, except that a credential-shaped name (``secret_names``) is never sent,
 whatever a plugin allows.
@@ -56,9 +56,10 @@ BUILTIN = Path(__file__).resolve().parent / "view_plugins"
 UNIT = HOME / ".config/systemd/user" / f"{NAME}.service"
 AGENT = HOME / "Library/LaunchAgents" / f"{LABEL}.plist"
 CLI = Path(__file__).resolve().parent.parent / "bin" / NAME
-CARDS = "/cards"
-CARDS_TTL = 60  # seconds a board read is reused; one read costs about 6 s
-_cards_cache: dict[tuple, tuple[float, bytes]] = {}
+BACKLOG = "/backlog"
+OLD_BACKLOG = "/cards"
+BACKLOG_TTL = 60  # seconds a board read is reused; one read costs about 6 s
+_backlog_cache: dict[tuple, tuple[float, bytes]] = {}
 _loaded: dict[str, tuple[float, object]] = {}
 
 STYLE = ("body{background:#14161a;color:#ddd;font:15px/1.7 system-ui;margin:2rem;max-width:72rem}"
@@ -139,29 +140,28 @@ def owner(mods: list[object], target: Path):
 
 # --- built-in pages ----------------------------------------------------------------------------------
 
-def cards_page(repo: str = "", embed: bool = False) -> bytes:
-    """The user's board cards, live from ``cards-page`` (it reads ``work-item list``).
+def backlog_page(repo: str = "", embed: bool = False) -> bytes:
+    """The board, live from ``backlog page`` (it reads ``work-item list``).
 
     ``repo`` keeps one repo's cards; ``embed`` gives the bare block for another page's frame. A box
-    without ``cards-page`` gets a line saying so, never an error page.
+    without ``backlog`` gets a line saying so, never an error page.
     """
     key = (repo, embed)
-    hit = _cards_cache.get(key)
-    if hit and time.time() - hit[0] < CARDS_TTL:
+    hit = _backlog_cache.get(key)
+    if hit and time.time() - hit[0] < BACKLOG_TTL:
         return hit[1]
-    tool = os.environ.get("VIEW_SERVER_CARDS_PAGE") or os.environ.get("SHOP_CARDS_PAGE") \
-        or str(HOME / ".claude/bin/cards-page")
-    args = [sys.executable, tool] + (["--repo", repo] if repo else []) + (["--fragment"] if embed else ["--refresh", "300"])
+    tool = os.environ.get("VIEW_SERVER_BACKLOG") or str(HOME / ".claude/bin/backlog")
+    args = [sys.executable, tool, "page"] + (["--repo", repo] if repo else []) + (["--fragment"] if embed else ["--refresh", "300"])
     try:
         out = subprocess.run(args, capture_output=True, timeout=60).stdout
     except (OSError, subprocess.SubprocessError):
         out = b""
     if not out:
-        out = f'<p class="dim small">No cards: {html.escape(tool)} did not answer on this box.</p>'.encode()
+        out = f'<p class="dim small">No backlog: {html.escape(tool)} did not answer on this box.</p>'.encode()
     if embed:
         out = (f'<!doctype html><meta charset=utf-8><base target="_top"><meta http-equiv="refresh" content="300">'
                f'<style>{STYLE}body{{margin:0}}</style>').encode() + out
-    _cards_cache[key] = (time.time(), out)
+    _backlog_cache[key] = (time.time(), out)
     return out
 
 
@@ -176,7 +176,7 @@ def front(mods: list[object]) -> bytes | None:
     links = "".join(f'<li><a href="{quote(Path(h).resolve().as_posix())}/">{html.escape(Path(h).name)}</a>'
                     for _, h in homes) or '<li class="dim">no repo has registered a plugin</li>'
     return (f"<!doctype html><meta charset=utf-8><title>{NAME}</title><style>{STYLE}</style>"
-            f'<h1>{NAME}</h1><ul>{links}</ul><p><a href="{CARDS}">your cards</a></p>').encode()
+            f'<h1>{NAME}</h1><ul>{links}</ul><p><a href="{BACKLOG}">the backlog</a></p>').encode()
 
 
 # --- the server ------------------------------------------------------------------------------------
@@ -201,14 +201,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == HEALTH:
             return self._page(SIGNATURE, "text/plain")
-        if path == CARDS:
+        if path in (BACKLOG, OLD_BACKLOG):
             q = parse_qs(urlsplit(self.path).query)
             repo = q.get("repo", [""])[0]
             parts = repo.split("/")  # not one pattern across the slash: CodeQL reads that as backtracking
             if repo and not (len(parts) == 2 and all(re.fullmatch(r"[\w.-]+", s) and s[0] != "." for s in parts)):
                 self.send_error(400, "repo is owner/name")
                 return None
-            return self._page(cards_page(repo, "embed" in q))
+            return self._page(backlog_page(repo, "embed" in q))
         mods = plugins(self.plugin_dir)
         if path == "/":
             body = front(mods)
