@@ -1685,3 +1685,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t192057z
 - npm-publish-bg tests: held-npm cases run with a 0 s wait window, not 1 s Undo: revert the PR ([#759](https://github.com/mark-brannan/claude/pull/759))
+
+### 20261226t192857z
+- tooling: the prt tests fork their tools from a small parent process rather than running them inside the test's own process Undo: a revert ([#761](https://github.com/mark-brannan/claude/pull/761))
