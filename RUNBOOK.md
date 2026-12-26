@@ -626,8 +626,8 @@ latest survey that names it wins.
 
 | Column | Means |
 | -- | -- |
-| worker sessions | the survey's guess, split evenly over the cards it covers; a card that has closed takes its part with it |
-| cost | sessions times two measured rates, low to high: spend per merged PR, and the mean cost of a finished agent card, over 28 days; a card with no size counts at its own estimate |
+| worker sessions | the survey's guess, split evenly over the cards it covers; a closed card takes its part with it |
+| cost | sessions times a low and a high rate per session, measured over 28 days; an unsized card counts at its own estimate |
 | no price | cards with neither a size nor an estimate |
 | changed since graded | cards whose log has a line newer than their grade |
 

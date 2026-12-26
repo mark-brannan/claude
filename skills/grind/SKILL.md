@@ -304,6 +304,8 @@ reason:
 {"grade": "green", "items": ["<card id>", "<owner/repo#n>"], "sessions": 2, "what": "<the cluster, question or reason>"}
 grade is green, amber, red or dead; sessions is the whole line's size in
 worker sessions, on green and amber only.
+An item is a card id or owner/repo#n: leave out anything else, and write
+no .jsonl when the slice has none.
 Return one screen: the counts, the cluster names with sizes, the AMBER
 questions that would add most. Mark every guess.
 ```
