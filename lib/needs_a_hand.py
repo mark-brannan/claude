@@ -12,7 +12,8 @@ below reads one of those places and turns what it finds into items:
            within its schedule
            The Joplin bridge, on a machine whose job list runs it, also has its
            own check: its last-run.json older than 15 minutes (BRIDGE_QUIET).
-  hooks    hooks that traced a swallowed error in the last day (lib/hooktrace.py)
+  hooks    hooks that traced a swallowed error in the last day (lib/hooktrace.py);
+           another machine's, named by the row's host, is that machine's to list
   dialogs  permission dialogs that sat over 5 minutes (DIALOG_FLOOR) with nobody
            answering in the last day, one item per cause (lib/stalls.py)
   refusals API refusals (lib/refusals.py), a cause of their own, never a
@@ -37,6 +38,9 @@ job, clone or repo) and a key that holds no number, so "61 behind" becoming
 An item with a "grace" (seconds) is stored and dated like any other but
 left off the list until it was first seen that long ago, so a job just added
 is not a fault before it is due.
+An item marked "dated" is as old as its own since, whatever the store holds:
+its id outlives the refs or alerts under it, and old ones gone must not age
+the new.
 First-seen dates persist in the store (items.json, atomic, under a lock); an
 item that stops appearing is dropped from it, unless its collector did not
 run or broke, when the old entry is kept until it next runs cleanly.
@@ -93,7 +97,8 @@ def norm(text):
     return re.sub(r"\d+", "#", text)
 
 
-def item(collector, source, text, key=None, since=None, scope=None, url=None, broken=False):
+def item(collector, source, text, key=None, since=None, scope=None, url=None, broken=False,
+         dated=False):
     text = clean(text)
     key = key if key is not None else norm(text)
     scope = scope or collector
@@ -102,6 +107,8 @@ def item(collector, source, text, key=None, since=None, scope=None, url=None, br
            "text": text, "since": since, "broken": broken}
     if url:
         out["url"] = url
+    if dated and since is not None:
+        out["dated"] = True
     return out
 
 
@@ -355,11 +362,11 @@ def _found_lines(d, name, src, sc, ended):
 
 
 # ------------------------------------------------------------------- hooks
-def hook_items(state_dir, now):
-    """One item per hook. The error text stays out: it can carry anything,
+def hook_items(state_dir, now, host=None):
+    """One item per hook that traced on this machine. The error text stays out: it can carry anything,
     and self-check already shows it."""
     by = {}
-    for r in hooktrace.recent(state_dir, HOOK_WINDOW, now=now):
+    for r in hooktrace.recent(state_dir, HOOK_WINDOW, now=now, host=host):
         h = str(r.get("hook", ""))
         by.setdefault(h if HOOK_NAME.fullmatch(h) else "(unnamed)", []).append(r)
     return [item("hooks", f"hook {h}", f"traced {len(rs)} swallowed error(s) in the last day; `self-check` shows them",
@@ -434,7 +441,7 @@ def state_items(repo, gt=GIT_TIMEOUT):
         what = f"{len(every)} rescue branch(es), all merged into main"
     if oldest:
         what += f" (oldest {_day(oldest)})"
-    return [item("state", "state repo", what, key="rescue", since=oldest)]
+    return [item("state", "state repo", what, key="rescue", since=oldest, dated=True)]
 
 
 # ------------------------------------------------------------------- clones
@@ -475,7 +482,8 @@ def clone_items(home, cfg=None, gt=GIT_TIMEOUT):
         parts = ([f"{len(refs)} clone-sync backup ref(s)"] if refs else []) + \
                 ([f"{len(stashes)} stash(es)"] if stashes else [])
         text = " and ".join(parts) + (f" (oldest {_day(min(times))})" if times else "")
-        out.append(item("clones", src, text, key=path, scope=sc, since=min(times) if times else None))
+        out.append(item("clones", src, text, key=path, scope=sc, since=min(times) if times else None,
+                        dated=True))
     return out
 
 
@@ -485,14 +493,18 @@ class GhError(Exception):
 
 
 def gh(args):
-    """gh's stdout; GhError with its stderr when it fails or runs past GH_TIMEOUT."""
-    try:
-        p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT,
-                           stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        raise GhError(f"gh {' '.join(args[:2])} timed out after {GH_TIMEOUT}s")
-    except OSError as e:
-        raise GhError(f"gh could not run: {e}")
+    """gh's stdout; GhError with its stderr when it fails or runs past
+    GH_TIMEOUT twice: one slow answer is no fault. Every call is a read."""
+    for last in (False, True):
+        try:
+            p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=GH_TIMEOUT,
+                               stdin=subprocess.DEVNULL)
+            break
+        except subprocess.TimeoutExpired:
+            if last:
+                raise GhError(f"gh {' '.join(args[:2])} timed out after {GH_TIMEOUT}s, twice")
+        except OSError as e:
+            raise GhError(f"gh could not run: {e}")
     if p.returncode:
         raise GhError(p.stderr.strip()[:200] or f"gh exit {p.returncode}")
     return p.stdout
@@ -587,7 +599,7 @@ def repo_items(name, home, run=gh):
             times += [t for t in map(_epoch, rows) if t]
     if counts:
         out.append(item("github", src, "open security alerts: " + ", ".join(counts), key="alerts", scope=sc,
-                        since=min(times) if times else None, url=f"https://github.com/{slug}/security"))
+                        since=min(times) if times else None, url=f"https://github.com/{slug}/security", dated=True))
     return out
 
 
@@ -613,7 +625,7 @@ def collect(home=None, now=None, github=False, run=gh, cfg=None, host=None, gt=G
     now = time.time() if now is None else now
     ran = {"jobs", "hooks", "dialogs", "refusals", "state", "clones"}
     found = (_guard(lambda: job_items(home, now, host), "jobs", "jobs")
-             + _guard(lambda: hook_items(state.state_dir(), now), "hooks", "hook errors")
+             + _guard(lambda: hook_items(state.state_dir(), now, host), "hooks", "hook errors")
              + _guard(lambda: dialog_items(state.state_dir(), now), "dialogs", "permission dialogs")
              + _guard(lambda: refusal_items(state.state_dir(), now), "refusals", "API refusals")
              + _guard(lambda: state_items(state.state_repo(), gt), "state", "state repo")
@@ -662,8 +674,8 @@ def _read_store(path, found=None):
 def _date(it, stored, now):
     """Dated from the oldest of: the store's entry under any of the item's
     ids (a line folded into its cause, or left alone by it, keeps its date),
-    its own since, now."""
-    seen = [_epoch(stored[k].get("first_seen")) for k in it.get("ids", [it["id"]]) if k in stored]
+    its own since, now. A "dated" item goes by its own since alone."""
+    seen = [] if it.get("dated") else [_epoch(stored[k].get("first_seen")) for k in it.get("ids", [it["id"]]) if k in stored]
     t = min(x for x in (*seen, it.get("since"), now) if x is not None)
     if it.get("grace"):
         it["held_until"] = when.stamp(t + it["grace"])
