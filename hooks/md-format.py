@@ -81,7 +81,7 @@ def about_to_stage(cwd, sub, args):
     kinds = ["-m"] if sub == "commit" or (tracked and not everything) else ["-m", "-o", "--exclude-standard"]
     if not paths and not everything and not tracked:
         return set()
-    listed = gitrun.out("-C", cwd, "ls-files", *kinds, "--full-name", "-z", "--", *paths)
+    listed = gitrun.out("-C", cwd, "ls-files", *kinds, "--full-name", "-z", "--", *(paths or [":/"]))
     top = gitrun.out("-C", cwd, "rev-parse", "--show-toplevel")
     return {os.path.join(top, p) for p in listed.split("\0") if p.endswith(".md")}
 
