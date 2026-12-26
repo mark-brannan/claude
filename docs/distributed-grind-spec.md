@@ -46,7 +46,7 @@ kept in a shared queue".
 | Each child records what it was graded against: a file's commit, or an issue's or PR's `updatedAt` | a fact on the child (*plans built ahead*) |
 | A child taken checks its source; if that has moved, it goes back to the survey instead of running | the take (*recheck at take*) |
 | A child whose branch already carries a holder's pushes is resumed, not checked again | the take (*recheck at take*) |
-| The budget is no part of a plan: an order that admits one sets its own machine's children's share of it | the grind skill's order (*plans built ahead*) |
+| The budget is no part of a plan: an order has one over every machine that works it, and sets a plan's share when it admits the plan | the grind skill's order (*plans built ahead*) |
 
 ## 3. The shared queue
 
