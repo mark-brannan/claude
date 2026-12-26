@@ -1622,3 +1622,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t070013z
 - Markdown source is wrapped with mdformat (--wrap 80 --number --compact-tables) over prettier, which pads tables and adds 88 KB to files agents read; lib/pr_judge.md and docs/agent_decisions.md are left out. Undo: revert the PR ([#733](https://github.com/mark-brannan/claude/pull/733))
+
+### 20261226t073548z
+- Markdown wrap runs as a Claude PreToolUse hook on git commit, not after each edit and not as a git pre-commit hook; partly staged files are left unwrapped Undo: revert the hook wiring line in settings.json ([#734](https://github.com/mark-brannan/claude/pull/734))
