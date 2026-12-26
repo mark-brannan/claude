@@ -102,10 +102,9 @@ whatever it says.
 1. **Resolve the one target** as Step 1 of `arete-check` does, and read every
    touched file whole: every file, not a listed set, since a governing variable
    can live anywhere. For a PR, add its body and commit messages, where the
-   declarations live. Add the repo's rules files (`CLAUDE.md`, `AGENTS.md`,
-   a `rules/`
-   directory) and any design document, curia or ledger the target names, for
-   what each touched file is judged by.
+   declarations live. Add the repo's rules files (`CLAUDE.md`, `AGENTS.md`, a
+   `rules/` directory) and any design document, curia or ledger the target
+   names, for what each touched file is judged by.
 
 2. **Read every check in `checks/`** and run its detectors against the read-set,
    each check on its own. A detector that does not apply reads `mu` with its
@@ -224,14 +223,13 @@ report:
 ```
 
 `governing` is true when any touched file is a governing document: a CLAUDE.md
-or AGENTS.md,
-a `rules/` or `.claude/rules` file, an ADR, a decisions file, a curia folder, a
-SKILL.md, a skill's `checks/`, `areas.md` or rubric, a design document (`docs/`,
-a `*-requirements.md`, a document a curia, ADR or rules file names as a design).
-The workflow keeps its own class of governing paths and takes the union; this
-flag exists so that an `unknown` verdict has a side to fail to even when the
-diff could not be listed. The user's eye is still the gate after a `form`
-verdict on a governing document.
+or AGENTS.md, a `rules/` or `.claude/rules` file, an ADR, a decisions file, a
+curia folder, a SKILL.md, a skill's `checks/`, `areas.md` or rubric, a design
+document (`docs/`, a `*-requirements.md`, a document a curia, ADR or rules file
+names as a design). The workflow keeps its own class of governing paths and
+takes the union; this flag exists so that an `unknown` verdict has a side to
+fail to even when the diff could not be listed. The user's eye is still the gate
+after a `form` verdict on a governing document.
 
 ## Fixtures
 
