@@ -5,9 +5,9 @@ The Claude Code layer: hooks, skills, rules, settings and the `bin/` tools.
 runs, and hooks run from `~/.claude`, never from this checkout. Edit in a
 worktree of `~/claude`, never in `~/.claude`. The root `CLAUDE.md` is the
 standing orders themselves, live at `~/.claude/CLAUDE.md`, not a copy of them.
-`.claude/CLAUDE.md` imports this file; it is live at `~/.claude/.claude/CLAUDE.md`,
-so Claude Code loads this only in this repo, its worktrees and `~/.claude`. README "Layout" maps every repo path to its live
-one.
+`.claude/CLAUDE.md`, live at `~/.claude/.claude/CLAUDE.md`, imports this file,
+so Claude Code loads it only in this repo, its worktrees and `~/.claude`. README
+"Layout" maps every repo path to its live one.
 
 This layer is deployed beside dotfiles (mark-brannan/dotfiles, yadm, worktree
 `$HOME`): machine setup is the dotfiles bootstrap, and its sync fast-forwards
