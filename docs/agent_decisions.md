@@ -1625,3 +1625,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t073548z
 - Markdown wrap runs as a Claude PreToolUse hook on git commit, not after each edit and not as a git pre-commit hook; partly staged files are left unwrapped Undo: revert the hook wiring line in settings.json ([#734](https://github.com/mark-brannan/claude/pull/734))
+
+### 20261226t074833z
+- The wording check's names: lib/wording.py, config key wording, log folder metrics/wording/, bin/vale-install Undo: rename before merge ([#735](https://github.com/mark-brannan/claude/pull/735))
