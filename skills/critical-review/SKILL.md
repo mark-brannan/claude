@@ -57,6 +57,11 @@ the ones that stand yourself. Every comment is signed as an agent's, the way the
 code rules say, tagged `[blocker]`, `[should]` or `[nit]`, with the failure
 scenario and the wanted fix.
 
+**Line wrap is the formatter's.** In a repo with `.mdformat.toml` at its root,
+post no finding, in any tag, on how Markdown source is wrapped: a long, short or
+ragged source line. A blank line or a break that changes what renders is still a
+finding.
+
 **A changed rule leaves old lines behind.** Where the diff changes what a
 governing document requires, search the whole repo, not only the files it
 touches, for lines the new text contradicts: skills, docs, rules, hooks, scripts
@@ -161,13 +166,12 @@ reversal of a ruling in plain clothes. **A reversal is never Pencil**
 and the thread stays open. **A bot finding against a governing document's
 substance is never an edit** (2026-10-09; languette#112 shipped one, d6227e9
 reverted it): you do not change the design doc, decisions file, ADR, curia,
-rules file, CLAUDE.md, AGENTS.md or standing orders on a bot's word. It
-becomes a Decide
-line and the thread stays open. Typos and broken links in one are yours. A
-`[nit]` against one is never a Decide line: a plain error in it is fixed, a nit
-against the wording converges the way the PR-ownership rules say. Find what the
-record says (the decisions file, the issue, the PR body, the curia) before you
-reply, and write the line in those words:
+rules file, CLAUDE.md, AGENTS.md or standing orders on a bot's word. It becomes
+a Decide line and the thread stays open. Typos and broken links in one are
+yours. A `[nit]` against one is never a Decide line: a plain error in it is
+fixed, a nit against the wording converges the way the PR-ownership rules say.
+Find what the record says (the decisions file, the issue, the PR body, the
+curia) before you reply, and write the line in those words:
 
 ```
 - <file or issue> · the record said: <the rule> · the bot wanted: <the change, and why> · you did: kept, thread open · [thread](link)
