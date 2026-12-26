@@ -335,8 +335,11 @@ class RenderTest(DashboardFixture):
     def test_header_shows_both_refresh_times(self):
         self.assertRegex(self.page, r"built \w{3} \d+ \w{3} \d+:\d\d [AP]M · GitHub refreshed Wed 31 Dec 4:00 PM")
 
-    def test_self_contained_no_scripts_no_network(self):
-        self.assertNotIn("<script", self.page)
+    def test_self_contained_no_network_and_only_the_backlog_has_a_script(self):
+        rest, backlog = self.page.split('id="p-backlog"')
+        self.assertNotIn("<script", rest)
+        self.assertNotIn("<script src", backlog)
+        self.assertNotRegex(backlog, r"\bfetch\(|XMLHttpRequest|\bimport\(")
         self.assertNotRegex(self.page, r"(src|href)=\"https?:")
         self.assertNotIn("@import", self.page)
 
