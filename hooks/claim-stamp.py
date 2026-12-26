@@ -64,8 +64,9 @@ backstop). Any other stamp -- a session the registry here does not know, such
 as a sub-agent -- keeps the old window: stale once older than CLAIM_STALE_SECS
 (default 1h), as is every board-card claim. A stamp past its window still
 holds while the store has its session as the live holder of the work item
-homed at that card (`work-item by-home`). `claim` deletes stale stamps it finds, which is the only garbage collection there
-is; nothing else ever removes a comment a dead session left. Age is taken
+homed at that card (`work-item by-home`). `claim` deletes stale stamps it
+finds, which is the only garbage collection there is; nothing else ever
+removes a comment a dead session left. Age is taken
 from the epoch in the stamp's own marker, never from the comment's
 updated_at: the stamp is the truth, the comment metadata is not.
 
