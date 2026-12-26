@@ -1661,3 +1661,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t173637z
 - back-translate reads a statement twice: a first reader without comments, a second with them Undo: drop the first call in reading() in bin/back-translate ([#750](https://github.com/mark-brannan/claude/pull/750))
+
+### 20261226t173645z
+- back-translate keeps its readings and flags in the Lean project, back-translation/<Name>.jsonl, only ever added to Undo: --keep, or the default in main() of bin/back-translate ([#750](https://github.com/mark-brannan/claude/pull/750))
