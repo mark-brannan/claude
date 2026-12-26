@@ -84,6 +84,7 @@ FAKE_SSH = r'''#!/bin/sh
 printf '%s\n' "$@" >> "$STUB_LOG.ssh"
 [ -n "$STUB_SSH_DOWN" ] && { echo "ssh: connect to host far-box port 22: Connection timed out" >&2; exit 255; }
 for last; do :; done
+case "$last" in *"$STUB_SSH_LOST"*) [ -n "$STUB_SSH_LOST" ] && exit 255 ;; esac
 cd "$STUB_FAR" && HOME="$STUB_FAR" SHELL=/bin/sh PATH=/usr/bin:/bin exec /bin/sh -c "$last"
 '''
 FAR = {
@@ -336,6 +337,19 @@ class DriverStart(unittest.TestCase):
         r = self.on_far(PARENT, STUB_BG_RC="3")
         self.assertEqual(r.returncode, 3)
         self.assertEqual((self.logged(), self.moves()), ([], []))
+
+    def test_host_lost_before_the_start_ran_says_nothing_started(self):
+        r = self.on_far("--relay", PARENT, STUB_SSH_LOST="--bg", STUB_HOLDER="aaaaaaaa",
+                        CLAUDE_CODE_SESSION_ID="aaaaaaaa-1")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("cannot reach far-box over SSH; nothing started", r.stderr)
+        self.assertEqual(self.moves(), ["release", "claim:aaaaaaaa-1"], "the old driver keeps the parent")
+
+    def test_a_relay_asks_the_login_once_before_it_lets_go(self):
+        r = self.on_far("--relay", PARENT, STUB_HOLDER="aaaaaaaa", CLAUDE_CODE_SESSION_ID="aaaaaaaa-1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.moves(), ["release", "claim:" + UUID])
+        self.assertEqual(self.far_calls("auth"), ["auth status"])
 
     def test_host_dropped_during_the_start_says_one_may_run(self):
         r = self.on_far(PARENT, STUB_BG_RC="255")

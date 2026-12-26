@@ -380,17 +380,20 @@ def check_relay(item):
 
 
 def start(item, text, name, prompt, key, facts, cwd, wait, relay=False, extra="", replace=False,
-          claim=False):
+          claim=False, known=None):
     """Start one background session named <name> running <prompt> in <cwd>,
     with <claim> claim <item> as it, log `<key>=<session uuid>` on <item>,
     and print how to attach. Refused when <text> already carries <key>=,
     unless <relay> and the caller is the session it names, or <replace> (its
     lease has lapsed). A claim refused, or a session that asks for a login,
-    stops the session. Returns the exit code."""
+    stops the session. <known> is require_login()'s answer when the caller
+    has asked: a relay that has let go must not die on asking twice. Returns
+    the exit code."""
     held = held_by(text, key)
     if held and not (relay or replace):
         die("%s already has one, session %s: one session per yes" % (item, held))
-    known = require_login()
+    if known is None:
+        known = require_login()
 
     cmd = ["claude", "--bg", "--remote-control", name, "-n", name]
     for k in ("model", "effort"):
@@ -402,7 +405,9 @@ def start(item, text, name, prompt, key, facts, cwd, wait, relay=False, extra=""
     if r.returncode:
         sys.stderr.write(r.stdout + r.stderr)
         reclaim(item, relay)
-        if HOST and r.reached and r.returncode == 255:
+        if not r.reached:
+            die("cannot reach %s over SSH; nothing started" % HOST)
+        if HOST and r.returncode == 255:
             die("the connection to %s dropped during the start; nothing is claimed, but \"%s\" may be "
                 "running there: `claude agents` on it says" % (HOST, name), 255)
         die("claude --bg failed", r.returncode)
@@ -535,12 +540,12 @@ def main():
     extra = ("%s relayed_from=%s" % (extra, me)).strip()
     # The successor is claimed as itself, so the old driver lets go first; a
     # successor that never starts hands the claim back.
-    require_login()  # before the release: a refused relay leaves the old driver holding the parent
+    known = require_login()  # before the release: a refused relay leaves the old driver holding the parent
     r = subprocess.run([WORK_ITEM, "release", a.parent], text=True, capture_output=True)
     if r.returncode:
         die("cannot release %s: %s" % (a.parent, r.stderr.strip() or "work-item failed"))
     return start(a.parent, text, name, prompt, "driver_session", facts, a.cwd, a.wait,
-                 True, extra, claim=True)
+                 True, extra, claim=True, known=known)
 
 
 if __name__ == "__main__":
