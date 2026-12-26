@@ -97,6 +97,8 @@ LINK = re.compile(r"https://claude\.ai/code/session_[A-Za-z0-9]+")
 HOST = ""  # --host: the ssh name of the box `claude` runs on, "" for this one
 SSH = ["ssh", "-nT", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
        "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4", "--"]
+LOGGED_IN = re.compile(r"scheduling proactive refresh|proactive refresh (starting|succeeded)|"
+                       r"token (still valid|found|refreshed)")  # the service's own words for a good token
 REACHED = "driver-start-reached"  # printed there first: what precedes it is the login shell's
 
 
@@ -201,7 +203,9 @@ def service_login():
     auth = re.findall(r"\bauth: (.*)", text[starts[-1]:]) if starts else []
     if not auth:
         return "unknown"
-    return "out" if auth[-1].startswith("no token found") else "in"
+    if auth[-1].startswith("no token found"):
+        return "out"
+    return "in" if LOGGED_IN.match(auth[-1]) else "unknown"
 
 
 def cure(service):

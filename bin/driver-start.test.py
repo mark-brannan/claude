@@ -224,16 +224,19 @@ class DriverStart(unittest.TestCase):
         return str(home)
 
     def test_a_service_that_does_not_say_has_its_first_turn_read_before_the_claim(self):
-        env = dict(STUB_SERVICE=self.service(pid=78), STUB_LOGGED_OUT="1", STUB_NO_LINK="1")
-        self.assertEqual(self.run_tool(PARENT, **env).returncode, 0)
-        self.assertEqual(self.moves(), ["claim:" + UUID])
-        Path(str(self.item) + ".moves").unlink()
-        Path(str(self.item) + ".log").unlink()
-        r = self.run_tool(PARENT, CLAUDE_JOBS_DIR=self.needs_login(self.tmp / "jobs"), **env)
-        self.assertEqual(r.returncode, 1)
-        self.assertIn("is logged out, so it is stopped; nothing claimed", r.stderr)
-        self.assertIn("stop 3aa1df25", self.calls())
-        self.assertEqual((self.logged(), self.moves()), ([], []))
+        jobs = self.needs_login(self.tmp / "jobs")
+        for auth, pid in (((), 78), (("proactive refresh failed, retrying in ~60s",), 77)):
+            env = dict(STUB_SERVICE=self.service(*auth, pid=pid), STUB_LOGGED_OUT="1", STUB_NO_LINK="1")
+            with self.subTest(auth):
+                self.assertEqual(self.run_tool(PARENT, **env).returncode, 0)
+                self.assertEqual(self.moves(), ["claim:" + UUID])
+                Path(str(self.item) + ".moves").unlink()
+                Path(str(self.item) + ".log").unlink()
+                r = self.run_tool(PARENT, CLAUDE_JOBS_DIR=jobs, **env)
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("is logged out, so it is stopped; nothing claimed", r.stderr)
+                self.assertIn("stop 3aa1df25", self.calls())
+                self.assertEqual((self.logged(), self.moves()), ([], []))
 
     # --host
     def on_far(self, *args, **env):
