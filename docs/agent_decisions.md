@@ -1631,3 +1631,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t074838z
 - The wording check reads each field of a request (default:, undo:) as its own paragraph, and reports overlapping four-noun matches as one Undo: delete FIELD in lib/wording.py ([#735](https://github.com/mark-brannan/claude/pull/735))
+
+### 20261226t074842z
+- A failed Vale download does not mark a cloud session as degraded Undo: count it in failed ([#735](https://github.com/mark-brannan/claude/pull/735))
