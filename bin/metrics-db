@@ -9,6 +9,11 @@
 #   metrics/headless-runs/*.jsonl one line per headless claude run, with cost -> headless_runs
 #   metrics/{decisions,friction,blocked,git-events,crossings}/*.jsonl -> one table each
 #   metrics/permission-requests/*.jsonl one line per permission dialog -> permission_requests
+#                                 joined to the local transcripts: one row per dialog
+#                                 settled on this machine, with its wait -> dialogs
+#                                 and the sessions at one as this ran  -> dialogs_now (lib/stalls.py)
+#   ~/.local/state/languette/decisions.jsonl{,.1}  one row per guard that denied or
+#                                 asked; the record rotates, the table keeps -> languette_verdicts
 #   commits.jsonl                 commits by session and branch        -> commits
 #   items/*.md                    the board: one row per status line   -> item_events
 #   items/*.md + transcripts      your cards' est: against their closing session -> card_est
@@ -73,6 +78,7 @@ try:
     import when  # noqa: E402
     import card_time  # noqa: E402
     import agent_est  # noqa: E402
+    import stalls  # noqa: E402
 except ImportError:
     sys.exit("metrics-db: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -111,6 +117,12 @@ create table if not exists crossings(ts text, session_id text, kind text, at int
   overrun int);
 create table if not exists permission_requests(ts text, session_id text, cwd text, permission_mode text,
   tool text, input text, masked int);
+-- Both kept across runs: their sources, the transcripts and languette's record, are pruned.
+create table if not exists dialogs(call text primary key, ts text, end_ts text, session_id text, agent_id text,
+  project text, tool text, question int, cause text, wait_s real, settled_by text);
+create table if not exists languette_verdicts(call text, ts text, session_id text, tool text, verdict text,
+  guard text, primary key(call, guard));
+create table if not exists dialogs_now(session_id text, project text, since text, cause text, question int);
 create table if not exists headless_runs(ts text, what text, repo text, pr int, model text, cost_usd real,
   input_tokens int, output_tokens int, cache_creation_tokens int, cache_read_tokens int, outcome text, raw text);
 -- One row per CI check per run (fetch_ci_reviews): deduped by repo, run and check, trusted runs only.
@@ -303,6 +315,21 @@ def load_streams(cx, sd):
     cx.executemany("insert into commits values (?,?,?,?,?)", rows)
     n["commits"] = len(rows)
     return n
+
+STALL_DAYS = 7  # settled dialogs re-read on a run that already has some; the first run reads them all
+
+def load_stalls(cx, sd, projects):
+    """dialogs and languette_verdicts gain what is new; dialogs_now is this moment's."""
+    days = STALL_DAYS if cx.execute("select 1 from dialogs limit 1").fetchone() else 3650
+    rep = stalls.gather(sd, days=days, root=projects)
+    done = [(d["call"], when.stamp(d["t"]), when.stamp(d["end"]), d["session"], d["agent"], d["project"], d["tool"],
+             int(d["question"]), d["cause"], d["wait"], d["by"]) for d in rep["dialogs"] if d["end"] is not None]
+    cx.executemany("insert or replace into dialogs values (?,?,?,?,?,?,?,?,?,?,?)", done)
+    cx.executemany("insert or ignore into languette_verdicts values (?,?,?,?,?,?)", rep["languette"]["rows"])
+    cx.execute("delete from dialogs_now")
+    cx.executemany("insert into dialogs_now values (?,?,?,?,?)", [
+        (w["session"], w["project"], when.stamp(w["t"]), w["cause"], int(w["question"])) for w in rep["waiting"]])
+    return f"{len(done)} dialogs settled, {len(rep['waiting'])} open, {len(rep['languette']['rows'])} languette verdicts"
 
 PR_URL = re.compile(r"github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)")
 
@@ -932,7 +959,7 @@ def main():
         cx.commit()
     report = {"sessions": load_sessions(cx, sd), **load_streams(cx, sd), "item_events": load_items(cx, sd),
               "card_est": load_card_est(cx, sd, a.projects), "agent_est": load_agent_est(cx, sd),
-              "session_pr": load_session_pr(cx, sd),
+              "session_pr": load_session_pr(cx, sd), "stalls": load_stalls(cx, sd, a.projects),
               "decision_flow": load_decision_flow(cx, sd, clone_roots(os.environ.get("HOME", "")), fetch=a.github)}
     cx.commit()
     if not a.no_typing:

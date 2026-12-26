@@ -46,10 +46,7 @@ still broken.
 - **Judgment** — whose edit is this, is this work wanted, how severe is a
   security alert, anything about people, money or direction. A clone's
   uncommitted hand edits, an alert of any kind, a repo the list names but this
-  machine has no clone of: judgment. So is a guard or a settings rule that keeps
-  raising dialogs nobody answers (source `dialog <cause>`;
-  `~/.claude/bin/stall-report` has the counts): what it lets through is the
-  user's call. Never answer a dialog or loosen a rule to clear the item.
+  machine has no clone of: judgment.
 
 Group items by cause before acting: ten lines from one job that all say a clone
 is behind are one cause.

@@ -36,7 +36,7 @@ import when
 
 DAY = 86400
 QUESTIONS = ("AskUserQuestion", "ExitPlanMode")
-LOOKBACK = 3 * DAY    # how long before the window a dialog answered inside it may have opened
+LOOKBACK = 14 * DAY   # how long before the window a dialog answered inside it may have opened
 LEAD = 600            # seconds a call may sit before its dialog opens (the classifier runs first)
 SLACK = 1.5           # the hook stamps whole seconds
 COARSE = 1 << 18      # bytes: the binary search in a transcript stops here
@@ -274,18 +274,18 @@ def _cause(row, call, res, calls, guards):
     return "a settings rule" if "rule:" in code else "no rule"
 
 
-def join(rows, guards, since, clock):
+def join(rows, guards, since, clock, root=None):
     """(dialogs, elsewhere): each row whose dialog was still open, or was
     settled, since then; and how many permission dialogs have no transcript on
     this machine.
 
-    A dialog: {"t", "session", "agent", "project", "tool", "question", "cause",
+    A dialog: {"t", "call", "session", "agent", "project", "tool", "question", "cause",
     "wait" (None while unanswered), "end", "by" ("hand" | "nobody" | None),
     "cap" (seconds of the wait the call's own run may explain)}."""
     groups, out, elsewhere = {}, [], 0
     for r in rows:
         groups.setdefault((os.path.basename(str(r["session_id"])), r.get("agent_id")), []).append(r)
-    found = index(projects_root(), {sid for sid, _ in groups}) if groups else {}
+    found = index(root or projects_root(), {sid for sid, _ in groups}) if groups else {}
     for (sid, agent), rs in groups.items():
         clock.check()
         paths = transcripts(found, sid, agent)
@@ -305,7 +305,7 @@ def join(rows, guards, since, clock):
                 nobody = res and res["source"] and not res["source"].startswith("user")
                 ti = use["input"] if use and isinstance(use["input"], dict) else {}
                 ms = ti.get("timeout")
-                out.append({"t": r["t"], "session": sid, "agent": agent, "project": project(r.get("cwd")),
+                out.append({"t": r["t"], "call": call, "session": sid, "agent": agent, "project": project(r.get("cwd")),
                             "tool": r.get("tool"), "question": r.get("tool") in QUESTIONS,
                             "cause": _cause(r, call, res, calls, guards),
                             "wait": max(0, end - r["t"]) if end is not None else None, "end": end,
@@ -323,9 +323,10 @@ def languette_paths():
 
 
 def languette(paths=None):
-    """({"since", "deny", "ask", "guards": {guard: Counter}}, {call: the guard
-    that asked}) over the record as it stands."""
-    out = {"since": None, "deny": 0, "ask": 0, "guards": {}}
+    """({"since", "deny", "ask", "guards": {guard: Counter}, "rows"}, {call: the
+    guard that asked}) over the record as it stands. rows: one (call, t,
+    session, tool, verdict, guard) per guard that denied or asked."""
+    out = {"since": None, "deny": 0, "ask": 0, "guards": {}, "rows": []}
     calls = {}
     for path in paths or languette_paths():
         try:
@@ -353,6 +354,8 @@ def languette(paths=None):
                     if isinstance(x, dict) and x.get("decision") == verdict:
                         g = str(x.get("guard"))
                         out["guards"].setdefault(g, Counter())[verdict] += 1
+                        out["rows"].append((str(r.get("call") or f"{r.get('session')} {r.get('t')}"), r.get("t"),
+                                            r.get("session"), r.get("tool"), verdict, g))
                         if verdict == "ask":
                             calls.setdefault(r.get("call"), g)
     return out, calls
@@ -378,14 +381,15 @@ def waiting(now):
     return sorted(out.values(), key=lambda w: -w["wait"])
 
 
-def gather(state_dir, days=1, now=None, budget=None):
-    """{"now", "waiting", "dialogs", "elsewhere", "languette"} for the last `days`."""
+def gather(state_dir, days=1, now=None, budget=None, root=None):
+    """{"now", "waiting", "dialogs", "elsewhere", "languette"} for the last
+    `days`. root is the transcripts root, projects_root() when None."""
     now = time.time() if now is None else now
     clock = Clock(budget)
     since = now - days * DAY
     lang, guards = languette()
     rows = opened(state_dir, since - LOOKBACK) if state_dir else []
-    dialogs, elsewhere = join(rows, guards, since, clock)
+    dialogs, elsewhere = join(rows, guards, since, clock, root)
     at = waiting(now)
     for w in at:
         mine = [d for d in dialogs if d["session"] == w["session"] and d["wait"] is None]
