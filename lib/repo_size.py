@@ -268,7 +268,10 @@ def load(cx, home, roots, now=None):
     past = dict(cx.execute("select repo, commit_sha from repo_at where at = '28'"))
     for repo in {r for _, r, _ in biggest}:
         names = {f"{past[repo]}:{p}": (n, p) for n, r, p in biggest if r == repo}
-        texts = Clone(paths[repo]).read(list(names)) if past[repo] else {}
+        try:
+            texts = Clone(paths[repo]).read(list(names)) if past[repo] else {}
+        except CalledProcessError:
+            texts = {}
         cx.executemany("insert into repo_largest values (?,?,?,?)", [
             (repo, p, -n, len(lines_of(texts[name])) if name in texts else None) for name, (n, p) in names.items()])
     return len(paths), len(repos)
