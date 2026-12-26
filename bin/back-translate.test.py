@@ -97,6 +97,16 @@ class TextTest(unittest.TestCase):
         self.assertEqual(bt.fence("x"), "````lean\nx\n````")
         self.assertEqual(bt.fence("a ````` b"), "``````lean\na ````` b\n``````")
 
+    def test_a_lean_name_stays_inside_its_code_span(self):
+        name, span = "a`b\n<!--", "``a`b <!--``"
+        got = {"target": {"name": name, "kind": "theorem", "signature": "s"}, "axioms": [name], "rests_on": []}
+        row = {"sha": "x", "words": "w", "aloud": "a", "flags": [], "note": "", "by": "m", "ts": "2026-01-01", "usd": 0}
+        out = bt.section(got, [row], "x", False)
+        self.assertIn(f"## {span}\n", out)
+        self.assertIn(f"assumes {span}\n", out)
+        self.assertIn(f"reading of {span} ", bt.stopped({"category": "c", "request_id": "r"}, name, []))
+        self.assertEqual(bt.code("`x`"), "`` `x` ``")
+
     def test_model_text_opens_no_fence_and_no_html(self):
         self.assertEqual(bt.plain("a < b\r```\n  ~~~ <!-- x\n\\<details>"), "a < b\n\\```\n  \\~~~ &lt;!-- x\n\\&lt;details>")
 

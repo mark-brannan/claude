@@ -312,6 +312,14 @@ def reading(got, target, claim, rows, sha, a):
 
 
 # --------------------------------------------------------------- what is printed
+def code(name):
+    """A Lean name as a code span it cannot leave: one line, between more backticks than it holds."""
+    name = " ".join(name.split())
+    ticks = "`" * max([1, *(len(run) + 1 for run in re.findall(r"`+", name))])
+    pad = " " if name.startswith("`") or name.endswith("`") else ""
+    return f"{ticks}{pad}{name}{pad}{ticks}"
+
+
 def status(got):
     t, axioms = got["target"], got["axioms"]
     if t["kind"] == "theorem":
@@ -319,7 +327,7 @@ def status(got):
     else:
         said = "its meaning has a hole (`sorry`)" if got["hole_in_meaning"] or "sorryAx" in axioms else ""
     odd = [x for x in axioms if x not in ("propext", "Classical.choice", "Quot.sound", "sorryAx")]
-    return " · ".join(filter(None, [t["kind"], said, f"assumes {', '.join(f'`{x}`' for x in odd)}" if odd else ""]))
+    return " · ".join(filter(None, [t["kind"], said, f"assumes {', '.join(map(code, odd))}" if odd else ""]))
 
 
 def plain(text):
@@ -344,7 +352,7 @@ def section(got, rows, sha, stored):
     """One target's Markdown. Every flag of every row is in it."""
     now, t = rows[-1], got["target"]
     lean = t["signature"] if t["kind"] == "theorem" else source(t, False)
-    out = [f"## `{t['name']}`", status(got)]
+    out = [f"## {code(t['name'])}", status(got)]
     if stored:
         out.append("_Stored reading, unverified: it was not made in this run, and nothing checks how it got into the readings file._")
     out += [fence(lean), plain(now["words"]), "**Thinking out loud.** " + plain(now["aloud"])]
@@ -366,8 +374,8 @@ def section(got, rows, sha, stored):
 
 
 def stopped(r, target, left):
-    unread = ", ".join(f"`{x}`" for x in [target, *left])
-    return (f"## Stopped: the API refused\n\nThe safety classifier stopped the reading of `{target}` (category {r['category']}, "
+    unread = ", ".join(map(code, [target, *left]))
+    return (f"## Stopped: the API refused\n\nThe safety classifier stopped the reading of {code(target)} (category {r['category']}, "
             f"request `{r['request_id']}`). It was not asked again. Not read: {unread}.")
 
 
@@ -412,7 +420,7 @@ def main(argv=None):
             return 3
         except Unread as e:
             missed += 1
-            print(f"## `{name}`\n\nNot read: {plain(str(e))}\n", flush=True)
+            print(f"## {code(name)}\n\nNot read:{plain(str(e))}\n", flush=True)
             print(f"{NAME}: {target}: {e}", file=sys.stderr)
     return 1 if missed else 0
 
