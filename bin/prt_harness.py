@@ -4,10 +4,13 @@
 # A run of prt is the whole program, executed in this process (run_prt), and
 # its own gh calls are answered by the stub as a function. Run as a program,
 # one prt costs a Python start plus one per gh call, and the suite makes
-# about 150 runs and 1,900 gh calls: 50 s of process starts. The tools prt
-# starts (claim-stamp, work-item, gh-agent, git) are still real processes and
-# find the stub on PATH. PRT_TEST_SPAWN=1 runs every prt as the program
-# instead, and prt.test.py's test_00 holds the two ways to the same answer on every run.
+# about 150 runs and 1,900 gh calls: 50 s of process starts. The two Python
+# tools prt starts most (TOOLS: claim-stamp, work-item) each run in a process of
+# their own, but one forked from a process that has Python up and the stub
+# loaded (Forks), so a call skips the interpreter's start and the stub's. The
+# rest (gh-agent, card-id, git) start as they are and find the stub on PATH.
+# PRT_TEST_SPAWN=1 runs every prt and tool as the program instead, and
+# prt.test.py's test_00 holds the two ways to the same answer on every run.
 import ast
 import importlib.machinery
 import importlib.util
@@ -16,12 +19,16 @@ import importlib.util
 import io
 import json
 import os
+import py_compile
 import random
 import re
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import types
 import unittest
 from pathlib import Path
@@ -327,16 +334,138 @@ PRT_CODE = compile(PRT.read_text(), str(PRT), "exec")
 GH = types.ModuleType("gh_stub")
 exec(compile(STUB, "gh_stub", "exec"), GH.__dict__)
 RUN = subprocess.run
+TOOLS = {str(p): compile(p.read_text(), str(p), "exec") for p in (CS, ROOT / "bin" / "work-item")}
+
+
+class Forks:
+    """Runs the TOOLS, each call in a process of its own.
+
+    A tool's process is forked from one that did nothing but load this file, not
+    from the test's: prt calls the tools from threads, and a fork beside running
+    threads can deadlock. The tool then runs as __main__ on real stdin, stdout and stderr,
+    with the caller's environment and nothing of this checkout imported."""
+    path = None
+
+    @classmethod
+    def start(cls, folder):
+        """Fork the parent of the tools' processes; call it before any thread starts."""
+        cls.path = str(folder / "forks")
+        # The compiled lib/ is kept in the test's folder, for prt's runs here and
+        # the tools': the tools turn off writing it, so each run compiled it again.
+        cls.held, sys.pycache_prefix = sys.pycache_prefix, str(folder / "pycache")
+        for p in [*(ROOT / "lib").glob("*.py"), ROOT / "bin" / "pr-blockers"]:
+            py_compile.compile(str(p), importlib.util.cache_from_source(str(p)), doraise=True)
+        listener = socket.socket(socket.AF_UNIX)
+        listener.bind(cls.path)
+        listener.listen(64)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        cls.pid = os.fork()
+        if not cls.pid:
+            try:
+                cls.serve(listener, os.getppid())
+            finally:
+                os._exit(1)
+        listener.close()
+
+    @classmethod
+    def stop(cls):
+        os.kill(cls.pid, signal.SIGKILL)
+        os.waitpid(cls.pid, 0)
+        cls.path, sys.pycache_prefix = None, cls.held
+
+    @staticmethod
+    def serve(listener, tests):
+        signal.signal(signal.SIGCHLD, signal.SIG_IGN)  # the kernel reaps the tools
+        listener.settimeout(1)
+        while os.getppid() == tests:  # a killed test run leaves nothing behind
+            try:
+                conn, _ = listener.accept()
+            except TimeoutError:
+                continue
+            if not os.fork():
+                try:
+                    listener.close()
+                    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+                    with conn.makefile("rb") as f:
+                        reply = run_tool(**json.loads(f.readline()))
+                    conn.sendall(json.dumps(reply).encode())
+                finally:
+                    os._exit(0)
+            conn.close()
+
+    @classmethod
+    def run(cls, argv, env, stdin):
+        """(exit code, stdout, stderr) of one run of a tool, in bytes."""
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(cls.path)
+            s.sendall(json.dumps({"argv": argv, "env": env, "cwd": os.getcwd(),
+                                  "stdin": stdin.decode("latin-1")}).encode() + b"\n")
+            with s.makefile("rb") as f:
+                code, out, err = json.loads(f.read())
+        return code, out.encode("latin-1"), err.encode("latin-1")
+
+
+def run_tool(argv, env, cwd, stdin):
+    """In a process forked for it: run the tool as python would, and return
+    [exit code, stdout, stderr], the bytes as latin-1 so they pass through JSON."""
+    files = [tempfile.TemporaryFile() for _ in range(3)]
+    files[0].write(stdin.encode("latin-1"))
+    files[0].seek(0)
+    for fd, f in enumerate(files):
+        os.dup2(f.fileno(), fd)
+    sys.stdin, sys.stdout, sys.stderr = open(0), open(1, "w"), open(2, "w")
+    os.environ.clear()
+    os.environ.update(env)
+    os.chdir(cwd)
+    tool, code = argv[0], 0
+    sys.argv, sys.path[0] = argv, os.path.dirname(tool)
+    subprocess.run = run_or_stub
+    main = sys.modules["__main__"] = types.ModuleType("__main__")
+    main.__file__ = tool
+    try:
+        exec(TOOLS[tool], main.__dict__)
+    except SystemExit as e:
+        code = e.code
+        if not isinstance(code, int):
+            sys.stderr.write("" if code is None else f"{code}\n")
+            code = 0 if code is None else 1
+    except BaseException:
+        traceback.print_exc()
+        code = 1
+    sys.stdout.flush()
+    sys.stderr.flush()
+    said = []
+    for f in files[1:]:
+        f.seek(0)
+        said.append(f.read().decode("latin-1"))
+    return [code & 255, *said]
+
+
+def ran(cmd, kw, code, out, err):
+    """What subprocess.run(cmd, **kw) returns for that exit code and output, in bytes."""
+    if any(kw.get(k) for k in ("text", "universal_newlines", "encoding", "errors")):
+        out, err = (io.TextIOWrapper(io.BytesIO(b), kw.get("encoding"), kw.get("errors")).read() for b in (out, err))
+    keep = [kw.get("capture_output") or kw.get(k) == subprocess.PIPE for k in ("stdout", "stderr")]
+    out, err = (x if k else None for x, k in zip((out, err), keep))
+    if kw.get("check") and code:
+        raise subprocess.CalledProcessError(code, cmd, out, err)
+    return subprocess.CompletedProcess(cmd, code, out, err)
 
 
 def run_or_stub(cmd, *args, **kw):
-    """subprocess.run for a prt executed in this process: a bare gh call is
-    answered by the stub as a function, anything else really runs."""
-    if not args and cmd and cmd[0] == "gh" and not {"env", "cwd"} & set(kw):
-        code, out, err = GH.gh([str(x) for x in cmd[1:]])
-        if kw.get("check") and code:
-            raise subprocess.CalledProcessError(code, cmd, out, err)
-        return subprocess.CompletedProcess(cmd, code, out, err)
+    """subprocess.run for a prt or a tool of TOOLS run here: a bare gh call is
+    answered by the stub as a function, a tool runs in a process forked for it,
+    anything else really runs."""
+    words = [str(x) for x in cmd]
+    if not args and not kw.get("cwd"):
+        if words[0] == "gh" and not kw.get("env"):
+            code, out, err = GH.gh(words[1:])
+            return ran(cmd, kw, code, out.encode(), err.encode())
+        if Forks.path and not os.environ.get("PRT_TEST_SPAWN") and words[0] == sys.executable and words[1] in TOOLS:
+            said = kw.get("input") or b""
+            return ran(cmd, kw, *Forks.run(words[1:], dict(kw.get("env") or os.environ),
+                                           said.encode() if isinstance(said, str) else said))
     if os.environ.get("STUB_AGENT") and cmd and str(cmd[0]).endswith("/gh-agent"):
         # The agent App, as a function too: it logs what it was asked to do.
         words = [str(x) for x in cmd[1:]]
@@ -402,6 +531,7 @@ class PrtBase(unittest.TestCase):
     def setUpClass(cls):
         """Create an isolated work-item store and a gh stub serving PR fixtures."""
         cls.tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.tmp.cleanup)
         T = cls.T = Path(cls.tmp.name)
         for d in ("bin", "home", "items", "stub", "tmp", "cache", "wt"):
             (T / d).mkdir()
@@ -425,11 +555,8 @@ class PrtBase(unittest.TestCase):
         (T / "stub" / "search.json").write_text(json.dumps(
             [{"repository": {"nameWithOwner": r}} for r in ("o/r", "o/s", "o/r")]))
         (T / "stub" / "repos.json").write_text(json.dumps([{"nameWithOwner": r} for r in ("o/r", "o/s", "o/t")]))
-
-    @classmethod
-    def tearDownClass(cls):
-        """Remove the temporary fixtures and work items shared by the suite."""
-        cls.tmp.cleanup()
+        Forks.start(T)
+        cls.addClassCleanup(Forks.stop)
 
     def prt(self, *args, stdin=None, code=0, env=None):
         """Run prt in the test environment, check its exit code, and return stdout.
@@ -518,10 +645,10 @@ class PrtBase(unittest.TestCase):
 
     def cards(self, items, owner):
         """The live cards of that owner in a store, as the board lists them."""
-        out = subprocess.run([sys.executable, str(ROOT / "bin" / "work-item"), "list"], capture_output=True, text=True,
-                             env={**self.env, "WORK_ITEM_DIR": str(items)}, check=True).stdout
+        out = run_or_stub([sys.executable, str(ROOT / "bin" / "work-item"), "list"], capture_output=True, text=True,
+                          env={**self.env, "WORK_ITEM_DIR": str(items)}, check=True).stdout
         return [r.split("\t") for r in out.splitlines() if r.split("\t")[1] == owner]
 
     def log(self, items, i, *words):
-        subprocess.run([sys.executable, str(ROOT / "bin" / "work-item"), *words[:1], i, *words[1:]], check=True,
-                       capture_output=True, env={**self.env, "WORK_ITEM_DIR": str(items)})
+        run_or_stub([sys.executable, str(ROOT / "bin" / "work-item"), *words[:1], i, *words[1:]], check=True,
+                    capture_output=True, env={**self.env, "WORK_ITEM_DIR": str(items)})
