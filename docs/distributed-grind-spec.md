@@ -37,7 +37,8 @@ batch's own meter".
 ## 2. A pre-built plan
 
 [Decisions](decisions.md), 2026-12-17: "grind plans are built ahead of time and
-kept in a shared queue".
+kept in a shared queue", and 2026-12-26: "a grind order has one budget over
+every machine that works it".
 
 | Rule | Code |
 | -- | -- |
@@ -46,11 +47,11 @@ kept in a shared queue".
 | Each child records what it was graded against: a file's commit, or an issue's or PR's `updatedAt` | a fact on the child (*plans built ahead*) |
 | A child taken checks its source; if that has moved, it goes back to the survey instead of running | the take (*recheck at take*) |
 | A child whose branch already carries a holder's pushes is resumed, not checked again | the take (*recheck at take*) |
-| The budget is no part of a plan: an order that admits one sets its own machine's children's share of it | the grind skill's order (*plans built ahead*) |
+| A plan carries no budget: its order has one over every machine, and sets the plan's share on admitting it | `grind-watch batch`; the grind skill's order (*plans built ahead*) |
 
 ## 3. The shared queue
 
-Same decisions line as §2.
+Same 2026-12-17 decisions line as §2.
 
 | Rule | Code |
 | -- | -- |
