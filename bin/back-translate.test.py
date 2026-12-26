@@ -1,0 +1,311 @@
+#!/usr/bin/env python3
+# Tests for back-translate. Run: python3 bin/back-translate.test.py
+# A fake claude stands in for the model and a fake lake for Lean, so no call
+# leaves the machine. LeanTest runs the real Lean, and is skipped without one.
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+ENGINE = Path(__file__).resolve().parent / "back-translate"
+spec = importlib.util.spec_from_loader("back_translate", importlib.machinery.SourceFileLoader("back_translate", str(ENGINE)))
+bt = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bt)
+
+LEAN = '''/-! From a made-up book. -/
+
+/-- Even numbers. -/
+def IsEven (n : Nat) : Prop := n % 2 ≤ 1 -- SECRET INTENT
+
+-- Three is not even,
+-- says the book.
+theorem three : IsEven 3 := by decide
+'''
+
+# Answers `build`, `env` and `env lean` as Lake would for LEAN above.
+LAKE = r'''#!/usr/bin/env python3
+import json, os, sys
+root = os.getcwd()
+if sys.argv[1] == "build":
+    sys.exit(int(os.environ.get("FAKE_BUILD", "0")))
+if sys.argv[2:] == []:
+    print(f"LEAN_SRC_PATH={root}:{root}/.lake/packages/mathlib:/elsewhere")
+    sys.exit(0)
+f = root + "/Book.lean"
+name = os.environ["BACK_TRANSLATE_DECL"]
+even = {"name": "IsEven", "kind": "definition", "signature": "IsEven (n : Nat) : Prop", "file": f, "first": 3, "last": 4}
+three = {"name": "three", "kind": "theorem", "signature": "three : IsEven 3", "file": f, "first": 8, "last": 8}
+got = {"three": {"target": three, "plain": "three : IsEven 3", "rests_on": [even]},
+       "four": {"target": {**three, "name": "four"}, "plain": "four : IsEven 3", "rests_on": [even]},
+       "IsEven": {"target": even, "plain": "IsEven (n : Nat) : Prop", "rests_on": []}}.get(name, {"missing": name})
+open(os.environ["BACK_TRANSLATE_OUT"], "w").write(json.dumps({**got, "library": ["Nat"], "axioms": [], "hole_in_meaning": False}))
+'''
+
+# Keeps what it was handed; plays the stream in $FAKE_STREAM when there is one,
+# from the call numbered $FAKE_FROM on.
+CLAUDE = r'''#!/usr/bin/env python3
+import json, os, sys, time
+d = os.environ["FAKE_DIR"]
+n = len(os.listdir(d))
+open(f"{d}/{n:02}", "w").write(json.dumps({"argv": sys.argv, "in": sys.stdin.read(),
+                                           "env": {k: v for k, v in os.environ.items() if "REFUSAL" in k}}))
+if os.environ.get("FAKE_STREAM") and n >= int(os.environ.get("FAKE_FROM", "0")):
+    for ln in os.environ["FAKE_STREAM"].splitlines():
+        print(ln, flush=True)
+    time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
+    open(f"{d}/{n:02}-ran-on", "w").write("")
+    sys.exit(0)
+first = "In words" if "thinking" not in sys.argv[-1].lower() and "FLAG" not in sys.argv[-1] else ""
+said = "It says three is even." if first else os.environ.get("FAKE_ALOUD", "I tried 3.\n\nFLAG wrong_definition: 3 passes.\nFLAGS 1")
+print(json.dumps({"type": "result", "subtype": "success", "result": said, "total_cost_usd": 0.01, "modelUsage": {"m": {}}}))
+'''
+
+
+def event(**kw):
+    return json.dumps(kw)
+
+
+DELTA = event(type="stream_event", event={"type": "message_delta", "delta": {
+    "stop_reason": "refusal", "stop_details": {"type": "refusal", "category": "cryptanalysis"}}})
+
+
+class TextTest(unittest.TestCase):
+    def test_names_split_on_dots_outside_quotes(self):
+        self.assertEqual(bt.parts("A.«1.2».b"), ["A", "1.2", "b"])
+        self.assertEqual(bt.quoted("Erdos.12.main"), "Erdos.«12».main")
+        self.assertEqual(bt.quoted("Erdos.«12».main'"), "Erdos.«12».main'")
+
+    def test_comments_go_and_strings_stay(self):
+        src = '/-- doc /- nested -/ -/\ndef a : String := "x -- y /- z" -- gone\n  /- gone\n too -/\ndef b := \'"\' -- "'
+        self.assertEqual(bt.uncommented(src), 'def a : String := "x -- y /- z"\ndef b := \'"\'')
+
+    def test_the_comment_that_touches_a_declaration_comes_along(self):
+        lines = ["-- far", "", "-- a", "-- b", "def x := 1", "/- c", "d -/", "def y := 1", "", "def z := 1"]
+        self.assertEqual(bt.above(lines, 5), ["-- a", "-- b"])
+        self.assertEqual(bt.above(lines, 8), ["/- c", "d -/"])
+        self.assertEqual(bt.above(lines, 10), [])
+        self.assertEqual(bt.above(lines, 1), [])
+
+
+class FlagsTest(unittest.TestCase):
+    def test_prose_and_flags_part(self):
+        prose, flags, note = bt.sorted_out("I looked.\n\nMore.\n\nFLAG too_weak: no bound: none.\nFLAG `false`: at 0\nit fails.\n\nFLAGS 2")
+        self.assertEqual(prose, "I looked.\n\nMore.")
+        self.assertEqual(flags, [{"kind": "too_weak", "why": "no bound: none."}, {"kind": "false", "why": "at 0 it fails."}])
+        self.assertEqual(note, "")
+
+    def test_a_category_written_as_words_is_the_same_one(self):
+        for said in ("too_weak", "too weak", "`too-weak`", "**too weak**"):
+            with self.subTest(said=said):
+                self.assertEqual(bt.sorted_out(f"FLAG {said}: hm\nFLAGS 1")[1:], ([{"kind": "too_weak", "why": "hm"}], ""))
+
+    def test_a_category_nobody_named_is_kept(self):
+        self.assertEqual(bt.sorted_out("FLAG odd_one: hm\nFLAGS 1")[1], [{"kind": "odd_one", "why": "hm"}])
+
+    def test_a_reply_cut_short_says_so(self):
+        self.assertIn("cut short", bt.sorted_out("I looked.\nFLAG false: at 0")[2])
+        self.assertIn("cut short", bt.sorted_out("I looked.\nFLAG something without its colon\nFLAGS 1")[2])
+
+
+class RunTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        r = Path(os.path.realpath(tmp.name))
+        self.root, self.calls, self.state, tools = r / "proj", r / "calls", r / "state-repo", r / "tools"
+        for d in (self.root, self.calls, self.state / ".git", tools):
+            d.mkdir(parents=True)
+        (self.root / "lakefile.toml").write_text("")
+        (self.root / "Book.lean").write_text(LEAN)
+        for name, text in (("lake", LAKE), ("fake-claude", CLAUDE)):
+            (tools / name).write_text(text)
+            (tools / name).chmod(0o755)
+        env = {"PATH": f"{tools}:{os.environ['PATH']}", "BACK_TRANSLATE_CLAUDE": str(tools / "fake-claude"),
+               "FAKE_DIR": str(self.calls), "CLAUDE_STATE_REPO": str(self.state)}
+        old = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        os.environ.update(env)
+
+    def run_main(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = bt.main(["-C", str(self.root), *args])
+        return code, out.getvalue(), err.getvalue()
+
+    def handed(self):
+        return [json.loads(p.read_text()) for p in sorted(self.calls.iterdir()) if p.name.isdigit()]
+
+    def logged(self, what):
+        files = sorted((self.state / "state/global/metrics" / what).rglob("*.jsonl"))
+        return [json.loads(ln) for f in files for ln in f.read_text().splitlines()]
+
+    def test_first_reader_never_sees_the_intent(self):
+        code, out, _ = self.run_main("Book:three")
+        self.assertEqual(code, 0)
+        one, two = self.handed()
+        self.assertIn("n % 2 ≤ 1", one["in"])
+        for intent in ("SECRET", "Even numbers", "says the book", "made-up"):
+            self.assertNotIn(intent, one["in"])
+            self.assertIn(intent, two["in"])
+        self.assertIn("It says three is even.", two["in"])
+        self.assertIn("It says three is even.", out)
+        for call in (one, two):
+            self.assertEqual(call["argv"][call["argv"].index("--tools") + 1], "")
+            self.assertEqual(call["argv"][call["argv"].index("--setting-sources") + 1], "")
+
+    def test_the_claim_reaches_the_second_reader_only(self):
+        claim = self.root / "claim.txt"
+        claim.write_text("THE CLAIM")
+        self.run_main("Book:three", "--claim", str(claim))
+        self.assertEqual(["THE CLAIM" in c["in"] for c in self.handed()], [False, True])
+
+    def test_unchanged_is_printed_again_for_nothing(self):
+        first = self.run_main("Book:three")
+        self.assertEqual(self.run_main("Book:three"), first)
+        self.assertEqual(len(self.handed()), 2)
+        self.run_main("Book:three", "--again")
+        self.assertEqual(len(self.handed()), 4)
+
+    def test_a_flag_outlives_the_text_it_was_raised_on(self):
+        self.run_main("Book:three")
+        (self.root / "Book.lean").write_text(LEAN.replace("≤ 1", "= 0"))
+        os.environ["FAKE_ALOUD"] = "Fixed now.\nFLAGS 0"
+        code, out, _ = self.run_main("Book:three")
+        self.assertEqual(code, 0)
+        self.assertIn("Fixed now.", out)
+        self.assertRegex(out, r"wrong definition.*3 passes\..*earlier version")
+        self.assertIn("3 passes.", self.handed()[3]["in"])
+        rows = [json.loads(ln) for ln in (self.root / "back-translation/three.jsonl").read_text().splitlines()]
+        self.assertEqual([len(r["flags"]) for r in rows], [1, 0])
+
+    def test_no_flags_says_so(self):
+        os.environ["FAKE_ALOUD"] = "Right.\nFLAGS 0"
+        self.assertIn("No flags.", self.run_main("Book:three")[1])
+
+    def test_a_refusal_ends_the_run_and_is_logged_with_its_request(self):
+        os.environ.update(FAKE_SLEEP="30", FAKE_FROM="2", FAKE_STREAM="\n".join([
+            event(type="stream_event", event={"type": "message_start"}), DELTA,
+            event(type="assistant", request_id="req_A", message={"model": "m", "stop_reason": None})]))
+        code, out, err = self.run_main("Book:IsEven", "Book:three", "Book:four")
+        self.assertEqual(code, 3)
+        self.assertEqual(len(self.handed()), 3)  # the first target's two, then the one refused
+        self.assertFalse(list(self.calls.glob("*-ran-on")))
+        self.assertIn("## `IsEven`", out)
+        self.assertIn("req_A", out)
+        self.assertRegex(out, r"Not read: `Book:three`, `Book:four`")
+        self.assertIn("req_A", err)
+        self.assertFalse((self.root / "back-translation/three.jsonl").exists())
+        (row,) = self.logged("refusals")
+        self.assertEqual((row["request_id"], row["category"], row["mode"], row["form"]), ("req_A", "cryptanalysis", "headless", "stopped"))
+        self.assertEqual([r["outcome"] for r in self.logged("headless-runs")], ["success", "success", "refusal"])
+        self.assertEqual(self.logged("headless-runs")[-1]["request_id"], "req_A")
+
+    def test_every_shape_of_refusal_is_one(self):
+        shapes = {
+            "message": event(type="assistant", request_id="req_A", message={"stop_reason": "refusal", "stop_details": {"category": "c"}}),
+            "fallback": event(type="system", subtype="model_refusal_fallback", request_id="req_A", api_refusal_category="c"),
+            "no fallback": event(type="system", subtype="model_refusal_no_fallback", request_id="req_A", api_refusal_category="c"),
+            "result": event(type="result", subtype="success", stop_reason="refusal", result="I cannot"),
+            "a second try": DELTA + "\n" + event(type="stream_event", event={"type": "message_start"}) + "\n"
+            + event(type="result", subtype="success", result="an answer from the retry"),
+        }
+        for name, stream in shapes.items():
+            with self.subTest(shape=name):
+                os.environ["FAKE_STREAM"] = stream
+                code, out, _ = self.run_main("Book:three")
+                self.assertEqual(code, 3)
+                self.assertNotIn("an answer from the retry", out)
+
+    def test_claude_codes_own_retry_and_fallback_are_off(self):
+        self.run_main("Book:three")
+        for call in self.handed():
+            self.assertEqual(call["env"], {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1"})
+
+    def test_what_cannot_be_read_is_named_and_the_rest_goes_on(self):
+        code, out, err = self.run_main("Book:nope", "Book:three")
+        self.assertEqual(code, 1)
+        self.assertIn("no declaration nope", out)
+        self.assertIn("no declaration nope", err)
+        self.assertIn("It says three is even.", out)
+
+    def test_a_stale_build_is_not_read(self):
+        os.environ["FAKE_BUILD"] = "3"
+        code, out, _ = self.run_main("Book:three")
+        self.assertEqual((code, self.handed()), (1, []))
+        self.assertIn("lake build", out)
+
+    def test_an_error_from_the_model_is_no_reading(self):
+        os.environ["FAKE_STREAM"] = event(type="result", subtype="success", is_error=True, result="usage limit")
+        code, out, _ = self.run_main("Book:three")
+        self.assertEqual(code, 1)
+        self.assertIn("usage limit", out)
+        self.assertFalse((self.root / "back-translation").exists())
+
+    def test_usage(self):
+        for args in (["three"], ["Book:"], ["Book:three", "Book:four", "--claim", "x"], ["Book:three", "--claim", "/no/such"]):
+            with self.subTest(args=args), self.assertRaises(SystemExit) as e:
+                self.run_main(*args)
+            self.assertEqual(e.exception.code, 2)
+
+
+SAMPLE = '''namespace S
+structure Box where
+  size : Nat
+  ok : size < 10
+class Weigh (α : Type) where
+  w : α → Nat
+instance : Weigh Box := ⟨Box.size⟩
+private def small (n : Nat) : Prop := n % 2 ≤ 1
+def hole : Nat := sorry
+theorem helper : 1 = 1 := rfl
+variable {k : Nat}
+theorem main (a : Box) (h : small (Weigh.w a)) : (Weigh.w a : Int) - 1 ≤ k + 100 := by
+  have := helper
+  sorry
+theorem holed : hole = hole := rfl
+end S
+'''
+
+
+def has_lean():
+    try:
+        return subprocess.run(["lake", "--version"], capture_output=True, timeout=60).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+@unittest.skipUnless(shutil.which("lake") and has_lean(), "no Lean here")
+class LeanTest(unittest.TestCase):
+    def test_what_lean_is_asked(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(os.path.realpath(d))
+            (root / "lakefile.toml").write_text('name = "s"\n[[lean_lib]]\nname = "S"\nglobs = ["S.+"]\n')
+            (root / "S").mkdir()
+            (root / "S/12.lean").write_text(SAMPLE)
+            with self.assertRaisesRegex(bt.Unread, "not built"):
+                bt.read_lean(str(root), "S.12", "S.main")
+            subprocess.run(["lake", "build", "+S.«12»"], cwd=root, capture_output=True, check=True, timeout=300)
+            got = bt.read_lean(str(root), "S.12", "S.main")
+            self.assertEqual({r["name"] for r in got["rests_on"]}, {"S.Box", "S.Weigh", "S.instWeighBox", "S.small"})
+            self.assertIn("{k : Nat}", got["target"]["signature"])  # from `variable`, not in the theorem's own text
+            self.assertIn(": Int)", got["target"]["signature"])
+            self.assertEqual((got["target"]["first"], got["target"]["last"]), (12, 14))
+            self.assertIn("sorryAx", got["axioms"])
+            self.assertFalse(got["hole_in_meaning"])
+            self.assertIn("proved yet", bt.status(got))
+            self.assertTrue(bt.read_lean(str(root), "S.12", "S.holed")["hole_in_meaning"])
+            with self.assertRaisesRegex(bt.Unread, "no declaration"):
+                bt.read_lean(str(root), "S.12", "S.nope")
+
+
+if __name__ == "__main__":
+    unittest.main()
