@@ -45,6 +45,8 @@ import state  # noqa: E402
 
 WORKLIST_CAP = 6  # seconds a `worklist --brief` may take
 BOARD_CLIP = 4096  # bytes of its output kept
+STALL_CAP = 3  # seconds `stall-report --brief` may take
+STALL_CLIP = 500  # characters of its line kept
 PULL_CAP = 25  # seconds the courtesy freshen (lock wait, fetch, fast-forward) may take
 LOCK_WAIT = 10  # seconds of PULL_CAP the freshen waits for the push lock
 
@@ -167,6 +169,31 @@ def pull(sr):
             with state.items_lock(sr, 1) as free:
                 if free:
                     bounded_git(sr, ["merge", "--ff-only", "-q", "@{u}"], PULL_CAP - (time.monotonic() - t0))
+
+
+def stall_line(home):
+    """`stall-report --brief`: the sessions stuck at a dialog and what the
+    last day's cost, "" when there are none. A run that fails or passes
+    STALL_CAP is traced and says nothing."""
+    tool = os.path.join(home, ".claude", "bin", "stall-report")
+    if not os.path.isfile(tool):
+        return ""
+    try:
+        p = subprocess.Popen([sys.executable, tool, "--brief", "--budget", str(STALL_CAP - 1)],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, start_new_session=True)
+        try:
+            out, err = p.communicate(timeout=STALL_CAP)
+        except subprocess.TimeoutExpired:
+            kill(p)
+            raise
+        if p.returncode:
+            raise RuntimeError(f"exit {p.returncode}: {err.decode('utf-8', 'replace').strip()[-200:]}")
+    except Exception as e:  # noqa: BLE001 -- one line of the brief never costs the rest
+        lib_state.trace_failure("session-start-continuity", "SessionStart", e, stage="stall-report")
+        return ""
+    line = out.decode("utf-8", "replace").strip()
+    return f"{line[:STALL_CLIP]}\nThe full report: `~/.claude/bin/stall-report`\n\n" if line else ""
 
 
 def board_view(home):
@@ -490,7 +517,7 @@ def main():
     else:
         sd = os.path.join(sr, "state", "global")
         pull(sr)
-        text = lead + PREAMBLE.format(sr=sr) + "\n" + board_view(home)
+        text = lead + PREAMBLE.format(sr=sr) + "\n" + stall_line(home) + board_view(home)
         text += held_back(sr, sd) + checkpoints(sd) + decision_load(sd) + crossings(sd)
     hookio.emit(hookio.context("SessionStart", text), ascii=False)
 

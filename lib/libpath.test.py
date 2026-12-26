@@ -90,7 +90,7 @@ class OneHomeTest(unittest.TestCase):
                 r = subprocess.run(cmd, capture_output=True, text=True, env=env)
                 self.assertNotIn("Traceback", r.stderr, "no state.py is handled, not a crash")
                 (t / "lib").mkdir()
-                for m in ("state.py", "atomic.py", "ids.py", "jsonl.py", "when.py", "lanes.py", "card_time.py", "agent_est.py", "cards.py", "ghquota.py", "status.py"):  # without the gitrun.py state.py imports
+                for m in ("state.py", "atomic.py", "ids.py", "jsonl.py", "when.py", "lanes.py", "card_time.py", "agent_est.py", "backlog.py", "grades.py", "ghquota.py", "status.py"):  # without the gitrun.py state.py imports
                     shutil.copy(LIB / m, t / "lib")
                 r = subprocess.run(cmd, capture_output=True, text=True, env=env)
                 self.assertIn("No module named 'gitrun'", r.stderr)

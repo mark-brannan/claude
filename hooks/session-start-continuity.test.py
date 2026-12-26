@@ -10,7 +10,8 @@ dir; `git` is a no-op shim so the courtesy pull never reaches the network.
 
 Ported from session-start-continuity.test.sh, which was first run against
 the .py (46 of 47 cases; the 47th, "no jq", has no meaning once jq is not
-needed). Cost per push: about 7 s, one of them the 6 s hung-worklist case.
+needed). Cost per push: about 13 s: the 6 s hung worklist, a 3 s hung
+stall-report.
 """
 import json
 import os
@@ -88,6 +89,35 @@ class Brief(unittest.TestCase):
         self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
         self.ctx = out["hookSpecificOutput"]["additionalContext"]
         return self.ctx
+
+    # --- the stall line ---
+
+    def stall_report(self, body):
+        (self.home / ".claude/bin/stall-report").write_text(f"import sys, time\n{body}\n")
+
+    def traced(self):
+        return [json.loads(x) for f in (self.sd / "metrics/hook-errors").rglob("*.jsonl")
+                for x in f.read_text().splitlines()]
+
+    def test_the_stall_line_leads_the_brief_only_when_there_is_one(self):
+        self.worklist("echo BOARD")
+        self.stall_report("print('Stalls: ' + sys.argv[1])")
+        c = self.run_hook()
+        self.assertLess(c.index("Stalls: --brief"), c.index("BOARD"))
+        self.stall_report("")
+        self.assertNotIn("stall-report", self.run_hook())
+        self.assertEqual(self.traced(), [])
+
+    def test_a_stall_report_that_breaks_or_hangs_is_traced_and_costs_the_rest_nothing(self):
+        self.worklist("echo BOARD")
+        for body, error in (("print('Stalls: half'); sys.exit(2)", "RuntimeError"), ("time.sleep(30)", "TimeoutExpired")):
+            self.stall_report(body)
+            c = self.run_hook()
+            self.assertIn("BOARD", c)
+            self.assertNotIn("Stalls", c)
+            self.assertLess(self.elapsed, 6)
+            last = self.traced()[-1]
+            self.assertEqual((last["stage"], last["error"].split(":")[0]), ("stall-report", error))
 
     # --- worklist present and fast ---
 

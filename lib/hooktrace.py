@@ -7,9 +7,13 @@ state repo's metrics/hook-errors/, sharded by session like the other metrics
 files, and hooks/session-start-hook-errors.py and bin/self-check read it back.
 The one home for the writer (claude#241); every ported hook calls trace().
 
-Row: {"ts", "hook", "event", "session_id", "stage", "error"}.
+Row: {"ts", "hook", "event", "session_id", "stage", "error", "host"}. The state
+repo is shared, so host says whose error it is, and each machine reads its own.
+A cloud session's host is "cloud": its machine is gone by the next read, so
+every machine reads those, and a row from before the field.
 """
 import os
+import socket
 import sys
 import time
 
@@ -19,6 +23,13 @@ import when
 
 SUBDIR = "metrics/hook-errors"
 ERROR_MAX = 500
+CLOUD = "cloud"
+
+
+def this_host():
+    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+        return CLOUD
+    return socket.gethostname().split(".")[0]
 
 
 def _seen(path, hook, stage, error):
@@ -40,7 +51,7 @@ def trace(hook, stage, err, session_id="", event="", once=False, state_dir=None)
     sid = str(session_id or os.environ.get("CLAUDE_CODE_SESSION_ID", ""))
     error = f"{type(err).__name__}: {err}"[:ERROR_MAX]
     row = {"ts": when.stamp(), "hook": hook, "event": event, "session_id": sid,
-           "stage": stage, "error": error}
+           "stage": stage, "error": error, "host": this_host()}
     line = jsonl.dumps(row)
     try:
         sd = state_dir or state.state_dir()
@@ -62,9 +73,10 @@ def _list(d, want_dirs):
         return []
 
 
-def recent(state_dir, since_seconds=86400, now=None):
-    """Rows traced in the last since_seconds, oldest first; unreadable files
-    and lines are skipped."""
+def recent(state_dir, since_seconds=86400, now=None, host=None):
+    """Rows traced in the last since_seconds that are host's to read (default:
+    this machine), oldest first; unreadable files and lines are skipped."""
+    mine = {(host or this_host()).lower(), CLOUD, ""}
     now = time.time() if now is None else now
     cutoff = when.stamp(now - since_seconds)
     d = f"{state_dir}/{SUBDIR}"
@@ -76,7 +88,8 @@ def recent(state_dir, since_seconds=86400, now=None):
                 if os.path.getmtime(path) < now - since_seconds:
                     continue
                 for row in jsonl.read(path):
-                    if isinstance(row, dict) and str(row.get("ts", "")) >= cutoff:
+                    if isinstance(row, dict) and str(row.get("ts", "")) >= cutoff \
+                            and str(row.get("host") or "").lower() in mine:
                         rows.append(row)
             except OSError:
                 continue

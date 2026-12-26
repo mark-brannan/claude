@@ -112,6 +112,7 @@
       "margin_share": 0.25,
       "margin_max_pct": 5,
       "meter_minutes": 10,
+      "spent_minutes": 15,
       "hard_grace_minutes": 10,
       "questions": 3,
       "stall_minutes": 5,

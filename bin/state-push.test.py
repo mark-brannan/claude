@@ -169,6 +169,22 @@ r = subprocess.run([sys.executable, SP], capture_output=True, text=True, cwd=S,
 check(r.returncode == 0 and "pushed" in r.stdout, "cloud: pushed", r.stdout + r.stderr)
 check(git(ORIGIN, "log", "-1", "--format=%s", "main") == "cloud-commit", "cloud: the commit landed on main")
 
+# A grind-watch waits that fails is said and is exit 3; the push still lands.
+stub = os.path.join(S, "stub-bin")
+os.makedirs(stub)
+with open(os.path.join(stub, "grind-watch"), "w") as f:
+    f.write("import sys\nsys.exit('no such card')\n")
+git(SR, "checkout", "-q", "main")
+commit(SR, "state/global/waits.txt", "w\n", "beside-a-failed-waits")
+r = subprocess.run([sys.executable, "-c",
+                    "import importlib.machinery, importlib.util, sys\n"
+                    "l = importlib.machinery.SourceFileLoader('sp', sys.argv[1])\n"
+                    "m = importlib.util.module_from_spec(importlib.util.spec_from_loader('sp', l))\n"
+                    "l.exec_module(m)\nm.HERE = sys.argv[2]\nsys.exit(m.main())\n", SP, stub],
+                   env=dict(ENV, CLAUDE_STATE_REPO=SR, PYTHONDONTWRITEBYTECODE="1"), capture_output=True, text=True, cwd=S)
+check(r.returncode == 3 and "no such card" in r.stderr, "failed waits: exit 3, says why", r.stdout + r.stderr)
+check(landed() == "beside-a-failed-waits", "failed waits: the push landed all the same")
+
 # No state repo.
 rc, out = run(None)
 check(rc == 2, "no state repo: exit 2", out)

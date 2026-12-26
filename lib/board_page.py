@@ -14,7 +14,7 @@ that page's own origin. Requests whose Host is
 not localhost or 127.0.0.1 are refused, so a page on another site cannot
 reach the server through a rebound DNS name.
 
-Card parsing keeps the semantics of lib/cards.py (PR 559) so the two pages
+Card parsing keeps the semantics of lib/backlog.py so the two pages
 agree; fold the two into one module once both have landed.
 """
 import datetime as dt

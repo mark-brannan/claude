@@ -91,7 +91,12 @@
       "Bash(gh api *user/repos*)",
       "Bash(gh api *orgs/*/repos*)",
       "Bash(gh api *repos/*/forks*)",
-      "Bash(gh api *repos/*/generate*)",
+      "Bash(gh api *repos/*/generate)",
+      "Bash(gh api *repos/*/generate *)",
+      "Bash(gh api *repos/*/generate\" *)",
+      "Bash(gh api *repos/*/generate\")",
+      "Bash(gh api *repos/*/generate' *)",
+      "Bash(gh api *repos/*/generate')",
       "Bash(gh api *graphql*createRepository*)",
       "Bash(gh api *graphql*cloneTemplateRepository*)",
       "mcp__github-pat__create_repository",
@@ -398,6 +403,16 @@
         "hooks": [
           {
             "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/refusal-log.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "timeout": 30,
+            "statusMessage": "Logging any API refusal this turn met"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "h=\"$HOME/.config/iterm2/cc-status\"; [ -x \"$h\" ] && \"$h\" >/dev/null 2>&1; true",
             "timeout": 2
           }
@@ -516,6 +531,11 @@
             "type": "command",
             "command": "h=\"$HOME/.claude/hooks/release-subagent-branch.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null || true",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/refusal-log.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "timeout": 30
           }
         ]
       },
@@ -654,6 +674,15 @@
       }
     ],
     "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/refusal-log.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "timeout": 30
+          }
+        ]
+      },
       {
         "hooks": [
           {

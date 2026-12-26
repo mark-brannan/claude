@@ -95,6 +95,14 @@ def verdict(prefix, grace=0):
     return best
 
 
+def status_at(sid):
+    """The epoch second the session's status last changed, as the registry here has
+    it, or None. For a session that reads waiting, that is when its dialog opened."""
+    reg = os.environ.get("CLAUDE_SESSIONS_DIR") or state.sessions_dir()
+    at = max((state._ms(e, "statusUpdatedAt") for e in _rows(reg) if e.get("sessionId") == sid), default=0)
+    return at / 1000 if at else None
+
+
 def tell(target, what, link="", taker=None):
     """Send each parked holder of target (a worktree when it holds a path
     separator, else an id prefix) one notice; the ids told, sorted. A writer

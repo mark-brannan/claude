@@ -118,6 +118,9 @@ Delta colour: green when the change moves in the wanted direction.
 | words typed, 7d | sum of whitespace-split words in typed text | down | How much must I say? |
 | friction events, 7d | sum `fr_total` | down | How often does the agent get it wrong? |
 | gate decisions, 7d | sum `dec_gate` | down | How often am I pulled mid-flight? |
+| sessions at a permission dialog, at build | sessions the client's registry marks waiting on a permission | down | Is anything stuck right now? |
+| dialogs answered by hand, 7d | permission dialogs a person settled, by the day answered | down | How often must I unblock an agent? |
+| hours waited at them, 7d | sum of opening to result / 3600 | down | How long did work stand still? |
 | open issues | issues created on or before the day and not closed by it | down | Is the backlog shrinking? |
 | open PRs | same, for pull requests | down | Is review keeping up? |
 | rulings waiting | open cards owned `human-ruling` | down | Is my decision queue draining? |
@@ -172,6 +175,18 @@ Desk days, 8am to 8am Pacific.
 | Friction per day, by type | correction, override, rebuke, pushback counts | What kind of friction? |
 | Friction per 100 prompts, weekly | 100 x friction events / typed prompts | Is friction falling relative to effort? |
 | Tool calls refused per week | `blk_classifier`, `blk_rule`, `blk_user` | Who stops the agent, and how often? |
+
+### Stalled at a dialog (tab: Decisions & friction)
+
+This machine's sessions only. Each chart starts on its record's first day.
+
+| Chart | Formula | Question |
+| -- | -- | -- |
+| Permission dialogs answered by hand, per day | dialogs a person settled; the agent's own questions left out | How often is work waiting on a click? |
+| Hours sessions waited at them | opening to result, by the day answered | How long did it stand still? |
+| languette denials per day, by guard | guards that denied a call; four named, the rest other | Which guard refuses most? |
+| languette asks per day, by guard | guards that asked a person | Which guard raises the dialogs? |
+| At a dialog when this page was built | sessions waiting, since when, and what asked | What is stuck now? |
 
 ### Decisions (tab: Decisions & friction)
 

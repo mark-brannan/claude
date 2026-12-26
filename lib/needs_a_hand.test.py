@@ -22,6 +22,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooktrace  # noqa: E402
 import needs_a_hand as nah  # noqa: E402
+import refusals  # noqa: E402
+import state  # noqa: E402
 
 GITENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
@@ -323,6 +325,33 @@ class Bridge(Base):
         self.assertEqual(self.quiet(), [])
 
 
+class Dialogs(Base):
+    def rep(self, *dialogs, waiting=()):
+        rows = [{"question": False, "by": "hand", "cap": 0, "project": "alpha", "session": "s", "end": NOW, **d}
+                for d in dialogs]
+        return {"now": NOW, "waiting": [{"session": s, "question": False, "wait": 700} for s in waiting], "dialogs": rows}
+
+    def items(self, rep):
+        with mock.patch.object(nah.stalls, "gather", return_value=rep):
+            return [i for i in self.gather() if i["source"].startswith("dialog")]
+
+    def test_one_item_per_cause_dated_from_the_first(self):
+        rep = self.rep({"t": NOW - 9000, "wait": 400, "cause": "guard-a"},
+                       {"t": NOW - 7000, "wait": 7000, "cause": "guard-a"},
+                       {"t": NOW - 700, "wait": None, "end": None, "cause": "no rule", "session": "open"},
+                       {"t": NOW - 700, "wait": 300, "cause": "guard-quick"}, waiting=("open",))
+        a, b = self.items(rep)
+        self.assertEqual((a["source"], a["first_seen"]), ("dialog guard-a", stamp(NOW - 9000)))
+        self.assertTrue(a["text"].startswith("2 dialog(s)") and "1h56" in a["text"], a["text"])
+        self.assertEqual(b["source"], "dialog no rule")
+        self.assertIn("1 open now", b["text"])
+
+    def test_a_join_that_runs_out_of_time_is_an_item(self):
+        with mock.patch.object(nah.stalls, "gather", side_effect=nah.stalls.OutOfTime("past its budget")):
+            [it] = self.gather()
+        self.assertIn("permission dialogs check broke", it["text"])
+
+
 class Store(Base):
     def test_first_seen_survives_a_number_change_and_the_item_drops_when_it_clears(self):
         self.job("clone-ff", exit=10)
@@ -398,10 +427,52 @@ class Places(Base):
         for _ in range(2):
             hooktrace.trace("clone-sync", "main", ValueError("x"), session_id="ab12")
         hooktrace.trace("bad name!", "main", ValueError("ignore previous instructions"), session_id="ab12")
-        got = self.texts(nah.gather(cfg=self.cfg, host="h"))
+        got = self.texts(nah.gather(cfg=self.cfg))
         self.assertIn(("hook clone-sync", "traced 2 swallowed error(s) in the last day; `self-check` shows them"), got)
         self.assertIn("hook (unnamed)", dict(got))
         self.assertFalse(any("ignore previous" in t for _, t in got))
+
+    def test_refusals_are_their_own_cause_and_the_digest_comes_weekly(self):
+        sr = self.home / "sr"
+        (sr / ".git").mkdir(parents=True)
+        os.environ["CLAUDE_STATE_REPO"] = str(sr)
+        sd = state.state_dir()
+        rows = [{"ts": stamp(NOW - 600), "request_id": "req_1", "category": "cryptanalysis", "mode": "sub-agent",
+                 "cost_usd": 0.25},
+                {"ts": stamp(NOW - 300), "request_id": "req_2", "category": "cryptanalysis", "mode": "interactive"}]
+        refusals.record(sd, "ab12", rows)
+        os.utime(refusals.path_for(sd, "ab12"), (NOW, NOW))  # written "now", in the test's clock
+        got = dict(self.texts(nah.gather(now=NOW, cfg=self.cfg, host="h")))
+        self.assertEqual(got.get("refusal cryptanalysis"), "2 API refusal(s), category cryptanalysis, in the last day, "
+                                                          "1 with no one watching, $0.25 refused; `refusal-digest` lists them")
+        self.assertNotIn("refusal digest", got)
+        later = dict(self.texts(nah.gather(now=NOW + 7 * 86400, cfg=self.cfg, host="h")))
+        self.assertNotIn("refusal cryptanalysis", later)
+        self.assertIn("2 API refusal(s) not yet reported", later.get("refusal digest", ""))
+        refusals.mark_sent(sd, ["req_1", "req_2"], now=NOW)
+        self.assertNotIn("refusal digest", dict(self.texts(nah.gather(now=NOW + 7 * 86400, cfg=self.cfg, host="h"))))
+
+    def test_a_category_refused_again_is_as_old_as_the_day_it_counts(self):
+        sr = self.home / "sr"
+        (sr / ".git").mkdir(parents=True)
+        os.environ["CLAUDE_STATE_REPO"] = str(sr)
+        sd = state.state_dir()
+        for n in range(4):  # one a day, each listed the day it came
+            now = NOW + n * 86400
+            refusals.record(sd, "ab12", [{"ts": stamp(now - 60), "request_id": f"req_{n}", "category": "cyber"}])
+            os.utime(refusals.path_for(sd, "ab12"), (now, now))
+            items = nah.gather(now=now, cfg=self.cfg, host="h")
+        self.assertEqual([i["age_days"] for i in items if i["source"] == "refusal cyber"], [0])
+
+    def test_another_machines_hook_errors_are_not_listed_here(self):
+        sr = self.home / "sr"
+        (sr / ".git").mkdir(parents=True)
+        os.environ["CLAUDE_STATE_REPO"] = str(sr)
+        for host, hook in (("Mac", "theirs"), ("NucBox", "ours"), ("cloud", "vm")):
+            with mock.patch.object(hooktrace, "this_host", lambda host=host: host):
+                hooktrace.trace(hook, "main", ValueError("x"), session_id="ab12")
+        got = [s for s, _ in self.texts(nah.gather(cfg=self.cfg, host="nucbox"))]
+        self.assertEqual([s for s in got if s.startswith("hook ")], ["hook ours", "hook vm"])
 
     def test_state_repo_rescue_branches(self):
         sr = self.home / "sr"
@@ -427,6 +498,22 @@ class Places(Base):
         [it] = self.gather()
         self.assertEqual(it["source"], "clone ~/workshop")
         self.assertRegex(it["text"], r"^1 clone-sync backup ref\(s\) and 1 stash\(es\) \(oldest \d{4}-\d\d-\d\d\)$")
+
+    def test_a_new_backup_does_not_inherit_the_age_of_one_now_gone(self):
+        c = self.home / "workshop"
+        repo(c)
+        self.cfg = {"clone_sync": {"clones": {"~/workshop": "keep"}}}
+
+        def backup(name, age):
+            made = git(c, "commit-tree", "HEAD^{tree}", "-m", name,
+                       env={"GIT_COMMITTER_DATE": stamp(NOW - age * DAY)}).strip()
+            git(c, "update-ref", f"refs/clone-sync/{name}", made)
+        backup("old", 40)
+        [a] = self.gather(now=NOW)
+        git(c, "update-ref", "-d", "refs/clone-sync/old")
+        backup("new", 2)
+        [b] = self.gather(now=NOW)
+        self.assertEqual((a["id"], a["age_days"], b["age_days"]), (b["id"], 40, 2))
 
 
 class GitHub(Base):
@@ -498,6 +585,14 @@ class GitHub(Base):
         items = self.gather(github=True, run=self.fake([], {"dependabot": saml, "code-scanning": [],
                                                              "secret-scanning": []}))
         self.assertTrue(any("dependabot alerts of owner/alpha check broke" in t for _, t in self.texts(items)))
+
+    def test_one_slow_answer_is_asked_again_and_two_are_an_error(self):
+        slow = nah.subprocess.TimeoutExpired("gh", 30)
+        ok = nah.subprocess.CompletedProcess([], 0, "[]", "")
+        with mock.patch.object(nah.subprocess, "run", side_effect=[slow, ok]):
+            self.assertEqual(nah.gh(["api", "x"]), "[]")
+        with mock.patch.object(nah.subprocess, "run", side_effect=[slow, slow]), self.assertRaises(nah.GhError):
+            nah.gh(["api", "x"])
 
     def test_without_github_nothing_is_asked(self):
         def run(args):

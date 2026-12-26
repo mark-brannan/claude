@@ -3,11 +3,12 @@
 
 One list of everything on this machine that needs a hand, oldest first:
 failed or stale scheduled jobs and the lines a job that exited 10 printed,
-hooks that traced a swallowed error in the last day, state-repo rescue
-branches, clone-sync backup refs and stashes in the synced clones, and with
---github (network, tens of seconds) failing default-branch workflows and
-open security alert counts for every listed repo. The collectors and the
-item shape live in lib/needs_a_hand.py.
+hooks that traced a swallowed error in the last day, permission dialogs that
+sat over 5 minutes with nobody answering, state-repo rescue branches,
+clone-sync backup refs and stashes in the synced clones, and with --github
+(network, tens of seconds) failing default-branch workflows and open security
+alert counts for every listed repo. The collectors and the item shape live in
+lib/needs_a_hand.py.
 
 Reads only, and writes one place: the first-seen store,
 $NEEDS_A_HAND_STATE or ~/.local/state/needs-a-hand/items.json.

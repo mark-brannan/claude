@@ -65,7 +65,8 @@ def command(model, refs, stamp):
             " ".join(["/prt", *refs])]
 
 
-def main(argv=None, run=run, no_room=memfloor.refusal, require_login=ds.require_login, now=time.gmtime):
+def main(argv=None, run=run, no_room=memfloor.refusal, require_login=ds.require_login, now=time.gmtime,
+         first_turn=ds.remote_link):
     p = argparse.ArgumentParser(prog=NAME, add_help=True)
     p.add_argument("--model", default="opus")
     p.add_argument("--dry-run", action="store_true")
@@ -93,13 +94,17 @@ def main(argv=None, run=run, no_room=memfloor.refusal, require_login=ds.require_
     if why:
         print(f"{NAME}: not started, no room on this machine: {why}", file=sys.stderr)
         return 1
-    require_login()
+    known = require_login()
     out = run(cmd)
     text = (out.stdout + out.stderr).strip()
     if text:
         print(text)
-    if out.returncode or not re.search(r"backgrounded\W+[0-9a-f]{8}", ds.ANSI.sub("", out.stdout)):
+    short = re.search(r"backgrounded\W+([0-9a-f]{8})", ds.ANSI.sub("", out.stdout))
+    if out.returncode or not short:
         print(f"{NAME}: claude did not start the session (exit {out.returncode})", file=sys.stderr)
+        return 1
+    if known is False and first_turn(short.group(1), 45, login=True) is None:
+        print(f"{NAME}: the session is logged out, {ds.stop_session(short.group(1))}. {ds.cure(True)}", file=sys.stderr)
         return 1
     print(f"{NAME}: started '{cmd[5]}' on {', '.join(fix)} ({said})")
     return 0

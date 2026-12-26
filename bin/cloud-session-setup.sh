@@ -124,6 +124,7 @@ lib/sign_reply.py
 lib/when.py
 lib/jsonl.py
 lib/redaction.py
+lib/refusals.py
 lib/gitleaks/gitleaks.toml
 lib/gitleaks/LICENSE
 lib/handoff.py
@@ -136,9 +137,12 @@ lib/status.py
 lib/ghquota.py
 lib/pr_record.py
 lib/needs_a_hand.py
+lib/stalls.py
 lib/board_page.py
 lib/pr_attention.py
-lib/cards.py
+lib/backlog.py
+lib/backlog_page.html
+lib/grades.py
 lib/view_server.py
 lib/secret_names.py
 lib/try_it.py
@@ -156,6 +160,7 @@ hooks/stop-item.py
 hooks/measure-git-events.py
 hooks/no-persistent-polling.py
 hooks/no-late-pr-subscribe.py
+hooks/refusal-log.py
 hooks/release-subagent-branch.py
 hooks/clone-sync.py
 hooks/pr-ownership-context.py
