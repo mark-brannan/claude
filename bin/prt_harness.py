@@ -388,7 +388,11 @@ class Forks:
                     listener.close()
                     signal.signal(signal.SIGCHLD, signal.SIG_DFL)
                     with conn.makefile("rb") as f:
-                        reply = run_tool(**json.loads(f.readline()))
+                        ask = json.loads(f.readline())
+                    try:
+                        reply = run_tool(**ask)
+                    except BaseException:
+                        reply = [1, "", traceback.format_exc()]
                     conn.sendall(json.dumps(reply).encode())
                 finally:
                     os._exit(0)
