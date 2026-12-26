@@ -17,14 +17,15 @@
 #   grind-watch graded [--child <id>] <source>...
 #   grind-watch recheck <child-id>
 #   grind-watch kept
+#   grind-watch waits
 #
 # batch and driver run under the Monitor tool: one pass a minute
 # (GRIND_WATCH_INTERVAL seconds, for tests) until the Monitor ends them, one
 # stdout line per event, each line once ever. What a watch has printed is kept
 # in $XDG_CACHE_HOME/grind-watch (~/.cache without it), a file per parent and
 # per driver-session, so a watch armed again prints only what is new. --once
-# makes one pass and exits. Those files, and a driver's `spent=` line below,
-# are all the tool writes.
+# makes one pass and exits. Those files, a driver's `spent=` line and the
+# lines `waits` logs, both below, are all the tool writes.
 #
 # A parent's log is read here with the lines only origin's copy has, as of
 # the last fetch, so a stop= or a spent= from another box counts before this
@@ -69,6 +70,13 @@
 #                                (metrics/refusals/, lib/refusals.py): a cause
 #                                of its own, never a stall or a failure. One a
 #                                refused request.
+#   WAITING | BLOCKED | IDLE <parent> <session> <n>m elsewhere [<detail>]
+#                                the same three for a driver this box knows
+#                                nothing of, off the line its own box logged
+#                                (`waits`, below); <n> minutes since it began
+#   CLEARED <parent> <session> <word> <HH:MM>Z to <HH:MM>Z elsewhere
+#                                that wait is over. Only for one printed; a
+#                                wait over before this watch read it is not.
 #   CAP <n> of the batch's PRs wait on the user
 #                                with --pr-cap N over 0: N or more of the PRs
 #                                the parents' `outcome=left|waiting|denied
@@ -224,6 +232,20 @@
 # not gated), the children's `estimate=` summed, the build's `built_usd=`, the
 # title.
 #
+# waits logs each driver stuck on this box, for a batch watched from another:
+# one pass, run by bin/state-push's job every five minutes, since a driver at
+# its first dialog has armed no watch. On the parent, straight to origin:
+#   <time> <session> waits=WAITING|BLOCKED|IDLE since=<time> [<detail>]
+#   <time> <session> waited=<word> since=<time> cleared=<time>
+# WAITING, BLOCKED and IDLE are batch's own, at its default --idle-minutes. A
+# wait is one line however many passes see it, and one more once it is over.
+# since= is when the dialog opened, when the job last changed, or the parent's
+# newest line; a dialog's cleared= is when the session's status next changed,
+# the others' this pass's time. <detail> is BLOCKED's alone, cut at 60
+# characters, secrets out and no `=`: a card reads those as facts. Only a
+# driver whose process is here starts a wait. One that opens and closes
+# between two passes is never seen.
+#
 # Exit 2 too on usage, a parent with no item file, or a config that cannot be
 # read. Python 3 stdlib only.
 import argparse
@@ -264,6 +286,8 @@ LOG = re.compile(r"[0-9T:Z-]+ [^ ]+ (.*)")
 EVENT = re.compile(r"(?:stall|stop|wrap|walk)=|status=done|child=[^ ]+ outcome=denied")
 DRIVER = re.compile(r"(?:^| )driver_session=([^ ]+)")
 SPENT = re.compile(r"spent=(\d+(?:\.\d+)?)usd\b")
+STUCK = re.compile(r"(waits|waited)=(WAITING|BLOCKED|IDLE) since=(\S+)(?: cleared=(\S+))?(?: (.*))?")
+IDLE_MINUTES = 30.0
 WAITS = re.compile(r"outcome=(?:left|waiting|denied) pr=([^ ]+)")
 REF = re.compile(r"([\w.-]+/[\w.-]+)#(\d+)")
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
@@ -496,6 +520,34 @@ def silent_driver(job, newest, now, idle):
     return word, int((now - since) // 60)
 
 
+def stuck_waits(log):
+    """[(first eight, word, since, cleared or None, detail)], one per wait logged, oldest first."""
+    out = {}
+    for line, facts in log:
+        m = STUCK.fullmatch(facts)
+        if m:
+            key = (line.split()[1], m[2], m[3])
+            old = out.get(key, (None, ""))
+            out[key] = (m[4] or old[0], old[1] or m[5] or "")
+    return [(*key, cleared, detail) for key, (cleared, detail) in out.items()]
+
+
+def say_stuck(parent, log, seen, now, driver, known):
+    """Print the waits another box logged for the parent, and the ends of those printed.
+    driver is its newest session; known says whether this box has a session itself."""
+    names = {m.group(1)[:8]: m.group(1) for _, facts in log for m in [DRIVER.search(facts)] if m}
+    clock = lambda text: time.strftime("%H:%MZ", time.gmtime(utc(text) or 0))  # noqa: E731
+    for sid, word, since, cleared, detail in stuck_waits(log):
+        name, mark = names.get(sid, sid), f"stuck {parent} {sid} {word} {since}"
+        if cleared and mark in seen.lines:
+            if seen.note("cleared " + mark):
+                print(f"CLEARED {parent} {name} {word} {clock(since)} to {clock(cleared)} elsewhere", flush=True)
+        elif not cleared and sid == driver[:8] and mark not in seen.lines and not known(name):
+            seen.note(mark)
+            minutes = int(max(0, now - (utc(since) or now)) // 60)
+            print(f"{word} {parent} {name} {minutes}m elsewhere {detail}".rstrip(), flush=True)
+
+
 def band(mine, target, margin):
     """The band the batch's own dollars stand in, against its target and margin in dollars."""
     for name, line in (("run", target - margin), ("taper", target), ("target", target + margin / 2),
@@ -604,7 +656,7 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
         done, sid, newest, mine = False, "-", None, []
         logs.append(card_lines(path))
         for line, facts in logs[-1]:
-            if not SPENT.match(facts):  # the watch wrote it, not the driver
+            if not SPENT.match(facts) and not STUCK.match(facts):  # a watch or a job wrote it, not the driver
                 newest = utc(line) or newest
             if EVENT.match(facts):
                 seen.say(f"{parent} {line}")
@@ -626,6 +678,7 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
             print(f"{quiet[0]} {parent} {sid} {quiet[1]}m {what}".rstrip(), flush=True)
         if sid != "-" and liveness(sid) == "waiting":
             seen.say(f"WAITING {parent} {sid}")
+        say_stuck(parent, logs[-1], seen, now, sid, lambda s: liveness(s) != "unseen" or job(s) is not None or here(s))
         word = lease(parent, not fetched)
         fetched = fetched or word != "unknown"
         if word in ("lapsed", "free") and not seen.note(f"l1 {parent} {sid}"):
@@ -1179,10 +1232,14 @@ def log_spent(parent, session):
     """Log the session's running dollars on the parent, straight to origin. A log
     that fails is tried again next pass, since no line says it was made."""
     usd = session_dollars(session)
-    if usd is None:
-        return
+    if usd is not None:
+        log_as(session, parent, f"spent={usd:.2f}usd")
+
+
+def log_as(session, parent, line):
+    """Log a line on the parent as the session, straight to origin."""
     try:
-        subprocess.run([WORK_ITEM, "log", "--origin", parent, f"spent={usd:.2f}usd"], text=True, capture_output=True,
+        subprocess.run([WORK_ITEM, "log", "--origin", parent, line], text=True, capture_output=True,
                        timeout=30, env=dict(os.environ, CLAUDE_CODE_SESSION_ID=session))
     except (OSError, subprocess.SubprocessError):
         pass
@@ -1234,6 +1291,70 @@ def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, re
             seen.say(f"LOST {holder}")
     if parent and spent and spent_due(log, session, now, every):
         spent()
+
+
+def short_detail(job):
+    """What a blocked job says it needs, fit for a card: one line, no secret, no fact."""
+    try:
+        import redaction
+    except ImportError:  # Python before 3.11: no filter, so no text
+        return ""
+    text = redaction.redact(str(job.get("needs") or job.get("detail") or ""))
+    return " ".join(text.replace("=", " ").split())[:60].rstrip()
+
+
+def iso(at):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
+def stuck_lines(log, now, liveness=driver_liveness, job=driver_job, status_at=sidlive.status_at,
+                here=transcripts_here, idle=IDLE_MINUTES):
+    """[(session, the line to log)] for one parent: the end of each wait logged for a
+    driver of this box that is over, and its newest driver's, when that one is stuck."""
+    drivers, newest, done = [], None, False
+    for line, facts in log:
+        m = DRIVER.search(facts)
+        drivers += [m.group(1)] if m else []
+        done = done or facts.startswith("status=done")
+        if not SPENT.match(facts) and not STUCK.match(facts):
+            newest = utc(line) or newest
+    out, opened = [], [w for w in stuck_waits(log) if not w[3]]
+    for sid in dict.fromkeys(reversed(drivers)):
+        mine = [w for w in opened if w[0] == sid[:8]]
+        seen = liveness(sid)
+        alive = seen not in ("unseen", "dead")
+        if not (alive or mine and (seen == "dead" or here(sid))):
+            continue  # another box's driver, or one gone with no wait to end
+        stuck = None
+        if sid == drivers[-1] and not done:
+            j = job(sid)
+            quiet = silent_driver(j, newest, now, idle)
+            if seen == "waiting":
+                began = status_at(sid) or next((utc(w[2]) for w in mine if w[1] == "WAITING"), None) or now
+                stuck = "WAITING", iso(began), ""
+            elif quiet and (alive or quiet[0] in [w[1] for w in mine]):
+                since = utc(j.get("updatedAt")) if quiet[0] == "BLOCKED" else newest
+                stuck = quiet[0], iso(since), short_detail(j) if quiet[0] == "BLOCKED" else ""
+        for _, word, since, _, _ in mine:
+            if stuck and (word, since) == stuck[:2]:
+                stuck = None  # logged already
+                continue
+            at = max((status_at(sid) if alive and word == "WAITING" else None) or now, utc(since) or 0)
+            out.append((sid, f"waited={word} since={since} cleared={iso(at)}"))
+        if stuck:
+            out.append((sid, f"waits={stuck[0]} since={stuck[1]} {stuck[2]}".rstrip()))
+    return out
+
+
+def log_waits(items):
+    """One pass over every parent with a driver. A line that does not land is tried
+    again next pass, since no line says it was made."""
+    now = time.time()
+    for path in sorted(glob.glob(os.path.join(glob.escape(items), "*.md"))):
+        if "driver_session=" not in read_text(path):
+            continue
+        for sid, line in stuck_lines(card_lines(path), now):
+            log_as(sid, os.path.basename(path)[:-len(".md")], line)
 
 
 def minutes_of(name, what="minutes"):
@@ -1305,7 +1426,7 @@ def main(argv):
     b.add_argument("--pr-cap", type=int, default=0)
     b.add_argument("--stop-usd", type=float)
     b.add_argument("--meter", action="store_true")
-    b.add_argument("--idle-minutes", type=float, default=30.0)
+    b.add_argument("--idle-minutes", type=float, default=IDLE_MINUTES)
     b.add_argument("--since")
     b.add_argument("--target-usd", type=float)
     b.add_argument("--margin-usd", type=float)
@@ -1344,6 +1465,7 @@ def main(argv):
     c = sub.add_parser("recheck")
     c.add_argument("child")
     sub.add_parser("kept")
+    sub.add_parser("waits")
     a = ap.parse_args(argv)
 
     if a.cmd == "graded":
@@ -1369,6 +1491,9 @@ def main(argv):
         code, lines = recheck(a.child, lambda item: card_log(item, items))
         print("\n".join(lines))
         return code
+    if a.cmd == "waits":
+        log_waits(items_dir())
+        return 0
     if a.cmd == "kept":
         for line in kept_plans(items_dir(), time.time()):
             print(line)
