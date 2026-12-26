@@ -65,6 +65,15 @@ class MdFormat(Repo):
         self.assertEqual(self.read("keep.md"), LONG)
         self.assertEqual(self.run_tool("--check"), 0)
 
+    def test_an_alert_keeps_its_marker_line(self):
+        self.write(".mdformat.toml", "wrap = 80\n")
+        self.write("a.md", "> [!WARNING]\n> " + LONG)
+        self.assertEqual(self.run_tool(), 0)
+        lines = self.read("a.md").splitlines()
+        self.assertEqual(lines[0], "> [!WARNING]")
+        self.assertGreater(len(lines), 2)
+        self.assertLessEqual(max(map(len, lines)), 80)
+
     def test_repo_without_config_is_left_alone(self):
         self.write("a.md", LONG)
         self.assertEqual(self.run_tool(), 0)

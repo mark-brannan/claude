@@ -11,12 +11,15 @@ also holds unstaged changes is left alone and named, since staging it would
 take them too. The state repo is never touched.
 
 Never denies or allows: it says what it wrapped, or why it could not, as
-additionalContext. Fails open. A commit made some other way is the CI job's.
+additionalContext. A command it cannot follow (a "$DIR", a quote left open) is
+said too. Fails open. A commit made some other way, or a file the same command
+is yet to write, is the CI job's.
 MD_FORMAT names another formatter (the tests').
 """
 import hashlib
 import importlib.util
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -32,14 +35,19 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 COMMIT_VALUE_OPTS = {"-m", "-F", "-C", "-c", "-t", "--message", "--file", "--author", "--date"}
 TIMEOUT = 60
+# A heredoc from its opener to its delimiter line; group 3 is the rest of the opener's line.
+HEREDOC = re.compile(r"""(?<!<)<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n(?:.*?\n)??[ \t]*\2(?=\n|$)""", re.S)
+GIT_COMMIT = re.compile(r"\bgit\b[^\n;&|]*\bcommit\b")
 
 
 def segments(command):
-    """The command's simple commands as words, by the shell reader dispatch-room-gate.py has."""
+    """The command's simple commands as words, by the shell reader
+    dispatch-room-gate.py has; None when it will not tokenise. Heredoc bodies
+    go first: an apostrophe in a commit message would read as an open quote."""
     spec = importlib.util.spec_from_file_location("dispatch_room_gate", os.path.join(HERE, "dispatch-room-gate.py"))
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.segments(command) or []
+    return mod.segments(HEREDOC.sub(r"\3", command))
 
 
 def git_call(words, cwd):
@@ -63,7 +71,8 @@ def names(top, *args):
 
 
 def about_to_stage(cwd, sub, args):
-    """The .md files (absolute) this `add` or `commit` stages beyond the index."""
+    """The .md files (absolute) this `add` or `commit` stages beyond the index;
+    None when a path is a shell variable and there is changed Markdown it could name."""
     paths, everything, tracked, skip, literal = [], False, False, False, False
     for a in args:
         if skip:
@@ -82,30 +91,49 @@ def about_to_stage(cwd, sub, args):
     kinds = ["-m"] if sub == "commit" or (tracked and not everything) else ["-m", "-o", "--exclude-standard"]
     if not paths and not everything and not tracked:
         return set()
-    listed = gitrun.out("-C", cwd, "ls-files", *kinds, "--full-name", "-z", "--", *(paths or [":/"]))
+    unknown = any("$" in p for p in paths)
+    where = paths if paths and not unknown else [":/"]
+    listed = gitrun.out("-C", cwd, "ls-files", *kinds, "--full-name", "-z", "--", *where)
     top = gitrun.out("-C", cwd, "rev-parse", "--show-toplevel")
-    return {os.path.join(top, p) for p in listed.split("\0") if p.endswith(".md")}
+    files = {os.path.join(top, p) for p in listed.split("\0") if p.endswith(".md")}
+    return None if unknown and files else files
+
+
+def opted_in(where):
+    """The root of the repo at where if its Markdown is to be wrapped, else ""."""
+    top = gitrun.out("-C", where, "rev-parse", "--show-toplevel")
+    return top if top and os.path.isfile(os.path.join(top, ".mdformat.toml")) and not is_state_repo(top) else ""
 
 
 def targets(command, cwd):
-    """{repo root: the files this command's git add and commit will stage}, for
-    each opted-in repo the command commits in."""
-    adding, committing = {}, set()
-    for words in segments(command):
+    """({repo root: the files this command's git add and commit will stage} for
+    each opted-in repo it commits in, whether some of it could not be followed).
+    With the directory unknown, the repo at the event's cwd stands for it."""
+    adding, committing, vague, lost, start = {}, set(), set(), False, cwd
+    parsed = segments(command)
+    if parsed is None:
+        return {}, bool(GIT_COMMIT.search(command) and opted_in(start))
+    for words in parsed:
         if words[:1] == ["cd"] and len(words) == 2:
             cwd = os.path.join(cwd, os.path.expanduser(words[1]))
             continue
         call = git_call(words, cwd)
-        if not call or call[1] not in ("add", "commit") or not os.path.isdir(call[0]):
+        if not call or call[1] not in ("add", "commit"):
             continue
         where, sub, args = call
-        top = gitrun.out("-C", where, "rev-parse", "--show-toplevel")
-        if not top or not os.path.isfile(os.path.join(top, ".mdformat.toml")):
+        if not os.path.isdir(where):  # "$DIR", or a folder this command is yet to make
+            lost = lost or (sub == "commit" and bool(opted_in(start)))
             continue
-        adding.setdefault(top, set()).update(about_to_stage(where, sub, args))
+        top = opted_in(where)
+        if not top:
+            continue
+        files = about_to_stage(where, sub, args)
+        if files is None:
+            vague.add(top)
+        adding.setdefault(top, set()).update(files or ())
         if sub == "commit":
             committing.add(top)
-    return {top: adding[top] for top in committing}
+    return {top: adding[top] for top in committing}, lost or bool(vague & committing)
 
 
 def is_state_repo(top):
@@ -170,9 +198,12 @@ def main():
     if "commit" not in command or not cwd:
         return
     said = []
-    for top, adding in targets(command, cwd).items():
-        if not is_state_repo(top):
-            said += wrap(top, adding)
+    commits, unclear = targets(command, cwd)
+    for top, adding in commits.items():
+        said += wrap(top, adding)
+    if unclear:
+        said.append("md-format: could not tell from the command all that this commit takes. Markdown not named "
+                    "here was not wrapped, and CI will say so: run ~/.claude/bin/md-format <files> on it.")
     if said:
         hookio.emit(hookio.specific("PreToolUse", additionalContext="\n".join(said)))
 

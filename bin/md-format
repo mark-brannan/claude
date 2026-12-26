@@ -18,7 +18,8 @@ import tempfile
 CONFIG = ".mdformat.toml"
 # 3.13: mdformat reads the config's `exclude` from that version on.
 UV = ["tool", "run", "--python", ">=3.13", "--with", "mdformat-gfm==1.0.0",
-      "--with", "mdformat-frontmatter==2.3.0", "mdformat@1.0.0"]
+      "--with", "mdformat-gfm-alerts==2.1.0", "--with", "mdformat-frontmatter==2.3.0",
+      "mdformat@1.0.0"]
 PIPX = ["run", "--spec", "uv==0.13.6", "uv"]
 
 

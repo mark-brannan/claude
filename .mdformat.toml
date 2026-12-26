@@ -1,5 +1,10 @@
 # Its presence is what opts a repo in: bin/md-format and hooks/md-format.py
 # touch Markdown only where this file sits at the repo root.
+#
+# Before opting a repo in, look for two forms mdformat damages: a link definition
+# nothing uses is deleted, the `[//]: # (note)` comment included, and a
+# multi-line `$$` block is joined with its backslashes doubled. List such a file
+# under `exclude`.
 wrap = 80
 number = true
 

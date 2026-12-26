@@ -112,6 +112,34 @@ class Hook(unittest.TestCase):
         self.git("add", "a.md")
         self.assertIsNone(self.run_hook("echo 'git commit -m x'"))
 
+    def test_an_apostrophe_in_a_heredoc_message_hides_nothing(self):
+        self.write("a.md", "long\n", "a")
+        self.write("b.md", "long\n", "a")
+        self.git("add", "a.md")
+        out = self.run_hook("git add b.md && git commit -F - <<'EOF'\nfix: don't wrap\nEOF\n")
+        self.assertIn("wrapped", self.git("show", ":a.md"))
+        self.assertIn("wrapped", self.read("b.md"))
+        self.assertNotIn("could not tell", out["additionalContext"])
+
+    def test_a_command_it_cannot_follow_is_said(self):
+        self.write("a.md", "long\n", "a")
+        for command in ('cd "$WT" && git commit -m x', 'git -C "$WT" commit -m x',
+                        'git add "$F" && git commit -m x', "git commit -m 'x"):
+            with self.subTest(command):
+                self.assertIn("could not tell", self.run_hook(command)["additionalContext"])
+        self.assertEqual(self.read("a.md"), "a\nlong\n")
+
+    def test_a_variable_that_can_name_no_markdown_is_not_mentioned(self):
+        self.write("x.py", "x\n")
+        self.assertIsNone(self.run_hook('git add "$F" && git commit -m x'))
+
+    def test_a_command_it_cannot_follow_is_quiet_without_the_config(self):
+        os.remove(os.path.join(self.repo, ".mdformat.toml"))
+        self.write("a.md", "long\n", "a")
+        for command in ('git -C "$WT" commit -m x', 'git add "$F" && git commit -m x', "git commit -m 'x"):
+            with self.subTest(command):
+                self.assertIsNone(self.run_hook(command))
+
     def test_a_formatter_failure_is_said(self):
         with open(self.fake, "w") as f:
             f.write("import sys\nsys.exit('no uv')\n")
