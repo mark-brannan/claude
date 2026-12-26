@@ -32,7 +32,7 @@ Row: {"ts", "session_id", "agent_id", "request_id", "form", "category",
 "branch", "cwd"}.
   cut_off  the tool call the refusal stopped, "<tool>: <command or path>",
            secret-shaped values redacted before it is cut (lib/redaction.py),
-           the tool name alone where redaction cannot load,
+           the tool name alone where redaction cannot run,
            "reply" when it stopped prose only, "retracted reply" for a
            fallback, whose reply is gone
   mode     "sub-agent", "headless" (claude -p, the SDK) or "interactive":
@@ -48,6 +48,7 @@ import os
 import re
 import time
 
+import hooktrace
 import jsonl
 import state
 import when
@@ -62,11 +63,13 @@ UNATTENDED = ("sub-agent", "headless")
 
 def _redact(text):
     """text with secret-shaped values taken out (lib/redaction.py), before any
-    cut, so no half of a token survives; None when redaction cannot load."""
+    cut, so no half of a token survives; None when redaction cannot run, which
+    is traced: the caller keeps less instead."""
     try:
         from redaction import redact
         return redact(text)
-    except Exception:  # noqa: BLE001 -- it needs Python 3.11+; the caller keeps less instead
+    except Exception as e:  # noqa: BLE001 -- the row is still worth keeping
+        hooktrace.trace("refusal-log", "redact", e, once=True)
         return None
 
 
