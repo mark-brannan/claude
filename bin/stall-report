@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""stall-report [--brief] [--budget SECS]
+
+Where sessions on this machine stalled, with nothing set as normal: the
+sessions at a permission dialog now, the dialogs a person had to answer in
+the last 24 hours and 7 days with how long each waited and what raised it,
+and what languette denied or asked. A summary line, then the tables. Reads
+only. What each record can and cannot say is in lib/stalls.py.
+
+  --brief        the summary line alone, over the last 24 hours; nothing at
+                 all when there is nothing to report
+  --budget SECS  give up, exit 2, when the transcripts take longer to read
+
+Exit 0, or 2 when the report could not be made.
+"""
+import argparse
+import os
+import sys
+from collections import defaultdict
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+try:
+    import stalls  # noqa: E402
+    import state  # noqa: E402
+    import when  # noqa: E402
+except ImportError as e:
+    print(f"stall-report: lib/ not usable: {e} (looked beside the tool and in ~/.claude/lib)", file=sys.stderr)
+    sys.exit(2)
+
+TOP = 8  # causes listed per window
+
+
+def table(head, rows):
+    """Columns padded to their widest cell, the last left ragged."""
+    rows = [head] + [[str(c) for c in r] for r in rows]
+    widths = [max(len(r[i]) for r in rows) for i in range(len(head))]
+    return "\n".join("  " + "  ".join(c.ljust(w) for c, w in zip(r, widths)).rstrip() for r in rows)
+
+
+def now_section(rep):
+    if not rep["waiting"]:
+        return "At a dialog now: none"
+    return "At a dialog now\n" + table(
+        ("WAITED", "PROJECT", "SESSION", "ASKED BY"),
+        [(stalls.hm(w["wait"]), w["project"], w["session"][:8], "the agent's own question" if w["question"] else w["cause"])
+         for w in rep["waiting"]])
+
+
+def window_section(rep, days, name):
+    hand = stalls.by_hand(rep, days)
+    if not hand:
+        return f"Answered by hand, last {name}: none"
+    by = defaultdict(list)
+    for d in hand:
+        by[d["cause"]].append(d["wait"])
+    causes = sorted(by.items(), key=lambda c: (-len(c[1]), c[0]))
+    worst = max(hand, key=lambda d: d["wait"])
+    return (f"Answered by hand, last {name}: {len(hand)}, {stalls.hm(sum(d['wait'] for d in hand))} waited, "
+            f"longest {stalls.hm(worst['wait'])} ({worst['project']})\n"
+            + table(("COUNT", "WAITED", "LONGEST", "ASKED BY"),
+                    [(len(w), stalls.hm(sum(w)), stalls.hm(max(w)), c) for c, w in causes[:TOP]])
+            + (f"\n  and {len(causes) - TOP} more causes" if len(causes) > TOP else ""))
+
+
+def rest_section(rep):
+    """What the count by hand leaves out, so its total can be trusted."""
+    ds = rep["dialogs"]
+    at = {w["session"] for w in rep["waiting"]}
+    nobody = [d["wait"] for d in ds if d["by"] == "nobody" and not d["question"]]
+    ended = sum(1 for d in ds if d["wait"] is None and not d["question"] and d["session"] not in at)
+    asked = [d["wait"] for d in ds if d["question"] and d["wait"] is not None]
+    rows = []
+    if nobody:
+        rows.append((len(nobody), f"settled with nobody at the prompt, longest {stalls.hm(max(nobody))}"))
+    if ended:
+        rows.append((ended, "never answered: the session ended at the dialog"))
+    if asked:
+        rows.append((len(asked), f"questions the agent asked, longest {stalls.hm(max(asked))} to an answer"))
+    if rep["elsewhere"]:
+        rows.append((rep["elsewhere"], "opened on another machine, whose transcript is not here"))
+    return "Not counted above, last 7 days\n" + table(("COUNT", "WHAT"), rows) if rows else ""
+
+
+def languette_section(rep):
+    lang = rep["languette"]
+    if lang["since"] is None:
+        return "languette: no record on this machine"
+    head = f"languette since {when.stamp(lang['since'])} ({stalls.hm(rep['now'] - lang['since'])}): "
+    if not lang["guards"]:
+        return head + "nothing denied or asked"
+    order = sorted(lang["guards"].items(), key=lambda g: (-sum(g[1].values()), g[0]))
+    return head + f"{lang['deny']} denied, {lang['ask']} asked\n" + table(
+        ("DENIED", "ASKED", "GUARD"), [(c["deny"], c["ask"], g) for g, c in order])
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="stall-report", description=__doc__.strip().split("\n\n")[1],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--brief", action="store_true", help="the summary line alone; nothing when there is nothing")
+    ap.add_argument("--budget", type=float, metavar="SECS", help="give up after this long")
+    args = ap.parse_args(argv)
+    try:
+        rep = stalls.gather(state.state_dir(), days=1 if args.brief else 7, budget=args.budget)
+    except Exception as e:  # noqa: BLE001 -- said with an exit code, never as an empty report
+        print(f"stall-report: {type(e).__name__}: {e}", file=sys.stderr)
+        return 2
+    line = stalls.headline(rep)
+    if args.brief:
+        if line:
+            print(line)
+        return 0
+    sections = [line or "Stalls: none", now_section(rep), window_section(rep, 1, "24 hours"),
+                window_section(rep, 7, "7 days"), rest_section(rep), languette_section(rep)]
+    print("\n\n".join(s for s in sections if s))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
