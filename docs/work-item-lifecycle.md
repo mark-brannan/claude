@@ -1,18 +1,18 @@
 # Work items: the spec
 
 The rules the work item follows, one row each, and in the last column the
-mechanism that enforces each. The rows lead the code: a disagreement between
-a row and the code is the code's bug, not the row's. `work-item` enforces the
+mechanism that enforces each. The rows lead the code: a disagreement between a
+row and the code is the code's bug, not the row's. `work-item` enforces the
 transitions and the refusals named here, nothing more: the user dislikes
 validation past what a rule asks for.
 
-The rulings behind the rows live in the curia that made them. Once this repo
-has a `docs/decisions.md`, a row cites its line there.
+The rulings behind the rows live in the curia that made them. Once this repo has
+a `docs/decisions.md`, a row cites its line there.
 
 ## The item
 
 | Rule | Code |
-|---|---|
+| -- | -- |
 | There is one noun, the work item. Pickup file, hand-off and card are facets of it, and every loop-one path (pickup, grind, scoping and orchestrate, a free prompt) touches the same item | `work-item`; nothing writes `state/global/pickup/`, and `pickup-list` still reads its old files |
 | A curia is a specialized work item: the item is the family, card and curia its facets, curia the one with its own interaction model and name | the curia skill keeps its own folder |
 | The item is a brief plus a log, one file per item, the id its filename, at `state/global/items/<id>.md` | `work-item create` |
@@ -32,7 +32,7 @@ has a `docs/decisions.md`, a row cites its line there.
 The id's shape, sources and open questions: [work-item-id.md](work-item-id.md).
 
 | Rule | Code |
-|---|---|
+| -- | -- |
 | Shaped as [work-item-id.md](work-item-id.md) gives; made by the agent at write time, fire and forget, never edited, never reused | `card-id`, `work-item create` |
 | Each item's id is made once by its creator and held; the store refuses a second write of the same id | `work-item create` refuses an existing id |
 | One id for the item's whole life: the sessions that touch it are listed on it in order, and the Stop hook updates the item it touched instead of writing one per session | the log |
@@ -45,7 +45,7 @@ The id's shape, sources and open questions: [work-item-id.md](work-item-id.md).
 ## Statuses, transitions and claims
 
 | Rule | Code |
-|---|---|
+| -- | -- |
 | Six statuses: open, ready, claimed, blocked, done, closed. One second attribute, the owner: human-ruling, human-click or agent. An item is created open, always | `work-item create` writes `status=open` |
 | Transitions: open → ready; any status → claimed; claimed → blocked, ready, done; blocked → ready; done → ready; done → closed by acceptance only, never on a clock; no claimed → open | `work-item log` refuses any other step |
 | Every work item is claimable, cards included: the claim extends to every home an item can have | `work-item claim` |
@@ -66,7 +66,7 @@ mechanics.
 ### Each ending, as the skills write it
 
 | Ending | Sequence | Written by |
-|---|---|---|
+| -- | -- | -- |
 | Agent work lands | claim → `done evidence=<PR>` | the worker |
 | A ruling, made in agora | claim → `done evidence=<roll or decisions line>` | agora, in the ruling's turn |
 | Click work the user confirms | claim → `done evidence=<their words>` | card-helper, in the confirming turn |
@@ -76,7 +76,7 @@ mechanics.
 ## The board and views
 
 | Rule | Code |
-|---|---|
+| -- | -- |
 | The board is not a hand-edited file where sessions contend with one another: kanban.md goes, views fold from `state/global/items/` | `worklist`, `pickup-list` |
 | The board's home is settled; its data structure is a directory: recency, stack or queue and other priorities are derived as needed | the items directory |
 | The board and the state repo stay markdown-in-git; measure, don't migrate, with ceilings of pack size 500 MiB and the hour of the next push throttle | — |
@@ -88,7 +88,7 @@ mechanics.
 ## Hooks and telemetry
 
 | Rule | Code |
-|---|---|
+| -- | -- |
 | Telemetry is produced by the system, for what matters; owned, ours. Reverse-engineering a number from git's records after the fact is not it | the metrics hooks |
 | The decision-count nag goes everywhere, not only in a curia: the count stays a number to track and to want, and never nudges toward a stop, in any session | the Stop hook |
 | Friction is the hook's one alarm, for now; the decisions-to-clock ratio is measured, not alarmed, and behaviour change stays the agent's to notice in the dialogue | the Stop hook |
@@ -97,11 +97,11 @@ mechanics.
 
 ## Vocabulary
 
-The words the rows above use. Names the curia refused are in its agent
-notes, not here.
+The words the rows above use. Names the curia refused are in its agent notes,
+not here.
 
 | Word | Means |
-|---|---|
+| -- | -- |
 | work item | a brief plus a log, one file per item, its id the filename; card and curia are its facets |
 | brief | the item's current "what to do next", rewritten rarely, by the holder; the user's words verbatim on a human-owned item |
 | log | append-only, one line per touch, `key=value` facts, the last one wins; every view folds from it |

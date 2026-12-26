@@ -1,8 +1,7 @@
 # Form: success metric
 
-Ancestor: OKR key results; the North Star metric. Fits when the measure is
-the hard part. Adds `success-metric.md` beside `digest.md`, from the
-sections below.
+Ancestor: OKR key results; the North Star metric. Fits when the measure is the
+hard part. Adds `success-metric.md` beside `digest.md`, from the sections below.
 
 ## The metric
 

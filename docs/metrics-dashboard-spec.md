@@ -13,7 +13,7 @@ READMEs say where things are and how to view them; they do not define.
 ## Terms
 
 | Term | Definition today |
-|---|---|
+| -- | -- |
 | Typed prompt | A user record a human typed, not a tag, relay or headless opening. Slash commands count. |
 | Pasted | Text inside `<pasted_content>` blocks. Counted apart; pasting is not typing. |
 | Touch | One typed prompt. |
@@ -52,42 +52,47 @@ READMEs say where things are and how to view them; they do not define.
 
 ## Windows
 
-Daily series cover the last 56 days (`--days`, minimum 14). Weekly series
-cover the whole record. Every tile compares the last 7 days with the 7 before; a figure from the radar is compared only with a week the radar knew 80% of.
-Open-work tiles compare today with 7 days ago.
-Repo figures read `main` as it stood at the end of each week for weekly series, and as it
-stands now for the current week. Tiles and tables count back from now: 7 and 28 days
-means `main` as it stood exactly that long ago. "Code lines added" compares the last 7 days
-with the 7 before, like other tiles; the copy-paste and largest-file tiles compare today
-with 7 days ago.
+Daily series cover the last 56 days (`--days`, minimum 14). Weekly series cover
+the whole record. Every tile compares the last 7 days with the 7 before; a
+figure from the radar is compared only with a week the radar knew 80% of.
+Open-work tiles compare today with 7 days ago. Repo figures read `main` as it
+stood at the end of each week for weekly series, and as it stands now for the
+current week. Tiles and tables count back from now: 7 and 28 days means `main`
+as it stood exactly that long ago. "Code lines added" compares the last 7 days
+with the 7 before, like other tiles; the copy-paste and largest-file tiles
+compare today with 7 days ago.
 
 ## Overview
 
-The page opens on one card per aim, each the last 7 days against the 7 before, with twelve
-such windows as a trend line. Each card opens the tab that holds its charts. A card with no
-wanted direction keeps its delta grey.
+The page opens on one card per aim, each the last 7 days against the 7 before,
+with twelve such windows as a trend line. Each card opens the tab that holds its
+charts. A card with no wanted direction keeps its delta grey.
 
-Beside the cards, the page answers what time at the desk costs, in three ranges at once. Each
-range asks its own question, so each has its own shape; there is no range to pick.
+Beside the cards, the page answers what time at the desk costs, in three ranges
+at once. Each range asks its own question, so each has its own shape; there is
+no range to pick.
 
 | Range | Question | Shape |
-|---|---|---|
+| -- | -- | -- |
 | This sitting | How long have I been here, and what has it taken? | Three numbers: time, keys, friction |
 | Today | What does each sitting cost? | Time, keys and friction overlaid, climbing from zero when you sit down, each scaled to its own highest today |
 | Today, by session | How much am I hopping? | A row per session, a dot per prompt joined in the order sent, a red diamond for a rebuke |
 | This week | Which sittings were the long ones? | The same three in separate lanes on one clock, a tooth per sitting |
 | Four weeks | Better or worse? | A bar per desk day, with the average of each seven days |
 
-Lines are overlaid over a short span and split over a long one, after Javed, McDonnel and Elmqvist,
-[Graphical Perception of Multiple Time Series](https://cs.au.dk/~elm/pdf/multilinevis.pdf) (2010).
+Lines are overlaid over a short span and split over a long one, after Javed,
+McDonnel and Elmqvist,
+[Graphical Perception of Multiple Time Series](https://cs.au.dk/~elm/pdf/multilinevis.pdf)
+(2010).
 
-The radar is the only source for sitting. Where it was down the chart says so and nothing is filled
-in. A game may run off the top of a keys chart, its value labelled, so it does not flatten the typing.
+The radar is the only source for sitting. Where it was down the chart says so
+and nothing is filled in. A game may run off the top of a keys chart, its value
+labelled, so it does not flatten the typing.
 
 Sessions running at once, by hour, have a chart of their own.
 
 | Aim | Card | Formula | Wanted | Tab |
-|---|---|---|---|---|
+| -- | -- | -- | -- | -- |
 | Sitting | hours at the desk, 7d | radar seconds / 3600; the part in games named | down | Your time |
 | Typing | keys typed in every app, 7d | keys; the part in games named | down | Your time |
 | Smoothness | friction per hour at the desk, 7d | friction while the radar knew where you were / desk hours outside games | down | Decisions & friction |
@@ -104,7 +109,7 @@ Each tab opens with the tiles for its charts.
 Delta colour: green when the change moves in the wanted direction.
 
 | Tile | Formula | Wanted | Question |
-|---|---|---|---|
+| -- | -- | -- | -- |
 | sessions, 7d | count of sessions started in window | up | How much work is being started? |
 | of them headless, 7d | sessions with zero typed prompts | up | How much runs without me? |
 | hours writing to agents (session logs), 7d | sum `human_seconds` / 3600 | down | How much of my time does it cost? |
@@ -132,11 +137,11 @@ Delta colour: green when the change moves in the wanted direction.
 
 ### Open work (tab: Work landed)
 
-Issues and PRs are rebuilt from GitHub created and closed timestamps, so
-history is complete. Board cards start when the item store did.
+Issues and PRs are rebuilt from GitHub created and closed timestamps, so history
+is complete. Board cards start when the item store did.
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Open issues, by project | open issues per day, grouped by project | Where is the backlog? |
 | Open pull requests | open PRs per day, all repos | Is review keeping up? |
 | PRs merged per week | merged PRs by week, split `claude/*` head branch vs other | How much lands from agent branches? |
@@ -147,20 +152,20 @@ history is complete. Board cards start when the item store did.
 Desk days, 8am to 8am Pacific.
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | When you were at the desk | sittings by the clock for 14 desk days, keys each half hour, friction | What are my habits? |
 
 ### Sessions (tab: Your time)
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Hours per day | keyboard hours and agent hours | Where does the time go? |
 | Sessions per day | headless vs interactive | What is the mix of unattended and attended work? |
 
 ### Friction (tab: Decisions & friction)
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Friction per keyboard hour, weekly | friction events / keyboard hours | Is it getting smoother, whatever the week's volume? |
 | Engaged sessions with no friction, weekly | 100 x sessions with `human_seconds` >= 60 and no friction / such sessions | How often does a session go clean? |
 | Repeat share of friction, weekly | 100 x `fr_repeat` / `fr_total` | Are lessons being learned? |
@@ -171,7 +176,7 @@ Desk days, 8am to 8am Pacific.
 ### Decisions (tab: Decisions & friction)
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Decisions per keyboard hour, weekly | decisions / keyboard hours | Is decision load falling relative to time? |
 | Decisions pushed per day, by type | scoping, inline, gate counts | Which decisions reach me, and when? |
 | Board cards waiting on the user | open cards per day owned `human-ruling` and `human-click` | What do I owe the board? |
@@ -180,13 +185,12 @@ Desk days, 8am to 8am Pacific.
 
 The human's decisions against the machine's. A ruling is a board card owned
 `human-ruling`: opened when it takes that owner, answered when it closes under
-it, at an agora when a sitting log (`log/*-agora*.md`) within two days names
-it. A pencil call is one entry on a repo's `decisions` branch
-(`agent-decision`). The ratio has no wanted direction: a shift is a prompt to
-look, not a verdict.
+it, at an agora when a sitting log (`log/*-agora*.md`) within two days names it.
+A pencil call is one entry on a repo's `decisions` branch (`agent-decision`).
+The ratio has no wanted direction: a shift is a prompt to look, not a verdict.
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Rulings waiting, daily; dotted: agora sittings | open `human-ruling` cards per day, a vertical per sitting | Is the backlog growing, and does a sitting step it down? |
 | Rulings per week: answered vs opened | answered at an agora, answered elsewhere (bars); opened (line) | Am I keeping up? |
 | Your decisions per week, by where they happen | session questions (`dec_total`), curia roll entries, rulings at an agora, rulings elsewhere | Where do I actually decide? |
@@ -197,7 +201,7 @@ look, not a verdict.
 ### Input (tab: Your time)
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Hours per day: writing to agents vs active input vs present vs at desk | keyboard hours; minutes at 20+ keys; present / 3600; at desk / 3600 | How much of my time at the desk is at the keyboard? |
 | Keys per day, by the app in front | keys of each minute, given to the app longest in front that minute | What am I typing into? |
 | Present hours per day, by foreground app | window seconds per category x present share of the minute / 3600; claude, terminal, github, browser, game, other | What is in front of me while I am there? |
@@ -208,7 +212,7 @@ A day with no radar minute is a gap.
 ### Typing (tab: Your time)
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Prompts per day | typed prompts by first-prompt day | How much do I type? |
 | Words per day | typed words by first-prompt day | Is the volume of my speech growing? |
 | Words per prompt, weekly | words / prompts | Am I saying more per touch? |
@@ -217,14 +221,14 @@ A day with no radar minute is a gap.
 ### Your estimates (tab: Your time)
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Overall bias | geometric mean of actual / est over timed cards | Do my estimates run low or high? |
 | Estimate against actual | per done card with a timed `est:`; `took=` wins, else present minutes in its closing session | Which cards did I misjudge? |
 
 ### Agent estimates (tab: Your time)
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Bias, batches and children | geometric mean of actual / est over the last 30 days; raw, and scaled when any card carries `scaled=` | Do agent dollar estimates run low or high? |
 | Typical miss | 2^median(\|log2(actual / est)\|), and the count within 2× | How far off is a typical estimate, either way? |
 | Estimate against actual | per card: `allocation=`, else `estimate=`, else `Estimate $<n>` in the brief; actual is the larger of priced sessions and a logged `actual=` | Which cards were misjudged? |
@@ -232,7 +236,7 @@ A day with no radar minute is a gap.
 ### Agent work vs touches (tab: Work landed)
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Words you typed per merged PR, weekly | typed words / merged PRs, by week | How much must I say per landed change? |
 | Sessions per week, by prompts typed | buckets 0, 1, 2-5, 6+ | Do sessions need fewer touches? |
 | Merged PRs per week, by prompts on the branch | typed prompts on the head branch's sessions; buckets 0-1, 2-5, 6+, none | How few touches does landed work take? |
@@ -244,9 +248,8 @@ A session counts toward a branch when it committed on the head branch.
 
 ### Cost (tab: Cost)
 
-
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | API-equivalent $ per week, by model | session cost by week and model; the three biggest spenders named, the rest as `other` when more than four | Which models carry the spend? |
 | API-equivalent $ per merged PR, weekly mean | each merged PR's dollars are those of the sessions that committed on its branch, each session's figure split evenly across the branches it committed on; PRs with no session left out | What does landed work cost? |
 | Cold context share, weekly | 100 x cache-creation / (cache-creation + cache-read) tokens | Is the cache doing its job? |
@@ -257,10 +260,11 @@ A session counts toward a branch when it committed on the head branch.
 ### GitHub API budgets (tab: GitHub API)
 
 Two identities, the user and the agent App, each have an hourly REST budget and
-an hourly GraphQL one, shared by every machine. Points are GitHub's price for a call.
+an hourly GraphQL one, shared by every machine. Points are GitHub's price for a
+call.
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Highest share of each hourly budget used, by hour and by day | max of used / limit among the readings in the hour or day | Are we likely to run out? |
 | Who spent it | points between two readings, split evenly over the `gh` calls this machine made between them; summed by caller | Which tool is expensive, and per call or by volume? |
 | Heaviest hours | the same points by clock hour, with the top callers | What was running when it spiked? |
@@ -269,14 +273,15 @@ an hourly GraphQL one, shared by every machine. Points are GitHub's price for a 
 
 How big each standard repo is, and what it is growing in. Git keeps every past
 state of `main`, so these figures are worked out from the clones on this machine
-and cover each repo's whole history; nothing is collected on a schedule. Copy-paste
-share is measured for code files, comments included, and apart for test files. A repo
-with no clone here is listed as such, never as zero.
+and cover each repo's whole history; nothing is collected on a schedule.
+Copy-paste share is measured for code files, comments included, and apart for
+test files. A repo with no clone here is listed as such, never as zero.
 
-claude and languette have charts of their own. Every standard repo is in the table.
+claude and languette have charts of their own. Every standard repo is in the
+table.
 
 | Chart | Formula | Question |
-|---|---|---|
+| -- | -- | -- |
 | Lines added per week, by kind: claude | lines added, by week: code, comment, test, markdown | Is it growing, and in what? |
 | Lines added per week, by kind: languette | same | Is it still holding steady? |
 | Lines added per week, by kind: the other standard repos | same, summed | Is the growth somewhere I am not looking? |
@@ -290,7 +295,12 @@ the code, not a count.
 
 ## Colours
 
-A colour added for a model or a session statistic is the same in every chart, legend and key on the page: the series is coloured by what it is, never by its position in the chart. Today: fable orange, opus blue, sonnet green, haiku amber, other grey; max (p100) orange, p99.9 red, p99 purple, p95 green, p90 blue, avg dark grey, p25 teal, p10 grey. The table is `COLOR` in `bin/metrics-dashboard`.
+A colour added for a model or a session statistic is the same in every chart,
+legend and key on the page: the series is coloured by what it is, never by its
+position in the chart. Today: fable orange, opus blue, sonnet green, haiku
+amber, other grey; max (p100) orange, p99.9 red, p99 purple, p95 green, p90
+blue, avg dark grey, p25 teal, p10 grey. The table is `COLOR` in
+`bin/metrics-dashboard`.
 
 ## Open for ruling
 
@@ -300,9 +310,9 @@ A colour added for a model or a session statistic is the same in every chart, le
 - Session day is UTC; the user's day is not.
 - "Rulings waiting" counts `human-ruling` only; `human-click` appears only in
   the chart.
-- Does merging a PR count as reading its `## Pencil:` list? Decision flow
-  counts no pencil call as seen; no `read-from` mark exists yet.
-- Are session questions decisions? They are what reaches the user, not what
-  the user settled.
-- Does repo size earn a card on the Overview, and which way is wanted? Growth
-  is also what new features look like.
+- Does merging a PR count as reading its `## Pencil:` list? Decision flow counts
+  no pencil call as seen; no `read-from` mark exists yet.
+- Are session questions decisions? They are what reaches the user, not what the
+  user settled.
+- Does repo size earn a card on the Overview, and which way is wanted? Growth is
+  also what new features look like.
