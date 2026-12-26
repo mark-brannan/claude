@@ -2,9 +2,9 @@
 
 What the Stop hook does: its thirteen jobs as `stop-continuity.sh` does them (8
 and 10 since retired), and the session's item, which the one-entry-point curia's
-questions 14 to 16 set. The acceptance cases at the end are the test list: the Python rewrite
-(question 17) is generated from this file and tested against them. Where the doc
-runs ahead of the code, the case says so.
+questions 14 to 16 set. The acceptance cases at the end are the test list: the
+Python rewrite (question 17) is generated from this file and tested against
+them. Where the doc runs ahead of the code, the case says so.
 
 Two sources. Sections 1 to 13 describe the bash as it runs today and are
 checkable against it and its tests; a line there is a fact, not a rule, until
