@@ -1646,3 +1646,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t160255z
 - the session-start stall line is dropped and traced past 3 seconds Undo: STALL_CAP in hooks/session-start-continuity.py ([#741](https://github.com/mark-brannan/claude/pull/741))
+
+### 20261226t162326z
+- A grind driver's watch logs its running dollars on the plan's parent card every 15 minutes (limits.grind.spent_minutes), straight to origin's copy, and once after the close; a figure over 45 minutes old is called old; stop and wrap checks read origin's copy of the parent's log too. Undo: revert #744 ([#744](https://github.com/mark-brannan/claude/pull/744))
