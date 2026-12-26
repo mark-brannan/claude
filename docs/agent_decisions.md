@@ -1673,3 +1673,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t175021z
 - priced-queue: an entry is a file in a folder, named by its path; no id is minted priced-queue: new config keys queues.<name> (entries, dir) and limits.priced_queue, caps guessed priced-queue: a refused text is held in refused.json and not sent again until its content changes or a person deletes the file priced-queue: a reply that omits an entry or names an unknown price is thrown away whole priced-queue: ranks on Opus at high effort priced-queue: prints the share over seven days and leaves the week's pace to grind-watch Undo: revert or edit bin/priced-queue and config.json queues ([#751](https://github.com/mark-brannan/claude/pull/751))
+
+### 20261226t180246z
+- The dashboard's no-scripts note is narrowed to: no network, and one inline script in the Backlog tab only Backlog questions show up to 900 characters instead of 260 Undo: revert the PR ([#752](https://github.com/mark-brannan/claude/pull/752))
