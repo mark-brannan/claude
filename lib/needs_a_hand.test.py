@@ -452,6 +452,18 @@ class Places(Base):
         refusals.mark_sent(sd, ["req_1", "req_2"], now=NOW)
         self.assertNotIn("refusal digest", dict(self.texts(nah.gather(now=NOW + 7 * 86400, cfg=self.cfg, host="h"))))
 
+    def test_a_category_refused_again_is_as_old_as_the_day_it_counts(self):
+        sr = self.home / "sr"
+        (sr / ".git").mkdir(parents=True)
+        os.environ["CLAUDE_STATE_REPO"] = str(sr)
+        sd = state.state_dir()
+        for n in range(4):  # one a day, each listed the day it came
+            now = NOW + n * 86400
+            refusals.record(sd, "ab12", [{"ts": stamp(now - 60), "request_id": f"req_{n}", "category": "cyber"}])
+            os.utime(refusals.path_for(sd, "ab12"), (now, now))
+            items = nah.gather(now=now, cfg=self.cfg, host="h")
+        self.assertEqual([i["age_days"] for i in items if i["source"] == "refusal cyber"], [0])
+
     def test_another_machines_hook_errors_are_not_listed_here(self):
         sr = self.home / "sr"
         (sr / ".git").mkdir(parents=True)

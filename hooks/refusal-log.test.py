@@ -63,6 +63,15 @@ class Hook(unittest.TestCase):
                       agent_transcript_path=str(FIXTURE), hook_event_name="SubagentStop")
         self.assertEqual({(r["agent_id"], r["mode"]) for r in self.rows("s2abc")}, {("a9", "sub-agent")})
 
+    def test_an_error_is_traced_under_the_event_that_ran(self):
+        self.log.parent.mkdir(parents=True)
+        self.log.write_text("a file where the log directory goes")
+        self.run_hook(session_id="s5abc", agent_id="a9", agent_transcript_path=str(FIXTURE),
+                      hook_event_name="SubagentStop")
+        errors = [json.loads(line) for p in (self.log.parent / "hook-errors").rglob("*.jsonl")
+                  for line in p.read_text().splitlines()]
+        self.assertEqual([(e["hook"], e["event"]) for e in errors], [("refusal-log", "SubagentStop")])
+
     def test_silent_without_refusal_or_transcript(self):
         clean = self.home / "clean.jsonl"
         clean.write_text('{"type":"assistant","message":{"stop_reason":"end_turn","content":[]}}\n')

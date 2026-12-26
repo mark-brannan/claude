@@ -606,6 +606,8 @@ def reads_low(away):
     """`, reads low: <who>` when a figure in away is old or missing, else ""."""
     who = [f"{sid} {a.wrong}" for sid, a in sorted(away.items()) if a.wrong]
     return ", reads low: " + ", ".join(who) if who else ""
+
+
 REFUSED = {}  # transcript path -> ((mtime, size), its refusals): a pass rescans only what changed
 
 

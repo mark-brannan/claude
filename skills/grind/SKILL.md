@@ -559,10 +559,11 @@ log lines, each after its parent's id, and the tool's own `METER`, `WAITING`,
   here; neither is ever silent.
 
 - `REFUSAL <parent> <session> <category> <request>`: the API's safety classifier
-  refused a request in that driver. A cause of its own, never a stall or a
-  failure: log `refusal=<request> category=<category>` on the parent and relay
-  it in one line when the user is next here. Nothing retries, rewords or routes
-  around it; `refusal-digest` carries it to the week's report.
+  refused a request in that driver or one of its agents. A cause of its own,
+  never a stall or a failure: log `refusal=<request> category=<category>` on the
+  parent unless its log already names that request (a driver logs its agents'),
+  and relay it in one line when the user is next here. Nothing retries, rewords
+  or routes around it; `refusal-digest` carries it to the week's report.
 
 - `CAP`: `~/.claude/bin/work-item log <parent-id> stop=pr-cap` on each parent.
 

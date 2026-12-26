@@ -19,7 +19,7 @@ below it for the reader, not for the paste.
             needs-a-hand's reminder leave them out
   --json    the rows as JSON
 
-Exit 0, with or without refusals; 2 when the state repo cannot be found.
+Exit 0, with or without refusals.
 """
 import argparse
 import json
@@ -90,9 +90,6 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     sd = state.state_dir()
-    if not sd:
-        print("refusal-digest: no state repo found", file=sys.stderr)
-        return 2
     secs = a.days * 86400
     rows = refusals.recent(sd, secs) if a.all else refusals.unsent(sd, secs)
     if a.json:

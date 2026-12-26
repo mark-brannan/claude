@@ -403,14 +403,15 @@ def refusal_items(state_dir, now):
         usd = sum(r.get("cost_usd") or 0 for r in rs)
         text = (f"{len(rs)} API refusal(s), category {cat}, in the last day, {alone} with no one watching, "
                 f"${usd:.2f} refused; `refusal-digest` lists them")
-        out.append(item("refusals", f"refusal {cat}", text, key=cat, since=_epoch(rs[0].get("ts"))))
+        out.append(item("refusals", f"refusal {cat}", text, key=cat, since=_epoch(rs[0].get("ts")),
+                        dated=True))
     waiting = refusals.unsent(state_dir, now=now)
     oldest = _epoch(waiting[0].get("ts")) if waiting else None
     if oldest is not None and now - oldest >= REFUSAL_DIGEST_DAYS * 86400:
         out.append(item("refusals", "refusal digest",
                         f"{len(waiting)} API refusal(s) not yet reported, oldest {_day(oldest)}; paste "
                         f"`refusal-digest` into a report, then run `refusal-digest --sent`",
-                        key="digest", since=oldest))
+                        key="digest", since=oldest, dated=True))
     return out
 
 

@@ -49,13 +49,10 @@ still broken.
   uncommitted hand edits, an alert of any kind, a repo the list names but this
   machine has no clone of: judgment.
 
-- **A refusal** (the `refusals` items, API refusals by the safety classifier) is
-  neither, and never a failure to fix: nothing here retries, rewords or routes
-  around one. The day's count per category is a digest row, outcome
-  **recorded**. The digest item, due once the oldest unreported refusal is a
-  week old, is the user's click work: one `human-click` card holding
-  `refusal-digest`'s paste block, which the user sends and then marks with
-  `refusal-digest --sent`.
+- **A refusal** (the `refusals` items) is neither, and never fixed: nothing here
+  retries, rewords or routes around one. The day's count is a digest row,
+  outcome **recorded**; the weekly digest item is one `human-click` card holding
+  `refusal-digest`'s paste.
 
 Group items by cause before acting: ten lines from one job that all say a clone
 is behind are one cause.

@@ -24,11 +24,10 @@ sys.dont_write_bytecode = True
 import lib_state  # noqa: E402  (puts lib/ on sys.path)
 
 
-def main():
+def main(ev):
     import hookio
     import refusals
 
-    ev = lib_state.event()
     sid = str(ev.get("session_id") or "")
     agent = str(ev.get("agent_id") or "") if ev.get("agent_transcript_path") else ""
     path = str(ev.get("agent_transcript_path") or ev.get("transcript_path") or "")
@@ -44,4 +43,5 @@ def main():
 
 
 if __name__ == "__main__":
-    lib_state.run_hook("refusal-log", "Stop", main)
+    event = lib_state.event()
+    lib_state.run_hook("refusal-log", str(event.get("hook_event_name") or "Stop"), lambda: main(event))
