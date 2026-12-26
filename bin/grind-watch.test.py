@@ -834,6 +834,14 @@ class StuckTest(Base):
         self.assertEqual(self.lines(logged, at=2500, verdict="waiting", status=2400),
                          [closed, f"waits=WAITING since={self.OVER}"], "a second dialog is a second wait")
 
+    def test_a_dialog_with_no_time_in_the_registry_is_still_one_wait(self):
+        logged = f"2026-12-04T10:06:40Z 9a1b2c3d waits=WAITING since={self.OPENED}"
+        self.assertEqual(self.lines(logged, at=700, verdict="waiting"), [])
+
+    def test_a_relayed_driver_at_a_dialog_is_logged_beside_the_one_before_it(self):
+        relay = f"2026-12-04T10:01:00Z a driver_session={self.NEXT}"
+        self.assertEqual(self.lines(relay, at=400, verdict="waiting", status=300), [f"waits=WAITING since={self.OPENED}"])
+
     def test_a_blocked_job_logs_its_short_detail_with_no_secret_and_no_fact(self):
         job = {"state": "blocked", "updatedAt": "2026-12-04T10:05:00Z",
                "needs": "status=done? token ghp_" + "a1B2c3D4e5F6g7H8i9J0" + "k1L2m3N4o5P6q7R8 " + "word " * 40}

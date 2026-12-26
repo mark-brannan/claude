@@ -1279,8 +1279,8 @@ def stuck_lines(log, now, liveness=driver_liveness, job=driver_job, status_at=si
             j = job(sid)
             quiet = silent_driver(j, newest, now, idle)
             if seen == "waiting":
-                opened = status_at(sid) or next((utc(w[2]) for w in mine if w[1] == "WAITING"), None) or now
-                stuck = "WAITING", iso(opened), ""
+                began = status_at(sid) or next((utc(w[2]) for w in mine if w[1] == "WAITING"), None) or now
+                stuck = "WAITING", iso(began), ""
             elif quiet and (alive or quiet[0] in [w[1] for w in mine]):
                 since = utc(j.get("updatedAt")) if quiet[0] == "BLOCKED" else newest
                 stuck = quiet[0], iso(since), short_detail(j) if quiet[0] == "BLOCKED" else ""
