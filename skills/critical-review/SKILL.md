@@ -66,7 +66,10 @@ finding.
 rule states (a rendered line over 110 characters, a count of words or lines) is
 a nit, posted only in a review that also posts a `[blocker]` or a `[should]`. A
 review that needs nothing else substantive leaves it out, on a thread and in the
-summary. SHOULD is the BCP 14 key word here, not the `[should]` tag.
+summary. SHOULD is the BCP 14 key word here, not the `[should]` tag. A cap that
+a tool or service enforces, where going over fails or truncates (a spoken
+announcement's 200 characters, a comment's 65536), is not such a limit: going
+over it is a bug.
 
 **A changed rule leaves old lines behind.** Where the diff changes what a
 governing document requires, search the whole repo, not only the files it
