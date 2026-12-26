@@ -66,18 +66,26 @@ run() {  # run <cwd> [args...] -> sets OUT, RC; fresh state + notify log
 # so it runs with an empty window. Its stub touches $UP, and the case goes on
 # only once it has: npm is running, not merely spawned.
 UP="$WORK/npm-up"
-up() {
-  local n=0
-  while [ ! -e "$UP" ] && [ "$n" -lt 250 ]; do sleep 0.02; n=$((n + 1)); done
+await() {  # await <what> <command...> -> poll until it succeeds; a failed check after 5s
+  local what=$1 n=0
+  shift
+  until "$@"; do
+    [ "$n" -lt 250 ] || { bad "gave up after 5s waiting for $what"; return 1; }
+    sleep 0.02; n=$((n + 1))
+  done
 }
+up() { await "npm to start" test -e "$UP"; }
 run_held() { rm -f "$UP"; NPM_PUBLISH_BG_WAIT=0 run "$@"; [ "$RC" != 0 ] || up; }
+# A publish with an empty window, run from the current directory.
+no_wait() { NPM_PUBLISH_BG_WAIT=0 "$SCRIPT"; }
 
 pid_in() {  # pid_in <cwd> -> the pid the last publish there recorded
   cat "$NPM_PUBLISH_BG_STATE/$(cd "$1" && pwd | cksum | cut -d' ' -f1).pid" 2>/dev/null
 }
-gone() {  # gone <pid> -> return once it has exited, giving up after 5s
-  local n=0
-  while kill -0 "$1" 2>/dev/null && [ "$n" -lt 250 ]; do sleep 0.02; n=$((n + 1)); done
+exited() { ! kill -0 "$1" 2>/dev/null; }
+gone() {  # gone <pid> -> return once it has exited
+  [ -n "$1" ] || { bad "no pid recorded to wait for"; return 1; }
+  await "pid $1 to exit" exited "$1"
 }
 
 # --- an auth URL is pushed out of band, never returned on stdout ----------
@@ -199,7 +207,7 @@ mkdir -p "$WORK/pkg-race"
 RACE_OUT="$WORK/race-out"
 rm -rf "$RACE_OUT"; mkdir -p "$RACE_OUT"
 for i in $(seq 1 8); do
-  ( cd "$WORK/pkg-race" && NPM_PUBLISH_BG_WAIT=0 "$SCRIPT" >"$RACE_OUT/$i.out" 2>&1; echo $? >"$RACE_OUT/$i.rc" ) &
+  ( cd "$WORK/pkg-race" && no_wait >"$RACE_OUT/$i.out" 2>&1; echo $? >"$RACE_OUT/$i.rc" ) &
 done
 wait
 winners=$(grep -l '^0$' "$RACE_OUT"/*.rc 2>/dev/null | wc -l)
@@ -244,14 +252,14 @@ for impl in flock mkdir; do
   stub_npm ": >'$UP'; exec sleep 30"  # one process, as real npm is
   mkdir -p "$WORK/pkg-dead-$impl"
   rm -f "$UP"
-  ( cd "$WORK/pkg-dead-$impl" && NPM_PUBLISH_BG_WAIT=0 "$SCRIPT" >/dev/null 2>&1 )
+  ( cd "$WORK/pkg-dead-$impl" && no_wait >/dev/null 2>&1 )
   up
   holder=$(pid_in "$WORK/pkg-dead-$impl")
   kill -9 "$holder" 2>/dev/null
   gone "$holder"
   DEAD_OUT="$WORK/dead-$impl"; rm -rf "$DEAD_OUT"; mkdir -p "$DEAD_OUT"
   for i in $(seq 1 8); do
-    ( cd "$WORK/pkg-dead-$impl" && NPM_PUBLISH_BG_WAIT=0 "$SCRIPT" >/dev/null 2>&1; echo $? >"$DEAD_OUT/$i.rc" ) &
+    ( cd "$WORK/pkg-dead-$impl" && no_wait >/dev/null 2>&1; echo $? >"$DEAD_OUT/$i.rc" ) &
   done
   wait
   w=$(grep -l '^0$' "$DEAD_OUT"/*.rc 2>/dev/null | wc -l)
