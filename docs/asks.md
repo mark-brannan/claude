@@ -1,8 +1,10 @@
 # Asks: done is seen
 
-A first-pass design, not yet built. It covers one kind of request: something the
-user asked for whose result no session could witness before it ended. Its work
-item stays open until someone sees it met.
+A first-pass design, partly built: the `asks` tool and the workshop's preflight
+warning exist; the standing-orders line does not, nor does a repo tool that puts
+what it saw on the item. It covers one kind of request: something the user asked
+for whose result no session could witness before it ended. Its work item stays
+open until someone sees it met.
 
 It comes from one failure read back to its causes. A change answered a
 complaint, was checked as a template render, and was never run in the state the
