@@ -58,6 +58,7 @@ class CountingTest(unittest.TestCase):
                 ("a.py", "# odd\nx = (\n", ("code", 1, 1, 0)),  # not Python: only the plain comments
                 ("a.sh", "#!/bin/sh\n# note\necho '#'\n\n", ("code", 1, 2, 1)),
                 ("a.ts", "// a\n/* b\n c */\n/* d */ let x\nlet g = 'src/**/*.ts'\n{/* jsx */}\n/* e */ // f\n", ("code", 2, 5, 0)),
+                ("a.lua", "-- a\n--[[ b\nc ]]\nx = 1\n", ("code", 1, 3, 0)),  # its two openings share a prefix
                 ("a.css", "/* a */\na { b: c }\n", ("code", 1, 1, 0)),
                 ("test_a.py", "# note\n\nx = 1\n", ("test", 2, 0, 1)),
                 ("a.py", "x = 1", ("code", 1, 0, 0)), ("a.py", "", ("code", 0, 0, 0)),
