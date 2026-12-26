@@ -22,6 +22,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import hooktrace  # noqa: E402
 import needs_a_hand as nah  # noqa: E402
+import refusals  # noqa: E402
+import state  # noqa: E402
 
 GITENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
@@ -429,6 +431,38 @@ class Places(Base):
         self.assertIn(("hook clone-sync", "traced 2 swallowed error(s) in the last day; `self-check` shows them"), got)
         self.assertIn("hook (unnamed)", dict(got))
         self.assertFalse(any("ignore previous" in t for _, t in got))
+
+    def test_refusals_are_their_own_cause_and_the_digest_comes_weekly(self):
+        sr = self.home / "sr"
+        (sr / ".git").mkdir(parents=True)
+        os.environ["CLAUDE_STATE_REPO"] = str(sr)
+        sd = state.state_dir()
+        rows = [{"ts": stamp(NOW - 600), "request_id": "req_1", "category": "cryptanalysis", "mode": "sub-agent",
+                 "cost_usd": 0.25},
+                {"ts": stamp(NOW - 300), "request_id": "req_2", "category": "cryptanalysis", "mode": "interactive"}]
+        refusals.record(sd, "ab12", rows)
+        os.utime(refusals.path_for(sd, "ab12"), (NOW, NOW))  # written "now", in the test's clock
+        got = dict(self.texts(nah.gather(now=NOW, cfg=self.cfg, host="h")))
+        self.assertEqual(got.get("refusal cryptanalysis"), "2 API refusal(s), category cryptanalysis, in the last day, "
+                                                          "1 with no one watching, $0.25 refused; `refusal-digest` lists them")
+        self.assertNotIn("refusal digest", got)
+        later = dict(self.texts(nah.gather(now=NOW + 7 * 86400, cfg=self.cfg, host="h")))
+        self.assertNotIn("refusal cryptanalysis", later)
+        self.assertIn("2 API refusal(s) not yet reported", later.get("refusal digest", ""))
+        refusals.mark_sent(sd, ["req_1", "req_2"], now=NOW)
+        self.assertNotIn("refusal digest", dict(self.texts(nah.gather(now=NOW + 7 * 86400, cfg=self.cfg, host="h"))))
+
+    def test_a_category_refused_again_is_as_old_as_the_day_it_counts(self):
+        sr = self.home / "sr"
+        (sr / ".git").mkdir(parents=True)
+        os.environ["CLAUDE_STATE_REPO"] = str(sr)
+        sd = state.state_dir()
+        for n in range(4):  # one a day, each listed the day it came
+            now = NOW + n * 86400
+            refusals.record(sd, "ab12", [{"ts": stamp(now - 60), "request_id": f"req_{n}", "category": "cyber"}])
+            os.utime(refusals.path_for(sd, "ab12"), (now, now))
+            items = nah.gather(now=now, cfg=self.cfg, host="h")
+        self.assertEqual([i["age_days"] for i in items if i["source"] == "refusal cyber"], [0])
 
     def test_another_machines_hook_errors_are_not_listed_here(self):
         sr = self.home / "sr"

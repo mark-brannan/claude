@@ -63,6 +63,13 @@
 #                                old or more: a driver that does nothing and
 #                                says nothing. Each prints once per driver
 #                                session; a successor is read afresh.
+#   REFUSAL <parent> <session> <category> <request>
+#                                the API's safety classifier refused a request
+#                                in one of the parent's driver sessions, as
+#                                hooks/refusal-log.py logged it at a Stop
+#                                (metrics/refusals/, lib/refusals.py): a cause
+#                                of its own, never a stall or a failure. One a
+#                                refused request.
 #   WAITING | BLOCKED | IDLE <parent> <session> <n>m elsewhere [<detail>]
 #                                the same three for a driver this box knows
 #                                nothing of, off the line its own box logged
@@ -140,6 +147,13 @@
 #   on the parent, straight to origin (`work-item log --origin`), every
 #   limits.grind.spent_minutes and once more after the parent's status=done.
 #   A running total: the newest line is the session's figure, never a sum.
+#   REFUSAL <agent> <category> <request> <cut off>
+#                                a transcript under --agents holds an API
+#                                refusal (lib/refusals.py reads both forms);
+#                                <cut off> is the tool call it stopped, or
+#                                `reply`, cut at 60 characters. Read from the
+#                                transcript, so it prints while the agent
+#                                still runs; one a refused request.
 #
 # stopped is the stop check an admission agent and a worker make before they
 # start: `stopped: clock` at or past --clock, `stopped: <log line>` for the
@@ -258,6 +272,7 @@ try:
     import config  # noqa: E402
     import ids  # noqa: E402
     import lease as leaselib  # noqa: E402
+    import refusals  # noqa: E402
     import sidlive  # noqa: E402
     import state  # noqa: E402
     from status import FAIL, OK  # noqa: E402
@@ -593,21 +608,54 @@ def reads_low(away):
     return ", reads low: " + ", ".join(who) if who else ""
 
 
+REFUSED = {}  # transcript path -> ((mtime, size), its refusals): a pass rescans only what changed
+
+
+def refusals_in(path):
+    """The refusals in one transcript, read again only when it has changed."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return []
+    mark = (st.st_mtime_ns, st.st_size)
+    hit = REFUSED.get(path)
+    if hit and hit[0] == mark:
+        return hit[1]
+    try:
+        rows = refusals.scan(path, agent_id=os.path.basename(path)[:-len(".jsonl")])
+    except OSError:
+        rows = []
+    REFUSED[path] = (mark, rows)
+    return rows
+
+
+def driver_refusals(path, seen):
+    name = os.path.basename(path)[:-len(".jsonl")]
+    for r in refusals_in(path):
+        seen.say(f"REFUSAL {name} {r['category']} {r['request_id']} {r['cut_off'][:60]}".rstrip())
+
+
+def logged_refusals(sid):
+    sd = state.state_dir()
+    return refusals.logged(sd, sid) if sd else []
+
+
 def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop_usd=None, cost=None,
                job=driver_job, now=None, idle=30, meter_minutes=None, attribute=None, bands=None,
-               lease=parent_lease, since=0, here=transcripts_here, late=45):
+               lease=parent_lease, since=0, here=transcripts_here, late=45, refused=logged_refusals):
     """One pass over the parents: {parent id: (item path, its Seen)}. lease, given a
     parent id and whether to fetch, reads its lease on origin; liveness, this machine's registry, names
     WAITING only. attribute, given
     the drivers' sessions, returns (the batch's dollars, everyone's) for the METER line;
     bands, (target, margin) in dollars, adds the band those dollars stand in.
-    since, here and late are away_spend's, for the drivers on other boxes."""
+    since, here and late are away_spend's, for the drivers on other boxes.
+    refused, given a driver session, returns its logged refusals."""
     waits, sessions, logs = set(), set(), []
     fetched = False  # one origin fetch per pass; the lease reads after it share the tip
     now = time.time() if now is None else now
     sidlive.reread()  # sidlive caches the registry per process; each pass reads it fresh
     for parent, (path, seen) in parents.items():
-        done, sid, newest = False, "-", None
+        done, sid, newest, mine = False, "-", None, []
         logs.append(card_lines(path))
         for line, facts in logs[-1]:
             if not SPENT.match(facts) and not STUCK.match(facts):  # a watch or a job wrote it, not the driver
@@ -618,7 +666,11 @@ def batch_pass(parents, cap, liveness=driver_liveness, read_state=pr_state, stop
             m = DRIVER.search(facts)
             sid = m.group(1) if m else sid
             sessions.update([sid] if m else [])
+            mine += [sid] if m and sid not in mine else []
             waits.update(WAITS.findall(facts))
+        for s_ in mine:
+            for r in refused(s_):
+                seen.say(f"REFUSAL {parent} {s_} {r.get('category') or 'unknown'} {r.get('request_id')}")
         if done:
             continue
         j = job(sid) if sid != "-" else None
@@ -1210,6 +1262,7 @@ def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, re
     spent, given with parent, logs session's dollars on it, called when spent_due."""
     for d in dirs:
         for path in sorted(glob.glob(os.path.join(glob.escape(d), "**", "agent-*.jsonl"), recursive=True)):
+            driver_refusals(path, seen)
             try:
                 age = int((now - os.stat(path).st_mtime) // 60)
             except OSError:
