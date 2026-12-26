@@ -1676,3 +1676,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t180246z
 - The dashboard's no-scripts note is narrowed to: no network, and one inline script in the Backlog tab only Backlog questions show up to 900 characters instead of 260 Undo: revert the PR ([#752](https://github.com/mark-brannan/claude/pull/752))
+
+### 20261226t182203z
+- an assertion's label counts as a test name for the acceptance-row check Undo: split the sections into test methods ([#755](https://github.com/mark-brannan/claude/pull/755))
