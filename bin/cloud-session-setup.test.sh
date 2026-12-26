@@ -16,6 +16,9 @@ export HOME="$S/home"; mkdir -p "$HOME"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 unset CLAUDE_STATE_REPO CLAUDE_SEED_RELEASES_DIR CLAUDE_SEED YADM_DIR CLAUDE_CODE_REMOTE XDG_DATA_HOME
 mkdir -p "$S/bin"; printf '#!/bin/sh\nexit 0\n' >"$S/bin/claude"; chmod +x "$S/bin/claude"
+# Vale's download answers with other bytes, so its checksum refuses it.
+# shellcheck disable=SC2016  # expanded by the stub
+printf '#!/bin/sh\nwhile [ $# -gt 0 ]; do [ "$1" = -o ] && echo other >"$2"; shift; done\n' >"$S/bin/curl"; chmod +x "$S/bin/curl"
 export PATH="$S/bin:$PATH"
 
 gitq() { d=$1; shift; git -C "$d" -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false "$@" >/dev/null 2>&1; }
@@ -43,7 +46,8 @@ echo '{"local":true}' >"$HOME/.claude/settings.local.json"
 # --- cold install --------------------------------------------------------
 out=$(run)
 has "0 missing, 0 failed" "$out" "cold install"
-check "cold: complete" '[ "$(status .complete)" = true ]'
+has "vale-install: checksum mismatch" "$out" "a refused Vale is said"
+check "cold: complete, with Vale refused" '[ "$(status .complete)" = true ]'
 check "cold: sha is the claude seed" '[ "$(status .sha)" = "$(git -C "$SEED" rev-parse HEAD)" ]'
 check "cold: hooks is a symlink into current" \
   '[ "$(readlink "$HOME/.claude/hooks")" = "$HOME/.claude-config/current/hooks" ]'
