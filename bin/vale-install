@@ -1,0 +1,47 @@
+#!/bin/sh
+# vale-install -- put the pinned Vale on ~/.local/bin, checked against the
+# checksum below. Vale has no apt package; lib/wording.py runs it.
+#
+#   vale-install    install it, or do nothing when that version is there
+#
+# Exits 0 when the pinned version is in place, else 1 with the reason, and
+# what was there before is left as it was. cloud-session-setup.sh runs it on a
+# VM; on a real machine RUNBOOK "Set up a new machine" does.
+#
+# To move the pin: the version, and the four sums from the release's
+# vale_<version>_checksums.txt.
+set -u
+VERSION=3.33.1
+DEST="$HOME/.local/bin/vale"
+
+die() { echo "vale-install: $*" >&2; exit 1; }
+
+have() { [ -x "$DEST" ] && [ "$("$DEST" --version 2>/dev/null)" = "vale version $VERSION" ]; }
+have && exit 0
+
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64)              ASSET=Linux_64-bit SUM=72ea3b5b3fd73a06c036e30327feba0d0f90b76bb0921164be389f3feeea6bf1 ;;
+  Linux-aarch64|Linux-arm64) ASSET=Linux_arm64  SUM=5b1f5264c0062dbeda43b1e8ed05d7217089082c1789117652f5804775eb0e7b ;;
+  Darwin-x86_64)             ASSET=macOS_64-bit SUM=c82f9397090f03bb37576cca4230a83a993921df443622169518501cc5d83b4d ;;
+  Darwin-arm64)              ASSET=macOS_arm64  SUM=1fb26df729afdce1c932b22bcbaea08bedbec8d81d45dbf7760ffe371f8366c8 ;;
+  *) die "no pinned build for $(uname -s) $(uname -m)" ;;
+esac
+
+T=$(mktemp -d) || die "no temporary directory"
+trap 'rm -rf "$T"' EXIT
+URL="https://github.com/vale-cli/vale/releases/download/v$VERSION/vale_${VERSION}_$ASSET.tar.gz"
+curl -fsSL --connect-timeout 5 --max-time 30 -o "$T/vale.tar.gz" "$URL" || die "could not download $URL"
+if command -v sha256sum >/dev/null 2>&1; then
+  got=$(sha256sum "$T/vale.tar.gz")
+else
+  got=$(shasum -a 256 "$T/vale.tar.gz")
+fi
+[ "${got%% *}" = "$SUM" ] || die "checksum mismatch on $URL: ${got%% *}, not $SUM"
+
+mkdir -p "$T/out" "$HOME/.local/bin"
+tar xzf "$T/vale.tar.gz" -C "$T/out" vale || die "no vale in $URL"
+# renamed into place, so a session never runs half a binary
+cp "$T/out/vale" "$DEST.$$" && chmod 755 "$DEST.$$" && mv -f "$DEST.$$" "$DEST" ||
+  { rm -f "$DEST.$$"; die "could not write $DEST"; }
+have || die "$DEST does not answer as version $VERSION"
+echo "vale $VERSION installed at $DEST"

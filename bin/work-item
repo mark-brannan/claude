@@ -72,6 +72,10 @@
 # Liveness is the lease alone (§5): its holder holds while the lease is live
 # and is its, as this clone's copy of origin reads it, whatever the registry
 # here says; a lease that cannot be read keeps the hour's window.
+#
+# `create`, `ensure` and `brief` run lib/wording.py on the brief of an item
+# owned human-ruling, after it is written: matches go to stderr, and nothing
+# the check does changes the item or the exit code.
 # Python 3 stdlib only.
 import contextlib
 import os
@@ -757,6 +761,32 @@ def read_brief(arg):
     return brief
 
 
+def raw_brief(path):
+    """The Brief section's text as read_brief took it, less its `points:`."""
+    m = re.search(r"^## Brief[ \t]*\n(.*?)^## Log[ \t]*$", path.read_text(), re.M | re.S)
+    return re.sub(r"\Apoints:.*\n", "", m[1]).strip("\n") if m else ""
+
+
+def check_wording(it, before, after):
+    """Print lib/wording.py's matches in a request just written. The write has
+    landed and its locks are free, so whatever fails here is only named."""
+    try:
+        sys.stdout.flush()  # the id is out before anything that can be slow
+        import config
+        import wording
+        if not after or not config.get("wording.requests"):
+            return
+        sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+        sid = sid if re.fullmatch(r"[\w-]+", sid) else me()
+        found = wording.check_and_log(it.path.parent.parent, sid, "request", it.id, before, after)
+        if found:
+            sys.stderr.write(f"work-item: {it.id} is written. Wording matches in its brief, a report only; "
+                             f"rewrite with `work-item brief {it.id} -` where it reads better:\n"
+                             + "".join(f"  {ln}\n" for ln in wording.report(found)))
+    except Exception as e:  # noqa: BLE001 -- a wording check never fails a write
+        sys.stderr.write(f"work-item: wording not checked ({type(e).__name__}: {e})\n")
+
+
 def check_owner(o):
     if o not in OWNERS:
         die(f"owner is agent, human-ruling or human-click, got [{o}]")
@@ -875,15 +905,19 @@ def write_item(opt, brief, has_brief, title):
               + (f" home={opt['home']}" if opt["home"] else "") + "\n")
     if has_brief or opt["points"]:
         body += f"{now} {sid} briefed\n"
+    new = True
     try:
         with open(it.path, "x") as fh:
             fh.write(body)
     except FileExistsError:
         if not replayed(it.path, body, now):
             refuse(f"item {it.id} already exists: {it.path}")
+        new = False
     except OSError:
         refuse(f"could not write {it.path}")
     print(it.id)
+    if new and opt["owner"] == "human-ruling":
+        check_wording(it, None, brief)
 
 
 def main(argv):
@@ -923,8 +957,12 @@ def main(argv):
         sid = me()
         it.lock()
         f = it.facts()
+        before = raw_brief(it.path)
         it.write_brief(brief, points or f["points"])
         it.append(sid, "briefed")
+        it.unlock()
+        if f["owner"] == "human-ruling":
+            check_wording(it, before, brief)
     elif cmd == "log":
         if not args:
             die("log takes one or more words")

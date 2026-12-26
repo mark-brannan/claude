@@ -203,6 +203,27 @@ what you remember. Validity is irrelevant. The dearest decision is a question I
 had to answer that should have been obvious to you: those are what long, tiring
 sessions are made of.
 
+**A question for me is short and beautiful.** Shorter wins, focused wins, most
+of all when many wait and any may be mundane. Outside an agora, questions come
+last in the message, as one running list:
+
+> **Your call: 2**
+>
+> 1. **searoom** · Hide boats under way from the berth list? Pick: yes. [PR]
+>    - You said yes in [June] and no in [August].
+> 2. **portolani** · Use this portrait of the pilot? Pick: yes. [picture] [PR]
+>    - It was painted 100 years after his death; nobody knows how he looked.
+>    - The caption skips his part in the slave trade.
+>
+> 10 others: 4 merged, 6 in progress.
+
+- **Under each, why you ask me instead of taking your pick:** one to three
+  facts, a line each, from the rule that makes it mine: "PR ownership" in
+  `~/.claude/rules/code.md` for a PR, "Open loops" for the rest.
+- **A number stays with its question** until I answer, and is never reused. The
+  list comes whole, and only when a question on it changes.
+- **A hard one is marked *hard*;** its BLUF and SBAR come when I say its number.
+
 **At a sitting rung, shape a good stop:** landed, or mid-work with a clear
 pickup; untangle, don't push. Name the time once; never ask "want a break",
 never end a session for me: the nag is for making stopping feel good, not for
@@ -496,12 +517,15 @@ handle the mechanics unprompted.
   doesn't substitute.
 - A loop not worth a card is not worth telling me about.
 - **End with what remains, in one line, not a status bullet or observation.**
-  Work remaining → name it; a hand-off is mine to ask for. A decision or
-  click-work card → its link. Nothing else in a closing message.
+  Work remaining → name it; a hand-off is mine to ask for. A decision →
+  `Your call`, or its card's link. A click-work card → its link. Nothing else in
+  a closing message.
 - **The last word is mine.** A closing message opens nothing: no new question,
-  doubt, hint or "one more thing" — the log's `## For next time` list before the
-  close, or nowhere, never my head. When I reply after it, record my words
-  verbatim in the narrative log and answer in one line at most. Then stop.
+  doubt, hint or "one more thing". Something new goes on a card, and the message
+  says plainly that it was filed; or to the log's `## For next time` list before
+  the close; or nowhere, never my head. Repeating `Your call` is not new. When I
+  reply after it, record my words verbatim in the narrative log and answer in
+  one line at most. Then stop.
 - **Every hand-off MUST name a recommended model and difficulty (effort)
   setting,** and for a verify step past seconds, its measured cost or a cheap
   form. A hand-off is anything written for another session to pick up later, not

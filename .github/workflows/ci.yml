@@ -94,6 +94,9 @@ jobs:
           mkdir -p "$HOME/.claude/plugins"
           jq -n --arg p "$d" '{version:2,plugins:{"languette@languette":[{scope:"user",installPath:$p}]}}' \
             > "$HOME/.claude/plugins/installed_plugins.json"
+      # lib/wording.test.py runs config.json's rules in the pinned Vale.
+      # Cost per push: one 14 MB release download, about 2 s.
+      - run: bin/vale-install
       # Four at a time: one at a time the Python suites alone took 89s. Every
       # suite runs whatever fails, and bin/run-suites says how a red is named.
       - name: Test suites
