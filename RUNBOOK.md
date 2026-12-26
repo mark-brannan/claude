@@ -33,7 +33,7 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
   `~/.claude/bin/board-page ensure`; `stop` first after an update
 - Audit which pull requests needed you: `~/.claude/bin/board-page ensure`, then
   http://localhost:8741/attention
-- [See the board's cards](#see-the-boards-cards)
+- [See the backlog and what it would cost](#see-the-backlog-and-what-it-would-cost)
 - [Read the pickup list](#read-the-pickup-list)
 - [Bring the telemetry stack up or down](#bring-the-telemetry-stack-up-or-down)
 - Restore edits clone-sync replaced: the
@@ -610,18 +610,32 @@ another machine) shows as "not seen on this machine". Thresholds are in
 
 Verify: `cron-jobs status` shows `github-meter` at exit 0.
 
-## See the board's cards
+## See the backlog and what it would cost
 
-`cards-page` prints every board card as one dark HTML page, read live from the
-board: Agora queue (`human-ruling`) and Click work (`human-click`) as cards that
-show their question, what happens unanswered and their named links, in bands
-(now, waiting, parked); then Agent's work (`agent`) as a table by repo with each
-repo's cards folded. The dashboard's "Cards" tab is the same view as of its
-build.
+`backlog` prints what the agent's queue would cost now, without running a
+survey; `backlog page` prints the whole board as one dark HTML page. The
+dashboard's "Backlog" tab is the same page as of its build, and
+`http://localhost:8740/backlog` is it live.
 
 ```bash
-cards-page > "$TMPDIR/cards.html"    # --repo NAME keeps one repo; then open the file in a browser
+backlog                                  # --repo NAME keeps one repo
+backlog page > "$TMPDIR/backlog.html"    # then open the file in a browser
 ```
+
+The grades come from the last grind survey (`skills/grind/SKILL.md` §4), kept in
+the state repo's `state/global/backlog/`, one file per survey. For each card the
+latest survey that names it wins.
+
+| Column | Means |
+| -- | -- |
+| worker sessions | the survey's guess, split evenly over the cards it covers; a closed card takes its part with it |
+| cost | sessions times a low and a high rate per session, measured over 28 days; an unsized card counts at its own estimate |
+| no price | cards with neither a size nor an estimate |
+| changed since graded | cards whose log has a line newer than their grade |
+
+The page folds the same cards by grade, by repo and by parent. Below the cost it
+shows the Agora queue (`human-ruling`) and Click work (`human-click`) as cards
+with their question, what happens unanswered and their named links.
 
 Exit 1, and a note on the page, when the board could not be read.
 
