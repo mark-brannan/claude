@@ -27,7 +27,11 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 LIB = Path(__file__).resolve().parent / "state.py"
-sys.path.insert(0, str(LIB.parent))
+sys.path[:0] = [str(LIB.parent), str(LIB.parent.parent / "tests")]
+import compile_once  # noqa: E402
+
+TOOL = compile_once.stand_in(LIB)  # LookupTest runs the script itself
+WORK_ITEM = str(compile_once.stand_in(LIB.parent.parent / "bin" / "work-item"))
 # These are checked before $HOME; a machine that has one cannot exercise the
 # no-repo fallback.
 CLOUD = ("/home/user/claude_prompts_scratch", "/workspace/claude_prompts_scratch")
@@ -181,7 +185,7 @@ class LookupTest(Base):
         self.assertEqual(self.state.items_dir(), str(d))
         self.assertEqual(self.state.board_union(), "", "no store, no board")
         d.mkdir()
-        os.environ["WORK_ITEM_BIN"] = str(LIB.parent.parent / "bin" / "work-item")
+        os.environ["WORK_ITEM_BIN"] = WORK_ITEM
         (d / "1790000000aaaaaaaa.md").write_text(
             "# T\n\n## Brief\nOn `claude/x`.\n\n## Log\n2026-10-03T05:00:00Z 1d68120b status=open owner=agent "
             "repo=- parent=- model=- effort=-\n")
@@ -224,7 +228,7 @@ class ArchivableTest(Base):
         gate.chmod(0o755)
         self.SL = self.T / "sl-items"
         os.environ["WORK_ITEM_DIR"] = str(self.SL)
-        os.environ["WORK_ITEM_BIN"] = str(Path(__file__).resolve().parent.parent / "bin" / "work-item")
+        os.environ["WORK_ITEM_BIN"] = WORK_ITEM
         self.NOW = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     def slitem(self, id_, status, holder, log_time, brief):
@@ -666,8 +670,8 @@ class GitEventTest(Base):
 
 
 # --- through the command line, as the shell tools call it ---------------------
-def cli(*args, env=None, stdin=None, lib=LIB):
-    p = subprocess.run([sys.executable, str(lib), *args], capture_output=True, text=True, input=stdin,
+def cli(*args, env=None, stdin=None, tool=TOOL):
+    p = subprocess.run([sys.executable, str(tool), *args], capture_output=True, text=True, input=stdin,
                        env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1", **(env or {})})
     return p.returncode, p.stdout, p.stderr
 
@@ -734,7 +738,7 @@ class WorkRecordTest(Base):
 class StoreTest(Base):
     """The work-item store is the whole board: a kanban.md beside it is never
     opened, and an item's claim is its log's."""
-    WI = str(LIB.parent.parent / "bin" / "work-item")
+    WI = WORK_ITEM
 
     def setUp(self):
         super().setUp()
@@ -816,7 +820,7 @@ class StoreTest(Base):
         lib.mkdir()
         for f in ("state.py", "gitrun.py", "atomic.py", "jsonl.py", "config.py", "proccwd.py", "ids.py"):
             shutil.copy(LIB.parent / f, lib / f)
-        rc, _, err = cli("item_rows", lib=lib / "state.py",
+        rc, _, err = cli("item_rows", tool=lib / "state.py",
                          env={"WORK_ITEM_DIR": str(self.items), "WORK_ITEM_BIN": "", "HOOK_DIR": "", "HOME": "/nonexistent"})
         self.assertEqual((rc, err), (3, "BROKEN STORE -- work-item not found\n"))
 
@@ -894,6 +898,7 @@ class BranchBriefTest(Base):
     reports what git says. gh is stubbed (GH_MODE none, pr -> one open PR on
     `release`, fail), and git fails one count on demand, so the "git could
     not answer" branches are tested rather than asserted."""
+    pair = None  # new_repo's original, made by the first case that asks
 
     def setUp(self):
         super().setUp()
@@ -912,7 +917,19 @@ class BranchBriefTest(Base):
         return subprocess.run(["git", "-C", str(r), *args], check=True, capture_output=True, text=True).stdout.strip()
 
     def new_repo(self, name):
-        r = self.T / name
+        """A clone on `feat` and its bare remote, this case's own: a copy of
+        one pair that git made for the class."""
+        cls, r = type(self), self.T / name
+        if not cls.pair:
+            made = tempfile.TemporaryDirectory()
+            cls.addClassCleanup(made.cleanup)
+            cls.pair = self.make_pair(Path(made.name) / "repo")
+        for of in ("", ".git"):
+            shutil.copytree(f"{cls.pair}{of}", f"{r}{of}")
+        self.g(r, "remote", "set-url", "origin", f"{r}.git")
+        return r
+
+    def make_pair(self, r):
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", f"{r}.git"], check=True)
         subprocess.run(["git", "clone", "-q", f"{r}.git", str(r)], check=True, capture_output=True)
         for k, v in (("user.email", "t@e"), ("user.name", "T"), ("commit.gpgsign", "false")):
