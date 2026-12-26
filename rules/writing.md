@@ -34,7 +34,8 @@ dead weight, never for being long.
   the reader, as a sentence or a fragment, in under 110 characters once link
   syntax is stripped: that is where GitHub wraps on a laptop screen. Count it;
   source wrapped at 80 columns hides the length. To a reviewer the limit is a
-  SHOULD: a review that needs nothing else substantive leaves the finding out.
+  SHOULD: a review that needs nothing else substantive (no `[blocker]` or
+  `[should]`) leaves the finding out.
 - **The README says what a person decides or sets. The code header says how.**
   Flags, fields, env vars, edge cases, scar stories: header. Missing there? Add
   it there.
