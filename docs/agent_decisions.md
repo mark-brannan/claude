@@ -1703,3 +1703,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t201759z
 - claim-stamp: another machine's stamp keeps its 5-minute window, and past it the work item homed at the card says whether it holds Undo: use STALE_SECS there ([#765](https://github.com/mark-brannan/claude/pull/765))
+
+### 20261226t201803z
+- claim-stamp: refresh stays as a command with no caller Undo: delete it ([#765](https://github.com/mark-brannan/claude/pull/765))
