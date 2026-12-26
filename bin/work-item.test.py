@@ -6,6 +6,7 @@
 # session holds the item and allowed once the holder has gone quiet; cost
 # lines fold to a per-item total; points live on the brief. The steps share
 # one store and run in order, so they are numbered.
+import calendar
 import json
 import os
 import re
@@ -17,7 +18,11 @@ import time
 import unittest
 from pathlib import Path
 
-WI = Path(__file__).resolve().parent / "work-item"
+SCRIPT = Path(__file__).resolve().parent / "work-item"
+sys.path.insert(0, str(SCRIPT.parent.parent / "tests"))
+import compile_once  # noqa: E402
+
+WI = compile_once.stand_in(SCRIPT)  # WordingTest runs the script itself
 LINK = "https://github.com/mark-brannan/dotfiles/issues/510"
 A = "077c62eb-2979-4277-b798-0d0fd9e9bb8d"
 B = "9a1b2c3d-0000-0000-0000-000000000000"
@@ -35,8 +40,26 @@ def ok(sid, *args, stdin=None):
     return p.stdout.strip()
 
 
+def facts(item):
+    return dict(l.split("=", 1) for l in ok(A, "fold", item).splitlines())
+
+
 def fact(item, key):
-    return dict(l.split("=", 1) for l in ok(A, "fold", item).splitlines())[key]
+    return facts(item)[key]
+
+
+def minute_before(stamp):
+    t = calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t - 60))
+
+
+def aged(path):
+    """Date every log line of an item a minute earlier, as if that minute had
+    passed since: a test of what the clock does, with no sleep."""
+    was = path.read_text()
+    now = re.sub(r"(?m)^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ(?= )", lambda m: minute_before(m[0]), was)
+    assert now != was, f"{path} has no log line to date earlier"
+    path.write_text(now)
 
 
 class WorkItemTest(unittest.TestCase):
@@ -82,9 +105,10 @@ class WorkItemTest(unittest.TestCase):
                          "077c62eb status=open owner=agent repo=mark-brannan/dotfiles "
                          "parent=- model=sonnet effort=medium",
                          "the first log line is status=open with the facts")
-        self.assertEqual(fact(self.id, "status"), "open", "created in open")
-        self.assertEqual(fact(self.id, "points"), "3", "points come from the brief")
-        self.assertEqual(fact(self.id, "briefed"), "1", "a brief at create logs briefed")
+        f = facts(self.id)
+        self.assertEqual(f["status"], "open", "created in open")
+        self.assertEqual(f["points"], "3", "points come from the brief")
+        self.assertEqual(f["briefed"], "1", "a brief at create logs briefed")
         brief = self.lines()[self.lines().index("## Brief"):]
         self.assertEqual(brief[2], f"Measure growth per day. {LINK}", "the brief text is in the Brief section")
 
@@ -105,8 +129,8 @@ class WorkItemTest(unittest.TestCase):
         args = ("create", "--id", "1700000300077c62eb", "--points", "2",
                 "--brief", f"Replay me. {LINK}", "Replay")
         first = ok(A, *args)
+        aged(self.dir / f"{first}.md")  # the replay's clock has moved on; the id and content have not
         text = (self.dir / f"{first}.md").read_text()
-        time.sleep(1.1)  # the replay's clock has moved on; the id and content have not
         self.assertEqual(ok(A, *args), first, "a replayed create prints the same id")
         self.assertEqual((self.dir / f"{first}.md").read_text(), text, "a replay writes nothing")
         self.assertEqual(run(A, "create", "--id", first, "--brief", LINK, "Replay").returncode, 1,
@@ -164,8 +188,9 @@ class WorkItemTest(unittest.TestCase):
 
     def test_04_claim_is_held(self):
         ok(B, "claim", self.id)
-        self.assertEqual(fact(self.id, "status"), "claimed", "a ready item is claimed")
-        self.assertEqual(fact(self.id, "holder"), "9a1b2c3d", "the claimer holds it")
+        f = facts(self.id)
+        self.assertEqual(f["status"], "claimed", "a ready item is claimed")
+        self.assertEqual(f["holder"], "9a1b2c3d", "the claimer holds it")
         p = run(A, "claim", self.id)
         self.assertEqual(p.returncode, 1, "a claim is refused while held")
         self.assertIn("held by 9a1b2c3d", p.stderr, "the refusal names the holder")
@@ -177,12 +202,14 @@ class WorkItemTest(unittest.TestCase):
 
     def test_05_blocked_and_release(self):
         ok(B, "log", self.id, "status=blocked", "until=dotfiles#1")
-        self.assertEqual(fact(self.id, "holder"), "9a1b2c3d", "claimed -> blocked keeps the holder")
-        self.assertEqual(fact(self.id, "until"), "dotfiles#1", "until is a fact")
+        f = facts(self.id)
+        self.assertEqual(f["holder"], "9a1b2c3d", "claimed -> blocked keeps the holder")
+        self.assertEqual(f["until"], "dotfiles#1", "until is a fact")
         self.assertEqual(run(A, "claim", self.id).returncode, 1, "a blocked item is still held")
         ok(B, "release", self.id)
-        self.assertEqual(fact(self.id, "status"), "ready", "release hands it back ready")
-        self.assertEqual(fact(self.id, "holder"), "", "release clears the holder")
+        f = facts(self.id)
+        self.assertEqual(f["status"], "ready", "release hands it back ready")
+        self.assertEqual(f["holder"], "", "release clears the holder")
 
     def test_06_cost_and_close(self):
         ok(A, "claim", self.id)
@@ -196,11 +223,12 @@ class WorkItemTest(unittest.TestCase):
         # closed is the future sweep's; a work-item write refuses it, so the
         # state is seeded the way that sweep will leave it.
         self.seed(self.id, "2026-10-03T00:00:00Z 9a1b2c3d status=closed")
-        self.assertEqual(fact(self.id, "status"), "closed", "done -> closed")
-        self.assertEqual(fact(self.id, "cost_tokens"), "912340", "cost lines fold to a token total")
-        self.assertEqual(fact(self.id, "cost_usd"), "2", "cost lines fold to a dollar total")
-        self.assertEqual(fact(self.id, "costs"), "2", "every cost line counts")
-        self.assertEqual(fact(self.id, "home"), "mark-brannan/dotfiles#481", "home is a fact")
+        f = facts(self.id)
+        self.assertEqual(f["status"], "closed", "done -> closed")
+        self.assertEqual(f["cost_tokens"], "912340", "cost lines fold to a token total")
+        self.assertEqual(f["cost_usd"], "2", "cost lines fold to a dollar total")
+        self.assertEqual(f["costs"], "2", "every cost line counts")
+        self.assertEqual(f["home"], "mark-brannan/dotfiles#481", "home is a fact")
         self.assertEqual(run(A, "log", self.id, "status=ready").returncode, 1,
                          "closed -> ready is not a transition")
         ok(A, "claim", self.id)
@@ -214,8 +242,9 @@ class WorkItemTest(unittest.TestCase):
         self.seed(old, "2020-01-01T00:00:00Z 9a1b2c3d status=claimed")
         self.assertEqual(fact(old, "holder_stale"), "yes", "an old claim folds stale")
         ok(A, "claim", old)
-        self.assertEqual(fact(old, "holder"), "077c62eb", "a stale claim can be taken")
-        self.assertEqual(fact(old, "holder_stale"), "no", "a fresh claim is not stale")
+        f = facts(old)
+        self.assertEqual(f["holder"], "077c62eb", "a stale claim can be taken")
+        self.assertEqual(f["holder_stale"], "no", "a fresh claim is not stale")
 
     def test_07e_the_log_folds_by_timestamp_not_file_order(self):
         # A union merge puts the other machine's lines after ours, older or not.
@@ -228,11 +257,12 @@ class WorkItemTest(unittest.TestCase):
                      "2026-01-03T00:00:00Z 077c62eb model=opus\n"
                      "2026-01-02T00:00:00Z 9a1b2c3d status=claimed\n"
                      "2026-01-02T00:00:00Z 9a1b2c3d model=sonnet\n")
-        self.assertEqual(fact(it, "status"), "done", "the newest status wins, wherever it sits")
-        self.assertEqual(fact(it, "holder"), "", "an older claim is not a holder")
-        self.assertEqual(fact(it, "model"), "opus", "facts fold by time too")
-        self.assertEqual(fact(it, "created"), "2026-01-01T00:00:00Z")
-        self.assertEqual(fact(it, "updated"), "2026-01-03T00:00:00Z", "updated is the newest line")
+        f = facts(it)
+        self.assertEqual(f["status"], "done", "the newest status wins, wherever it sits")
+        self.assertEqual(f["holder"], "", "an older claim is not a holder")
+        self.assertEqual(f["model"], "opus", "facts fold by time too")
+        self.assertEqual(f["created"], "2026-01-01T00:00:00Z")
+        self.assertEqual(f["updated"], "2026-01-03T00:00:00Z", "updated is the newest line")
         with open(p, "a") as fh:
             fh.write("2026-01-03T00:00:00Z 9a1b2c3d status=ready\n")
         self.assertEqual(fact(it, "status"), "ready", "a tie keeps file order")
@@ -355,8 +385,9 @@ class WorkItemTest(unittest.TestCase):
 
     def test_08_brief(self):
         ok(A, "brief", self.id, f"Rewritten. {LINK}")
-        self.assertEqual(fact(self.id, "briefed"), "2", "a brief change logs briefed")
-        self.assertEqual(fact(self.id, "points"), "3", "a brief change keeps the points")
+        f = facts(self.id)
+        self.assertEqual(f["briefed"], "2", "a brief change logs briefed")
+        self.assertEqual(f["points"], "3", "a brief change keeps the points")
         self.assertEqual(sum("status=closed" in l for l in self.lines()), 1,
                          "a brief change keeps the log")
         self.assertEqual(run(A, "brief", self.id, "-", stdin="line one\n## Log\n").returncode, 2,
@@ -431,7 +462,7 @@ class WorkItemTest(unittest.TestCase):
     def test_10e_listing_scrub_covers_every_splitlines_break(self):
         from importlib.machinery import SourceFileLoader
         from importlib.util import module_from_spec, spec_from_loader
-        loader = SourceFileLoader("work_item", str(WI))
+        loader = SourceFileLoader("work_item", str(SCRIPT))
         wi = module_from_spec(spec_from_loader("work_item", loader))
         loader.exec_module(wi)
         for n in range(sys.maxunicode + 1):
@@ -592,6 +623,18 @@ class ChildLeaseTest(unittest.TestCase):
                             f"main:state/global/grind/queue/{item}/LEASE"], capture_output=True, text=True)
         return r.stdout if r.returncode == 0 else None
 
+    def age_lease(self, item):
+        """Date the item's lease on origin a minute earlier, and fetch it into
+        machine one: a minute gone since it was taken, with no sleep."""
+        holder, at = self.on_origin(item).split()
+        line = f"{holder} {minute_before(at)}\n"
+        subprocess.run(["git", "--git-dir", str(self.T / "origin.git"), "fast-import", "--quiet"], check=True,
+                       text=True, env=self.env["one"], input=(
+            "commit refs/heads/main\ncommitter t <t@t> 1700000000 +0000\ndata 4\nage\n\nfrom refs/heads/main^0\n"
+            f"M 100644 inline state/global/grind/queue/{item}/LEASE\ndata {len(line)}\n{line}\n"))
+        subprocess.run(["git", "fetch", "-q", "origin"], cwd=self.T / "one", env=self.env["one"], check=True)
+        self.assertEqual(line, self.on_origin(item))
+
     def test_01_claim_takes_the_lease(self):
         r = self.wi("one", A, "claim", self.CHILD)
         self.assertEqual(0, r.returncode, r.stderr)
@@ -608,12 +651,12 @@ class ChildLeaseTest(unittest.TestCase):
 
     def test_03_renew(self):
         self.assertIn("fresh:", self.wi("one", A, "renew", self.CHILD).stdout, "not due: nothing pushed")
+        self.age_lease(self.CHILD)
         before = self.on_origin(self.CHILD)
-        time.sleep(1.1)
         r = self.wi("one", A, "renew", self.CHILD, WORK_ITEM_RENEW_SECS="1")
         self.assertIn("renewed:", r.stdout, r.stderr)
         self.assertNotEqual(before, self.on_origin(self.CHILD), "the time moved")
-        time.sleep(1.1)
+        self.age_lease(self.CHILD)
         before = self.on_origin(self.CHILD)
         self.assertEqual(0, self.wi("one", A, "log", self.CHILD, "pr=o/r#1", WORK_ITEM_RENEW_SECS="1").returncode)
         self.assertNotEqual(before, self.on_origin(self.CHILD), "the holder's log renews a due lease")
@@ -686,8 +729,9 @@ class ChildLeaseTest(unittest.TestCase):
     def test_07e_a_logged_wait_is_no_sign_of_life(self):
         fold = lambda: dict(l.split("=", 1) for l in self.wi("one", A, "fold", self.OTHER).stdout.splitlines())  # noqa: E731
         self.assertEqual(0, self.wi("one", A, "claim", self.OTHER).returncode)
+        self.age_lease(self.OTHER)
+        aged(self.T / "items-one" / f"{self.OTHER}.md")
         lease, last = self.on_origin(self.OTHER), fold()["holder_last"]
-        time.sleep(1.1)
         r = self.wi("one", A, "log", "--origin", self.OTHER, "waits=WAITING since=2026-12-04T10:00:00Z",
                     WORK_ITEM_RENEW_SECS="0")
         self.assertIn("logged here only", r.stderr, "no such card on origin: the local line is the one a lease could ride")
@@ -767,7 +811,7 @@ print(json.dumps({"stdin.md": [hit] if at >= 0 else []}))
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.T = Path(t.name)
-        self.tool = WI
+        self.tool = SCRIPT
         self.vale = self.T / "home/.local/bin/vale"
         self.vale.parent.mkdir(parents=True)
         self.stub(self.STUB)
@@ -791,11 +835,11 @@ print(json.dumps({"stdin.md": [hit] if at >= 0 else []}))
 
     def copy(self):
         """The tool with its own lib/ and config.json, to change."""
-        root = WI.parent.parent
+        root = SCRIPT.parent.parent
         shutil.copytree(root / "lib", self.T / "layer/lib", ignore=shutil.ignore_patterns("*.test.py", "__pycache__"))
         (self.T / "layer/bin").mkdir()
         shutil.copy(root / "config.json", self.T / "layer")
-        self.tool = Path(shutil.copy(WI, self.T / "layer/bin"))
+        self.tool = Path(shutil.copy(SCRIPT, self.T / "layer/bin"))
         return self.T / "layer"
 
     def test_a_match_is_printed_and_the_item_is_written(self):

@@ -30,7 +30,7 @@ from unittest import mock
 sys.dont_write_bytecode = True  # no __pycache__ left beside the tools
 from prt_harness import (
     ACTIONS, BOT, CLAUDE, CLEAR, CONFIG, DEPENDABOT, HUMAN, OWNER, PRT, REPO, SID, UNJUDGED,
-    PrtBase, ci_runs, load_prt, node, page, run_prt,
+    PrtBase, ci_runs, load_prt, node, page, run_or_stub, run_prt,
 )
 
 
@@ -861,7 +861,7 @@ class PrtJudgeTest(PrtBase):
 
         def held():
             mod._board = None  # the cards are listed once per run, and each call here stands for a run
-            with mock.patch.dict(os.environ, {**self.env, **env}):
+            with mock.patch.dict(os.environ, {**self.env, **env}), mock.patch("subprocess.run", run_or_stub):
                 return any(mod.links(url, row) for row in mod.carded_urls())
 
         def step():

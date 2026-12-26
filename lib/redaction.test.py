@@ -2,10 +2,13 @@
 # Tests for lib/redaction.py. Run: python3 lib/redaction.test.py
 # Every secret is invented, and assembled here so no scanner reads one.
 import os
+import subprocess
 import sys
+import tempfile
 import time
 import unittest
 import warnings
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import redaction  # noqa: E402
@@ -69,6 +72,51 @@ class Redact(unittest.TestCase):
         for text in ("api_key_name = session-start-continuity-2", "AK" + "IAIOSFODNN7EXAMPLE"):
             with self.subTest(text):
                 self.assertEqual(redact(text), text)
+
+
+class OlderPython(unittest.TestCase):
+    """A Python before 3.11, faked by a tomllib that will not import. The worker
+    runs isolated (-I), so it never sees the fake."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.old, self.dirs = Path(tmp.name) / "old", Path(tmp.name) / "bin"
+        self.old.mkdir()
+        self.dirs.mkdir()
+        (self.old / "tomllib.py").write_text("raise ModuleNotFoundError('tomllib')\n")
+
+    def python(self, name, text=None):
+        path = self.dirs / name
+        if text is None:
+            path.symlink_to(sys.executable)
+        else:
+            path.write_text(text)
+            path.chmod(0o755)
+
+    def run_old(self, code):
+        env = dict(os.environ, PYTHONPATH=f"{self.old}{os.pathsep}{os.path.dirname(redaction.__file__)}",
+                   REDACTION_PYTHON_DIRS=str(self.dirs))
+        return subprocess.run([sys.executable, "-"], input=f"import redaction\nassert redaction.tomllib is None\n{code}",
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def test_a_newer_python_does_it_and_one_process_serves_every_text(self):
+        self.python("python3.98", "#!/bin/sh\nexit 1\n")  # the newest is broken: the next one is asked
+        self.python("python3.97")
+        self.python("python3.9", "#!/bin/sh\nexit 1\n")
+        texts = ["it is npm" + "_k3Zq9XvB7mWf2LrT8sNc4HpD6yGj1QaE5uRo\nand a second line", "", "caf\u00e9 \ud800", "x" * 300_000]
+        r = self.run_old(f"texts = {texts!r}\ngot = [redaction.redact(texts[0])]\npid = redaction._worker.pid\n"
+                         "got += map(redaction.redact, texts[1:])\nassert redaction._worker.pid == pid\n"
+                         "assert got[0] == 'it is [redacted]\\nand a second line', got[0]\nassert got[1:] == texts[1:]")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_with_none_newer_it_raises_and_never_hands_the_text_back(self):
+        self.python("python3.10")
+        self.python("python3.14-config")
+        r = self.run_old("try:\n    redaction.redact('a password: hunter22')\nexcept redaction.Unavailable as e:\n    print(e)")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("3.11", r.stdout)
+        self.assertNotIn("hunter22", r.stdout)
 
 
 class Rules(unittest.TestCase):
