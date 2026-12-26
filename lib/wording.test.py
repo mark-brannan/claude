@@ -16,6 +16,7 @@ from unittest import mock
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import config  # noqa: E402
+import hooktrace  # noqa: E402
 import wording  # noqa: E402
 
 
@@ -87,6 +88,13 @@ class Stubbed(unittest.TestCase):
         self.assertEqual(first["matches"], [{"rule": "ThisFollowedByVerb", "text": "This replaces"}])
         self.assertEqual((second["before"], second["after"], second["matches"]),
                          ("This replaces it.", "The plan replaces it.", []))
+
+    def test_a_check_that_did_not_run_is_traced_once_a_session(self):
+        self.log("Text.")
+        self.log("Text.")
+        row, = hooktrace.recent(self.home / "state")
+        self.assertEqual((row["hook"], row["session_id"]), ("wording", "abcd1234-0000"))
+        self.assertIn("not installed", row["error"])
 
     def test_every_failure_of_vale_is_an_error_in_the_log_and_no_match(self):
         real = config.get

@@ -15,7 +15,9 @@ session as the other metrics are, a text with no match included:
    "matches":[{"rule":"ThisFollowedByVerb","text":"This replaces"}]}
 
 `before` is the text this one replaced, null for a first version. A run that
-checked nothing has no matches and an `error`: "vale is not installed".
+checked nothing has no matches and an `error`: "vale is not installed". It
+prints nothing; the error is traced once a session (lib/hooktrace.py), where
+self-check and needs-a-hand show it.
 """
 import json
 import os
@@ -25,6 +27,7 @@ import subprocess
 import tempfile
 
 import config
+import hooktrace
 import state
 import when
 
@@ -127,5 +130,6 @@ def check_and_log(state_dir, sid, kind, ref, before, after):
         row["matches"] = check(after)
     except Exception as e:  # noqa: BLE001 -- any failure is a row, never the caller's
         row["error"] = str(e) if isinstance(e, Unchecked) else f"{type(e).__name__}: {e}"
+        hooktrace.trace("wording", "check", e, session_id=sid, once=True, state_dir=str(state_dir))
     state.append_row(os.path.join(str(state_dir), "metrics", "wording"), sid, row)
     return row["matches"]
