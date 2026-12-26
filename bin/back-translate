@@ -60,7 +60,7 @@ import when  # noqa: E402
 NAME = "back-translate"
 LIB = Path(__file__).resolve().parent.parent / "lib"
 PART = re.compile(r"«([^»]+)»|([^.«»\s]+)")
-FLAG = re.compile(r"^\W*FLAG\W+(\w+)\W*?:\s*(.+)$")
+FLAG = re.compile(r"^\W*FLAG\W+(\w+(?:[ -]\w+)*?)\W*?:\s*(.+)$")
 COUNT = re.compile(r"^\W*FLAGS\W+(\d+)\W*$")
 FILE = 40000  # characters: a longer file is not handed to the second reader whole
 # Both turn off what Claude Code does by itself after a refusal: another model, another try.
