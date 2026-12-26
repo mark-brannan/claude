@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # Tests for view_server.py. Run: python3 lib/view_server.test.py
+import http.client
 import os
 import socket
 import subprocess
@@ -100,20 +101,27 @@ class Served(unittest.TestCase):
         self.assertEqual(self.get(vs.HEALTH), (200, vs.SIGNATURE))
         self.assertEqual(self.get("/")[0], 200)
 
-    def test_cards_pass_the_repo_to_cards_page_and_refuse_a_bad_one(self):
-        tool = self.tmp / "cards-page"
-        tool.write_text("import sys\nprint('<p>cards ' + ' '.join(sys.argv[1:]) + '</p>')\n")
-        vs._cards_cache.clear()
-        with mock.patch.dict(os.environ, {"VIEW_SERVER_CARDS_PAGE": str(tool)}):
-            status, body = self.get("/cards?repo=mark-brannan/workshop&embed=1")
+    def test_backlog_passes_the_repo_on_and_refuse_a_bad_one(self):
+        tool = self.tmp / "backlog"
+        tool.write_text("import sys\nprint('<p>' + ' '.join(sys.argv[1:]) + '</p>')\n")
+        vs._backlog_cache.clear()
+        with mock.patch.dict(os.environ, {"VIEW_SERVER_BACKLOG": str(tool)}):
+            status, body = self.get("/backlog?repo=mark-brannan/workshop&embed=1")
         self.assertEqual(status, 200)
-        self.assertIn(b"--repo mark-brannan/workshop --fragment", body)
+        self.assertIn(b"page --repo mark-brannan/workshop --fragment", body)
         for bad in ("../x", "x;rm%20-rf"):
-            self.assertEqual(self.get(f"/cards?repo={bad}")[0], 400)
+            self.assertEqual(self.get(f"/backlog?repo={bad}")[0], 400)
 
-    def test_cards_without_the_tool_say_so_instead_of_failing(self):
-        vs._cards_cache.clear()
-        with mock.patch.dict(os.environ, {"VIEW_SERVER_CARDS_PAGE": str(self.tmp / "absent")}):
+    def test_the_old_address_redirects_with_its_query(self):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        c.request("GET", "/cards?repo=o/r&embed=1", headers={"Host": "localhost"})
+        r = c.getresponse()
+        self.assertEqual((r.status, r.headers["Location"]), (301, "/backlog?repo=o/r&embed=1"))
+        c.close()
+
+    def test_backlog_without_the_tool_say_so_instead_of_failing(self):
+        vs._backlog_cache.clear()
+        with mock.patch.dict(os.environ, {"VIEW_SERVER_BACKLOG": str(self.tmp / "absent")}):
             status, body = self.get("/cards")
         self.assertEqual(status, 200)
         self.assertIn(b"did not answer", body)

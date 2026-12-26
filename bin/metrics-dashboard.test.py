@@ -210,7 +210,7 @@ class RenderTest(DashboardFixture):
         self.assertIn('class="good"', md.delta(3, 1, "up"))
 
     def test_github_api_names_the_share_used_and_the_dear_caller(self):
-        panel = self.page.split('id="p-api"')[1].split('id="p-cards"')[0]
+        panel = self.page.split('id="p-api"')[1].split('id="p-backlog"')[0]
         self.assertIn("<b>90%</b><span>highest share of an hourly budget, 7d", panel)
         self.assertIn("<b>9%</b><span>spent by something not seen on this machine", panel)
         self.assertIn('<td>greedy-tool</td><td>agent App, GraphQL</td><td class="num">10</td><td class="num">5,300</td><td class="num">530.0</td>',
