@@ -125,7 +125,7 @@ random hex, no separator); never type, edit or reuse one, and the brief carries
 none. Nor does it carry the title: `work-item list` draws the card line as
 `**title**: brief`, the facts, then `id:`, so a new card reads like a migrated
 one, whose brief holds the whole line. Name a card by it in a hand-off — "card
-1790836842077c62eb" is enough for the next session. Add `blocked: <dependency>`
+179083684267be36257a62" is enough for the next session. Add `blocked: <dependency>`
 to the brief only when it is actually blocked. There is no list to place a card
 in and `work-item list` reads oldest first, so state urgency in the brief's own
 words; nothing ranks it.
