@@ -35,6 +35,12 @@ class Scan(unittest.TestCase):
         self.assertEqual((b["request_id"], b["form"], b["fallback_model"], b["cut_off"], b["cost_usd"]),
                          ("req_B", "fallback", "claude-opus-5-5", "retracted reply", None))
 
+    def test_a_token_in_a_cut_off_call_is_redacted_before_the_cut(self):
+        token = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+        call = refusals._call({"name": "Bash", "input": {"command": "x" * 70 + f" curl -H 'Authorization: token {token}'"}})
+        self.assertNotIn(token[:12], call)
+        self.assertTrue(call.startswith("Bash: "))
+
     def test_sub_agent_mode(self):
         self.assertEqual({r["mode"] for r in refusals.scan(FIXTURE, agent_id="agent-x")}, {"sub-agent"})
 

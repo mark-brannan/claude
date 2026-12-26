@@ -31,6 +31,8 @@ Row: {"ts", "session_id", "agent_id", "request_id", "form", "category",
 "model", "fallback_model", "cost_usd", "cut_off", "mode", "title", "item",
 "branch", "cwd"}.
   cut_off  the tool call the refusal stopped, "<tool>: <command or path>",
+           secret-shaped values redacted before it is cut (lib/redaction.py),
+           the tool name alone where redaction cannot load,
            "reply" when it stopped prose only, "retracted reply" for a
            fallback, whose reply is gone
   mode     "sub-agent", "headless" (claude -p, the SDK) or "interactive":
@@ -58,12 +60,29 @@ ITEM = re.compile(r"\bworker-start\b[^\n]*?--item[ =](\S+)")
 UNATTENDED = ("sub-agent", "headless")
 
 
+def _redact(text):
+    """text with secret-shaped values taken out (lib/redaction.py), before any
+    cut, so no half of a token survives; None when redaction cannot load."""
+    try:
+        from redaction import redact
+        return redact(text)
+    except Exception:  # noqa: BLE001 -- it needs Python 3.11+; the caller keeps less instead
+        return None
+
+
+def _cut(text):
+    return text if len(text) <= CUT else text[:CUT - 1] + "…"
+
+
 def _call(part):
+    """"<tool>: <what it was given>", redacted then cut; the tool name alone
+    when redaction cannot run."""
+    name = str(part.get("name") or "tool")
     inp = part.get("input") if isinstance(part.get("input"), dict) else {}
     what = next((str(inp[k]) for k in ("command", "file_path", "path", "pattern", "query", "url", "description", "prompt")
                  if inp.get(k)), "")
-    text = f"{part.get('name') or 'tool'}: {' '.join(what.split())}".rstrip(": ")
-    return text if len(text) <= CUT else text[:CUT - 1] + "…"
+    safe = _redact(" ".join(what.split()))
+    return _cut(f"{name}: {' '.join(safe.split())}".rstrip(": ")) if safe is not None else name
 
 
 def _agent_description(path):
@@ -164,7 +183,8 @@ def scan(path, agent_id=""):
             r["cut_off"] = "; ".join(calls) if calls else ("reply" if text else "nothing yet")
             msgs = usage.get(req) or {}
             r["cost_usd"] = round(price(msgs), 4) if msgs else None
-        r.update(agent_id=agent_id, mode=mode, title=meta["title"][:CUT], item=meta["item"])
+        title = _redact(meta["title"])
+        r.update(agent_id=agent_id, mode=mode, title=_cut(title) if title is not None else "", item=meta["item"])
         out.append(r)
     return out
 
