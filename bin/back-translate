@@ -1,0 +1,399 @@
+#!/usr/bin/env python3
+# back-translate -- say in words what a Lean statement or definition says, think
+# out loud about it, and flag where it may not say what was meant.
+#
+#   back-translate [-C <dir>] <Module:Name>... [--claim <file>] [--again]
+#                  [--keep <dir>] [--model <m>] [--effort <e>]
+#
+# <dir> is the folder with the lakefile (default: the cwd), any Lean 4 project
+# that `lake build` has built. A target is Refuto's: the module, a colon, the
+# full Lean name. Markdown for a PR body goes to stdout, one section a target.
+# --claim is a text file with the claim the Lean is meant to capture.
+#
+# Two fresh headless sessions a target, neither with a tool, a setting or the
+# repo, so nothing in the Lean can act:
+#   1. in words: reads what Lean elaborated, plus the source of every project
+#      definition it rests on, comments and docstrings taken out, so the
+#      author's intent cannot colour it
+#   2. out loud: reads that, the comments and the claim, and says what is
+#      noteworthy, right, wrong and worth pulling at, then the flags, sorted by
+#      the categories of Refuto's benchmark (https://github.com/pae-labs/Corrigenda)
+# Prompts: lib/back_translate.md. What Lean is asked: lib/back_translate.lean.
+#
+# Every reading is a row in <dir>/back-translation/<Name>.jsonl (--keep moves
+# the folder). Rows are only added, and every flag on every row is printed: one
+# from an earlier version of the Lean says so. Lean, comments and claim all
+# unchanged since the last row: that row is printed again, for nothing, unless
+# --again.
+#
+# A refusal (the API's safety classifier stopping a response) ends the whole
+# run: the session is stopped before Claude Code can ask again, its request id
+# is printed and logged (the state folder's metrics/refusals), and no target
+# after it is read. Never reworded, never retried.
+#
+# Caps: config.json limits.back_translate. Cost: a row a call in the state
+# folder's metrics/headless-runs/back-translate.jsonl.
+#
+# Exit 0 every target read, flags or none; 1 a target could not be read, each
+# named; 2 usage; 3 a refusal ended the run. BACK_TRANSLATE_CLAUDE names the
+# claude binary (tests). Deps: claude, and lake for the project. Python stdlib.
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import config  # noqa: E402
+import jsonl  # noqa: E402
+import state  # noqa: E402
+import when  # noqa: E402
+
+NAME = "back-translate"
+LIB = Path(__file__).resolve().parent.parent / "lib"
+PART = re.compile(r"«([^»]+)»|([^.«»\s]+)")
+FLAG = re.compile(r"^\W*FLAG\W+(\w+)\W*?:\s*(.+)$")
+COUNT = re.compile(r"^\W*FLAGS\W+(\d+)\W*$")
+FILE = 40000  # characters: a longer file is not handed to the second reader whole
+# Both turn off what Claude Code does by itself after a refusal: another model, another try.
+ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
+
+
+class Unread(Exception):
+    """This target got no reading; the text says why."""
+
+
+class Refused(Exception):
+    """The API refused; row is what is logged of it."""
+
+    def __init__(self, row):
+        super().__init__(row["request_id"])
+        self.row = row
+
+
+# ---------------------------------------------------------------- what Lean says
+def parts(name):
+    """The components of a Lean name: "A.«1.2».b" -> ["A", "1.2", "b"]."""
+    return [a or b for a, b in PART.findall(name)]
+
+
+def quoted(name):
+    return ".".join(p if re.fullmatch(r"[^\W\d][\w'!?]*", p) else f"«{p}»" for p in parts(name))
+
+
+def lake(root, *args, env=None, seconds=600):
+    try:
+        return subprocess.run(["lake", *args], cwd=root, capture_output=True, text=True, timeout=seconds,
+                              env={**os.environ, **(env or {})})
+    except OSError as e:
+        raise Unread(f"lake did not start: {e}") from e
+    except subprocess.TimeoutExpired as e:
+        raise Unread(f"lake {args[0]} ran past {seconds} s") from e
+
+
+def own_sources(root):
+    """The project's own source folders: those Lake names under root, less the packages it fetched."""
+    said = re.search(r"^LEAN_SRC_PATH=(.*)$", lake(root, "env").stdout, re.M)
+    under = [os.path.realpath(os.path.join(root, d)) for d in (said[1].split(os.pathsep) if said else []) if d]
+    return [d for d in under if (d + "/").startswith(root + "/") and "/.lake/" not in d[len(root):] + "/"]
+
+
+def read_lean(root, module, name):
+    """lib/back_translate.lean's answer for one declaration."""
+    built = lake(root, "build", "--no-build", f"+{quoted(module)}")
+    if built.returncode:
+        why = next((ln for ln in (built.stdout + built.stderr).splitlines() if ln.startswith("error:")), "error: lake failed")
+        raise Unread(f"{module} is not built as it stands ({why[7:]}); run `lake build` first")
+    with tempfile.TemporaryDirectory() as d:
+        script, out = Path(d) / "read.lean", Path(d) / "out.json"
+        script.write_text(f"import Lean\nimport {quoted(module)}\n" + (LIB / "back_translate.lean").read_text(encoding="utf-8"), encoding="utf-8")
+        p = lake(root, "env", "lean", str(script), env={
+            "BACK_TRANSLATE_DECL": "\n".join(parts(name)), "BACK_TRANSLATE_SRC": "\n".join(own_sources(root)),
+            "BACK_TRANSLATE_OUT": str(out)})
+        if not out.exists():
+            raise Unread("Lean could not read it: " + " ".join((p.stdout + p.stderr).split())[:300])
+        got = json.loads(out.read_text(encoding="utf-8"))
+    if "missing" in got:
+        raise Unread(f"no declaration {name} in {module}")
+    return got
+
+
+def uncommented(src):
+    """Lean source without its comments and docstrings; a `--` in a string stays."""
+    out, i, deep = [], 0, 0
+    while i < len(src):
+        two = src[i:i + 2]
+        if two == "/-":
+            deep, i = deep + 1, i + 2
+        elif deep and two == "-/":
+            deep, i = deep - 1, i + 2
+        elif deep:
+            i += 1
+        elif two == "--":
+            i = src.find("\n", i) if "\n" in src[i:] else len(src)
+        elif m := re.match(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'', src[i:], re.S) if src[i] in "\"'" else None:
+            out.append(m[0])
+            i += len(m[0])
+        else:
+            out.append(src[i])
+            i += 1
+    return "\n".join(ln.rstrip() for ln in "".join(out).splitlines() if ln.strip())
+
+
+def above(lines, first):
+    """The comment that touches a declaration from above: `--` lines, or one `/- -/` block."""
+    i = first - 1
+    if i and lines[i - 1].rstrip().endswith("-/"):
+        start = next((j for j in range(i - 1, -1, -1) if lines[j].lstrip().startswith("/-")), i)
+        return lines[start:i]
+    while i and lines[i - 1].lstrip().startswith("--"):
+        i -= 1
+    return lines[i:first - 1]
+
+
+def source(d, bare):
+    """A declaration's text in its file: bare of comments, or with the ones above it."""
+    if not (d["file"] and d["first"]):
+        return "(Lean generated it; no source)"
+    lines = Path(d["file"]).read_text(encoding="utf-8", errors="replace").splitlines()
+    text = lines[d["first"] - 1:d["last"]]
+    return uncommented("\n".join(text)) if bare else "\n".join(above(lines, d["first"]) + text)
+
+
+def heading(d):
+    """The comment a file opens with: often the paper or the problem it is from."""
+    m = re.search(r"/-.*?-/", whole(d), re.S)
+    return m[0][:4000] if m else "(none)"
+
+
+def whole(d):
+    return Path(d["file"]).read_text(encoding="utf-8", errors="replace") if d["file"] else ""
+
+
+def handed(got, bare):
+    """The Lean as a reader is handed it. A theorem's proof is left out of the bare one."""
+    t = got["target"]
+    told = [f"# The {t['kind']}\n{t['signature']}\n\nThe same with notation written out:\n{got['plain']}"]
+    if not bare or t["kind"] != "theorem":
+        told.append(f"# Its source\n{source(t, bare)}")
+    told += [f"# It rests on the {d['kind']} {d['name']}\n{d['signature']}\n\n{source(d, bare)}" for d in got["rests_on"]]
+    if got["hole_in_meaning"]:
+        told.append("# Lean says\nA definition above, or the statement itself, contains `sorry`: part of its meaning is not written yet.")
+    told.append("# Library names it uses, not shown\n" + (", ".join(got["library"]) or "(none)"))
+    return "\n\n".join(told)
+
+
+# ------------------------------------------------------------------- the readers
+def refusal(e):
+    """What is logged of a refusal, from one event of the stream; None for any other event."""
+    m = e.get("message") if isinstance(e.get("message"), dict) else {}
+    delta = (e.get("event") or {}).get("delta") or {} if isinstance(e.get("event"), dict) else {}
+    said = m if m.get("stop_reason") == "refusal" else delta if delta.get("stop_reason") == "refusal" else \
+        e if e.get("stop_reason") == "refusal" or str(e.get("subtype") or "").startswith("model_refusal") else None
+    if said is None:
+        return None
+    details = said.get("stop_details") or {}
+    return {"form": "fallback" if e.get("subtype") == "model_refusal_fallback" else "stopped",
+            "category": str(details.get("category") or e.get("api_refusal_category") or e.get("apiRefusalCategory") or "unknown"),
+            "model": str(m.get("model") or e.get("original_model") or e.get("originalModel") or "")}
+
+
+def ask(system, text, a, target):
+    """(the reply, its cost) from a fresh session with no tools. Refused at the
+    first sign of a refusal, with the session stopped; Unread for anything else."""
+    lim, session = config.get("limits.back_translate"), str(uuid.uuid4())
+    cmd = [os.environ.get("BACK_TRANSLATE_CLAUDE", "claude"), "-p", "--session-id", session, "--setting-sources", "",
+           "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1", "--model", a.model, "--effort", a.effort,
+           "--max-budget-usd", str(lim["usd_per_call"]), "--output-format", "stream-json",
+           "--include-partial-messages", "--verbose", "--system-prompt", system]
+    end, seen, request, tail = {}, None, "", ""
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryFile("w+", encoding="utf-8") as told, \
+            tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
+        told.write(text)
+        told.seek(0)
+        try:
+            p = subprocess.Popen(cmd, stdin=told, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
+                                 cwd=d, env={**os.environ, **ENV})
+        except OSError as e:
+            raise Unread(f"claude did not start: {e}") from e
+        clock = threading.Timer(lim["seconds_per_call"], p.kill)
+        clock.start()
+        try:
+            for e in jsonl.rows(p.stdout):
+                if not isinstance(e, dict):
+                    continue
+                request = str(e.get("request_id") or e.get("requestId") or request)
+                if e.get("type") == "result":
+                    end = e
+                # The id can come an event after the refusal; a second request never gets to start.
+                again = seen and (e.get("event") or {}).get("type") == "message_start"
+                seen = seen or refusal(e)
+                if seen and (request or again or end):
+                    p.kill()
+                    break
+        finally:
+            timed_out = not clock.is_alive()
+            clock.cancel()
+            p.stdout.close()
+            p.wait()
+        err.seek(0)
+        tail = " ".join(err.read().split())[-200:]
+    row = {"ts": when.stamp(), "what": NAME, "model": ",".join(end.get("modelUsage") or [a.model]),
+           "total_cost_usd": end.get("total_cost_usd"), "usage": end.get("usage"), "duration_ms": end.get("duration_ms"),
+           "outcome": "refusal" if seen else end.get("subtype") or ("timeout" if timed_out else f"exit {p.returncode}"), "target": target}
+    if seen:
+        seen = {**seen, "request_id": request or "unknown", "model": seen["model"] or a.model}
+        row.update(request_id=seen["request_id"], category=seen["category"])
+    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{NAME}.jsonl", row)
+    if seen:
+        # The shape hooks/refusal-log.py writes: these sessions run no hooks, so none logs it for them.
+        state.append_row(f"{state.state_dir()}/metrics/refusals", session, {
+            "ts": row["ts"], "session_id": session, **seen, "fallback_model": "", "branch": "", "cwd": a.root,
+            "cut_off": "reply", "cost_usd": row["total_cost_usd"], "agent_id": "", "mode": "headless",
+            "title": f"{NAME} {target}", "item": ""})
+        raise Refused(seen)
+    reply = str(end.get("result") or "").strip()
+    if end.get("is_error") or not reply:
+        raise Unread(f"no answer from the model: {reply or tail or row['outcome']}"[:300])
+    return reply, end.get("total_cost_usd") or 0.0
+
+
+def sorted_out(reply):
+    """(the prose, its flags, a note) from the second reader's reply. A flag
+    under a category the prompt does not name is kept under the word it came with."""
+    prose, flags, count, open_flag = [], [], None, False
+    for ln in reply.splitlines():
+        if m := COUNT.match(ln):
+            count, open_flag = int(m[1]), False
+        elif m := FLAG.match(ln):
+            flags.append({"kind": m[1], "why": m[2].strip()})
+            open_flag = True
+        elif open_flag and ln.strip():  # a flag that ran on to the next line
+            flags[-1]["why"] += " " + ln.strip()
+        else:
+            open_flag = False
+            prose.append(ln)
+    note = "" if count == len(flags) else \
+        f"The reader counted {'no total' if count is None else count} and {len(flags)} were read: its reply may be cut short."
+    return "\n".join(prose).strip(), flags, note
+
+
+def reading(got, target, claim, rows, sha, a):
+    prompts = re.split(r"^# (?:In words|Out loud)\n", (LIB / "back_translate.md").read_text(encoding="utf-8"), flags=re.M)
+    words, usd = ask(prompts[1].strip(), handed(got, True), a, target)
+    t = got["target"]
+    old = [f"- {f['kind']}: {f['why']}" for r in rows if r["sha"] != sha for f in r["flags"]]
+    file = whole(t)
+    around = f"# The whole file it is in\n{file}" if len(file) <= FILE else f"# The comment its file opens with\n{heading(t)}"
+    more = [f"# The first reader's words\n{words}", handed(got, False), around,
+            f"# The claim it is meant to capture\n{claim or '(none given; go by the comments)'}"]
+    if old:
+        more.append("# Flags raised on earlier versions\n" + "\n".join(old))
+    aloud, more_usd = ask(prompts[2].strip(), "\n\n".join(more), a, target)
+    prose, flags, note = sorted_out(aloud)
+    return {"ts": when.stamp(), "target": target, "sha": sha, "lean": t["signature"], "words": words, "aloud": prose,
+            "flags": flags, "note": note, "by": f"{a.model} {a.effort}", "usd": round(usd + more_usd, 4)}
+
+
+# --------------------------------------------------------------- what is printed
+def status(got):
+    t, axioms = got["target"], got["axioms"]
+    if t["kind"] == "theorem":
+        said = "stated, not proved yet (`sorry`)" if "sorryAx" in axioms else "proved"
+    else:
+        said = "its meaning has a hole (`sorry`)" if got["hole_in_meaning"] or "sorryAx" in axioms else ""
+    odd = [x for x in axioms if x not in ("propext", "Classical.choice", "Quot.sound", "sorryAx")]
+    return " · ".join(filter(None, [t["kind"], said, f"assumes {', '.join(f'`{x}`' for x in odd)}" if odd else ""]))
+
+
+def quote(text):
+    """A model's line inside the box: one line, so nothing in it can close the box."""
+    return " ".join(text.split())
+
+
+def section(got, rows, sha):
+    """One target's Markdown. Every flag of every row is in it."""
+    now, t = rows[-1], got["target"]
+    lean = t["signature"] if t["kind"] == "theorem" else source(t, False)
+    out = [f"## `{t['name']}`", status(got), f"````lean\n{lean}\n````", now["words"], "**Thinking out loud.** " + now["aloud"]]
+    flags = [(r, f) for r in reversed(rows) for f in r["flags"]]
+    if flags:
+        out.append("\n".join(["> [!CAUTION]", "> A reader's suspicions, not proofs. Each one stays here.", ">"] + [
+            f"> - **{quote(f['kind']).replace('_', ' ')}**: {quote(f['why'])}"
+            + ("" if r is now else f" _(raised {r['ts'][:10]}{', on an earlier version' if r['sha'] != sha else ', by an earlier reading'})_")
+            for r, f in flags]))
+    else:
+        out.append("No flags.")
+    if now["note"]:
+        out.append(now["note"])
+    if got["rests_on"]:
+        shown = "\n\n".join(source(d, False) for d in got["rests_on"])
+        out.append(f"<details><summary>The {len(got['rests_on'])} definitions it rests on</summary>\n\n````lean\n{shown}\n````\n\n</details>")
+    out.append(f"<sub>🤖 {now['by']} · {now['ts'][:10]} · ${now['usd']:.2f}</sub>")
+    return "\n\n".join(out)
+
+
+def stopped(r, target, left):
+    unread = ", ".join(f"`{x}`" for x in [target, *left])
+    return (f"## Stopped: the API refused\n\nThe safety classifier stopped the reading of `{target}` (category {r['category']}, "
+            f"request `{r['request_id']}`). It was not asked again. Not read: {unread}.")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="Say in words what Lean says, and flag where it may not be what was meant.")
+    ap.add_argument("targets", nargs="+", metavar="Module:Name")
+    ap.add_argument("-C", dest="root", default=".", help="the folder with the lakefile")
+    ap.add_argument("--claim", type=Path, help="a file with the claim the Lean is meant to capture")
+    ap.add_argument("--keep", type=Path, help="the folder readings are kept in (default <root>/back-translation)")
+    ap.add_argument("--again", action="store_true", help="read again though nothing changed")
+    ap.add_argument("--model", default="opus")
+    ap.add_argument("--effort", default="high")
+    a = ap.parse_args(argv)
+    root = os.path.realpath(a.root)
+    if not any(os.path.isfile(f"{root}/{f}") for f in ("lakefile.toml", "lakefile.lean")):
+        ap.error(f"no lakefile in {root}")
+    bad = [t for t in a.targets if not all(parts(x) for x in t.partition(":")[::2])]
+    if bad:
+        ap.error(f"a target is Module:Name, not {' '.join(bad)}")
+    if a.claim and len(a.targets) > 1:
+        ap.error("--claim goes with one target")
+    try:
+        claim = a.claim.read_text(encoding="utf-8").strip() if a.claim else ""
+    except OSError as e:
+        ap.error(str(e))
+    keep, missed = a.keep or Path(root) / "back-translation", 0
+    for i, target in enumerate(a.targets):
+        module, _, name = target.partition(":")
+        file = keep / (re.sub(r"[^\w.'-]", "_", ".".join(parts(name))) + ".jsonl")
+        try:
+            got = read_lean(root, module, name)
+            sha = hashlib.sha256("\n".join([handed(got, False), heading(got["target"]), claim]).encode()).hexdigest()[:16]
+            rows = [r for r in jsonl.read(file) if r["target"] == target] if file.exists() else []
+            if a.again or not rows or rows[-1]["sha"] != sha:
+                rows.append(reading(got, target, claim, rows, sha, a))
+                jsonl.append(str(file), rows[-1])
+            print(section(got, rows, sha) + "\n", flush=True)
+        except Refused as e:
+            print(stopped(e.row, target, a.targets[i + 1:]), flush=True)
+            print(f"{NAME}: refused, {e.row['category']}, {e.row['request_id']}: the run ends here", file=sys.stderr)
+            return 3
+        except Unread as e:
+            missed += 1
+            print(f"## `{name}`\n\nNot read: {e}\n", flush=True)
+            print(f"{NAME}: {target}: {e}", file=sys.stderr)
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except config.ConfigError as e:
+        sys.exit(f"{NAME}: {e}")
