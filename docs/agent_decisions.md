@@ -1655,3 +1655,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t162336z
 - driver-start --host pushes the parent's lease and claim from the calling box, in the new session's name, because git over SSH on a Mac cannot read origin; it does not reap the other box's finished sessions, allows --relay, and maps a --cwd under this home to the same place there. Undo: revert claude#746 ([#746](https://github.com/mark-brannan/claude/pull/746))
+
+### 20261226t171151z
+- The five-minute state-push job, not the driver's own watch, logs a grind driver that is WAITING, BLOCKED or IDLE on its plan's parent card, once per wait and once when it is over; only a driver whose process is on that box starts a wait; a blocked driver's detail is cut to 60 characters with secrets removed; state-push exits 3 when it pushed but that pass failed. Undo: revert #749 ([#749](https://github.com/mark-brannan/claude/pull/749))
