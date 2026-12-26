@@ -28,8 +28,8 @@
 #
 # A refusal (the API's safety classifier stopping a response) ends the whole
 # run: the session is stopped before Claude Code can ask again, its request id
-# is printed and logged (the state folder's metrics/refusals), and no target
-# after it is read. Never reworded, never retried.
+# is printed and logged (lib/refusals.py), and no target after it is read.
+# Never reworded, never retried.
 #
 # Caps: config.json limits.back_translate. Cost: a row a call in the state
 # folder's metrics/headless-runs/back-translate.jsonl.
@@ -54,6 +54,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import config  # noqa: E402
 import jsonl  # noqa: E402
+import refusals  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
 
@@ -254,11 +255,10 @@ def ask(system, text, a, target):
         row.update(request_id=seen["request_id"], category=seen["category"])
     jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{NAME}.jsonl", row)
     if seen:
-        # The shape hooks/refusal-log.py writes: these sessions run no hooks, so none logs it for them.
-        state.append_row(f"{state.state_dir()}/metrics/refusals", session, {
-            "ts": row["ts"], "session_id": session, **seen, "fallback_model": "", "branch": "", "cwd": a.root,
-            "cut_off": "reply", "cost_usd": row["total_cost_usd"], "agent_id": "", "mode": "headless",
-            "title": f"{NAME} {target}", "item": ""})
+        # These sessions run no hooks and leave no transcript, so hooks/refusal-log.py never sees them.
+        refusals.record(state.state_dir(), session, [{
+            "ts": row["ts"], **seen, "fallback_model": "", "branch": "", "cwd": a.root, "cut_off": "reply",
+            "cost_usd": row["total_cost_usd"], "agent_id": "", "mode": "headless", "title": f"{NAME} {target}", "item": ""}])
         raise Refused(seen)
     reply = str(end.get("result") or "").strip()
     if end.get("is_error") or not reply:
@@ -274,7 +274,7 @@ def sorted_out(reply):
         if m := COUNT.match(ln):
             count, open_flag = int(m[1]), False
         elif m := FLAG.match(ln):
-            flags.append({"kind": m[1], "why": m[2].strip()})
+            flags.append({"kind": re.sub(r"[ -]", "_", m[1]), "why": m[2].strip()})
             open_flag = True
         elif open_flag and ln.strip():  # a flag that ran on to the next line
             flags[-1]["why"] += " " + ln.strip()

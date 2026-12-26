@@ -103,6 +103,11 @@ class FlagsTest(unittest.TestCase):
         self.assertEqual(flags, [{"kind": "too_weak", "why": "no bound: none."}, {"kind": "false", "why": "at 0 it fails."}])
         self.assertEqual(note, "")
 
+    def test_a_category_written_as_words_is_the_same_one(self):
+        for said in ("too_weak", "too weak", "`too-weak`", "**too weak**"):
+            with self.subTest(said=said):
+                self.assertEqual(bt.sorted_out(f"FLAG {said}: hm\nFLAGS 1")[1:], ([{"kind": "too_weak", "why": "hm"}], ""))
+
     def test_a_category_nobody_named_is_kept(self):
         self.assertEqual(bt.sorted_out("FLAG odd_one: hm\nFLAGS 1")[1], [{"kind": "odd_one", "why": "hm"}])
 
