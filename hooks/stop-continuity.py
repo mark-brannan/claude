@@ -7,7 +7,7 @@ only fires when someone says "wrap up" loses every session that ends any
 other way, which on an ephemeral cloud container is most of them. So this
 runs unconditionally on Stop and needs nothing from the conversation.
 
-It writes six things, all derived from the transcript and from git:
+It writes seven things, all derived from the transcript and from git:
 (each <dir>/<id>.* below sits in <dir>/<first two of id>/; lib/state.py
 state_shard_path)
   metrics/sessions/<id>.json    cost and shape of the session
