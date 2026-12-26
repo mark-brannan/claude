@@ -1652,3 +1652,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t162330z
 - The spec row for the plan budget changes with the design doc's sentence, so the two do not disagree. Undo: revert the spec row ([#745](https://github.com/mark-brannan/claude/pull/745))
+
+### 20261226t162336z
+- driver-start --host pushes the parent's lease and claim from the calling box, in the new session's name, because git over SSH on a Mac cannot read origin; it does not reap the other box's finished sessions, allows --relay, and maps a --cwd under this home to the same place there. Undo: revert claude#746 ([#746](https://github.com/mark-brannan/claude/pull/746))
