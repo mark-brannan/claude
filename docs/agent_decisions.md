@@ -1682,3 +1682,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t183138z
 - Repos tab: a week over twice as tall as any other runs off the top of its chart, its total written there. Undo: drop cap in repo_figs. Repos tab: HTML files are not counted, as markup. Undo: add .html to LANGUAGES in lib/repo_size.py. Repos tab: the generated column counts all lines of generated program and markdown files, blank ones included. Undo: count non-blank in measure(). Repos tab: a clone whose main cannot be read gets a row saying so, like a missing clone. Undo: load_repo's return. Repos tab: figures are measured in metrics-db, not while the page is drawn. Undo: call repo_size.load from metrics-dashboard. ([#756](https://github.com/mark-brannan/claude/pull/756))
+
+### 20261226t192057z
+- npm-publish-bg tests: held-npm cases run with a 0 s wait window, not 1 s Undo: revert the PR ([#759](https://github.com/mark-brannan/claude/pull/759))
