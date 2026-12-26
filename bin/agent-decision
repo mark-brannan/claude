@@ -46,7 +46,7 @@
 #     under another login. The url is checked with gh and kept on the entry.
 #   - The call and its undo are read against the record by a headless model
 #     (JUDGE): the --said words first, then every issue the PR body names
-#     and the PR's touched docs/, rules/ and CLAUDE.md as they stand on the
+#     and the PR's touched docs/, rules/, CLAUDE.md and AGENTS.md as they stand on the
 #     base branch, text only (an image there is no record). A
 #     call that contradicts a sentence there is refused with the sentence
 #     quoted; the agent writes the Reversed line instead. This consistency check runs
@@ -124,7 +124,7 @@ CLAIM = re.compile(
 SAID = re.compile(r"https://github\.com/([^/\s]+/[^/\s]+)/(?:issues/(\d+)(?:#issuecomment-(\d+))?"
                   r"|pull/(\d+)#(?:issuecomment-(\d+)|discussion_r(\d+)|pullrequestreview-(\d+)))")
 SIGNED = "🤖"
-RECORD_PATHS = ("docs/", "rules/", "CLAUDE.md")
+RECORD_PATHS = ("docs/", "rules/", "CLAUDE.md", "AGENTS.md")
 RECORD_CAP = 120_000  # chars of the whole record handed to the consistency check; 340k chars cost $0.44 against the $0.25 budget
 ISSUE_CAP = 10  # issues read from one PR body
 JUDGE = ["claude", "-p", "--setting-sources", "", "--no-session-persistence", "--tools", "",

@@ -395,6 +395,7 @@ KINDS = ("values", "risk", "direction", "legal", "people")
 DOC = r"\.(md|mdx|txt|rst)$"
 DESK = (
     ("CLAUDE.md", r"(^|/)CLAUDE\.md$", True),
+    ("AGENTS.md", r"(^|/)AGENTS\.md$", True),
     ("rules/", r"^(\.claude/)?rules/.*" + DOC, True),
     ("docs/", r"^(\.claude/)?docs/.*" + DOC, True),
     ("curia", r"(^|/)curiae?/.*" + DOC, True),
