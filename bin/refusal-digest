@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""refusal-digest [--days N] [--all] [--sent] [--json]
+
+The API refusals no digest has reported yet (hooks/refusal-log.py,
+lib/refusals.py) as one list to paste into a false-positive report, so
+they are reported once a week, not one at a time; needs-a-hand says when
+the oldest has waited a week. No route sends one unattended: Claude Code's /feedback
+opens a consent dialog, and the API docs say to contact support with the
+request ID. So this prints; a person sends.
+
+The paste block holds only what a report needs: request id, category,
+model, time. What each refusal stopped, and in which run, is printed
+below it for the reader, not for the paste.
+
+  --days N  the window, default 30
+  --all     include refusals a digest was already marked sent for
+  --sent    after printing, mark the listed ones sent
+            (metrics/refusals/sent/<stamp>.json), so the next digest and
+            needs-a-hand's reminder leave them out
+  --json    the rows as JSON
+
+Exit 0, with or without refusals; 2 when the state repo cannot be found.
+"""
+import argparse
+import json
+import os
+import sys
+import time
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+try:
+    import refusals  # noqa: E402
+    import state  # noqa: E402
+    import when  # noqa: E402
+except ImportError as e:
+    sys.exit(f"refusal-digest: lib/ not usable: {e}")
+
+
+def short_time(ts):
+    try:
+        return time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(when.epoch(ts)))
+    except (ValueError, AttributeError, TypeError):
+        return str(ts or "?")
+
+
+def headline(rows, days):
+    if not rows:
+        return f"API refusals, last {days} days: none left to report"
+    by = {}
+    for r in rows:
+        by[r.get("category") or "unknown"] = by.get(r.get("category") or "unknown", 0) + 1
+    cats = ", ".join(f"{c} {n}" for c, n in sorted(by.items(), key=lambda kv: (-kv[1], kv[0])))
+    alone = sum(1 for r in rows if r.get("mode") in refusals.UNATTENDED)
+    usd = sum(r.get("cost_usd") or 0 for r in rows)
+    return (f"API refusals, last {days} days: {len(rows)} ({cats}), {alone} in runs with no one watching, "
+            f"${usd:.2f} in refused requests")
+
+
+def paste(rows):
+    lines = ["I believe these Claude API refusals were false positives (legitimate work).", ""]
+    for r in rows:
+        model = r.get("model") or "?"
+        if r.get("fallback_model"):
+            model += f" (fell back to {r['fallback_model']})"
+        lines.append(f"- {r.get('request_id')}  {r.get('category') or 'unknown'}  {model}  {short_time(r.get('ts'))}")
+    return lines
+
+
+def context(rows):
+    out = []
+    for r in rows:
+        run = r.get("title") or r.get("branch") or r.get("cwd") or "?"
+        if r.get("item"):
+            run += f" [{r['item']}]"
+        who = r.get("mode") or "?"
+        if r.get("agent_id"):
+            who += f" {r['agent_id']}"
+        out.append(f"  {r.get('request_id')}  {who}  {run}  stopped: {r.get('cut_off') or '?'}")
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="refusal-digest", description=__doc__.strip().split("\n\n")[1],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--days", type=int, default=30)
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--sent", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+    sd = state.state_dir()
+    if not sd:
+        print("refusal-digest: no state repo found", file=sys.stderr)
+        return 2
+    secs = a.days * 86400
+    rows = refusals.recent(sd, secs) if a.all else refusals.unsent(sd, secs)
+    if a.json:
+        print(json.dumps(rows, indent=1, ensure_ascii=False))
+    else:
+        print(headline(rows, a.days))
+        if rows:
+            print("\nTo paste into the report (support, with the request ids; or /feedback in one session):\n")
+            print("\n".join("  " + ln if ln else "" for ln in paste(rows)))
+            print("\nFor you, not the paste: what each stopped, and where\n")
+            print("\n".join(context(rows)))
+    if a.sent and rows:
+        path = refusals.mark_sent(sd, [r.get("request_id") for r in rows])
+        print(f"\nmarked {len(rows)} sent: {path}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

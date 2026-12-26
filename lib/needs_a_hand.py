@@ -15,6 +15,11 @@ below reads one of those places and turns what it finds into items:
   hooks    hooks that traced a swallowed error in the last day (lib/hooktrace.py)
   dialogs  permission dialogs that sat over 5 minutes (DIALOG_FLOOR) with nobody
            answering in the last day, one item per cause (lib/stalls.py)
+  refusals API refusals (lib/refusals.py), a cause of their own, never a
+           failure: one item per category in the last day, saying how many
+           had no one watching and what the refused requests cost; and one
+           when the oldest refusal no digest has reported is a week old
+           (REFUSAL_DIGEST_DAYS), to paste `refusal-digest` into a report
   state    rescue/* branches in the state repo's clone
   clones   refs/clone-sync/* backups and stashes in config's clone_sync.clones
   github   (opt-in: network) failing workflows on each listed repo's default
@@ -50,6 +55,7 @@ import config
 import gitrun
 import hooktrace
 import lock
+import refusals
 import stalls
 import state
 import when
@@ -61,6 +67,7 @@ BRIDGE_QUIET = 15 * 60    # seconds without a bridge run before it counts as gon
 LINES_PER_JOB = 20        # exit-10 causes listed per job before one "and N more"
 HOOK_WINDOW = 86400
 DIALOG_FLOOR = 5 * 60     # seconds a permission dialog may sit unanswered
+REFUSAL_DIGEST_DAYS = 7   # days the oldest unreported refusal waits before the digest is due
 DIALOG_SECS = 3           # seconds the transcript join may take
 GH_TIMEOUT = 30           # seconds per gh call
 GH_WORKERS = 6
@@ -377,6 +384,29 @@ def dialog_items(state_dir, now):
     return out
 
 
+# ------------------------------------------------------------------- refusals
+def refusal_items(state_dir, now):
+    """One item per category refused in the last day, then the digest when due."""
+    by = {}
+    for r in refusals.recent(state_dir, HOOK_WINDOW, now=now):
+        by.setdefault(str(r.get("category") or "unknown"), []).append(r)
+    out = []
+    for cat, rs in sorted(by.items()):
+        alone = sum(1 for r in rs if r.get("mode") in refusals.UNATTENDED)
+        usd = sum(r.get("cost_usd") or 0 for r in rs)
+        text = (f"{len(rs)} API refusal(s), category {cat}, in the last day, {alone} with no one watching, "
+                f"${usd:.2f} refused; `refusal-digest` lists them")
+        out.append(item("refusals", f"refusal {cat}", text, key=cat, since=_epoch(rs[0].get("ts"))))
+    waiting = refusals.unsent(state_dir, now=now)
+    oldest = _epoch(waiting[0].get("ts")) if waiting else None
+    if oldest is not None and now - oldest >= REFUSAL_DIGEST_DAYS * 86400:
+        out.append(item("refusals", "refusal digest",
+                        f"{len(waiting)} API refusal(s) not yet reported, oldest {_day(oldest)}; paste "
+                        f"`refusal-digest` into a report, then run `refusal-digest --sent`",
+                        key="digest", since=oldest))
+    return out
+
+
 # ------------------------------------------------------------------- state repo
 def _refs(repo, *args, gt=GIT_TIMEOUT):
     """[(refname, commit epoch)] from for-each-ref."""
@@ -581,10 +611,11 @@ def collect(home=None, now=None, github=False, run=gh, cfg=None, host=None, gt=G
     gt bounds each local git call, in seconds."""
     home = home or os.path.expanduser("~")
     now = time.time() if now is None else now
-    ran = {"jobs", "hooks", "dialogs", "state", "clones"}
+    ran = {"jobs", "hooks", "dialogs", "refusals", "state", "clones"}
     found = (_guard(lambda: job_items(home, now, host), "jobs", "jobs")
              + _guard(lambda: hook_items(state.state_dir(), now), "hooks", "hook errors")
              + _guard(lambda: dialog_items(state.state_dir(), now), "dialogs", "permission dialogs")
+             + _guard(lambda: refusal_items(state.state_dir(), now), "refusals", "API refusals")
              + _guard(lambda: state_items(state.state_repo(), gt), "state", "state repo")
              + _guard(lambda: clone_items(home, cfg, gt), "clones", "clone backups"))
     if github:

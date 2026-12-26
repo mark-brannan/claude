@@ -43,10 +43,19 @@ still broken.
 - **Toil** — how to make it right is clear and belongs to an agent: a job that
   fails on a bug in its own script, a rescue branch that merges cleanly, a
   workflow that failed once on a flake.
+
 - **Judgment** — whose edit is this, is this work wanted, how severe is a
   security alert, anything about people, money or direction. A clone's
   uncommitted hand edits, an alert of any kind, a repo the list names but this
   machine has no clone of: judgment.
+
+- **A refusal** (the `refusals` items, API refusals by the safety classifier) is
+  neither, and never a failure to fix: nothing here retries, rewords or routes
+  around one. The day's count per category is a digest row, outcome
+  **recorded**. The digest item, due once the oldest unreported refusal is a
+  week old, is the user's click work: one `human-click` card holding
+  `refusal-digest`'s paste block, which the user sends and then marks with
+  `refusal-digest --sent`.
 
 Group items by cause before acting: ten lines from one job that all say a clone
 is behind are one cause.
@@ -105,5 +114,6 @@ the top:
 | 1 d | github owner/repo: open security alerts: 2 dependabot | waiting on the user | card link |
 
 Outcomes: **fixed**, **carded**, **waiting on the user** (a card already sat
-with them), **still broken** (no fix inside the boundary and no card written,
-with why). Nothing else after the table.
+with them), **recorded** (a refusal, counted and left), **still broken** (no fix
+inside the boundary and no card written, with why). Nothing else after the
+table.

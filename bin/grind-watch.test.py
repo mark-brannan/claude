@@ -110,7 +110,7 @@ class Base(unittest.TestCase):
         return out.getvalue().splitlines()
 
     def batch(self, paths, cap=0, live=None, states=None, stop_usd=None, costs=None, jobs=None, at=None, idle=30,
-              meter=None, leases=None, **kw):
+              meter=None, leases=None, refused=None, **kw):
         """One pass by a watch armed afresh: each parent's seen file is read anew.
         live is the registry's verdict per session, leases the lease per parent;
         every driver's transcripts are here unless here says otherwise."""
@@ -126,7 +126,7 @@ class Base(unittest.TestCase):
                                                cost=lambda sid: (costs or {}).get(sid),
                                                job=lambda sid: (jobs or {}).get(sid), now=at or self.now, idle=idle,
                                                meter_minutes=meter, lease=lambda p, f=True: (leases or {}).get(p, "live"),
-                                               **kw))
+                                               refused=lambda sid: (refused or {}).get(sid, []), **kw))
 
     def agent(self, name, records, age_minutes, raw=""):
         path = self.agents / "workflows" / "wf_1" / f"agent-{name}.jsonl"
@@ -140,6 +140,12 @@ class Base(unittest.TestCase):
 
 
 class BatchTest(Base):
+    def test_a_driver_refusal_is_its_own_line_once(self):
+        paths = {P1: self.item(P1, "2026-12-04T10:00:01Z aaaaaaaa driver_session=s1")}
+        refused = {"s1": [{"request_id": "req_R", "category": "cryptanalysis"}]}
+        self.assertEqual(self.batch(paths, refused=refused), [f"REFUSAL {P1} s1 cryptanalysis req_R"])
+        self.assertEqual(self.batch(paths, refused=refused), [])
+
     def test_event_lines_print_with_their_parent_and_the_brief_is_never_read(self):
         stall = "2026-12-04T10:22:00Z bbbbbbbb stall=child 3, EnterWorktree"
         denied = "2026-12-04T10:21:00Z bbbbbbbb child=2 outcome=denied pr=o/r#12 [Undermining Oversight] text"
@@ -320,6 +326,15 @@ class BatchTest(Base):
 
 
 class DriverTest(Base):
+    def test_a_refused_request_is_its_own_line_once(self):
+        refused = {"type": "assistant", "requestId": "req_R", "timestamp": "2026-12-26T16:44:25Z",
+                   "message": {"stop_reason": "refusal", "model": "claude-opus-5-6",
+                               "stop_details": {"category": "cryptanalysis"},
+                               "content": [{"type": "tool_use", "id": "r", "name": "Bash", "input": {"command": "cat x"}}]}}
+        self.agent("w1", [PROMPT, refused, result("r")], 0)
+        self.assertEqual(self.driver(), ["REFUSAL agent-w1 cryptanalysis req_R Bash: cat x"])
+        self.assertEqual(self.driver(), [])
+
     def test_a_call_with_no_result_past_the_window_is_a_stall(self):
         self.agent("hung", [PROMPT, use("e", "EnterWorktree", path="/x/y")], 6)
         self.agent("fresh", [PROMPT, use("g", "EnterWorktree", path="/x/z")], 1)
