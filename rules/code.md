@@ -9,7 +9,7 @@ paths:
 # Code
 
 Loads when Claude works with source files. Personal conventions only —
-project-specific facts belong in that project's own CLAUDE.md.
+project-specific facts belong in that project's own AGENTS.md.
 
 ## Git
 

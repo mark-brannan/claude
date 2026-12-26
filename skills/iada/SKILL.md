@@ -97,4 +97,4 @@ Firmware with no external consumer, dotfiles, formal specifications, and one-off
 scripts have no top two layers worth the ceremony. Do not invoke it there.
 Projects that publish something others store (a data package, a plugin's paths,
 a service's URLs) are where it earns its keep; those projects may point at this
-skill with one line in their CLAUDE.md.
+skill with one line in their AGENTS.md.
