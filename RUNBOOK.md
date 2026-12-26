@@ -613,8 +613,8 @@ Verify: `cron-jobs status` shows `github-meter` at exit 0.
 ## See the backlog and what it would cost
 
 `backlog` prints what the agent's queue would cost now, without running a
-survey; `backlog page` prints the whole board as one dark HTML page. The
-dashboard's "Backlog" tab is the same page as of its build, and
+survey; `backlog page` prints the whole board as one HTML page. The dashboard's
+"Backlog" tab is the same page as of its build, and
 `http://localhost:8740/backlog` is it live.
 
 ```bash
@@ -633,9 +633,9 @@ latest survey that names it wins.
 | no price | cards with neither a size nor an estimate |
 | changed since graded | cards whose log has a line newer than their grade |
 
-The page folds the same cards by grade, by repo and by parent. Below the cost it
-shows the Agora queue (`human-ruling`) and Click work (`human-click`) as cards
-with their question, what happens unanswered and their named links.
+The page opens on the grind backlog and what is blocked on you, cards and open
+issues and pull requests together; click any number for its list, and a row to
+read it. `/` searches, `j` and `k` move, and the address keeps the filters.
 
 Exit 1, and a note on the page, when the board could not be read.
 
