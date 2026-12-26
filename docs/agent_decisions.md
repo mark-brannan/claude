@@ -1637,3 +1637,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t085902z
 - rules/code.md: new Project instructions section; line 12 and the .claude/ import path follow from it; no subdirectory clause ([#738](https://github.com/mark-brannan/claude/pull/738))
+
+### 20261226t112231z
+- a reviewer leaves a length-limit finding out unless the review also posts a blocker or a should; a review of nits alone leaves it out Undo: 'also posts a [blocker] or a [should]' becomes 'also posts another finding' ([#739](https://github.com/mark-brannan/claude/pull/739))
