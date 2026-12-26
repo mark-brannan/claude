@@ -521,9 +521,11 @@ handle the mechanics unprompted.
   `Your call`, or its card's link. A click-work card → its link. Nothing else in
   a closing message.
 - **The last word is mine.** A closing message opens nothing: no new question,
-  doubt, hint or "one more thing" — the log's `## For next time` list before the
-  close, or nowhere, never my head. When I reply after it, record my words
-  verbatim in the narrative log and answer in one line at most. Then stop.
+  doubt, hint or "one more thing". Something new goes on a card, and the message
+  says plainly that it was filed; or to the log's `## For next time` list before
+  the close; or nowhere, never my head. Repeating `Your call` is not new. When I
+  reply after it, record my words verbatim in the narrative log and answer in
+  one line at most. Then stop.
 - **Every hand-off MUST name a recommended model and difficulty (effort)
   setting,** and for a verify step past seconds, its measured cost or a cheap
   form. A hand-off is anything written for another session to pick up later, not
