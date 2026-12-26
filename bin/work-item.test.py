@@ -48,14 +48,16 @@ def fact(item, key):
     return facts(item)[key]
 
 
+def minute_before(stamp):
+    t = calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ"))
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t - 60))
+
+
 def aged(path):
     """Date every log line of an item a minute earlier, as if that minute had
     passed since: a test of what the clock does, with no sleep."""
-    def back(m):
-        t = calendar.timegm(time.strptime(m[0], "%Y-%m-%dT%H:%M:%SZ"))
-        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t - 60))
     was = path.read_text()
-    now = re.sub(r"(?m)^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ(?= )", back, was)
+    now = re.sub(r"(?m)^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ(?= )", lambda m: minute_before(m[0]), was)
     assert now != was, f"{path} has no log line to date earlier"
     path.write_text(now)
 
@@ -625,9 +627,7 @@ class ChildLeaseTest(unittest.TestCase):
         """Date the item's lease on origin a minute earlier, and fetch it into
         machine one: a minute gone since it was taken, with no sleep."""
         holder, at = self.on_origin(item).split()
-        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(
-            calendar.timegm(time.strptime(at, "%Y-%m-%dT%H:%M:%SZ")) - 60))
-        line = f"{holder} {at}\n"
+        line = f"{holder} {minute_before(at)}\n"
         subprocess.run(["git", "--git-dir", str(self.T / "origin.git"), "fast-import", "--quiet"], check=True,
                        text=True, env=self.env["one"], input=(
             "commit refs/heads/main\ncommitter t <t@t> 1700000000 +0000\ndata 4\nage\n\nfrom refs/heads/main^0\n"
