@@ -277,6 +277,28 @@ class Pulls(unittest.TestCase):
                          ({"reviewThreads": thread("why?", OWNER)}, True)):
             self.assertEqual(cli.finished(pull(**kw)), want, kw)
 
+    def test_a_refused_check_run_keeps_the_rest_of_the_answer(self):
+        path = ["search", "nodes", 0, "commits", "nodes", 0, "commit", "statusCheckRollup", "contexts", "nodes", 0]
+        refused = {"type": "FORBIDDEN", "path": path, "message": "Resource not accessible by personal access token"}
+
+        def answer(rc, *errors, data={"search": 1}):
+            out = json.dumps({"data": data, "errors": list(errors)}).encode()
+            return mock.patch.object(cli.subprocess, "run", lambda *a, **k: cli.subprocess.CompletedProcess(a, rc, out, b""))
+        with answer(1, refused, refused):
+            self.assertEqual(cli.graphql("q"), {"search": 1})
+        for errors in ((refused, {"type": "NOT_FOUND", "path": path, "message": "gone"}),
+                       ({**refused, "path": ["search"]},), ({**refused, "path": path[:-3]},), ()):
+            with answer(1, *errors), self.assertRaisesRegex(RuntimeError, "refused a GraphQL read: "):
+                cli.graphql("q")
+
+    def test_a_refused_check_is_never_read_as_passed(self):
+        def head(state, *nodes):
+            return pull(commits={"nodes": [{"commit": {"statusCheckRollup": {"state": state, "contexts": {"nodes": list(nodes)}}}}]})
+        guard = {"name": "mixed-loops", "conclusion": "FAILURE"}
+        self.assertEqual(cli.checks(head("SUCCESS", None, guard))[1:], ([guard], 1))
+        self.assertTrue(cli.finished(head("FAILURE", guard)))
+        self.assertFalse(cli.finished(head("FAILURE", guard, None)))
+
     def test_releases_and_bumps_need_no_model(self):
         self.assertEqual(cli.fixed_row(pull(headRefName="release-please--x"))["label"], "release")
         self.assertEqual(cli.fixed_row(pull(author={"login": "dependabot"}))["attention"], 0)

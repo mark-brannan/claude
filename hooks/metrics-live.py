@@ -618,7 +618,6 @@ class Hook:
         deadline = time.monotonic() + max(self.k.nag_lock_wait_ms, 0) / 1000
         while not state.state_lock(d):
             if time.monotonic() >= deadline:
-                trace("nag_lock", Failed(f"held past {self.k.nag_lock_wait_ms} ms; running unlocked"))
                 return False
             time.sleep(0.05)
         return True
@@ -626,8 +625,11 @@ class Hook:
     def save_nag(self):
         # Under the lock engine() took before the read. A run that waited it
         # out and went on without it still never blocks: a lock held by a
-        # concurrent invocation of this same session skips this write.
+        # concurrent invocation of this same session skips this write, and that
+        # skip is traced. One whose holder has since finished saves over the
+        # holder's write from an unlocked read, untraced.
         if not self.nag_locked and not state.state_lock(f"{self.live}/{self.sid}.lock"):
+            trace("nag_lock", Failed(f"held past {self.k.nag_lock_wait_ms} ms; this run's nag state was not saved"))
             return
         try:
             os.makedirs(os.path.dirname(self.nagf), exist_ok=True)

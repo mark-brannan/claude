@@ -85,12 +85,18 @@ Before writing one, look for a card already covering it, once for `id` and once
 for each of `ids`; a hit on any of them covers the item:
 
 ```sh
-~/.claude/bin/work-item list --all | grep -F 'needs-a-hand:<id>'
+~/.claude/bin/work-item list | grep -F 'needs-a-hand:<id>'
 ```
 
-and read the board for the same cause in other words. A hit gets no second card;
-it is "carded" in the digest, with that card's link. A security alert's card
-lives in the state repo and carries counts only: no package, path, rule or
+That lists open cards. A finished one covers nothing, since the fault is back or
+its fix did not hold: write a new card that links it (`list --all` finds it).
+The exception is a card the user closed as not planned (`reason=not-planned`),
+or a `human-ruling` card whose `done` evidence is the user's word to leave it;
+that choice still covers the item.
+
+Also read the board for the same cause in other words. A hit gets no second
+card; it is "carded" in the digest, with that card's link. A security alert's
+card lives in the state repo and carries counts only: no package, path, rule or
 secret type.
 
 ## 5. Digest
