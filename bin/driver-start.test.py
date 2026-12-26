@@ -289,10 +289,11 @@ class DriverStart(unittest.TestCase):
         home.mkdir()
         self.on_far(PARENT, HOME=str(home))
         (self.far / "it's here").mkdir()
-        r = self.on_far("--cwd", str(home / "it's here"), PARENT, HOME=str(home))
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertEqual(Path(str(self.claude_log) + ".far.pwd").read_text().splitlines()[-1],
-                         str((self.far / "it's here").resolve()))
+        for cwd in (str(home / "it's here"), "~/it's here"):
+            r = self.on_far("--cwd", cwd, PARENT, HOME=str(home))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(Path(str(self.claude_log) + ".far.pwd").read_text().splitlines()[-1],
+                             str((self.far / "it's here").resolve()))
         self.assertEqual(self.on_far("--cwd", "/no/such", PARENT).returncode, 2)
 
     def test_host_refusals_start_and_claim_nothing(self):

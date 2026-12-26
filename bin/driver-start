@@ -65,9 +65,10 @@
 # its state repo checkout). Refused (exit 1), with nothing started or claimed,
 # when the box cannot be reached, its state repo has no such parent yet, its
 # bin/dispatch-room finds no room, or it is logged out as above. There the
-# first turn is always read before the claim. Its finished sessions are not
-# reaped: a Mac's service exits with its last session, and one started over
-# SSH is logged out. The box's name is printed, never logged on the parent.
+# first turn is read, for up to --wait seconds, before the claim. Its finished
+# sessions are not reaped: a Mac's service exits with its last session, and one
+# started over SSH is logged out. The box's name is printed, never logged on
+# the parent.
 #
 # The name, <name>, is "Driver <parent-id>: <slug> <date>", so the session list
 # says what the batch is about: <slug> is --about (what scoping planned, in
@@ -466,6 +467,7 @@ def host_cwd(item, cwd):
             "from here and pulled there" % (HOST, item, last_line(r.stderr) or "work-item failed"))
     home = os.path.expanduser("~")
     if cwd:
+        cwd = os.path.abspath(os.path.expanduser(cwd))
         cwd = "~/" + os.path.relpath(cwd, home) if (cwd + "/").startswith(home + "/") else cwd
         if on_box(["test", "-d", cwd]).returncode:
             die("no such directory on %s: %s" % (HOST, cwd), 2)
