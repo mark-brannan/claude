@@ -1,5 +1,5 @@
 """Take secret-shaped values out of text a hook is about to store or send.
-Imported, never run directly; stdlib only.
+Imported, stdlib only; run directly only by itself, as filter_elsewhere() says.
 
 The patterns are gitleaks' own rule file, unmodified, in gitleaks/ beside
 this. To update it, copy config/gitleaks.toml from a newer release over it,
@@ -8,17 +8,26 @@ set the version below, and run redaction.test.py.
 The Python home for this filter; hooks/session-metrics.jq has its own for
 what jq writes. Redact the whole text before cutting it to length: a cut can
 drop the line a pattern knows a secret by and leave the secret.
+
+Reading the rules takes Python 3.11. On an older one redact() has a newer
+python3.x on the machine do it, and raises Unavailable when there is none:
+the caller then keeps its record without the text.
 """
 import functools
+import glob
+import json
 import math
 import os
 import re
+import select
+import subprocess
+import sys
 from collections import Counter
 
 try:
     import tomllib
-except ModuleNotFoundError:  # not SystemExit: the Stop hook passes over that without a trace
-    raise ImportError("redaction: reading the gitleaks rules needs Python 3.11 or later") from None
+except ModuleNotFoundError:
+    tomllib = None
 
 RULES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gitleaks", "gitleaks.toml")
 RULES_VERSION = "v8.30.1"
@@ -99,7 +108,69 @@ def allowed(allow, secret, m):
             or any(w in secret.lower() for w in allow.get("stopwords", ())))
 
 
+class Unavailable(Exception):
+    """No Python on this machine can read the rules, so the text is not safe to keep."""
+
+
+# Where installers put a python3.x: cron and ssh have a PATH without these.
+PYTHON_DIRS = ("~/.local/bin", "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin",
+               "/Library/Frameworks/Python.framework/Versions/*/bin", "~/.local/share/uv/python/*/bin")
+ANSWER_SECS = 30
+_worker = None
+
+
+def newer_pythons():
+    """Every python3.x from 3.11 up on PATH and in PYTHON_DIRS, newest first.
+    REDACTION_PYTHON_DIRS, for the tests, is looked in instead of both."""
+    dirs = os.environ.get("REDACTION_PYTHON_DIRS")
+    dirs = [*os.environ.get("PATH", "").split(os.pathsep), *PYTHON_DIRS] if dirs is None else dirs.split(os.pathsep)
+    found = {}
+    for d in filter(None, dirs):
+        for path in glob.glob(os.path.join(os.path.expanduser(d), "python3.*")):
+            m = re.fullmatch(r"python3\.(\d+)", os.path.basename(path))
+            if m and int(m[1]) >= 11 and os.access(path, os.X_OK):
+                found.setdefault(path, int(m[1]))
+    return sorted(found, key=found.get, reverse=True)
+
+
+def ask(worker, text):
+    """The worker's answer for one text; None when it gave none."""
+    try:
+        worker.stdin.write(json.dumps(text).encode() + b"\n")
+        worker.stdin.flush()
+        if select.select([worker.stdout], [], [], ANSWER_SECS)[0]:
+            return json.loads(worker.stdout.readline())
+    except (OSError, ValueError):
+        pass
+    worker.kill()
+    worker.wait()
+    return None
+
+
+def filter_elsewhere(text):
+    """redact(text), done by this file running under a newer Python. That one is
+    kept for the next text and ends when this process closes its stdin."""
+    global _worker
+    if _worker and _worker.poll() is None:
+        got = ask(_worker, text)
+        if got is not None:
+            return got
+    for python in newer_pythons():
+        try:
+            _worker = subprocess.Popen([python, "-IB", os.path.abspath(__file__)], stdin=subprocess.PIPE,
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        except OSError:
+            continue
+        got = ask(_worker, text)
+        if got is not None:
+            return got
+    raise Unavailable("text left out: taking secrets out of it needs Python 3.11 or later, this is "
+                      f"{sys.version_info[0]}.{sys.version_info[1]}, and no newer python3.x that works was found")
+
+
 def redact(text):
+    if tomllib is None:
+        return filter_elsewhere(text)
     for rx, rep in EXTRA:
         text = rx.sub(rep, text)
     rules, shared = load()
@@ -120,3 +191,10 @@ def redact(text):
 
         text = compiled(rule["regex"]).sub(swap, text)
     return text
+
+
+if __name__ == "__main__":
+    if tomllib is None:  # never look for a third
+        sys.exit("redaction: needs Python 3.11 or later")
+    for line in sys.stdin.buffer:
+        print(json.dumps(redact(json.loads(line))), flush=True)

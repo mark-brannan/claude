@@ -106,6 +106,16 @@ class Case(unittest.TestCase):
         return [json.loads(ln) for ln in self.log.read_text().splitlines()] if self.log.exists() else []
 
 
+class NoFilter(Case):
+    def test_with_no_python_to_redact_with_nothing_is_sent_or_stored_and_it_is_traced(self):
+        self.write(says("hello"), user("a prompt of mine"))
+        with mock.patch.object(fs, "redact", side_effect=RuntimeError("text left out")):
+            self.assertEqual(self.run_it(), 0)
+            self.run_it()
+        self.assertEqual((self.calls(), self.rows()), ([], []))
+        self.assertEqual([r["error"] for r in self.rows("hook-errors")], ["RuntimeError: text left out"])
+
+
 class Extraction(Case):
     def test_a_prompt_with_and_without_an_enqueue(self):
         got = self.found(enqueue("add a chart"), user("add a chart"), says("Here is a table."), user("I asked for a chart"),
