@@ -709,7 +709,7 @@ def pull_request(cfg, wt, outdir, branch, sha, got, checked, read_back, private,
         raise Pushed(url, f"gh pr create: {err}") from err
     if p.returncode:
         raise Pushed(url, f"gh pr create: {' '.join(p.stderr.split())[-200:]}")
-    return p.stdout.strip().splitlines()[-1], []
+    return (p.stdout.strip().splitlines() or [url])[-1], []
 
 
 def pages_of(outdir):
