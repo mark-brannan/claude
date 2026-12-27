@@ -1808,3 +1808,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t111220z
 - loop-back week: a Refuto run a page could not read is tried on the next page only, then named a second time and let go, so a run that stopped for good does not mark every later week as not clean Undo: in bin/loop-back week(), write every name in red['unread'] to the weeks.jsonl row, not only those not carried ([#780](https://github.com/mark-brannan/claude/pull/780))
+
+### 20261227t113628z
+- A Lean statement that cannot be printed leaves its whole package unread, exit 1 and the statement named, as any other Lean error does there Undo: catch the error per theorem in lib/statement_record.lean ([#784](https://github.com/mark-brannan/claude/pull/784))
