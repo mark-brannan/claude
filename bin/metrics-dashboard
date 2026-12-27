@@ -563,15 +563,15 @@ def build(db, out, ndays):
     ev = q("select item_id, ts, status, owner from item_events order by item_id, ts")
     hist = defaultdict(list)
     for r in ev:
-        h = hist[r["item_id"]]  # an owner-only line keeps the status before it
-        h.append((r["ts"][:10], r["status"] or (h[-1][1] if h else None), r["owner"]))
+        hist[r["item_id"]].append((r["ts"][:10], r["status"], r["owner"]))
     def cards_open(day, owner, only=None):
         """The owner's cards at the day's end that are not done or closed; with only, those in that status."""
         n = 0
         for it, h in hist.items():
             seen = [e for e in h if e[0] <= day]
-            # the owner is the latest one logged by that day; a status-only line keeps it
-            if seen and seen[-1][1] not in ("done", "closed") and (only is None or seen[-1][1] == only) and next((o for _, _, o in reversed(seen) if o), None) == owner: n += 1
+            # the status and the owner are each the latest one logged by that day; an owner-only line keeps the status
+            st = next((s for _, s, _ in reversed(seen) if s), None)
+            if seen and st not in ("done", "closed") and (only is None or st == only) and next((o for _, _, o in reversed(seen) if o), None) == owner: n += 1
         return n
     card_first = min((r["ts"][:10] for r in ev), default=start)
     ckeys = [d for d in dkeys if d >= card_first]

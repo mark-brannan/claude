@@ -97,7 +97,7 @@ Sessions running at once, by hour, have a chart of their own.
 | Typing | keys typed in every app, 7d | keys; the part in games named | down | Your time |
 | Smoothness | friction per hour at the desk, 7d | friction while the radar knew where you were / desk hours outside games | down | Decisions & friction |
 | Decision load | decisions per hour at the desk, 7d | same, for decisions | none | Decisions & friction |
-| Waiting on you | ready board cards owned by you, today | cards owned `human-ruling` or `human-click` whose status is `ready`, so not blocked | down | Decisions & friction |
+| Waiting on you | ready board cards owned by you, today | cards owned `human-ruling` or `human-click` whose status is `ready` | down | Decisions & friction |
 | What lands | PRs merged, 7d | PRs with `merged_at` in window | none | Work landed |
 | Cost | API-equivalent $, 7d | sum of session `cost_usd` | down | Cost |
 | GitHub API | highest share of an hourly budget, 7d | max over budgets of used / limit | down | GitHub API |
