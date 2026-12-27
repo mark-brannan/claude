@@ -113,6 +113,7 @@ lib/proccwd.py
 lib/lanes.py
 lib/card_time.py
 lib/agent_est.py
+lib/repo_size.py
 lib/hooktrace.py
 lib/libpath.py
 lib/critical_review.py
