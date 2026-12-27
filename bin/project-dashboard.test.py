@@ -58,7 +58,7 @@ def facts(**over):
          "read": "read", "priorities": "pri", "record_dir": "record", "queue": json.loads(json.dumps(QUEUE)),
          "runs": [{"ts": "2026-02-20T00:00:00Z", "entry": "seeds/heron.md", "usd": 1.0, "found": "old news", "done": False},
                   {"ts": "2026-03-04T00:00:00Z", "entry": "seeds/heron.md", "usd": 1.0, "found": "a heron at the north bank", "done": False}],
-         "record": {"packages": [{"package": "nests", "built": True, "why": ""}],
+         "record": {"ts": "2026-03-09T06:00:00Z", "packages": [{"package": "nests", "built": True, "why": ""}],
                     "statements": [stmt("count_le", "high", checks=[FLAG]), stmt("count_pos", "unknown"),
                                    stmt("count_zero", "low", checks=[CLEAN]), stmt("count_one", "low", read="yes", checks=[CLEAN])]},
          "versions": [{"ts": "2026-02-01T00:00:00Z", "id": "birds:Nests:count_zero", "fp": "1"},
@@ -87,6 +87,8 @@ class PageTest(unittest.TestCase):
                  "## The queue", "## Steer"]
         self.assertEqual(sorted(heads, key=got.index), heads)
         self.assertIn("Your last look was 2026-03-01 09:00Z, 8d ago", got)
+        self.assertIn("Written 2026-03-10 08:00Z; statements as of 2026-03-09 06:00Z. ", got)
+        self.assertIn("Written 2026-03-10 08:00Z. ", pd.page(facts(record=None)))
 
     def test_since_the_last_look_counts_only_what_came_after_it(self):
         got = pd.page(facts())
@@ -169,6 +171,21 @@ class PageTest(unittest.TestCase):
         reds = got.split("> [!CAUTION]\n")[1].split("\n\n")[0].splitlines()
         self.assertIn("refused the check of [Hawks]", reds[0])  # newest first, ahead of the 2026-03-05 statement
         self.assertNotIn("The API refused** the check", later)
+
+    def test_a_refused_check_of_a_text_already_in_red_is_still_news(self):
+        with tempfile.TemporaryDirectory() as d:
+            seeds = Path(d) / "seeds"
+            (seeds / "prose-check").mkdir(parents=True)
+            (seeds / "kite.md").write_text("# Kites, edited\n")
+            marker = pd.pc.refusal_record(pd.pc.kept(seeds / "kite.md", None)[0].parent, "# Kites, edited\n")
+            marker.write_text(json.dumps({"ts": "2026-03-09T12:00:00Z", "request_id": "req_C", "category": "x"}))
+            kite = {"file": str(seeds / "kite.md"), "title": "Kites", "risk": "high", "checked": "2026-02-08T00:00:00Z",
+                    "changed_since": True, "refused": True, "bad": [{"question": "Is it already known?", "answer": "yes", "why": "a paper"}]}
+            got = pd.page(facts(root=d, texts=[kite]))
+        reds = got.split("> [!CAUTION]\n")[1].split("\n\n")[0].splitlines()
+        self.assertIn("refused the check of [Kites]", reds[0])
+        self.assertTrue(any("is in red, and the text has changed since" in x for x in reds))
+        self.assertIn("- **The API refused** the check of 1 text: [Kites]", got)
 
     def test_no_red_says_so(self):
         f = facts()
@@ -294,6 +311,14 @@ class GitTest(unittest.TestCase):
             (root / "read/new.md").write_text("not committed yet")
             os.utime(root / "read/new.md", (1773300000, 1773300000))
             self.assertEqual(pd.last_look(root, ["read", "pri"]), pd.when.stamp(1773300000))
+
+    def test_an_edit_to_a_committed_reading_moves_the_last_look(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = repo(d)
+            commit(root, "read/a.md", "x", "2026-03-01T09:00:00Z")
+            (root / "read/a.md").write_text("x, edited")
+            os.utime(root / "read/a.md", (1773300000, 1773300000))
+            self.assertEqual(pd.last_look(root, ["read"]), pd.when.stamp(1773300000))
 
     def test_added_is_when_a_file_now_there_was_first_committed(self):
         with tempfile.TemporaryDirectory() as d:

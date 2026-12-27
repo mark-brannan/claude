@@ -98,7 +98,7 @@ def last_look(root, folders):
     for f in (f for f in folders if f):
         times.append(git(root, "log", "-1", "--format=%cI", "--", f, f":(exclude){f}/README.md"))
         for line in git(root, "status", "--porcelain", "--untracked-files=all", "--", f).splitlines():
-            p = Path(root) / line[3:].strip().strip('"')
+            p = Path(root) / line[3:].split(" -> ")[-1].strip('"')  # a rename names its new path last
             if p.is_file() and p.name != "README.md":
                 times.append(when.stamp(p.stat().st_mtime))
     times = [t for t in times if t]
@@ -416,8 +416,9 @@ def page(f):
     s = f["since"]
     looked = (f"Your last look was {day(s)}, {when.age(max(0, when.epoch(f['now']) - when.epoch(s)))} ago: your newest reading or priority."
               if s else "You have not looked yet: no reading or priority of yours is committed.")
+    kept = (f["record"] or {}).get("ts")  # when statement-record last wrote the record: its facts are that old
     out = [f"# {esc(f['name'])}: what to read, and how to steer", "",
-           f"Written {day(f['now'])}; statements as of {day((f['record'] or {}).get('ts', ''))}. {looked}", "",
+           f"Written {day(f['now'])}" + (f"; statements as of {day(kept)}" if kept else "") + f". {looked}", "",
            f"[The record]({blob(f, f['record_dir'] + '/record.md')})"
            + (f" · [Priorities]({tree(f, f['priorities'])})" if f["priorities"] else "")
            + (f" · [Readings]({tree(f, f['read'])})" if f["read"] else ""), ""]
