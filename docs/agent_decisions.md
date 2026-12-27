@@ -1835,3 +1835,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t212623z
 - definitions past 40,000 characters under one statement are named, not shown Undo: raise limits.back_translate.rests_chars ([#790](https://github.com/mark-brannan/claude/pull/790))
+
+### 20261227t212628z
+- next-statement passes over New.Reduction.Zeros.Criterion Undo: take it off proofs.grh-lean.skip ([#790](https://github.com/mark-brannan/claude/pull/790))
