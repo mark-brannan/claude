@@ -1781,3 +1781,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t084642z
 - project-dashboard counts the last look from the newest committed reading or priority, with an I've-looked link that commits a reading naming nothing Undo: last_look() ([#779](https://github.com/mark-brannan/claude/pull/779))
+
+### 20261227t084646z
+- project-dashboard: fixed top-pick order, red = high-risk statement, red text or refusal (unread packages a warning), page written to state/complexity/README.md, slider linked as a command, no commit by the tool Undo: pick(), red(), dashboards.complexity.out ([#779](https://github.com/mark-brannan/claude/pull/779))
