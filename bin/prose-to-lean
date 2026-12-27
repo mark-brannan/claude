@@ -111,6 +111,10 @@ COMMANDS = {CMD + k for k in ("declaration", "namespace", "section", "end", "ope
 # Those the screen elaborates as well as parses, as a build would before it reads on: each changes the
 # names, notation or options in scope. None holds code.
 SCOPING = {CMD + k for k in ("namespace", "section", "end", "open", "set_option")}
+# Those that open or close a scope. Lean reads `a in b` as `section`, a, b, `end`, so one of these on either side
+# of an `in` pairs with that hidden section, and the build leaves open, or closes, a scope the screen, which does
+# not elaborate `in`, would not: they are refused there.
+SCOPES = {CMD + k for k in ("namespace", "section", "end")}
 DECLARATIONS = {CMD + k for k in ("definition", "theorem", "abbrev", "instance", "structure", "inductive", "classInductive")}
 THEOREMS = {CMD + "theorem", "lemma"}
 # The forms of an `open`, in a command, a term or a proof. The screen does not elaborate declarations, so a
@@ -339,6 +343,9 @@ def screened(root, module, text):
             if k not in COMMANDS:
                 said.append(f"The file has `{_short(c)}`, a command it may not hold: only declarations and namespace, "
                             "section, end, open, variable, universe, set_option and attribute.")
+            elif k in SCOPES and top["k"] == CMD + "in":
+                said.append(f"The file has `{_short(top)}`; `{_short(c)}` may not stand before or after an `in`. Write it as "
+                            "a command of its own, and any `open`, `variable` or `set_option` on its own line, with no `in`.")
             elif decl in (CMD + "axiom", CMD + "example"):
                 said.append(f"The file declares an `{decl.rsplit('.', 1)[1]}`; it may not.")
             elif decl and decl not in DECLARATIONS:

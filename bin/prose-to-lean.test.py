@@ -201,6 +201,11 @@ def statement(extra="", proof="rfl", head="import Lib\n\n"):
             f"/-- Every number is itself. -/\ntheorem claim (n : Nat) : n = n := {proof}\n\nend Lib.Case\n")
 
 
+def unclosed(extra):
+    """statement() without its closing `end`: Lean closes at the end of the file any scope left open."""
+    return statement(extra=extra).removesuffix("\nend Lib.Case\n")
+
+
 # The screen run as it runs in use: Lean's own parser, in the real sandbox, on a project of Lean's core
 # library only. Each refused case is (the text, what the refusal says); a passing one is the text.
 THREAD = {  # the five texts the old screen, which imitated Lean's lexer, let through
@@ -242,6 +247,13 @@ REFUSED = {
     "a late open of a namespace a signature mentions": (statement(extra="def two : Nat := 2\nopen Nat\n\n"),
                                                         "Put the `open` before the file's first declaration"),
     "open in a proof, of a namespace a signature mentions": (statement(proof="by open Nat in rfl"), "write the names in full"),
+    # Lean reads `a in b` as `section a b end`, so a scope command there leaves Int open, or closes it, in the build only.
+    **{f"scope command beside an in: {text!r}": (unclosed(f"{text}\ndef z : Int := -[3 +1]\n\n"), "before or after an `in`")
+       for text in ("open Int in section", "open Int in noncomputable section", "open Int in namespace Foo",
+                    "open Int in set_option autoImplicit false in section", "set_option autoImplicit false in section",
+                    "variable (m : Nat) in section", "section\nopen Int\nopen Nat in end",
+                    "section\nopen Int\nsection in def d := 1\nend", "section\nopen Int\nend in def d := 1",
+                    "namespace Foo in def d := 1")},
     "attribute on a where-clause": (statement(extra="def f : Nat := g where\n  @[tactic X] g : Nat := 1\n"), "tactic"),
     "implemented_by": (statement(extra="@[implemented_by f] def g := 1\n"), "implemented_by"),
     "a second attribute": (statement(extra="@[simp, scoped term_elab x] def evil := 1\n"), "term_elab"),
@@ -280,6 +292,8 @@ PASSES = {
     "an imported namespace's notation": statement(extra="open Int\ndef z : Int := -[3 +1]\n\n"),
     "an early open, then a declaration that makes that name": statement(extra="open Int\ndef Int.foo := 1\ndef z : Int := -[3 +1]\n\n"),
     "an early open ... in": statement(extra="open Int in\ndef z : Int := -[3 +1]\n\n"),
+    "nested ins before a declaration": statement(extra="open Int in set_option maxRecDepth 1000 in\ndef z : Int := -[3 +1]\n\n"),
+    "a section never closed": unclosed("section\nopen Int\ndef z : Int := -[3 +1]\n\n"),
     "open in a term and set_option in a proof": statement(proof="by set_option maxRecDepth 1000 in exact (open List in rfl)"),
     "structures and inductives": statement(extra="structure P where\n  x : Nat\n  y : Nat\nderiving Repr\n\n"
                                                  "inductive C | a | b\n\nclass K (α : Type) where\n  k : α\n\n"
