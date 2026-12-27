@@ -230,6 +230,12 @@ REFUSED = {
                                               "opens `Int`"),
     "open ... in a proof, of a namespace the file declares": (statement(extra="def Int.foo := 1\n\n", proof="by open Int in rfl"),
                                                               "opens `Int`"),
+    **{f"open of a namespace a {form} makes": (statement(extra=f"{text}\nnamespace {ns}\nopen Int\ndef z : Int := -[3 +1]\nend {ns}\n\n"),
+                                              "opens `Int`")
+       for form, text, ns in (("constructor", "inductive T | Int.bar (n : Nat)", "T"),
+                              ("structure constructor", "structure S where\n  Int.mk ::\n  x : Nat", "S"),
+                              ("where clause", "def f : Nat := Int.g where\n  Int.g : Nat := 1", "f"),
+                              ("let rec", "def h : Nat := let rec Int.k : Nat := 1; Int.k", "h"))},
     "attribute on a where-clause": (statement(extra="def f : Nat := g where\n  @[tactic X] g : Nat := 1\n"), "tactic"),
     "implemented_by": (statement(extra="@[implemented_by f] def g := 1\n"), "implemented_by"),
     "a second attribute": (statement(extra="@[simp, scoped term_elab x] def evil := 1\n"), "term_elab"),

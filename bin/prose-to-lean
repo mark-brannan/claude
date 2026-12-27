@@ -116,8 +116,11 @@ THEOREMS = {CMD + "theorem", "lemma"}
 # The forms of an `open`, in a command, a term or a proof. The screen does not elaborate declarations, so a
 # namespace the file's own declarations make is unknown to it: `open X` may name it in the build and an
 # imported X in the screen, and the two read the rest with different notation. An open naming any part of a
-# name the file declares, or of an instance's generated name, is refused.
+# name the file binds (BINDS), or an instance's generated name, is refused.
 OPENS = {CMD + k for k in ("openSimple", "openScoped", "openOnly", "openHiding", "openRenaming")}
+# Where the file binds a name, as the node's own name child: a declaration, a constructor of an inductive or a
+# structure, and a `let`, `let rec` or `where` name. A plain `let` makes no namespace; it is counted all the same.
+BINDS = {CMD + "declId", CMD + "ctor", CMD + "structCtor", "Lean.Parser.Term.letId"}
 # The attributes the file may set, each with only a priority or a direction after
 # it. Any other may install code Lean runs while it builds (tactic, init, ...).
 ATTRIBUTES = {"simp", "reducible", "irreducible", "ext", "instance", "inline", "norm_cast", "push_cast"}
@@ -251,9 +254,10 @@ def _short(tree):
 
 def _commands(tree):
     """A command, and each one `a in b` holds."""
-    if tree["k"] == CMD + "in" and len(tree["a"]) == 3:
-        yield from _commands(tree["a"][0])
-        yield from _commands(tree["a"][2])
+    if tree["k"] == CMD + "in":
+        for sub in tree["a"]:
+            if isinstance(sub, dict) and "k" in sub:
+                yield from _commands(sub)
     else:
         yield tree
 
@@ -310,8 +314,8 @@ def screened(root, module, text):
     said, theorems = [], 0
     if [v for name, v in _leaves(header) if not name and v != "import"]:
         said.append(f"The file opens with `{_short(header)}`; it may open with `import` lines only.")
-    own = {p for top in commands for n in _nodes(top) if n["k"] == CMD + "declId"
-           for name, v in _leaves(n["a"][0] if n["a"] else None) if name for p in v}
+    own = {p for top in commands for n in _nodes(top) if n["k"] in BINDS
+           for c in n["a"] if isinstance(c, dict) and "i" in c for p in c["i"]}
     for top in commands:
         for c in _commands(top):
             k = c["k"]
