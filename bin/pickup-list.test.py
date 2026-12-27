@@ -250,6 +250,8 @@ class Handoff(unittest.TestCase):
         r = self.pl(B, "take", item)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((self.fold(item)["status"], self.fold(other)["status"]), ("claimed", "ready"))
+        card = self.run_as(B, sys.executable, str(HERE.parent / "lib/state.py"), "board_card", other).stdout
+        self.assertEqual(len(card.splitlines()), 1, "the driver card that names the id is not a hit")
 
 
 if __name__ == "__main__":

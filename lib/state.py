@@ -217,8 +217,13 @@ def board_union(hook_dir=HOOK_DIR):
     item as a `- [ ] ` card under `## Needs ruling` (owner human-ruling,
     `### <repo name>` as the group, else `### global`), `## Human's`
     (human-click) or `## Claude's` (agent). "" when the store is empty."""
+    return _board(_item_rows(hook_dir))
+
+
+def _board(rows):
+    """board_union's text for these item rows."""
     r, h, a = [], [], []
-    for f in _item_rows(hook_dir):
+    for f in rows:
         f = f + [""] * (7 - len(f))
         g = re.sub(r"^.*/", "", f[5])
         if g in ("", "-"):
@@ -990,19 +995,22 @@ def done_board(rows=None):
 
 
 def board_card(card_id):
-    """The items whose `id:` is card_id, as `<section>\\t<group>\\t<folded
-    card>` lines, the done queue included; None when there is none."""
+    """The item whose filename is card_id, as a `<section>\\t<group>\\t<folded
+    card>` line, the done queue included; None when there is none. Another
+    item whose text names that id is not it."""
     if not os.path.isdir(items_dir()):
         return None
-    want = re.compile(r"(^|[ (])id:[ \t]*" + re.escape(card_id) + r"([^0-9a-z]|$)")
     hits, txt, sec, grp = [], "", "", ""
 
     def flush():
         nonlocal txt
-        if txt and want.search(txt):
+        if txt:
             hits.append(f"{sec}\t{grp}\t{txt}")
         txt = ""
-    for ln in (board_union() + done_board()).split("\n"):
+
+    def own(rows):
+        return [r for r in rows if r[0] == card_id]
+    for ln in (_board(own(item_rows()[0])) + done_board(own(done_rows()[0]))).split("\n"):
         if ln.startswith("## "):
             flush()
             sec, grp = ln[3:], ""
