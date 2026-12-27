@@ -1853,3 +1853,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t230513z
 - Collector stays one word with no jargon entry, the user's word A machine with no collector gets none: the card stands alone Passage 1 in Where the card lands, passage 2 whole in The line Lookup is work-item list piped to grep for (collector) Undo: edit skills/card-write/SKILL.md on the PR ([#802](https://github.com/mark-brannan/claude/pull/802))
+
+### 20261227t233306z
+- new-words counts a word as new when no inflection of it is in the tree at the merge base new-words reads only docs/jargon.md as defined terms; no private word list new-words has no caller yet: a hook or CI job would be a new check ([#803](https://github.com/mark-brannan/claude/pull/803))
