@@ -97,6 +97,8 @@ if __name__ == "__main__":
     why = fallback(args)
     if why:
         print(f"gh: as the human, not the agent App: {why}", file=sys.stderr, flush=True)
+    elif why == "" and os.environ.get("GH_TOKEN"):  # it may have been set on purpose, for this one call
+        print("gh: as the agent App, not your GH_TOKEN; AGENT_BOT_OFF=1 uses yours", file=sys.stderr, flush=True)
     exe = str(Path(__file__).resolve().parent / "gh-agent") if why == "" else real_gh()
     if why != "":  # the App's call comes back through here with its token, and is noted then
         note(args)
