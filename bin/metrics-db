@@ -40,6 +40,9 @@
 #   ~/.local/state/github-limits/{meter,calls}/*.jsonl  what is left of each GitHub
 #                                 API budget and which tool here called (lib/ghquota.py)
 #                                                                      -> gh_quota, gh_quota_use
+#   <clone>/ origin/main, of every repo on the vended list: its size by kind of line and
+#                                 its copied share, one row per commit measured
+#                                 (lib/repo_size.py)   -> repo_snap, repo_at, repo_listed, repo_largest
 #   GitHub (--github)             issues and PRs of every repo the user owns -> gh_items
 #
 # The file is derived and per-machine, like metrics.json: it lives under
@@ -189,6 +192,13 @@ create table if not exists input_win(host text, minute int, category text, secon
 create table if not exists hosts(host text primary key, home text);
 create table if not exists presence(device text, minute int, present int, seen int, primary key(device, minute));
 create table if not exists meta(key text primary key, value text);
+-- Each repo's size (lib/repo_size.py): figures by commit, kept across runs; the commit main was at
+-- ('' before the repo began, null when a shallow clone cannot say); why a repo was not read.
+create table if not exists repo_snap(repo text, commit_sha text, code int, comment int, test int, markdown int,
+  blank int, generated int, paste_code real, paste_test real, largest text, primary key(repo, commit_sha));
+create table if not exists repo_at(repo text, at text, commit_sha text, primary key(repo, at));
+create table if not exists repo_listed(repo text primary key, unread text);
+create table if not exists repo_largest(repo text, path text, lines int, lines_before int);
 -- Decision flow (load_decision_flow): who decides, where, and how fast.
 create table if not exists pencil(ts text, repo text, call text);
 create table if not exists agora(day text, scope text, path text);
@@ -982,6 +992,11 @@ def main():
     n = load_quota(cx)
     cx.commit()
     report["gh_quota"] = f"{n} readings"
+    import repo_size
+    home = os.path.expanduser("~")
+    read, listed = repo_size.load(cx, home, clone_roots(home))
+    cx.commit()
+    report["repos"] = f"{read} of {listed} clones read"
     if a.github:
         report["gh_items"] = f"{gh_n} from {repos} repos in {calls} calls"
     cx.execute("insert or replace into meta values ('built_at', ?)", (when.stamp(),))
