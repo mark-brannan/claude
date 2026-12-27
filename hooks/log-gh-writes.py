@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """PostToolUse, Bash: append one JSON line per GitHub write an agent makes.
 
-Why: an agent running locally acts through the human's own `gh` login, so
-GitHub attributes its merges and labels to the human. To count the human's
-own touches, the agent's writes have to be known from this side, so a later
-script can subtract them from what GitHub says the human did (dotfiles#553).
+Why: most of an agent's `gh` writes are authored by the agent App, but some
+run as the human (docs/agent-identity-spec.md). To count the human's own
+touches, bin/touch-count subtracts the writes logged here as the human's from
+what GitHub says the human did (dotfiles#553).
 
 A write is a verb in GH_WRITES (pr, issue, label, release, workflow, run and
 repo), `gh api` with a non-GET method (or fields, which make it a POST), and
@@ -13,7 +13,11 @@ once. `gh` and `gh-agent` count by name or path.
 
 One line per write, in the state dir's metrics/gh-writes/<session>.jsonl:
     {"ts": "2026-01-01T00:00:00Z", "session_id": "...", "repo": "o/r",
-     "verb": "pr merge", "target": "42"}
+     "verb": "pr merge", "target": "42", "as": "user"}
+as is who the write ran as, "user" or "app": "user" for `git push`, `gh pr
+merge`, a command with `AGENT_BOT_OFF=$$` on it, and any call where the `gh`
+run is not the shim that routes to the App (a cloud session, a path round it).
+
 target is the PR/issue number or URL as typed, the API path, or the pushed
 refspec; for a create it is read from the URL gh prints. PostToolUse fires
 only for a Bash call that succeeded, so the log is per call, not per command:
@@ -33,6 +37,7 @@ Fails open: any error exits 0 and the call is untouched.
 import os
 import re
 import shlex
+import shutil
 import sys
 
 sys.dont_write_bytecode = True
@@ -112,6 +117,7 @@ WRAPPERS = {"env", "command", "time", "sudo", "nohup", "exec", "!", "{",
             "if", "then", "do", "else", "elif", "while", "until"}
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 VAR = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
+BOT_OFF = re.compile(r"(^|\()AGENT_BOT_OFF=\$\$$")
 OPENER = re.compile(r"^(?:[A-Za-z_][A-Za-z0-9_]*=)?(?:\$\(|`|\()+")
 
 
@@ -174,8 +180,10 @@ def split_ops(cmd):
     return out
 
 
-def segments(cmd):
-    """Split on operators, then tokenise each part quote-aware."""
+def segments(cmd, asked=None):
+    """Split on operators, then tokenise each part quote-aware. A list given as
+    `asked` gets one flag per segment returned: AGENT_BOT_OFF=$$ on it, or
+    exported before it. Any other value is inherited noise the shim ignores."""
     cmd = strip_comments(HEREDOC.sub(r" \3", cmd))
     out = []
     for part in split_ops(cmd):
@@ -186,12 +194,17 @@ def segments(cmd):
             out.append(list(lex))
         except ValueError:
             return []
-    depth, segs, known = 0, [], {}
+    depth, segs, known, exported = 0, [], {}, False
     for c in out:
         c = expand_dirs(c, known)
+        here = any(BOT_OFF.search(t) for t in c)
+        export = here and c[0] == "export"
         c, depth = strip_prefix(c, depth)
         if c:
             segs.append(c)
+            if asked is not None:
+                asked.append(exported or here)
+        exported = exported or export
     return segs
 
 
@@ -370,9 +383,26 @@ def workdir(here, git_dirs):
     return here if os.path.isdir(here) else ""
 
 
+def routed_to_app(word):
+    """True when the gh this command runs is gh-agent, or the shim in a bin/
+    that holds gh-agent, which routes it there."""
+    if os.path.basename(word) == "gh-agent":
+        return True
+    exe = shutil.which(os.path.expanduser(word))
+    return bool(exe) and os.path.exists(os.path.join(os.path.dirname(os.path.realpath(exe)), "gh-agent"))
+
+
+def ran_as(verb, toks, asked):
+    """"user" or "app": who GitHub will say made this write."""
+    if verb in ("git push", "pr merge") or asked or not routed_to_app(toks[0]):
+        return "user"
+    return "app"
+
+
 def writes(cmd, cwd, resp):
     out, here = [], cwd
-    for toks in segments(cmd):
+    asked = []
+    for i, toks in enumerate(segments(cmd, asked)):
         if toks[0] == "cd":
             here = chdir(here, toks[1:])
             continue
@@ -387,7 +417,8 @@ def writes(cmd, cwd, resp):
             target = pushed_ref(wd)
         target = CRED.sub("", target)
         m = re.match(r"https://github\.com/([^/]+/[^/]+)/", target)
-        out.append({"verb": verb, "target": target, "repo": repo or (m.group(1) if m else "") or repo_of(wd)})
+        out.append({"verb": verb, "target": target, "repo": repo or (m.group(1) if m else "") or repo_of(wd),
+                    "as": ran_as(verb, toks, asked[i])})
     return out
 
 

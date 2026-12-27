@@ -5,7 +5,7 @@
 # human's account took (merge, label, comment, review, push...).
 #
 # Usage: touch-count --repo OWNER/REPO --since TIME --until TIME
-#                    [--session SID]... [--login LOGIN] [--tolerance SECS]
+#                    [--session SID]... [--login LOGIN]
 #                    [--max-prs N] [--state DIR] [--json]
 #
 #   --repo       the repo the run worked in
@@ -14,8 +14,6 @@
 #                prompts and decisions are counted. Default: every session that
 #                logged a write to the repo in the window.
 #   --login      the human's GitHub login; default `gh api user`
-#   --tolerance  seconds between a logged write and the GitHub event it made,
-#                either way, for the two to match; default 300
 #   --max-prs    read at most N merged PRs' timelines, default 30 (one gh call
 #                a PR: the quota is shared)
 #   --state      the state dir (holds metrics/), default the state repo's
@@ -23,13 +21,16 @@
 #
 # How: list the PRs merged in the window, read each one's timeline, keep the
 # events in the window that the human's login is the actor of (and the PR's
-# opening, when the human's login authored it). Agents running locally act
-# through that same login, so each such event is matched against the GitHub
-# write log (metrics/gh-writes, written by hooks/log-gh-writes.py): same repo,
-# a verb that can make that event, a target naming the PR (or no target to
-# name, as for graphql), within the tolerance. Each logged write matches one
-# event at most. What is left is the human's own. Every unmatched event is
-# printed, for checking by hand.
+# opening, when the human's login authored it). Pushes are not touches, and a
+# comment or review signed as an agent's is not the human's. From the rest,
+# take away the writes the log (metrics/gh-writes, written by
+# hooks/log-gh-writes.py) says ran as the human: same repo, a verb that can
+# make that event, a target naming the PR. No time window; each logged write
+# matches one event at most. What is left is the human's own.
+#
+# Check by hand the writes logged as the human's that matched no event: they
+# are printed. A row logged before the `as` field counts only if it is `pr
+# merge`, which always runs as the human.
 #
 # touches/PR = (unmatched human GitHub events + the sessions' prompts) / merged
 # PRs. Decisions are printed beside them, not added: an answer to one arrives
@@ -64,6 +65,12 @@ PASSIVE = {"mentioned", "subscribed", "unsubscribed", "cross-referenced", "refer
            "committed", "deployed", "deployment_environment_changed", "connected",
            "disconnected", "comment_deleted"}
 
+# Pushes are not touches, and these are what a push or a branch delete leaves.
+PUSHES = {"head_ref_force_pushed", "head_ref_deleted", "head_ref_restored"}
+
+# The signature every agent post opens or closes with.
+SIGNED = re.compile(r"\A\s*\U0001F916|\U0001F916 [^\n]* \u00b7 [^\n]* \u00b7 [0-9a-f]{8}\s*\Z")
+
 # Which logged verbs can make which timeline event. A verb missing here may
 # still match an event not named below (ANY).
 API = "api "
@@ -77,9 +84,6 @@ EVENT_VERBS = {
     "commented": {"pr comment", "issue comment", "pr close", "pr reopen", "issue close",
                   "api POST", "api POST graphql"},
     "reviewed": {"pr review", "api POST", "api POST graphql"},
-    "head_ref_force_pushed": {"git push"},
-    "head_ref_deleted": {"git push", "pr merge", "api DELETE"},
-    "head_ref_restored": {"git push", "api POST"},
     "ready_for_review": {"pr ready", "api POST graphql"},
     "convert_to_draft": {"pr ready", "api POST graphql"},
     "review_requested": {"pr edit", "pr create", "api POST", "api POST graphql"},
@@ -99,7 +103,8 @@ EVENT_VERBS = {
 NOT_SEEN = [
     "GitHub writes the human made outside Claude, page views and dashboard clicks: "
     "counted as the human's, never guessed at",
-    "a push of new commits (the timeline shows the commit and its git author, not who pushed it)",
+    "pushes, force pushes and branch deletes: not touches",
+    "`@mergifyio refresh` from pr-label-audit: unsigned and run by a script, so counted as the human's",
     "anything off these PRs: issues, other PRs, repo settings, comments elsewhere",
     "prompts outside the sessions counted, and a prompt that answered nothing on GitHub",
     "a session's writes whose log is not in this state dir yet (another machine, not pulled)",
@@ -175,31 +180,37 @@ def pr_events(pr, events, since, until):
     merges = {(actor(e), event_time(e)) for e in events if e.get("event") == "merged"}
     for e in events:
         kind = e.get("event") or ""
-        if kind in PASSIVE or not kind:
+        if kind in PASSIVE or kind in PUSHES or not kind:
             continue
         if kind == "closed" and (actor(e), event_time(e)) in merges:
             continue
-        rows.append({"event": kind, "actor": actor(e), "ts": event_time(e), "note": event_note(e)})
+        signed = kind in ("commented", "reviewed") and bool(SIGNED.search(e.get("body") or ""))
+        rows.append({"event": kind, "actor": actor(e), "ts": event_time(e), "note": event_note(e), "signed": signed})
     for r in rows:
         if r["ts"] and since <= epoch(r["ts"]) <= until:
             out.append({"pr": pr["number"], **r})
     return out
 
 
-def read_writes(state, since, until, pad):
-    """The logged GitHub writes from every session, inside the window widened
-    by pad either side."""
+def read_writes(state):
+    """Every logged GitHub write, from every session."""
     out = []
     for path in glob.glob(os.path.join(state, "metrics", "gh-writes", "*.jsonl")) + \
             glob.glob(os.path.join(state, "metrics", "gh-writes", "*", "*.jsonl")):
         for row in jsonl.read(path):
             try:
-                t = epoch(row["ts"])
+                out.append({**row, "t": epoch(row["ts"])})
             except (KeyError, TypeError, ValueError):
                 continue
-            if since - pad <= t <= until + pad:
-                out.append({**row, "t": t})
     return sorted(out, key=lambda r: r["t"])
+
+
+def ran_as_user(w):
+    """Did this write run as the human? A row from before the `as` field says
+    so only for `pr merge`; a push makes no event counted here."""
+    if w.get("verb") == "git push":
+        return False
+    return w.get("as") == "user" or ("as" not in w and w.get("verb") == "pr merge")
 
 
 def verb_class(w):
@@ -212,51 +223,37 @@ def verb_class(w):
 
 
 def names_pr(w, n, head):
-    """Does the write's target name PR n? A graphql call and a bare `git push`
-    name nothing and may match by time alone (None); a push names the PR by
-    its head branch."""
+    """Does the write's target name PR n, by number, URL, API path or head
+    branch? A graphql call names nothing."""
     target = (w.get("target") or "").strip()
-    verb = w.get("verb", "")
-    if verb_class(w).endswith("graphql"):
-        return None
-    if verb == "git push":
-        if not target:
-            return None
-        refs = {p for tok in target.split() for p in tok.lstrip("+").split(":")}
-        return bool(head) and (head in refs or f"refs/heads/{head}" in refs)
     if re.fullmatch(r"#?\d+", target):
         return int(target.lstrip("#")) == n
     m = re.search(r"/(?:pull|pulls|issues)/(\d+)(?:[/#?]|$)", target)
-    return bool(m) and int(m.group(1)) == n
+    if m:
+        return int(m.group(1)) == n
+    return bool(head) and target == head
 
 
 def same_repo(w, repo):
-    r = (w.get("repo") or "").lower()
-    return not r or r == repo.lower()
+    return (w.get("repo") or "").lower() == repo.lower()
 
 
-def match(events, writes, repo, heads, tolerance):
-    """Pair each event with the nearest unused logged write that could have
-    made it. -> list of (event, write or None)."""
+def match(events, writes, repo, heads):
+    """Pair each event with an unused write, logged as the human's, that names
+    its PR and can make it; of several, the nearest in time.
+    -> list of (event, write or None)."""
+    mine = [w for w in writes if ran_as_user(w) and same_repo(w, repo)]
     used, out = set(), []
     for ev in sorted(events, key=lambda e: e["ts"]):
         t = epoch(ev["ts"])
         verbs = EVENT_VERBS.get(ev["event"])
-        best = None
-        for i, w in enumerate(writes):
-            if i in used or abs(w["t"] - t) > tolerance or not same_repo(w, repo):
-                continue
-            if verbs is not None and verb_class(w) not in verbs:
-                continue
-            named = names_pr(w, ev["pr"], heads.get(ev["pr"], ""))
-            if named is False:
-                continue
-            rank = (named is None, abs(w["t"] - t))  # a write that names the PR beats a time-only one
-            if best is None or rank < best[0]:
-                best = (rank, i)
-        if best is not None:
-            used.add(best[1])
-            out.append((ev, writes[best[1]]))
+        fits = [(abs(w["t"] - t), i) for i, w in enumerate(mine)
+                if i not in used and (verbs is None or verb_class(w) in verbs)
+                and names_pr(w, ev["pr"], heads.get(ev["pr"], ""))]
+        if fits:
+            i = min(fits)[1]
+            used.add(i)
+            out.append((ev, mine[i]))
         else:
             out.append((ev, None))
     return out
@@ -299,7 +296,7 @@ def sessions_metrics(state, sids, since, until):
     return prompts, decisions, sorted(found)
 
 
-def report(a, prs, capped, pairs, other, writes_in, sids, found, prompts, decisions, login):
+def report(a, prs, capped, pairs, other, c, sids, found, prompts, decisions, login):
     merged = len(prs)
     human = [ev for ev, w in pairs if w is None]
     matched = [(ev, w) for ev, w in pairs if w is not None]
@@ -311,15 +308,22 @@ def report(a, prs, capped, pairs, other, writes_in, sids, found, prompts, decisi
         f"merged PRs     {merged:>4}  ({' '.join('#%d' % p['number'] for p in prs)})",
         *([f"  capped at {a.max_prs} (--max-prs): more merged in the window; every count covers these only"]
           if capped else []),
-        f"agent writes   {writes_in:>4}  (logged, this repo, in the window)",
+        f"agent writes   {c['writes']:>4}  (logged, this repo, in the window; {len(c['check']) + c['used']} as the human)",
         f"  matched      {len(matched):>4}  (events on the human's login the log accounts for)",
+        f"signed posts   {c['signed']:>4}  (comments and reviews on the human's login, signed as an agent's)",
         f"human GitHub   {len(human):>4}" + (f"  ({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))})" if kinds else ""),
         f"human prompts  {prompts:>4}  (user_turns of {len(found)} of {len(sids)} sessions, whole sessions)",
         f"decisions      {decisions:>4}  (beside, not added)",
         f"touches/PR     {per:>4}",
+        *([f"{c['unknown']} writes in the window were logged without who ran them: any event they made "
+           "on the human's login is counted as the human's"] if c["unknown"] else []),
         "",
-        "unmatched human events, each to check by hand:" if human else "unmatched human events: none",
+        "writes logged as the human's that matched no event, to check by hand:" if c["check"]
+        else "writes logged as the human's that matched no event: none",
     ]
+    for w in c["check"]:
+        lines.append(f"  {w['ts']}  {w.get('verb')} {w.get('target', '')}  ({w.get('session_id', '')[:8]})")
+    lines += ["", "the human's events:" if human else "the human's events: none"]
     for ev in human:
         lines.append(f"  #{ev['pr']:<5} {ev['ts']}  {ev['event']:<22} {ev['note']}")
     lines += ["", "matched (event <- logged write):" if matched else "matched: none"]
@@ -340,7 +344,6 @@ def main(argv=None, gh=gh_json):
     p.add_argument("--until", required=True)
     p.add_argument("--session", action="append", default=[])
     p.add_argument("--login")
-    p.add_argument("--tolerance", type=int, default=300)
     p.add_argument("--max-prs", type=int, default=30)
     p.add_argument("--state")
     p.add_argument("--json", action="store_true")
@@ -367,25 +370,36 @@ def main(argv=None, gh=gh_json):
             events += pr_events(pr, timeline(a.repo, pr["number"], gh), since, until)
     except (RuntimeError, ValueError, KeyError, TypeError) as e:
         die(f"could not read GitHub: {e}", 1)
-    writes = read_writes(state, since, until, a.tolerance)
+    writes = read_writes(state)
     mine = [e for e in events if e["actor"].lower() == login.lower()]
+    signed = sum(1 for e in mine if e.get("signed"))
+    mine = [e for e in mine if not e.get("signed")]
     other = Counter(e["actor"] for e in events if e["actor"].lower() != login.lower())
     heads = {pr["number"]: pr.get("headRefName", "") for pr in prs}
-    pairs = match(mine, writes, a.repo, heads, a.tolerance)
-    writes_in = sum(1 for w in writes if same_repo(w, a.repo) and w.get("repo") and since <= w["t"] <= until)
+    pairs = match(mine, writes, a.repo, heads)
+    in_window = [w for w in writes if same_repo(w, a.repo) and since <= w["t"] <= until]
+    used = [w for _, w in pairs if w]
+    counts = {
+        "writes": len(in_window), "signed": signed,
+        "check": [w for w in in_window if ran_as_user(w) and w not in used],
+        "used": sum(1 for w in in_window if w in used),
+        "unknown": sum(1 for w in in_window if "as" not in w and w.get("verb") not in ("git push", "pr merge")),
+    }
     sids = session_ids(writes, a.repo, since, until, a.session)
     prompts, decisions, found = sessions_metrics(state, sids, since, until)
     if a.json:
         print(json.dumps({
             "repo": a.repo, "since": a.since, "until": a.until, "login": login,
-            "merged": [p["number"] for p in prs], "capped": capped, "agent_writes": writes_in,
+            "merged": [p["number"] for p in prs], "capped": capped, "agent_writes": counts["writes"],
             "human_github": [ev for ev, w in pairs if w is None],
             "matched": [{"event": ev, "write": {k: v for k, v in w.items() if k != "t"}} for ev, w in pairs if w],
+            "to_check": [{k: v for k, v in w.items() if k != "t"} for w in counts["check"]],
+            "signed_posts": counts["signed"], "writes_without_identity": counts["unknown"],
             "other_actors": dict(other), "sessions": sids, "sessions_found": found,
             "prompts": prompts, "decisions": decisions, "not_seen": NOT_SEEN,
         }, indent=2))
     else:
-        print(report(a, prs, capped, pairs, other, writes_in, sids, found, prompts, decisions, login))
+        print(report(a, prs, capped, pairs, other, counts, sids, found, prompts, decisions, login))
     return 0
 
 

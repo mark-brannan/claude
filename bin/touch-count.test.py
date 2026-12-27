@@ -21,8 +21,9 @@ spec.loader.exec_module(tc)
 T0 = tc.epoch("2026-01-01T00:00:00Z")
 
 
-def w(ts, verb, target, repo="o/r", sid="s1"):
-    return {"ts": ts, "t": tc.epoch(ts), "verb": verb, "target": target, "repo": repo, "session_id": sid}
+def w(ts, verb, target, repo="o/r", sid="s1", who="user"):
+    row = {"ts": ts, "t": tc.epoch(ts), "verb": verb, "target": target, "repo": repo, "session_id": sid}
+    return {**row, "as": who} if who else row
 
 
 def ev(pr, ts, event="merged"):
@@ -47,14 +48,9 @@ class NamesPrTest(unittest.TestCase):
         self.assertTrue(tc.names_pr(w("2026-01-01T00:00:00Z", "api POST", "repos/o/r/issues/7/labels"), 7, ""))
         self.assertFalse(tc.names_pr(w("2026-01-01T00:00:00Z", "api POST", "repos/o/r/issues/70/labels"), 7, ""))
 
-    def test_push_names_the_head_branch_through_junk(self):
-        push = w("2026-01-01T00:00:00Z", "git push", "origin claude/x 2>")
-        self.assertTrue(tc.names_pr(push, 7, "claude/x"))
-        self.assertFalse(tc.names_pr(push, 7, "claude/y"))
-        self.assertTrue(tc.names_pr(w("2026-01-01T00:00:00Z", "git push", "origin +HEAD:claude/x"), 7, "claude/x"))
-
-    def test_graphql_names_nothing(self):
-        self.assertIsNone(tc.names_pr(w("2026-01-01T00:00:00Z", "api POST", "graphql"), 7, ""))
+    def test_head_branch_names_it_and_graphql_names_nothing(self):
+        self.assertTrue(tc.names_pr(w("2026-01-01T00:00:00Z", "pr merge", "claude/x"), 7, "claude/x"))
+        self.assertFalse(tc.names_pr(w("2026-01-01T00:00:00Z", "api POST", "graphql"), 7, "claude/x"))
 
 
 class PrEventsTest(unittest.TestCase):
@@ -75,29 +71,45 @@ class PrEventsTest(unittest.TestCase):
         self.assertEqual([(e["event"], e["actor"]) for e in out],
                          [("opened", "agent[bot]"), ("merged", "human"), ("reviewed", "bot")])
 
+    def test_pushes_are_dropped_and_signed_posts_marked(self):
+        def e(kind, body=""):
+            return {"event": kind, "actor": {"login": "human"}, "created_at": "2026-01-01T00:02:00Z", "body": body}
+        out = tc.pr_events(self.PR, [
+            e("head_ref_force_pushed"), e("head_ref_deleted"),
+            e("commented", "\U0001F916 done"),
+            e("commented", "done\n\n\U0001F916 opus \u00b7 medium \u00b7 0123abcd\n"),
+            e("commented", "looks good \U0001F916"),
+        ], T0, T0 + 3600)
+        self.assertEqual([x["signed"] for x in out[1:]], [True, True, False])
+
 
 class MatchTest(unittest.TestCase):
     def test_nearest_write_once_each(self):
         writes = [w("2026-01-01T00:00:05Z", "pr merge", "7"), w("2026-01-01T00:00:20Z", "pr merge", "7")]
-        pairs = tc.match([ev(7, "2026-01-01T00:00:18Z"), ev(7, "2026-01-01T00:00:19Z")], writes, "o/r", {}, 300)
+        pairs = tc.match([ev(7, "2026-01-01T00:00:18Z"), ev(7, "2026-01-01T00:00:19Z")], writes, "o/r", {})
         self.assertEqual([p[1]["ts"] for p in pairs], ["2026-01-01T00:00:20Z", "2026-01-01T00:00:05Z"])
 
-    def test_no_match_on_other_pr_verb_repo_or_time(self):
-        for bad in (w("2026-01-01T00:00:05Z", "pr merge", "8"),
-                    w("2026-01-01T00:00:05Z", "pr comment", "7"),
-                    w("2026-01-01T00:00:05Z", "pr merge", "7", repo="o/other"),
-                    w("2026-01-01T00:20:00Z", "pr merge", "7")):
-            pairs = tc.match([ev(7, "2026-01-01T00:00:00Z")], [bad], "o/r", {}, 300)
+    def test_no_time_window(self):
+        pairs = tc.match([ev(7, "2026-01-02T00:00:00Z")], [w("2026-01-01T00:00:00Z", "pr merge", "7")], "o/r", {})
+        self.assertIsNotNone(pairs[0][1])
+
+    def test_no_match_on_other_pr_verb_repo_identity_or_graphql(self):
+        for bad in (w("2026-01-01T00:00:00Z", "pr merge", "8"),
+                    w("2026-01-01T00:00:00Z", "pr comment", "7"),
+                    w("2026-01-01T00:00:00Z", "pr merge", "7", repo="o/other"),
+                    w("2026-01-01T00:00:00Z", "pr merge", "7", repo=""),
+                    w("2026-01-01T00:00:00Z", "pr merge", "7", who="app"),
+                    w("2026-01-01T00:00:00Z", "api POST", "graphql")):
+            pairs = tc.match([ev(7, "2026-01-01T00:00:00Z")], [bad], "o/r", {})
             self.assertIsNone(pairs[0][1], bad)
 
-    def test_named_write_beats_a_nearer_graphql(self):
-        writes = [w("2026-01-01T00:00:01Z", "api POST", "graphql"), w("2026-01-01T00:00:30Z", "pr merge", "7")]
-        pairs = tc.match([ev(7, "2026-01-01T00:00:00Z")], writes, "o/r", {}, 300)
-        self.assertEqual(pairs[0][1]["verb"], "pr merge")
+    def test_a_row_without_identity_counts_only_for_pr_merge(self):
+        self.assertTrue(tc.ran_as_user(w("2026-01-01T00:00:00Z", "pr merge", "7", who="")))
+        self.assertFalse(tc.ran_as_user(w("2026-01-01T00:00:00Z", "pr comment", "7", who="")))
 
     def test_unknown_event_matches_any_verb_naming_the_pr(self):
         pairs = tc.match([ev(7, "2026-01-01T00:00:00Z", "locked")], [w("2026-01-01T00:00:01Z", "pr lock", "7")],
-                         "o/r", {}, 300)
+                         "o/r", {})
         self.assertIsNotNone(pairs[0][1])
 
 
@@ -108,7 +120,10 @@ class MainTest(unittest.TestCase):
         os.makedirs(f"{d}/metrics/gh-writes/s1")
         os.makedirs(f"{d}/metrics/sessions/s1")
         os.makedirs(f"{d}/metrics/decisions/s1")
-        rows = [w("2026-01-01T00:10:05Z", "pr merge", "7"), w("2026-01-01T00:05:00Z", "pr create", "https://github.com/o/r/pull/7")]
+        rows = [w("2026-01-01T00:10:05Z", "pr merge", "7"),
+                w("2026-01-01T00:05:00Z", "pr create", "https://github.com/o/r/pull/7"),
+                w("2026-01-01T00:30:00Z", "api POST", "graphql"),
+                w("2026-01-01T00:31:00Z", "pr comment", "7", who="")]
         with open(f"{d}/metrics/gh-writes/s1/s1-abc.jsonl", "w") as fh:
             fh.write("\n".join(json.dumps({k: v for k, v in r.items() if k != "t"}) for r in rows) + "\nnot json\n")
         with open(f"{d}/metrics/sessions/s1/s1-abc.json", "w") as fh:
@@ -151,6 +166,8 @@ class MainTest(unittest.TestCase):
         self.assertIn("touches/PR      4.0", out)
         self.assertIn("labeled                ok", out)
         self.assertIn("mergify[bot]", out)
+        self.assertIn("2026-01-01T00:30:00Z  api POST graphql", out)
+        self.assertIn("1 writes in the window were logged without who ran them", out)
         self.assertIn("not seen:", out)
 
     def test_json(self):
