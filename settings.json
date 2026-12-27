@@ -87,8 +87,7 @@
     ],
     "ask": [
       "Bash(AGENT_BOT_OFF=*)",
-      "Bash(env AGENT_BOT_OFF=*)",
-      "Bash(export AGENT_BOT_OFF=*)",
+      "Bash(* AGENT_BOT_OFF=*)",
       "Bash(gh repo create:*)",
       "Bash(gh repo fork:*)",
       "Bash(gh api *user/repos*)",
