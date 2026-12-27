@@ -110,15 +110,18 @@ print("Lib.Pigeon.pigeon (open)")
 sys.exit(int(os.environ.get("FAKE_REFUTO", "0")))
 '''
 
-# Logs its options and runs the command after them, unsandboxed.
+# Logs its options and runs the command after `--`, unsandboxed, with the
+# variables it was told to set added to its own (PATH and HOME left as they are).
 BWRAP = r'''#!/usr/bin/env python3
 import os, sys
-args, takes = sys.argv[1:], {"--ro-bind": 2, "--bind": 2, "--dev": 1, "--proc": 1}
-i = 0
-while args[i].startswith("--"):
-    i += 1 + takes.get(args[i], 0)
-open(os.environ["FAKE_DIR"] + "/bwrap.log", "a").write(" ".join(args[:i]) + " | " + " ".join(args[i:i + 2]) + "\n")
-os.execvp(args[i], args[i:])
+args = sys.argv[1:]
+cut = args.index("--")
+opts, cmd, env = args[:cut], args[cut + 1:], dict(os.environ)
+for i, o in enumerate(opts):
+    if o == "--setenv" and opts[i + 1] not in ("PATH", "HOME"):
+        env[opts[i + 1]] = opts[i + 2]
+open(os.environ["FAKE_DIR"] + "/bwrap.log", "a").write(" ".join(opts).replace("\n", "/") + " | " + " ".join(cmd[:2]) + "\n")
+os.execvpe(cmd[0], cmd, env)
 '''
 
 GH = r'''#!/usr/bin/env python3
@@ -164,6 +167,10 @@ class ScreenTest(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIn("runs code", self.fault(module(extra=bad)))
         pl.screened(module(extra="def xs : Array Nat := #[1, 2]\n"), "Lib.Pigeon.pigeon", "Lib.Pigeon")
+
+    def test_a_name_ending_in_a_quote_hides_no_word(self):
+        # Lean reads x' as a name and then a string; a lexer that took '"' for a character would see run_cmd inside a string.
+        self.assertIn("runs code", self.fault(module(extra='def s := x\'"\' foo " run_cmd bar "\n')))
 
     def test_a_quoted_theorem_name_is_refused(self):
         self.assertIn("plain identifier", self.fault(module(), "Lib.Pigeon.«a -/ #eval»"))
@@ -245,10 +252,11 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(calls), len(self.log("lake.log").splitlines()))
         for c in calls:
             opts = c.split(" | ")[0]
-            self.assertIn("--ro-bind / /", opts)
-            self.assertIn("--unshare-all", opts)
-            self.assertIn(f"--bind {self.root}/.lake {self.root}/.lake", opts)
-            self.assertNotIn(f"--bind {self.root} ", opts)
+            for want in ("--unshare-all", "--clearenv", f"--ro-bind {self.root} {self.root}",
+                         f"--bind {self.root}/.lake/build {self.root}/.lake/build", "/tmp --ro-bind"):
+                self.assertIn(want, opts)
+            for unwanted in ("--ro-bind / /", "--bind /tmp /tmp", "--share-net", "/run", f"--bind {self.root} "):
+                self.assertNotIn(unwanted, opts)
 
     def test_no_bwrap_no_run(self):
         os.environ["PROSE_TO_LEAN_BWRAP"] = "no-such-bwrap"

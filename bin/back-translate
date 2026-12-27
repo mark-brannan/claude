@@ -65,8 +65,9 @@ PART = re.compile(r"«([^»]+)»|([^.«»\s]+)")
 FLAG = re.compile(r"^\W*FLAG\W+(\w+(?:[ -]\w+)*?)\W*?:\s*(.+)$")
 COUNT = re.compile(r"^\W*FLAGS\W+(\d+)\W*$")
 # What Lean lexes as one piece, so a `--` or `/-` inside it opens no comment:
-# a quoted name, a raw string, a string, a character.
-LEXEME = re.compile(r'''«[^»]*»|(?<![\w'!?»])r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])\'''', re.S)
+# a quoted name, a raw string, a string, a whole name (so the `'` that may end
+# one opens no character), a character.
+LEXEME = re.compile(r'''«[^»]*»|(?<![\w'!?»])r(#*)".*?"\1|"(?:\\.|[^"\\])*"|[^\W\d][\w'!?]*|'(?:\\.|[^'\\])\'''', re.S)
 # The two REFUSAL ones turn off what Claude Code does by itself after a refusal:
 # another model, another try. No prompt cache: one call, nothing to reread.
 ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
@@ -94,12 +95,15 @@ def quoted(name):
     return ".".join(p if re.fullmatch(r"[^\W\d][\w'!?]*", p) else f"«{p}»" for p in parts(name))
 
 
-WRAP = []  # a command every lake call runs inside: bin/prose-to-lean's sandbox
+# bin/prose-to-lean's sandbox: WRAP(cmd, env) is the command every lake call
+# runs as, and TMP the folder Lean's question and answer are written in.
+WRAP, TMP = None, None
 
 
 def lake(root, *args, env=None, seconds=600):
     try:
-        return subprocess.run([*WRAP, "lake", *args], cwd=root, capture_output=True, text=True, timeout=seconds,
+        cmd = WRAP(["lake", *args], env or {}) if WRAP else ["lake", *args]
+        return subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=seconds,
                               env={**os.environ, **(env or {})})
     except OSError as e:
         raise Unread(f"lake did not start: {e}") from e
@@ -133,7 +137,7 @@ def read_lean(root, module, name):
     if built.returncode:
         why = next((ln for ln in (built.stdout + built.stderr).splitlines() if ln.startswith("error:")), "error: lake failed")
         raise Unread(f"{module} is not built as it stands ({why[7:]}); run `lake build` first")
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir=TMP) as d:
         script, out = Path(d) / "read.lean", Path(d) / "out.json"
         script.write_text(question(module), encoding="utf-8")
         p = lake(root, "env", "lean", str(script), env=asked(name, own_sources(root), out))

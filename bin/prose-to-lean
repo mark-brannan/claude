@@ -20,8 +20,9 @@
 #            packages.
 #   build    the module is screened (one theorem, no axiom, nothing that runs
 #            code at build time), put in the project and `lake build` run,
-#            like every lake call here, in bubblewrap: no network, and writes
-#            to the project's .lake and the temporary folders only. A
+#            like every lake call here, in bin/outside-proof's bubblewrap
+#            box: no network, the project read-only but its .lake/build and
+#            .lake/config, and a clear environment (sandbox()). A
 #            failure goes back to the writer, at most limits.prose_to_lean
 #            .build_fixes times a version; then the run ends, nothing kept.
 #   refuto   Refuto's mechanical search on the theorem, run beside the next
@@ -74,6 +75,9 @@ _spec = importlib.util.spec_from_loader("back_translate", importlib.machinery.So
 bt = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bt)
 config = bt.config
+_spec = importlib.util.spec_from_loader("outside_proof", importlib.machinery.SourceFileLoader("outside_proof", str(HERE / "outside-proof")))
+op = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(op)
 
 NAME = "prose-to-lean"
 LIMITS = "limits.prose_to_lean"
@@ -241,17 +245,31 @@ def mark(theorem, sorry, flagged, repairs):
 
 
 # ------------------------------------------------------------------ the checks
-def sandbox(root):
-    """bubblewrap around every lake call: Lean a model wrote runs code as it
-    builds, so it gets no network and writes only the build folder and the
-    temporary folders. Refuto sandboxes its own runs."""
+def sandbox(root, exchange):
+    """bin/outside-proof's bubblewrap around every lake call: Lean a model wrote
+    runs code as it builds, so it sees the system's programs, its own Lean and
+    the project, read-only, with no network, no host /tmp or /run and a clear
+    environment. It writes the project's .lake/build and .lake/config, and
+    exchange/io, where Lean's question and answer go. Refuto boxes its own runs."""
     bwrap = shutil.which(os.environ.get("PROSE_TO_LEAN_BWRAP", "bwrap"))
     if not bwrap:
         raise Stop("bwrap (bubblewrap) is not installed; every lake call runs inside it")
-    (root / ".lake").mkdir(exist_ok=True)
-    writable = sorted({"/tmp", os.path.realpath(tempfile.gettempdir()), str(root / ".lake")})
-    return [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-            *[x for d in writable for x in ("--bind", d, d)], "--unshare-all", "--die-with-parent", "--new-session"]
+    try:
+        said = subprocess.run(["elan", "which", "lake"], cwd=root, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        said = ""
+    lake = said or shutil.which("lake")
+    if not lake:
+        raise Stop("no lake found")
+    lean = Path(os.path.realpath(lake)).parent.parent
+    write = [root / ".lake/build", root / ".lake/config", exchange / "io"]
+    for d in [*write, exchange / "tmp"]:
+        d.mkdir(parents=True, exist_ok=True)
+    bt.TMP = str(exchange / "io")
+
+    def wrap(cmd, env):
+        return [bwrap, *op.boxed(cmd, cwd=root, lean=lean, tmp=exchange / "tmp", read=[root], write=write, env=env)[1:]]
+    return wrap
 
 
 def build(root):
@@ -539,9 +557,10 @@ def main(argv=None):
     if not prose:
         ap.error(f"{a.prose} is empty")
     change = Change(a.root)
+    exchange = Path(tempfile.mkdtemp(prefix=f"{NAME}-"))
     try:
         top = preflight_git(a.root, a.branch) if a.branch else None
-        bt.WRAP = sandbox(a.root)
+        bt.WRAP = sandbox(a.root, exchange)
         built = bt.lake(a.root, "build", "--no-build")
         if built.returncode:
             raise Stop("the project is not built as it stands; run `lake build` first")
@@ -560,6 +579,8 @@ def main(argv=None):
     except BaseException:
         change.undo()
         raise
+    finally:
+        shutil.rmtree(exchange, ignore_errors=True)
     named = [h.splitlines()[0][4:] for h in glossary]
     text = body(a, prose, named, missing, log)
     print(text, end="")
