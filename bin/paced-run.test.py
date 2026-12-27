@@ -483,6 +483,7 @@ class PacedRunTest(unittest.TestCase):
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
         self.assertIn("not pushed: a private name in the added lines", out)
         self.assertIn("its 3 commits on local branch paced/", self.kept()[0])
+        self.assertRegex(out, r"not pushed: a private name in the added lines; session \w+; its 3 commits on local branch paced/")
         self.assertEqual(self.pushed(), "")
         self.assertFalse((self.calls / "gh").exists())
 
@@ -501,8 +502,8 @@ class PacedRunTest(unittest.TestCase):
                 self.assertIn(rule, denied[:denied.index("--add-dir")])
 
     def test_a_session_cannot_reach_the_agent_app(self):
-        # The real gh shim, in a Claude Code session, under the session's environment: it
-        # finds no App secret and runs a bare gh with no token; gh-agent, called itself, stops.
+        # The real gh shim, in a Claude Code session, under the session's environment, stops
+        # at the missing App secret and never reaches a bare gh; so does gh-agent, called itself.
         fake = self.calls.parent / "realgh"
         fake.mkdir()
         (fake / "gh").write_text('#!/bin/sh\necho "bare gh, token [${GH_TOKEN:-}${GITHUB_TOKEN:-}], config $GH_CONFIG_DIR"\n')
@@ -516,8 +517,8 @@ class PacedRunTest(unittest.TestCase):
                "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
         p = subprocess.run([str(ENGINE.parent / "gh"), "issue", "create", "--title", "x"], env=env,
                            capture_output=True, text=True)
-        self.assertIn("no App secret", p.stderr)
-        self.assertEqual(p.stdout.strip(), f"bare gh, token [], config {self.calls / 'out' / '.no-gh-config'}")
+        self.assertEqual((p.returncode, p.stdout), (1, ""))
+        self.assertIn("gh-agent: missing", p.stderr)
         self.assertEqual(list((self.calls / "out" / ".no-gh-config").iterdir()), [])
         p = subprocess.run([str(ENGINE.parent / "gh-agent"), "issue", "create"], env=env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 1)
@@ -590,6 +591,7 @@ class PacedRunTest(unittest.TestCase):
         self.assertIn("its 2 commits on local branch paced/", self.runs()[0]["found"])
         self.assertIn("no report: notes/heron.md", out)
         self.assertIn("its 2 commits on local branch paced/", self.kept()[0])
+        self.assertRegex(out, r"no report: notes/heron.md, .*; its 2 commits on local branch paced/")
         self.assertEqual(self.pushed(), "")
 
     def test_what_a_session_cut_off_left_uncommitted_is_kept_and_named(self):
@@ -676,6 +678,21 @@ class PacedRunTest(unittest.TestCase):
         items = needs_a_hand._found_lines(str(self.root), name, name, "", None)
         self.assertEqual(len(items), len(end["hands"]))
         self.assertEqual([x.strip() for x in out.splitlines()], end["hands"])
+
+    def test_the_pull_request_is_opened_as_the_agent_app_not_the_user(self):
+        ran, real = [], subprocess.run
+
+        def run(cmd, *a, **kw):
+            if cmd[1:3] == ["pr", "create"]:
+                ran.append(cmd[0])
+                return subprocess.CompletedProcess(cmd, 0, "https://github.com/o/r/pull/7\n", "")
+            return real(cmd, *a, **kw)
+
+        os.environ["FAKE_PLAY"] = "lean,page"
+        os.environ.pop("PACED_RUN_GH")
+        with mock.patch.object(pr.subprocess, "run", run):
+            code, out = self.run_()
+        self.assertEqual((code, ran), (0, [str(ENGINE.parent / "gh-agent")]), out)
 
     def test_a_branch_pushed_with_no_pull_request_is_named_on_origin(self):
         os.environ.update(FAKE_PLAY="lean,page", FAKE_GH_FAIL="1")

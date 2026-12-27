@@ -86,7 +86,8 @@
 #   paced-run complexity pace: spent $4.12 of $28.57 on 2 entries (ranking $0.31); 1 pull request, Refuto ran on 1 change of 1
 # and, with it, a line for each thing that needs a hand and one for each entry
 # whose session made something, naming where it is. When something needs a hand
-# (exit 10) those lines alone are printed; otherwise the summary and the `kept:` lines.
+# (exit 10) those lines alone are printed, an entry's naming where its work is;
+# otherwise the summary and the `kept:` lines.
 # A session's cap is Claude Code's --max-budget-usd, which may pass it by one turn.
 #
 # --dry-run reads all of it, ranks nothing, starts nothing, writes nothing, and
@@ -155,7 +156,7 @@ SESSION_ENV = {**{k: v for k, v in pq.ENV.items() if "REFUSAL" in k}, "CLAUDE_ST
 
 def no_push_env(env, outdir):
     """The session's environment with no means to push: no tokens, an empty gh config,
-    no agent App secret (so the gh shim falls back to that bare gh, and gh-agent stops),
+    no agent App secret (so gh-agent stops, and the gh shim with it),
     no credential helper, an unusable push URL. The deny rules are the second layer."""
     out = {k: v for k, v in {**env, **SESSION_ENV}.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
                                                                         "GITHUB_ENTERPRISE_TOKEN")}
@@ -702,7 +703,8 @@ def pull_request(cfg, wt, outdir, branch, sha, got, checked, read_back, private,
     git(wt, "push", "-q", "origin", f"{sha}:refs/heads/{branch}", timeout=600)
     url = f"https://github.com/{cfg['repo']}/tree/{branch}"
     try:
-        p = subprocess.run([tool("PACED_RUN_GH", "gh"), "pr", "create", "--repo", cfg["repo"], "--head", branch,
+        # gh-agent, not gh: outside a Claude session the gh shim posts as the user (docs/agent-identity-spec.md).
+        p = subprocess.run([tool("PACED_RUN_GH", str(HERE / "gh-agent")), "pr", "create", "--repo", cfg["repo"], "--head", branch,
                             "--title", title, "--body-file", str(body), *([] if ok else ["--draft"])],
                            capture_output=True, text=True, cwd=wt, env=env)
     except OSError as err:
@@ -997,8 +999,10 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         usd = t.usd if t.usd is not None else cap if t.started else 0.0  # started and untold: its cap
         r.spent += usd
         r.other += 0 if t.recorded else usd
-        r.hands += t.hands
         w = where(t, cfg["clone"])
+        if t.hands and w:  # exit 10 prints no kept: line, so the entry's own line says where its work is
+            t.hands[0] += f"; {w}"
+        r.hands += t.hands
         r.kept += [f"{e.entry}: {w}"] if w else []
         if t.started:
             jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "spent", "entry": e.entry,
