@@ -15,6 +15,8 @@
 #        the last one as a page. A folder of its own, so a queue that takes
 #        every file beside a seed as an entry does not take these. The text is
 #        only ever read: nothing here writes to it, moves it or removes it.
+#        A folder --keep names can serve several text folders, so there each
+#        file name also carries a mark of where its text is, seen from it.
 # pile   The texts of a folder in their own order, no model. One with a bad
 #        answer moves down: `unsure` below the rest, `yes` to the bottom, in
 #        red. None leaves the list. README.md and dot files are not texts.
@@ -46,7 +48,8 @@
 # session is stopped before Claude Code can ask again, the request id is printed
 # and logged (lib/refusals.py), and no text after it is checked. Never reworded,
 # never retried: <file name>.refused.json holds it, and the same text is not
-# sent again until it changes or a person deletes that file.
+# sent again, with --web or without, until it changes or a person deletes that
+# file.
 #
 # Caps: config.json limits.prose_check. Cost: a row a call in the state folder's
 # metrics/headless-runs/prose-check.jsonl.
@@ -89,7 +92,7 @@ PAINT = {"medium": "\x1b[33m", "high": "\x1b[31m"}
 READ = {"summary": "read in this run, through a fetch tool's summary of the page",
         "search": "listed by a search in this run; the page was not opened",
         "memory": "from the model's memory; not opened"}
-URL = re.compile(r"https?://[^\s<>()\[\]`\"'\\\x00-\x1f\x7f-\x9f]+")
+URL = re.compile(r"https?://[^\s<>\[\]`\"'\\\x00-\x1f\x7f-\x9f]+")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 WEB = "WebSearch,WebFetch"
 # The two REFUSAL ones turn off what Claude Code does by itself after a refusal:
@@ -271,11 +274,16 @@ def risk(answers):
 # ------------------------------------------------------------------- what is kept
 def kept(path, keep):
     """The three files a text's findings live in. Never the text's own folder:
-    a text named like another one's finding would be written over."""
-    d = keep or path.parent / NAME
+    a text named like another one's finding would be written over. In a folder
+    other than the text's default one, two texts may share a file name, so the
+    text's folder is in the name too: relative, so a checkout moved whole keeps it."""
+    own = path.parent / NAME
+    d, name = keep or own, path.name
     if d.resolve() == path.parent.resolve():
         raise Unchecked(f"findings are kept in a folder of their own, not beside {path.name} in {d}")
-    return d / f"{path.name}.jsonl", d / f"{path.name}.md", d / f"{path.name}.refused.json"
+    if d.resolve() != own.resolve():
+        name += "." + digest(os.path.relpath(path.parent.resolve(), d.resolve()))[:8]
+    return d / f"{name}.jsonl", d / f"{name}.md", d / f"{name}.refused.json"
 
 
 def finding(r):
@@ -320,7 +328,7 @@ def checked(path, a, told, asked, keep):
         return past, True
     try:
         no = json.loads(refused.read_text(encoding="utf-8")) if refused.exists() else {}
-        if no.get("sha") == sha:
+        if no.get("seed_sha") == digest(text):  # the text alone: not the run line, which --web changes
             raise Refused({"request_id": str(no["request_id"]), "category": str(no["category"])}, str(no["ts"]))
     except (ValueError, KeyError, AttributeError):
         pass  # not a refusal this script kept: nothing is remembered
@@ -329,7 +337,7 @@ def checked(path, a, told, asked, keep):
         reply, usd, seen = ask(told, said, a, path.name)
     except Refused as e:
         os.makedirs(file.parent, exist_ok=True)
-        atomic.write(refused, json.dumps({"ts": base["ts"], "sha": sha, "request_id": e.row["request_id"], "category": e.row["category"]}) + "\n")
+        atomic.write(refused, json.dumps({"ts": base["ts"], "seed_sha": base["seed_sha"], "request_id": e.row["request_id"], "category": e.row["category"]}) + "\n")
         raise
     claim, answers, note = read_reply(reply, asked, seen)
     past.append({**base, "risk": risk(answers), "claim": claim, "questions": asked, "answers": answers, "note": note,
