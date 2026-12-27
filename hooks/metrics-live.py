@@ -68,6 +68,7 @@ except ImportError:  # a seed without lib/hooktrace.py: stderr is all there is
 
 JQPROG = os.path.join(HOOK_DIR, "session-metrics.jq")
 PACIFIC = "America/Los_Angeles"
+RADAR_SECS = 3  # a prompt's longest wait on presence-export, which gives Home Assistant 2 s
 
 # Who and where, for trace(): filled in as soon as the payload is read.
 WHERE = {"event": "", "session_id": ""}
@@ -305,6 +306,8 @@ class Knobs:
         self.context_stop_at = self.number("METRICS_CONTEXT_STOP_AT", 150000)
         self.context_step = self.number("METRICS_CONTEXT_STEP", 35000)
         self.sit_every_min = self.number("METRICS_SIT_EVERY_MIN", 60)
+        # Between prompts, and only while the desk radar is silent: with it,
+        # lib/lanes.py's BREAK ends a sitting, here as on the dashboard.
         self.sit_gap_min = self.number("METRICS_SIT_GAP_MIN", 15)
         # The hot rung: past it the clock turns ⏰ and the stop-shaping line
         # fires, on the time ladder's later rungs. 3 = from 90 min.
@@ -920,6 +923,7 @@ class Hook:
             soft("day_decisions", state.day_decisions, self.sid,
                  num(obj(sess.get("decisions")).get("total")), 0, self.now_ts,
                  self.k.decision_gap_min * 60)
+            soft("radar", self.read_radar)
 
         # One lock across the nag file's read, the engine that changes it and
         # the write (dotfiles#161 finding 1): a Stop and a SubagentStop in
@@ -1062,17 +1066,47 @@ class Hook:
         sent, replied = who_sent(self.tp)
         return replied and not sent
 
+    def read_radar(self):
+        """Fetch the desk radar's newest minutes: the last export was at a
+        Stop, before any break. Prompts closer together than a break leave no
+        room for one, so they fetch nothing. Up to RADAR_SECS, so it runs
+        before the nag lock; its failures are traced at Stop, not here."""
+        import lanes
+        tool = os.path.join(HOOK_DIR, "..", "bin", "presence-export")
+        last = num(obj(read_json(f"{self.sdir}/metrics/sitting.json", "sitting")).get("last_prompt"))
+        if self.now_ts - last <= lanes.BREAK * 60 or not os.path.isfile(tool):
+            return
+        try:
+            subprocess.run([sys.executable, tool, "--quiet", "--state", self.sdir], timeout=RADAR_SECS,
+                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            pass  # what is on disk still counts, if it is recent enough
+
+    def sat_down(self):
+        """When this sitting began by the desk radar, by the dashboard's own
+        rule (lib/lanes.py), or None when the radar can't say or the last
+        prompt is too recent for a break."""
+        import lanes
+        if self.now_ts - self.last_prompt <= lanes.BREAK * 60:
+            return None
+        return lanes.sat_down(lanes.radar(f"{self.sdir}/metrics", self.now_ts // 60), self.now_ts)
+
     def wind_clock(self):
         """The sitting clock is wound by prompts and nothing else: a Stop fires
         on the agent's schedule, so a session whose first wired event is a
-        Stop must not start a clock nobody sat down at. The gap that resets it
-        is between prompts anywhere on the machine."""
+        Stop must not start a clock nobody sat down at. The desk radar says
+        when the sitting began; while it is silent, a long gap between prompts
+        anywhere on the machine starts a new one."""
         k = self.k
         soft("time_after", self.stamp_time_after)
-        if self.last_prompt > 0 and self.now_ts - self.last_prompt > k.sit_gap_min * 60:
-            self.stamp_time_last(self.recent_crossing_files(), self.last_prompt, self.sit_start)
-            self.sit_start = self.now_ts
-            self.time_line = 0
+        began = soft("radar", self.sat_down)
+        if began is None and self.now_ts - self.last_prompt > k.sit_gap_min * 60:
+            began = self.now_ts
+        if began is not None:
+            if 0 < self.last_prompt < began:  # a new sitting, not a better start for this one
+                self.stamp_time_last(self.recent_crossing_files(), self.last_prompt, self.sit_start)
+                self.time_line = self.m_sit_at = self.m_sit_said = 0
+            self.sit_start = began
         self.last_prompt = self.now_ts
         if (SYSTEM_NOTE.sub("", self.prompt).strip() or not self.prompt.strip()) and not self.agent_driven():
             self.recent[self.sid] = self.now_ts
