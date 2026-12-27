@@ -103,11 +103,11 @@ class Case(unittest.TestCase):
 
     def theorems(self, names=None, signatures=None):
         f, out = str(self.pkg / "Book.lean"), []
-        legs = dict(zip(("first", "last"), lines_of(self.text, "def legs")), name="legs", file=f)
+        legs = dict(zip(("first", "last"), lines_of(self.text, "def legs")), name="legs", file=f, plain="")
         for name in names or self.axioms:
             first, last = lines_of(self.text, f"theorem {name}")
             sig = (signatures or {}).get(name, self.text.splitlines()[first - 1].removeprefix("theorem ").split(" :=")[0])
-            out.append({"name": name, "module": "Book", "signature": sig, "file": f, "first": first, "last": last,
+            out.append({"name": name, "module": "Book", "signature": sig, "plain": sig, "file": f, "first": first, "last": last,
                         "axioms": self.axioms.get(name, []), "rests_on": [legs]})
         os.environ["FAKE_THEOREMS"] = json.dumps(out)
 
@@ -352,6 +352,25 @@ private theorem hidden : double 0 = 0 := rfl
 end S
 '''
 
+# A notation the statement and a definition under it are written with.
+NOTED = '''namespace S
+
+notation "srel" => Nat.le
+
+-- Lean puts a match into a helper of its own.
+def Under (a b : Nat) : Prop := match a with
+  | 0 => srel a b
+  | _ + 1 => srel a b
+
+theorem direct (a b : Nat) (h : a < b) : srel a b := by
+  sorry
+
+theorem through (a b : Nat) (h : a < b) : Under a b := by
+  sorry
+
+end S
+'''
+
 
 @unittest.skipUnless(shutil.which("lake") and has_lean(), "no Lean here")
 class LeanTest(unittest.TestCase):
@@ -371,6 +390,26 @@ class LeanTest(unittest.TestCase):
             self.assertEqual((got["S.double_open"]["first"], got["S.double_open"]["last"]), (9, 10))
             self.assertEqual(got["S.double_two"]["module"], "S")
             self.assertIn("(4 : Nat)", got["S.double_two"]["signature"])
+
+    def test_a_notation_that_changes_meaning(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(os.path.realpath(d))
+            (root / "lakefile.toml").write_text('name = "s"\n[[lean_lib]]\nname = "S"\n')
+
+            def read(src):
+                (root / "S.lean").write_text(src)
+                subprocess.run(["lake", "build", "S"], cwd=root, capture_output=True, check=True, timeout=300)
+                got = sr.read_lean(root, ["S"])
+                return {t["name"]: (t["signature"], sr.fingerprint(t, {})) for t in got}
+
+            old = read(NOTED)
+            other = "def other (n : Nat) : Nat := match n with\n  | 0 => 1\n  | _ + 1 => 2\n\n"
+            self.assertEqual(read(NOTED.replace("def Under", other + "def Under").replace("-- Lean puts", "-- Lean puts,")), old,
+                             "unrelated code changes nothing")
+            new = read(NOTED.replace("=> Nat.le", "=> Nat.lt"))
+            for name in ("S.direct", "S.through"):
+                self.assertEqual(new[name][0], old[name][0], "it reads the same")
+                self.assertNotEqual(new[name][1], old[name][1], name)
 
 
 if __name__ == "__main__":

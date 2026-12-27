@@ -4,7 +4,9 @@ roots above this text and runs it with `lake env lean`. It writes one JSON
 object to $STATEMENT_RECORD_OUT: every theorem written in the package's own
 source, with what Lean elaborated it to, its axioms, and every definition of
 the package its meaning rests on. Proofs are not followed: what a proof uses is
-no part of what a statement says. The walk is lib/back_translate.lean's, for
+no part of what a statement says. Beside what reads well, each theorem and
+definition is given as `plain`, printed with notation off: a notation that
+comes to stand for something else prints the same folded back. The walk is lib/back_translate.lean's, for
 every theorem at once, so one Lean process reads a whole package.
 -/
 open Lean Elab Command Meta in
@@ -23,10 +25,22 @@ open Lean Elab Command Meta in
       let p : System.FilePath := d ++ "/" ++ rel
       if ← p.pathExists then return some p.toString
     return none
-  let pp (n : Name) : CommandElabM String := liftTermElabM do
+  let printing {α} (notation' : Bool) (act : MetaM α) : CommandElabM α := liftTermElabM do
     withOptions (fun o => o.setBool `pp.numericTypes true |>.setBool `pp.coercions.types true
-        |>.setBool `pp.deepTerms true |> (Lean.pp.maxSteps.set · 200000)) do
-      return (← PrettyPrinter.ppSignature n).fmt.pretty 100
+        |>.setBool `pp.deepTerms true |>.setBool `pp.notation notation'
+        |> (Lean.pp.maxSteps.set · 200000)) act
+  let pp (n : Name) (notation' : Bool) : CommandElabM String := printing notation' do
+    return (← PrettyPrinter.ppSignature n).fmt.pretty 100
+  -- A definition with notation off: its signature, then its body, or its constructors'.
+  let plain (c : ConstantInfo) : CommandElabM String := do
+    let sig ← pp c.name false
+    let more ← match c with
+      -- Matchers and recursion helpers are put in place: their names move with unrelated code.
+      | .defnInfo v => pure [← printing false do
+          return (← Meta.ppExpr (← Meta.deltaExpand v.value (·.isInternalDetail))).pretty 100]
+      | .inductInfo v => v.ctors.mapM (pp · false)
+      | _ => pure []
+    return "\n".intercalate (sig :: more)
   let said (n : Name) : Name := (privateToUserName? n).getD n
   let range (n : Name) : CommandElabM (Nat × Nat) := do
     let r := (← findDeclarationRanges? n).map (·.range)
@@ -62,11 +76,11 @@ open Lean Elab Command Meta in
           continue
         if (← findDeclarationRanges? n).isSome && !isAuxRecursor env n && !isNoConfusion env n && !(d matches .recInfo _) then
           let (first, last) ← range n
-          rests := rests.push (Json.mkObj [("name", (said n).toString), ("file", src), ("first", first), ("last", last)])
+          rests := rests.push (Json.mkObj [("name", (said n).toString), ("file", src), ("first", first), ("last", last), ("plain", ← plain d)])
       let (first, last) ← range c.name
       let axioms ← collectAxioms c.name
       out := out.push (Json.mkObj [
-        ("name", (said c.name).toString), ("module", mod.toString), ("signature", ← pp c.name),
+        ("name", (said c.name).toString), ("module", mod.toString), ("signature", ← pp c.name true), ("plain", ← pp c.name false),
         ("file", file), ("first", first), ("last", last),
         ("axioms", toJson (axioms.map (·.toString))), ("rests_on", Json.arr rests)])
   IO.FS.writeFile (← var "STATEMENT_RECORD_OUT") (Json.mkObj [("theorems", Json.arr out)]).compress
