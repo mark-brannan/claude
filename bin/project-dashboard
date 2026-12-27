@@ -126,7 +126,7 @@ def read_record(root, cfg):
     except (OSError, ValueError) as e:
         return None, [], f"no record kept yet ({type(e).__name__}); run `statement-record update`"
     v = d / "versions.jsonl"
-    return record, [r for r in jsonl.read(v) if isinstance(r, dict)] if v.exists() else [], ""
+    return record, [r for r in jsonl.read(v) if isinstance(r, dict) and {"id", "fp", "ts"} <= r.keys()] if v.exists() else [], ""
 
 
 def facts(name, now=None):
@@ -164,7 +164,7 @@ def facts(name, now=None):
 # --------------------------------------------------------------- what is shown
 def esc(text):
     """Text that stays one line of Markdown: no HTML, no link of its own."""
-    return re.sub(r"([\[\]<>*_\\])", r"\\\1", " ".join(str(text).split()))
+    return re.sub(r"([\[\]<>*_\\`])", r"\\\1", " ".join(str(text).split()))
 
 
 def code(text):
@@ -340,7 +340,7 @@ def since_lines(f):
     if runs:
         out.append(f"- **{len(runs)} run{'s' * (len(runs) != 1)}**, ${sum(r.get('usd', 0) for r in runs):.2f}"
                    + (f", {sum(bool(r.get('done')) for r in runs)} finishing an entry" if any(r.get("done") for r in runs) else ""))
-        out += [f"  - {day(r['ts'])[:10]} [{esc(title(f, r['entry']))}]({blob(f, r['entry'])}): {esc(r['found'])[:240]}" for r in runs[:FEW]]
+        out += [f"  - {day(r['ts'])[:10]} [{esc(title(f, r['entry']))}]({blob(f, r['entry'])}): {esc(r['found'][:240])}" for r in runs[:FEW]]
         out += ["  " + x for x in more(len(runs), FEW)]
     for word, ids in zip(("new", "changed"), moved(f)):
         ids = sorted(ids, key=ids.get, reverse=True)
