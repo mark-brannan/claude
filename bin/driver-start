@@ -13,9 +13,12 @@
 # `driver_session=` whose lease has lapsed, or is gone, gets a successor as a
 # relay would, logged with `relayed_from=` the old one. A logged driver on a
 # parent with no lease (no `driver=`) is refused: nothing can say it has
-# gone. A `free` one with a logged driver gets a successor only once
-# `work-item fold` reads that holder stale (the hour's window): no lease file
-# has not lapsed. Origin that cannot be read refuses too (exit 2). Otherwise it runs
+# gone. A `free` one with a logged driver gets a successor once `work-item
+# fold` reads that holder stale (the hour's window: no lease file has not
+# lapsed), or once the driver let go: no holder, the card still `ready`, and
+# the driver's own `status=ready` logged after the newest `driver_session=`.
+# No holder alone is not enough, as a claim may not have landed here. Origin
+# that cannot be read refuses too (exit 2). Otherwise it runs
 #
 #   claude --bg --remote-control "Driver <parent-id>" -n "Driver <parent-id>"
 #          [--model <m>] [--effort <e>] "/pickup <parent-id>"
@@ -330,10 +333,33 @@ def lease_of(item):
     return r.stdout.split()
 
 
-def check_lease(item, held):
+def released(text, held):
+    """True when the driver <held> handed the parent back: its own
+    `status=ready` follows the newest `driver_session=` line, which names it,
+    and the parent's status is still ready. Lines go in timestamp order, as
+    `work-item fold` reads them."""
+    log = [line.split() for line in text.splitlines()
+           if re.match(r"\d{4}-\d\d-\d\dT\S+Z \S+ ", line)]
+    mine = let_go = False
+    status = ""
+    for f in sorted(log, key=lambda f: f[0]):
+        who, words = f[1], f[2:]
+        named = [w.split("=", 1)[1] for w in words if w.startswith("driver_session=")]
+        if named:
+            mine, let_go = named[-1] == held, False
+        elif mine and who == sid8(held) and "status=ready" in words:
+            let_go = True
+        for w in words:
+            if w.startswith("status="):
+                status = w.split("=", 1)[1]
+    return let_go and status == "ready"
+
+
+def check_lease(item, held, text):
     """Die while <item>'s lease on origin is live, or when a driver is logged
-    (<held>) on an item with no lease. Returns the logged driver's short id
-    when it gets a successor (its lease lapsed or gone), else ""."""
+    (<held>, in the item's <text>) on an item with no lease. Returns the logged
+    driver's short id when it gets a successor (its lease lapsed, or gone and
+    the driver stale or released), else ""."""
     lease = lease_of(item)
     if lease is None:
         if held:
@@ -343,11 +369,14 @@ def check_lease(item, held):
     if lease[0] == "live":
         die("%s already has one: its lease on origin is %s's, renewed %s ago: one session per yes; "
             "a successor starts once it lapses" % (item, lease[1], lease[-1]))
-    if held and lease[0] == "free" and not holder_of(item)[1]:
+    if held and lease[0] == "free":
         # no lease file is not a lapsed one: a parent claimed before parents
-        # were leased reads free with its driver alive; fold's hour says when
-        die("%s already has one, session %s, and no lease on origin yet to say it has lapsed: "
-            "one session per yes" % (item, held))
+        # were leased reads free with its driver alive; fold's hour says when,
+        # unless the driver handed the parent back itself
+        holder, stale = holder_of(item)
+        if not stale and (holder or not released(text, held)):
+            die("%s already has one, session %s, and no lease on origin yet to say it has lapsed: "
+                "one session per yes" % (item, held))
     return sid8(held) if held else ""
 
 
@@ -513,7 +542,7 @@ def main():
         reap_idle()
     text, facts = parent_facts(a.parent)
     held = "" if a.relay else held_by(text, "driver_session")
-    lapsed = "" if a.relay else check_lease(a.parent, held)
+    lapsed = "" if a.relay else check_lease(a.parent, held, text)
     if HOST:
         a.cwd = host_cwd(a.parent, far_cwd)
     else:
