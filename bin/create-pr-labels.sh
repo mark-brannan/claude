@@ -24,7 +24,7 @@ done <<'LABELS'
 ready 1D76DB Agent-startable
 claimed 6A737D A session holds this branch; see the claim stamp on the card
 fixup-hard D93F0B A fixer session gave up; needs a bigger session or a human
-blocked B60205 Waiting on something; body carries the Blocked by line
+blocked B60205 Not to merge or start yet; see the Blocked by line. Never just waiting on the user
 epic 5319E7 An [Epic] issue: the aim; its sub-issues hold the work
 merge 0E8A16 Queue this pull request with Mergify; the queue updates, checks and merges it
 queued 006B75 Mergify has this pull request in its merge queue

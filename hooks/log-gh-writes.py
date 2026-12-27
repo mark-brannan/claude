@@ -9,7 +9,7 @@ script can subtract them from what GitHub says the human did (dotfiles#553).
 A write is a verb in GH_WRITES (pr, issue, label, release, workflow, run and
 repo), `gh api` with a non-GET method (or fields, which make it a POST), and
 a `git push` that is not --dry-run, -n or --help. Everything else returns at
-once.
+once. `gh` and `gh-agent` count by name or path.
 
 One line per write, in the state dir's metrics/gh-writes/<session>.jsonl:
     {"ts": "2026-01-01T00:00:00Z", "session_id": "...", "repo": "o/r",
@@ -227,7 +227,7 @@ def strip_prefix(toks, depth=0):
         else:
             break
     if toks and toks[0] == "xargs":
-        toks = next((toks[i:] for i, t in enumerate(toks) if t in ("gh", "git")), toks)
+        toks = next((toks[i:] for i, t in enumerate(toks) if is_gh(t) or t == "git"), toks)
     if toks and depth:
         closes = len(toks[-1]) - len(toks[-1].rstrip(")"))
         closes = min(closes, depth)
@@ -235,6 +235,11 @@ def strip_prefix(toks, depth=0):
             toks = toks[:-1] + ([toks[-1][:-closes]] if toks[-1][:-closes] else [])
             depth -= closes
     return toks, depth
+
+
+def is_gh(word):
+    """`gh` or `gh-agent` (bin/gh-agent, which runs gh), by name or path."""
+    return os.path.basename(word) in ("gh", "gh-agent")
 
 
 def flag_value(args, names):
@@ -289,7 +294,7 @@ def classify(toks):
         if i < len(toks) and toks[i] == "push" and not push_is_noop(toks[i + 1:]):
             return "git push", " ".join(positionals(toks[i + 1:], GIT_PUSH_VALUE_FLAGS)), "", dirs
         return None
-    if toks[0] != "gh" or len(toks) < 2:
+    if not is_gh(toks[0]) or len(toks) < 2:
         return None
     args = toks[1:]
     repo = flag_value(args, ["-R", "--repo"])
