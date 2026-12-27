@@ -1841,3 +1841,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t215840z
 - dashboard: rulings-waiting tile and both daily charts of the user's cards count ready cards only, past days included, like the Waiting on you tile Undo: drop the ready argument at those cards_open calls (no PR, branch main)
+
+### 20261227t222155z
+- curia: a sitting's one home is the state clone's folder, never a worktree's copy of it Undo: revert the PR ([#795](https://github.com/mark-brannan/claude/pull/795))
