@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+# share-slider -- a web page with a slider for one queue's share of the plan
+# week: the dollars a week and a day, and what the queue's top buys with them.
+#
+#   share-slider page <queue> [--out <file>]   write the page, print its path
+#   share-slider set <queue> <percent>         open the PR that sets the share
+#
+# Open the page: view-server url "$(share-slider page <queue>)"
+#
+# <queue> is a key of config.json `plan.shares` and `queues`. The page is a
+# snapshot of `priced-queue show <queue> --json` and calls no model. With no
+# ranking, or a queue that cannot be read, it says so and the dollars still work.
+# Moving the slider changes nothing: it writes the `set` command to run.
+# The page holds queue text, so it goes in the state folder's
+# metrics/dashboard/, which git ignores.
+#
+# set edits config.json on GitHub, on a new branch, and leaves the merge to a
+# person; no checkout is touched. The share changes when the PR merges.
+#
+# Exit 0; 1 on failure, with why; 2 usage. Python stdlib only.
+import argparse
+import base64
+import html
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import atomic  # noqa: E402
+import config  # noqa: E402
+import state  # noqa: E402
+import when  # noqa: E402
+
+NAME = "share-slider"
+HERE = Path(os.path.realpath(__file__)).parent
+REPO = "mark-brannan/claude"
+TOP = 25  # where the slider ends, unless the share is already past it
+
+
+class Failed(Exception):
+    pass
+
+
+# -------------------------------------------------------------------- the page
+def standing(queue):
+    """(what priced-queue shows, "") or ({}, why it shows nothing)."""
+    r = subprocess.run([sys.executable, str(HERE / "priced-queue"), "show", queue, "--json"], capture_output=True, text=True)
+    return (json.loads(r.stdout), "") if r.returncode == 0 else ({}, (r.stderr.strip().splitlines() or ["no reason given"])[-1])
+
+
+def stamp(ts):
+    return ts[:16].replace("T", " ") + "Z"
+
+
+def notices(s, why):
+    """What a reader must know before trusting the list, as plain sentences."""
+    out, no, ranked = [], s.get("refused"), bool(s.get("entries"))
+    if why:
+        out.append(f"The queue could not be read, so this page cannot say what the share buys. {why}")
+    if no:
+        out.append(f"The API refused the last ranking, {stamp(no['ts'])}, request {no['request_id']}."
+                   + (f" The order below is the one from {stamp(s['ranked'])}." if ranked else ""))
+    if not why and not ranked:
+        out.append("The queue is not ranked: there is no order and no total, so this page cannot say what the share buys."
+                   if s.get("unranked") else "Nothing is open in the queue.")
+    return out
+
+
+def listing(s):
+    """The queue as HTML; each priced row carries the running total up to it."""
+    esc, total, rows = html.escape, 0.0, []
+    for n, e in enumerate(s.get("entries", ()), 1):
+        total += e["usd"]
+        rows.append(f'<li data-through="{total:.2f}"><span class="n">{n}</span><span class="usd">${e["usd"]:.2f}</span>'
+                    f'<div><b>{esc(e["title"])}</b><p>{esc(e["run"])}</p></div><span class="when"></span></li>')
+    out = f"<ol>{''.join(rows)}</ol>" if rows else ""
+    if s.get("unranked"):
+        out += "<h2>Not ranked, no price</h2><ul>" + "".join(f"<li><b>{esc(e['title'])}</b></li>" for e in s["unranked"]) + "</ul>"
+    return out
+
+
+def page(queue, percent, week_usd, s, why=""):
+    total = s.get("usd", 0) if s.get("entries") else 0
+    foot = f"One run of each ranked entry: ${total:.2f}, ${s['guessed_usd']:.2f} of it resting on guessed prices. " if total else ""
+    fill = {
+        "QUEUE": html.escape(queue), "NOW": f"{percent:g}", "TOP": f"{max(TOP, math.ceil(percent)):g}", "WEEK": f"{week_usd:g}",
+        "TOTAL": f"{total:g}", "COMMAND": html.escape(f"~/.claude/bin/{NAME} set {queue}"),
+        "NOTICES": "".join(f'<p class="notice">{html.escape(t)}</p>' for t in notices(s, why)),
+        "LISTING": listing(s), "FOOT": f"{foot}Written {stamp(when.stamp())}.",
+    }
+    return re.sub(r"@([A-Z]+)@", lambda m: fill[m[1]], PAGE)
+
+
+PAGE = r"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>@QUEUE@ · share of the week</title>
+<style>
+:root{color-scheme:light dark;--bg:#fbfbfa;--fg:#1d1f22;--mute:#666b73;--line:#deded9;--acc:#2f6fc0;--warn:#8a5200;--tint:#fff4e0}
+@media(prefers-color-scheme:dark){:root{--bg:#15171a;--fg:#e2e4e8;--mute:#969ba4;--line:#2f343a;--acc:#7cb7ff;--warn:#f0b866;--tint:#2b2417}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:46rem;padding:2.5rem 1.5rem 4rem;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,sans-serif}
+h1{font-size:1.1rem;font-weight:600;margin:0}h2{font-size:1rem;margin:2rem 0 .5rem}
+.mute,footer,li p,.n{color:var(--mute)}
+#share{font-size:3.2rem;font-weight:650;line-height:1.2;margin-top:1rem;font-variant-numeric:tabular-nums}
+#money{font-size:1.2rem;font-variant-numeric:tabular-nums}
+.now{margin:1.2rem 8px 0;font-size:.85rem;color:var(--mute)}
+.now span{position:relative;left:calc(100%*@NOW@/@TOP@);display:inline-block;transform:translateX(-50%)}
+input{width:100%;margin:0 0 .2rem;accent-color:var(--acc)}
+.ends{display:flex;justify-content:space-between;font-size:.85rem;color:var(--mute)}
+.set{display:flex;gap:.8rem;align-items:center;margin:1.4rem 0 .3rem}
+code{flex:1;padding:.6rem .8rem;border:1px solid var(--line);border-radius:6px;overflow-wrap:anywhere}
+button{font:inherit;padding:.5rem .9rem;border:1px solid var(--line);border-radius:6px;background:none;color:var(--acc);cursor:pointer}
+.notice{background:var(--tint);color:var(--warn);padding:.7rem 1rem;border-radius:6px}
+#buys{margin:2.2rem 0 .6rem;font-weight:600}
+ol,ul{list-style:none;margin:0;padding:0}li{padding:.7rem 0;border-top:1px solid var(--line)}
+ol li{display:grid;grid-template-columns:1.6rem 3.6rem 1fr 5.5rem;gap:.6rem}
+li p{margin:.1rem 0 0;font-size:.92rem}.usd{font-variant-numeric:tabular-nums}
+.when{font-size:.85rem;text-align:right;color:var(--acc)}li.out{opacity:.5}li.out .when{color:var(--mute)}
+footer{margin-top:2rem;font-size:.85rem}
+</style></head><body>
+<h1>@QUEUE@: its share of the plan week</h1>
+<div id="share">@NOW@%</div><div id="money"></div>
+<div class="now"><span>now ▾</span></div>
+<input id="s" type="range" min="0" max="@TOP@" step="0.5" value="@NOW@" aria-label="Percent of the plan week">
+<div class="ends"><span>pause</span><span>@TOP@%</span></div>
+<div class="set"><code id="cmd">@COMMAND@ @NOW@</code><button id="copy" type="button">Copy</button></div>
+<div class="mute" id="does"></div>
+@NOTICES@
+<div id="buys"></div>
+@LISTING@
+<footer>@FOOT@</footer>
+<script>
+"use strict";
+const $ = id => document.getElementById(id), now = @NOW@, week = @WEEK@, total = @TOTAL@;
+const usd = v => "$" + v.toFixed(2), rows = [...document.querySelectorAll("li[data-through]")];
+function draw(moved) {  // before a move, the share itself, though it sit between two steps
+  const pct = moved ? Number($("s").value) : now, w = week * pct / 100, d = w / 7;
+  $("share").textContent = pct ? pct + "%" : "Paused";
+  $("s").setAttribute("aria-valuetext", pct ? pct + " percent" : "paused");
+  $("money").textContent = usd(w) + " a week · " + usd(d) + " a day";
+  $("cmd").textContent = "@COMMAND@ " + pct;
+  $("does").textContent = pct === now ? "This is the share now." : "Run it to open the pull request; the share changes when that merges.";
+  let day = 0, wk = 0;
+  for (const li of rows) {
+    const t = Number(li.dataset.through), today = t <= d, soon = t <= w;
+    day += today; wk += soon;
+    li.classList.toggle("out", !soon);
+    li.querySelector(".when").textContent = today ? "first day" : soon ? "this week" : "not covered";
+  }
+  if (rows.length) $("buys").textContent = !pct ? "Paused: it buys nothing." :
+    "From the top, it buys " + day + " of " + rows.length + " on the first day and " + wk + " within the week" +
+    (total && w >= total ? "; the week pays for the whole list " + (w / total).toFixed(1) + " times." : ".");
+}
+$("s").oninput = draw;
+$("copy").onclick = async () => {
+  try { await navigator.clipboard.writeText($("cmd").textContent); $("copy").textContent = "Copied"; }
+  catch { getSelection().selectAllChildren($("cmd")); $("copy").textContent = "Selected"; }
+  setTimeout(() => $("copy").textContent = "Copy", 1500);
+};
+draw();
+</script></body></html>
+"""
+
+
+# --------------------------------------------------------------------- the set
+def edited(text, queue, percent):
+    """config.json's text with that one share changed, everything else as it was."""
+    want = json.loads(text)
+    shares = want["plan"]["shares"]
+    if queue not in shares:
+        raise Failed(f"config.json on main has no plan.shares.{queue}")
+    if shares[queue] == percent:
+        raise Failed(f"the share is already {percent:g}% on main")
+    shares[queue] = percent
+    if sum(shares.values()) > 100:
+        raise Failed(f"the shares would add up to {sum(shares.values()):g}% of the week")
+    new = re.sub(r'("shares"\s*:\s*\{[^{}]*?' + re.escape(json.dumps(queue)) + r"\s*:\s*)[-+.\deE]+", rf"\g<1>{percent:g}", text)
+    if json.loads(new) != want:
+        raise Failed("config.json is not laid out as expected; change plan.shares by hand")
+    return new
+
+
+def gh(*args, data=None):
+    r = subprocess.run(["gh", *args], input=data and json.dumps(data), capture_output=True, text=True)
+    if r.returncode:
+        raise Failed(f"gh {' '.join(args[:2])}: {r.stderr.strip()[-300:]}")
+    return r.stdout
+
+
+def propose(queue, percent):
+    """Open the PR; its URL. The commit is made by the API, so GitHub signs it."""
+    head = gh("api", f"repos/{REPO}/git/ref/heads/main", "--jq", ".object.sha").strip()
+    text = gh("api", f"repos/{REPO}/contents/config.json?ref={head}", "-H", "Accept: application/vnd.github.raw")
+    new = edited(text, queue, percent)
+    branch, title = "share-" + re.sub(r"\D", "", when.stamp()), "chore(config): set a queue's share of the plan week"
+    gh("api", f"repos/{REPO}/git/refs", "--input", "-", data={"ref": f"refs/heads/{branch}", "sha": head})
+    got = json.loads(gh("api", "graphql", "--input", "-", data={
+        "query": "mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}",
+        "variables": {"input": {"branch": {"repositoryNameWithOwner": REPO, "branchName": branch}, "expectedHeadOid": head,
+                                "message": {"headline": title}, "fileChanges": {"additions": [
+                                    {"path": "config.json", "contents": base64.b64encode(new.encode()).decode()}]}}}}))
+    if got.get("errors"):
+        raise Failed(f"no commit on {branch}: {got['errors'][0].get('message')}")
+    return gh("pr", "create", "--repo", REPO, "--head", branch, "--title", title,
+              "--body", f"One number in `config.json`, written by `{NAME} set`. The share changes when this merges.").strip()
+
+
+def share(text):
+    v = float(text)
+    if not 0 <= v <= 100:  # nan fails this too
+        raise ValueError(text)
+    return int(v) if v == int(v) else v
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="A slider for one queue's share of the plan week.")
+    sub = ap.add_subparsers(dest="do", required=True)
+    p = sub.add_parser("page", help="write the page and print its path")
+    p.add_argument("queue")
+    p.add_argument("--out", type=Path)
+    p = sub.add_parser("set", help="open the PR that sets the share")
+    p.add_argument("queue")
+    p.add_argument("percent", type=share, help="0 (paused) to 100")
+    a = ap.parse_args(argv)
+    try:
+        if a.do == "set":
+            print(propose(a.queue, a.percent))
+            return 0
+        shares = config.get("plan.shares")
+        if a.queue not in shares:
+            ap.error(f"config.json has no plan.shares.{a.queue}; it has {', '.join(shares)}")
+        out = a.out or Path(state.state_dir()) / "metrics" / "dashboard" / f"share-{a.queue}.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        atomic.write(out, page(a.queue, shares[a.queue], config.get("plan.week_usd"), *standing(a.queue)))
+        print(out)
+    except (Failed, config.ConfigError, OSError) as e:
+        print(f"{NAME}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
