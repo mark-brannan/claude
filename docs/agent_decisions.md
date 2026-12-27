@@ -1739,3 +1739,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t061023z
 - outside-proof refuses a proof whose Lean or packages differ from its Mathlib's Undo: the check at the end of fetch() ([#772](https://github.com/mark-brannan/claude/pull/772))
+
+### 20261227t064850z
+- statement-record: a sorry listed in the repo's known-sorries.txt is 'set aside'; an unlisted one is 'sorry' Undo: the state line in statement() ([#774](https://github.com/mark-brannan/claude/pull/774))
