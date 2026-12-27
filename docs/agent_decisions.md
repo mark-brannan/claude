@@ -1730,3 +1730,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t051338z
 - prose-check gets no row in docs/headless-run-costs.md in the PR that adds it: the row would make it a mix of design and implementation. Undo: add the row in a docs PR ([#771](https://github.com/mark-brannan/claude/pull/771))
+
+### 20261227t051347z
+- prose-check has its own headless call, a third beside back-translate's and priced-queue's, not a shared one. Undo: move the three headless calls into lib/ ([#771](https://github.com/mark-brannan/claude/pull/771))
