@@ -437,6 +437,57 @@ class DriverStart(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         self.assertEqual(self.logged(), [])
 
+    # A driver that released its parent leaves no lease and no holder.
+    def after_driver(self, *lines):
+        self.logged_driver(self.OLD)
+        with open(self.item, "a") as f:
+            f.write("".join(x + "\n" for x in lines))
+
+    CLAIMED = "2026-11-06T10:06:59Z c0ffee00 status=claimed"
+    RELEASED = "2026-11-06T10:30:00Z c0ffee00 status=ready"
+
+    def test_a_driver_that_released_gets_a_successor(self):
+        self.after_driver(self.CLAIMED, self.RELEASED)
+        r = self.run_tool(PARENT, STUB_LEASE="free")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.logged(), ["%s driver_session=%s driver_about=batch-x relayed_from=c0ffee00"
+                                         % (PARENT, UUID)])
+        self.assertEqual(self.moves(), ["claim:" + UUID])
+
+    def test_a_release_is_ordered_by_its_time_not_its_place_in_the_file(self):
+        # a union merge of two machines' appends leaves file order unsorted
+        self.item.write_text(ITEM % ("-", "-") + self.RELEASED + "\n"
+                             "2026-11-06T10:07:00Z c116ad7b driver_session=%s\n" % self.OLD)
+        r = self.run_tool(PARENT, STUB_LEASE="free")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_no_holder_is_no_proof_of_release(self):
+        for why, lines in {
+            "claim not landed": (),
+            "released before this driver was logged": ("2026-11-06T10:06:30Z c0ffee00 status=ready",),
+            "another session's ready": ("2026-11-06T10:30:00Z c116ad7b status=ready",),
+            "claimed again": (self.RELEASED, "2026-11-06T10:31:00Z c0ffee00 status=claimed"),
+            "done since": (self.RELEASED, "2026-11-06T10:31:00Z c116ad7b status=done evidence=x"),
+            "a newer driver": (self.RELEASED, "2026-11-06T10:31:00Z c116ad7b driver_session=beefbeef-1"),
+        }.items():
+            with self.subTest(why):
+                self.after_driver(*lines)
+                r = self.run_tool(PARENT, STUB_LEASE="free")
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("one session per yes", r.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.logged(), [])
+
+    def test_a_release_does_not_override_a_holder_or_the_lease(self):
+        self.after_driver(self.CLAIMED, self.RELEASED)
+        for code, env in ((1, {"STUB_HOLDER": "beefbeef"}), (1, {"STUB_LEASE": self.LIVE}),
+                          (2, {"STUB_LEASE_RC": "2"}), (1, {"STUB_LEASE_RC": "1"})):
+            with self.subTest(env):
+                r = self.run_tool(PARENT, **env)
+                self.assertEqual(r.returncode, code, r.stderr)
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.logged(), [])
+
     def test_a_lapsed_driver_whose_successor_cannot_start_claims_nothing(self):
         self.logged_driver(self.OLD)
         r = self.run_tool(PARENT, STUB_LEASE=self.LAPSED, STUB_BG_RC="3")
