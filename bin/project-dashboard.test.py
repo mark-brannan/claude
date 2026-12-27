@@ -223,7 +223,14 @@ class PageTest(unittest.TestCase):
         rows = facts()["record"]["statements"][:3]
         names = [urllib.parse.parse_qs(urllib.parse.urlsplit(pd.reading(facts(now=now), rows)).query)["filename"][0]
                  for now in (NOW, "2026-03-10T15:30:00Z")]
-        self.assertEqual(names, ["2026-03-10-0800-3-statements.md", "2026-03-10-1530-3-statements.md"])
+        self.assertRegex(names[0], r"^2026-03-10-0800-3-statements-[0-9a-f]{6}\.md$")
+        self.assertEqual(names[1], names[0].replace("0800", "1530"))
+
+    def test_statements_whose_names_slug_alike_get_different_reading_files(self):
+        rows = [dict(facts()["record"]["statements"][0], id=f"birds:Nests:{n}", name=n) for n in ("count_le", "count_le'", "Count.le")]
+        names = {urllib.parse.parse_qs(urllib.parse.urlsplit(pd.reading(facts(), [r])).query)["filename"][0] for r in rows}
+        self.assertEqual(len(names), 3)
+        self.assertTrue(all(n.startswith("2026-03-10-0800-count-le-") for n in names))
 
     def test_what_could_not_be_read_is_named_and_the_rest_still_shows(self):
         got = pd.page(facts(queue=None, record=None, missing=["the record: no record kept yet"]))
@@ -333,6 +340,16 @@ class GitTest(unittest.TestCase):
             self.assertEqual(pd.added(root, ["seeds"], LOOKED), {"seeds/new.md": "2026-03-05T00:00:00Z"})
             self.assertEqual(set(pd.added(root, ["seeds"], None)), {"seeds/new.md", "seeds/old.md"})
             self.assertEqual(pd.added(root, [], None), {})
+
+    def test_a_file_with_a_non_ascii_name_is_seen(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = repo(d)
+            commit(root, "seeds/café.md", "1", "2026-03-05T00:00:00Z")
+            self.assertEqual(pd.added(root, ["seeds"], LOOKED), {"seeds/café.md": "2026-03-05T00:00:00Z"})
+            (root / "read").mkdir()
+            (root / "read/naïve.md").write_text("not committed yet")
+            os.utime(root / "read/naïve.md", (1773300000, 1773300000))
+            self.assertEqual(pd.last_look(root, ["read"]), pd.when.stamp(1773300000))
 
 
 class MainTest(unittest.TestCase):
