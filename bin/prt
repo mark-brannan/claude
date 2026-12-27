@@ -2774,7 +2774,7 @@ def queue(args):
         ours = ours and ref["label_event"] in queued.get(f["ref"], {})
         sh(["gh", "api", "-X", "DELETE", f"{label}/merge", "--silent"])
     sh(["gh", "api", "-X", "POST", label, "-f", "labels[]=merge", "--silent"])
-    # bin/gh falls back to the human's login (AGENT_BOT_OFF, a user GH_TOKEN, no App
+    # bin/gh falls back to the human's login (AGENT_BOT_OFF, no App
     # secret) with only a stderr line: read who the label's event names, and undo it
     # when it is not an App, or the agent has supplied the owner's yes to itself.
     login, kind = merge_labeller(ref)

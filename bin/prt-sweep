@@ -50,7 +50,10 @@ ds = SourceFileLoader("driver_start", str(HERE / "driver-start")).load_module()
 
 
 def run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True)
+    # `claude --bg` may start the background service, which hands its environment to every
+    # later session: cron's GH_TOKEN, the user's, must not be in it.
+    env = {k: v for k, v in os.environ.items() if k != "GH_TOKEN"} if cmd[0] == "claude" else None
+    return subprocess.run(cmd, capture_output=True, text=True, env=env)
 
 
 def counts(plan):
