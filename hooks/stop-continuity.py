@@ -20,8 +20,6 @@ state_shard_path)
                                  and outcome, via lib/critical_review.py
   log/auto/<date>-<repo>-<id>.md  a resumable checkpoint the next session reads
   items/<id>.md                 this session's work item, via stop-item.py
-  curia/<id>/digest.md          a floor stamped on any curia digest the
-                                 session touched
 
 One file per session, not one shared append-only log: parallel sessions are
 normal here, and per-session paths mean two of them never touch the same
@@ -264,14 +262,6 @@ def cap(argv, **kw):
     return p.returncode, sub(p.stdout.decode("utf-8", "surrogateescape"))
 
 
-def quiet(argv, **kw):
-    """argv >/dev/null 2>&1; its exit status."""
-    try:
-        return subprocess.run(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw).returncode
-    except (OSError, subprocess.SubprocessError):
-        return 127
-
-
 # The child bounded() is waiting on, if any. It runs in a session of its
 # own, so a signal to this hook's group never reaches it: _bye must stop it
 # before the push lock comes off, or a `git push` or `git fetch` would
@@ -482,7 +472,6 @@ class Stop:
         self.held_noted = False
         self.reasons = None  # archivable's answer, cached across set_verdict calls
         self.home = None     # and the home line it read, for the PR lookup
-        self.branch_line = "none"
         self.pr = "none"
         self.last = {}       # what this session's last Stop left: its time and the PR
 
@@ -610,58 +599,18 @@ class Stop:
         # human lands it.
         self.set_verdict()
 
-        # The session claim stamp on the branch's card (dotfiles#287).
-        # Archivable means this session is done with the branch, so the claim
-        # comes off; anything else means it is still holding it, so the
-        # timestamp is bumped -- which is what makes another machine able to
-        # tell a live session from a dead one.
-        #
-        # Free when this session never claimed anything: both paths read a
-        # per-session record under TMPDIR first and return without a network
-        # call when there is none, and the refresh is debounced besides. Stop
-        # fires on every turn, so that has to stay true.
-        cs = f"{HOOK_DIR}/claim-stamp.py"
-        if self.work_root and os.access(cs, os.X_OK):
-            verb = "release" if self.verdict == "archivable" else "refresh"
-            quiet([sys.executable, cs, verb, "-C", self.work_root, sid])
-
         self.work_home()
-        self.branch_and_pr()
+        self.find_pr()
         self.hand_off()
         self.session_item()
-        self.curia_digests()
         self.state_repo_commit()
 
     # ---------------------------------------------------------- checkpoint
     def checkpoint(self, LIVE):
         m, sid, ckpt, work_root = self.metrics, self.sid, self.ckpt, self.work_root
-        # The resume block (dotfiles#110) is the one part of this file a
-        # *model* writes, and this hook rewrites the whole file on every Stop
-        # -- so it has to be lifted out of the old copy and put back, or the
-        # next Stop silently eats the hand-off the model was told to write.
-        # Everything from the `## Resume` heading to the next `## ` heading is
-        # carried verbatim, including the `- consumed:` marker a resuming
-        # session appends. Locked (#161 finding 2): metrics-live.py's
-        # resume_ckpt() greps this same file, and the truncate below must not
-        # land mid-read.
+        # Locked (#161 finding 2): a reader of this file must not land inside
+        # the truncate below.
         state.state_lock(f"{LIVE}/{sid}.lock")
-        resume_block = ""
-        if os.path.isfile(ckpt):
-            block, f = [], False
-            try:
-                old = read(ckpt)
-            except OSError:
-                old = ""
-            for ln in records(old):
-                if re.fullmatch("## Resume[" + WS + "]*", ln):
-                    f = True
-                    block.append(ln)
-                    continue
-                if f and ln.startswith("## "):
-                    break
-                if f:
-                    block.append(ln)
-            resume_block = sub("".join(ln + "\n" for ln in block))
 
         s = get(m, "session")
         o = [f"# Auto-checkpoint — {self.work_repo} @ `{self.work_branch}`", ""]
@@ -702,9 +651,6 @@ class Stop:
                                    self.s("prompt_span_seconds", default=Num("0")))
         if rate:
             o.append(f"- decision rate: {rate}")
-
-        if resume_block:
-            o += ["", resume_block]
 
         if work_root:
             o += ["", "## Commits this session", ""]
@@ -1092,13 +1038,12 @@ class Stop:
                 self.pick_root, self.pick_repo = top, basename(top)
                 self.pick_branch = git("-C", top, "rev-parse", "--abbrev-ref", "HEAD")[1]
 
-    # ---------------------------------------------- the branch line and the PR
-    # What the curia floor and the session's item name: the branch with its
-    # ahead and dirty state, and its PR. The PR is looked up only while
-    # unknown and only once the branch is on origin (a PR cannot exist before
-    # that), and a miss is cached ten minutes so a pushed branch with no PR
-    # does not pay a gh call every turn.
-    def branch_and_pr(self):
+    # ------------------------------------------------------------------ the PR
+    # What the session's item names. Looked up only while unknown and only
+    # once the branch is on origin (a PR cannot exist before that), and a miss
+    # is cached ten minutes so a pushed branch with no PR does not pay a gh
+    # call every turn.
+    def find_pr(self):
         work_root = self.pick_root
         self.last_path = f"{tmpdir()}/claude-stop-last.{tr_name(self.sid)}"
         try:
@@ -1110,12 +1055,6 @@ class Stop:
         if not work_root:
             return
         ust = state.unpushed_state(work_root, self.pick_branch)
-        if ust.startswith("ahead "):
-            ust_desc = f"{ust[len('ahead '):]} ahead"
-        else:
-            ust_desc = {"never-pushed": "never pushed", "safe": "nothing ahead"}.get(ust, "ahead unknown")
-        dirty = "dirty" if state.dirty_paths(work_root).rstrip("\n") else "clean"
-        self.branch_line = f"{self.pick_repo} {self.pick_branch} ({ust_desc}, {dirty})"
         miss = f"{tmpdir()}/claude-pr-miss.{tr_name(self.sid)}"
         gate = f"{HOOK_DIR}/branch-home-gate.py"
         try:
@@ -1266,57 +1205,6 @@ class Stop:
                           f"--prompt={self.s('last_prompt')}",
                           f"--model={self.s('model')}"], 60, capture=True)[1]
         append(self.ckpt, f"\n## Session item\n\n{si_out or 'failed: stop-item.py did not run'}\n")
-
-    # ------------------------------------------------------- curia digests
-    # A session that touched a curia -- a state/global/curia/<id> path, a
-    # `/curia <id>` or `confer <id>` in the transcript -- leaves the machine
-    # floor on that curia's digest.md, so a sitting that dies any way at all
-    # still hands off. One write per Stop: a floor block at the end of the file (last
-    # touched, branch, PR), hook-owned by its markers, model text above it
-    # untouched. The user's words are not written here: curia-roll.py
-    # appends them to the curia's roll.md, and digest.md refers to them by
-    # stamp.
-    def curia_floor(self, t, model):
-        tmp = f"{t}.{os.getpid()}"
-        try:
-            lines, drop = [], False
-            for ln in records(read(t)):
-                if ln.startswith("<!-- floor"):
-                    drop = True
-                    continue
-                if ln == "<!-- /floor -->":
-                    drop = False
-                    continue
-                if not drop:
-                    lines.append(ln)
-            while lines and not lines[-1].strip(WS):
-                lines.pop()
-            out = "".join(ln + "\n" for ln in lines) + ("\n" if lines else "")
-            out += ("<!-- floor: stop-continuity.py; text above survives, this block does not -->\n"
-                    f"- last touched: {awk_v(self.now)} · session {awk_v(self.sid[:8])} · {awk_v(model)}\n"
-                    f"- branch: {awk_v(self.branch_line)} · pr: {awk_v(self.pr)}\n"
-                    "<!-- /floor -->\n")
-            write(tmp, out)
-            os.replace(tmp, t)
-        except OSError:
-            rm_f(tmp)
-
-    def curia_digests(self):
-        model = self.s("model", default="?")
-        refs = sub("".join(raw(x) + "\n" for x in each(get(self.metrics, "session", "curia_refs"))
-                           if x is not None and x is not False))
-        for ref in re.split(r"[ \t\n]+", refs):
-            if not ref:
-                continue
-            thread = f"{self.SD}/curia/{ref}/digest.md"
-            # thread.md is the name before digest.md; read it until every
-            # curia is moved. roll.md is the words log, written only by its
-            # hook: never touched here.
-            if not os.path.isfile(thread):
-                thread = f"{self.SD}/curia/{ref}/thread.md"
-            if not os.path.isfile(thread):
-                continue
-            self.curia_floor(thread, model)
 
     # ------------------------------------------------------------ state repo
     def commit(self, msg):

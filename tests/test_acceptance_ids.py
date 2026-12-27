@@ -29,10 +29,7 @@ LABEL = re.compile(r"(\d+\.\d+(?:, \d+\.\d+)*): ")
 SUITES = {"stop-continuity": ("hooks/stop-continuity.test.py", "hooks/session-start-continuity.test.py",
                               "bin/pickup-list.test.py")}
 
-NOT_BUILT = {"stop-continuity": {
-    "10.3": "each Stop writes its own time into the floor block, so the digest's bytes change",
-    "14.9": "the hook still writes the claim stamp, the floor block and the `## Resume` carry",
-}}
+NOT_BUILT = {}
 
 
 def cells(line):

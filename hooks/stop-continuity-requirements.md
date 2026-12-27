@@ -1,10 +1,10 @@
 # stop-continuity.sh: requirements
 
-What the Stop hook does: its thirteen jobs as `stop-continuity.sh` does them,
-and the session's item, which the one-entry-point curia's questions 14 to 16
-set. The acceptance cases at the end are the test list: the Python rewrite
-(question 17) is generated from this file and tested against them. Where the doc
-runs ahead of the code, the case says so.
+What the Stop hook does: its thirteen jobs as `stop-continuity.sh` does them (8
+and 10 since retired), and the session's item, which the one-entry-point curia's
+questions 14 to 16 set. The acceptance cases at the end are the test list: the
+Python rewrite (question 17) is generated from this file and tested against
+them. Where the doc runs ahead of the code, the case says so.
 
 Two sources. Sections 1 to 13 describe the bash as it runs today and are
 checkable against it and its tests; a line there is a fact, not a rule, until
@@ -31,15 +31,14 @@ order; the order is under Interfaces.
   little left is skipped. The kill so lands after the git work has ended and the
   hook has come off its locks, never mid-pull.
 - Every file it writes under the state dir is the session's own, except
-  `metrics-rollup.sh`'s untracked rollup (job 3), a curia digest (job 10) and
-  the state commit (jobs 12, 13). The metrics and the checkpoint are sharded by
-  `state_shard_path` (`lib/state.py`). Two parallel sessions never write the
-  same session file.
+  `metrics-rollup.sh`'s untracked rollup (job 3) and the state commit (jobs 12,
+  13). The metrics and the checkpoint are sharded by `state_shard_path`
+  (`lib/state.py`). Two parallel sessions never write the same session file.
 
 ## Interfaces
 
-- Run order: 1, 2, 3, 4, 5, 7, 6, 8, 9, 10, 11, 12, 13 (the verdict is taken
-  after the salvage).
+- Run order: 1, 2, 3, 4, 5, 7, 6, 9, 11, 12, 13 (the verdict is taken after the
+  salvage; 8 and 10 are retired).
 - Environment read: `CLAUDE_STOP_COMMIT` (`off` skips the salvage),
   `CLAUDE_CODE_REMOTE` (`true` is the cloud), `CLAUDE_STATE_REPO`, `CI` and
   `GITHUB_ACTIONS` (refuse the salvage), `GIT_AUTHOR_NAME` and
@@ -54,9 +53,8 @@ order; the order is under Interfaces.
   9's 10-minute miss), `claude-stop-last.*` (the time of the session's last Stop
   and its PR, job 9).
 - Scripts called: `branch-home-gate.py --check` prints `home:<…>` or
-  `unverified:<…>`, else nothing; `claim-stamp.py refresh|release`;
-  `metrics-rollup.sh`. The transcript's fields are whatever `session-metrics.jq`
-  emits, which is the contract for job 2.
+  `unverified:<…>`, else nothing; `metrics-rollup.sh`. The transcript's fields
+  are whatever `session-metrics.jq` emits, which is the contract for job 2.
 - The push stamp is the literal `$SR/.git/claude-last-state-push` in the state
   repo, on purpose: a worktree's git dir would not do.
 - Writes: the checkpoint and the metrics files are truncated and rewritten in
@@ -89,13 +87,12 @@ Deletes `metrics/live/<id>.json` under the session's lock, the one
 `log/auto/<date>-<repo>-<id8>.md`, rewritten whole on every Stop under the same
 lock. In order: the heading, the verdict line (written first as
 `not archivable: the Stop hook did not finish`, replaced by job 6), the
-session's facts and decision rate, the `## Resume` block, the commits since the
-start (20 at most), the uncommitted files (40 at most), the unpushed count, the
-branch-home gate's lines and the decisions pushed to the user.
+session's facts and decision rate, the commits since the start (20 at most), the
+uncommitted files (40 at most), the unpushed count, the branch-home gate's lines
+and the decisions pushed to the user.
 
-The `## Resume` block, from its heading to the next `## `, is carried verbatim
-across the rewrite, its `- consumed:` marker included. The session's item
-replaces that carry (question 16); the rest of the file stays.
+Nothing in the old file is carried across the rewrite: a hand-off is in the
+session's item (section 9).
 
 ## 5. Take the push lock
 
@@ -173,12 +170,12 @@ and pushed, or salvaged with the push failed.
 - With no resolvable base (`origin/HEAD`, `origin/main`, `origin/master` all
   missing) the revert, shallow and stale checks are skipped.
 
-## 8. Refresh or release the claim stamp
+## 8. The claim stamp (retired)
 
-With a work repo: archivable releases the session's stamp on the branch's card;
-anything else refreshes it. Failures are ignored, and a session that never
-claimed pays no network call. The store's claim replaces the stamp (question
-16).
+The hook writes no claim stamp. `claim-stamp.py` still writes one when a session
+opens on a branch or claims it, and a hand-off or `/wrapup` deletes it. A reader
+takes a stamp whose holder it cannot see, and whose time has run out, as held
+while that session holds the work item homed at the card.
 
 ## 9. The hand-off and the PR lookup
 
@@ -203,15 +200,9 @@ file; `pickup-list` still reads the old ones by id.
 - The PR is looked up only while unknown and once nothing is ahead of origin; it
   reuses the verdict's home check, and a miss is not asked again for 10 minutes.
 
-## 10. Stamp the curia floor
+## 10. The curia floor (retired)
 
-For each curia the user named in a prompt (a `state/global/curia/<id>` path,
-`curia <id>` with or without the slash, or `confer <id>`), never one a tool call
-only read: a floor block between its markers (last touched, session, model,
-branch, PR) closes `## Where this stands` in `digest.md`, else `thread.md`, else
-nothing. With no heading after that section, or no such section, the block ends
-the file. The old block is dropped; text above it and `roll.md` are never
-touched. The session's item replaces the floor (question 16).
+The hook writes nothing to a curia's folder.
 
 ## 11. Refuse an unconfigured filter
 
@@ -277,8 +268,7 @@ is the promise.
 The session's item is one work item in `state/global/items/`, written through
 `work-item`. It replaces the pickup item, the claim stamp, the checkpoint's
 `## Resume` carry and the curia floor (question 16); `pickup/` is retired
-(question 14). Until item 5 retires them, the hook writes the stamp and the
-floor as well (scoping item 3).
+(question 14).
 
 Session records are not work items: a record of a session with nothing
 continuing never becomes a card, and its trail is the checkpoint and log the
@@ -336,10 +326,6 @@ them.
   name carries the date, so today it writes two.
 - Whether a lock-wait failure (job 5) should say more than the placeholder
   verdict.
-- What replaces job 8's release and refresh once the store's claim holds:
-  `work-item release` writes `status=ready`, which puts the item in the ready
-  queue, and a claim goes stale two hours after its holder's last line, which
-  ties this to how often the hook writes.
 - What the hook needs from the environment to call `work-item`: the session id
   reaches `work-item` from the environment, the hook has it only in the event.
 
@@ -367,7 +353,7 @@ asserts each. A Given with `or` is two fixtures sharing the Then.
 | 3.1 | `metrics/live/<id>.json` exists | Stop | it is gone |
 | 3.2 | `metrics-live.sh` holds the session's lock | Stop | the Stop completes inside 10 s and writes the checkpoint |
 | 4.1 | a fresh session | Stop | the checkpoint's `**Verdict:**` line is the verdict |
-| 4.2 | a checkpoint with a `## Resume` block and a `- consumed:` line | Stop | both survive verbatim, and the section after the block is still there |
+| ~~4.2~~ | ~~a checkpoint with a `## Resume` block and a `- consumed:` line~~ | ~~Stop~~ | ~~both survive verbatim, and the section after the block is still there~~; now 14.9 |
 | 5.1 | the state-push lock held past 90 s | Stop | exit 0; no salvage, no state commit; verdict line reads `the Stop hook did not finish` |
 | 5.2 | `flock` missing | Stop | the state repo is still committed and pushed, and the clone's push lock is released |
 | 6.1 | clean, pushed, an open PR, no foreign stamp | Stop | `archivable`, in the checkpoint and in `sessions/<id>.json` with `verdict_at` |
@@ -396,8 +382,8 @@ asserts each. A Given with `or` is two fixtures sharing the Then.
 | 7.13 | no `origin` remote | Stop | refused, `no origin remote` |
 | 7.14 | a shallow clone that cannot unshallow | Stop | refused, `repo is shallow` |
 | 7.15 | `CLAUDE_STOP_COMMIT=off`, a dirty tree | Stop | no commit, no `## Stop-commit` note |
-| 8.1 | archivable, the session holds a stamp | Stop | `claim-stamp.py release` for this session |
-| 8.2 | not archivable, the session holds a stamp | Stop | `claim-stamp.py refresh` for this session |
+| ~~8.1~~ | ~~archivable, the session holds a stamp~~ | ~~Stop~~ | ~~`claim-stamp.py release` for this session~~; now 14.9 |
+| ~~8.2~~ | ~~not archivable, the session holds a stamp~~ | ~~Stop~~ | ~~`claim-stamp.py refresh` for this session~~; now 14.9 |
 | ~~9.1~~ | ~~a fresh session~~ | ~~Stop~~ | ~~one `pickup/<start-minute>-<id8>.md`, `status: open`, body the last prompt~~; now 9.11 |
 | ~~9.2~~ | ~~a body a model wrote~~ | ~~Stop again~~ | ~~the body survives~~; now 9.12 |
 | ~~9.3~~ | ~~an `until:` header; or none~~ | ~~Stop again~~ | ~~carried; or no `until:` line~~; now 9.11 |
@@ -414,11 +400,11 @@ asserts each. A Given with `or` is two fixtures sharing the Then.
 | 9.14 | 9.13, and the session holds an item | Stop | the held item is unchanged |
 | 9.15 | a hand-off that stood at the last Stop, a commit since under its link | Stop | this session claims its item; the checkpoint says why |
 | 9.16 | 9.15 | the session writes a new hand-off | the same item, `ready` |
-| 10.1 | a prompt naming `confer <id>`, its digest exists | Stop | one floor block closing `## Where this stands`; text above unchanged |
-| 10.2 | 10.1 | Stop again | one block, never two |
-| 10.3 | 10.1 | Stop again | the digest is byte-identical to after the first Stop |
-| 10.4 | a tool call only read the digest | Stop | digest untouched |
-| 10.5 | only `thread.md` exists; or neither | Stop | floor on `thread.md`; or no write |
+| ~~10.1~~ | ~~a prompt naming `confer <id>`, its digest exists~~ | ~~Stop~~ | ~~one floor block closing `## Where this stands`; text above unchanged~~; now 14.9 |
+| ~~10.2~~ | ~~10.1~~ | ~~Stop again~~ | ~~one block, never two~~; now 14.9 |
+| ~~10.3~~ | ~~10.1~~ | ~~Stop again~~ | ~~the digest is byte-identical to after the first Stop~~; now 14.9 |
+| ~~10.4~~ | ~~a tool call only read the digest~~ | ~~Stop~~ | ~~digest untouched~~; now 14.9 |
+| ~~10.5~~ | ~~only `thread.md` exists; or neither~~ | ~~Stop~~ | ~~floor on `thread.md`; or no write~~; now 14.9 |
 | 11.1 | `.gitattributes` declares `filter=x`, `filter.x.clean` unset | Stop | no state commit; checkpoint says `NOT COMMITTED`; verdict names the filter |
 | 12.1 | the clone has `user.signingkey`; or none | Stop | the state commit is signed; or unsigned |
 | 12.2 | a new file under `state/global/items/` | Stop | it is in the state commit |

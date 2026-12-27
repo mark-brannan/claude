@@ -23,7 +23,7 @@ Count:
 | ledger lines | lines of `decided.md` by pen, pencil and unmarked, Superseded apart |
 | lines pruned since the last status | `git log -p decided.md` since the commit that last wrote the size line: lines removed |
 | sittings since the last pen line landed | Trace entries in `agent-notes.md` newer than the last commit that added a pen line |
-| words at open | the per-section figures the spawning sitting passed, each against its cap — 250, 750, 500 — and their sum against 1,500; by hand or from a routine, `wc -w` of **Where this stands** (the hook's floor block excluded), of Working memory and of **Open questions** as they are now, marked `now` since lint may have trimmed them |
+| words at open | the per-section figures the spawning sitting passed, each against its cap — 250, 750, 500 — and their sum against 1,500; by hand or from a routine, `wc -w` of **Where this stands** (a floor block an older hook left excluded), of Working memory and of **Open questions** as they are now, marked `now` since lint may have trimmed them |
 | context at first question | the figure the spawning sitting passed; by hand or from a routine, the metrics row the state repo holds for the session `LIVE` names; `none` when nothing recorded it; shown bare, with no cap |
 
 Write one line in **Where this stands**, replacing the **Size** line:
