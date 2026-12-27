@@ -1760,3 +1760,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t065553z
 - merge label on claude#769 head 381ad522 as the agent App: inside item 8's brief, green, threads resolved, no PR-ownership hold; prior refusal was the human-token identity only (parent 1798309630c97bf00346d0) Undo: take the merge label off claude#769 ([#769](https://github.com/mark-brannan/claude/pull/769))
+
+### 20261227t070147z
+- merge label on claude#773 (item 10b, parent 1798309630c97bf00346d0): follow-up fix for #771 review findings, inside the brief, pr-blockers clean, CI green; first refusal was the label going on as the user's token, re-run as the agent App Undo: remove the merge label ([#773](https://github.com/mark-brannan/claude/pull/773))
