@@ -1796,3 +1796,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t084707z
 - a refused week's window is never sent again, --again included Undo: the check at the top of week() ([#780](https://github.com/mark-brannan/claude/pull/780))
+
+### 20261227t090342z
+- merge label on claude#777 (item 11b, parent 1798309630c97bf00346d0): diff inside item 11's follow-up brief, none of the six PR-ownership conditions, review thread resolved, 18 tests pass with real Lean on 2567b4a4; queue had refused only the label's actor (user login, not the App) Undo: remove the merge label before the queue lands it, or revert the squash commit ([#777](https://github.com/mark-brannan/claude/pull/777))
