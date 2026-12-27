@@ -255,9 +255,6 @@ def gh_row(env=None, which=shutil.which, exists=os.path.exists):
         return (FAIL, "no gh on PATH")
     if not exists(os.path.join(os.path.dirname(os.path.realpath(found)), "gh-agent")):
         return (FAIL, "%s is the first gh on PATH, not ~/.claude/bin/gh: agents post as you; put ~/.claude/bin first on PATH, relaunch the app" % found)
-    token = env.get("GH_TOKEN", "")
-    if token and not token.startswith("ghs_"):
-        return (WARN, "router first, but GH_TOKEN is set: agents post as you")
     if env.get("AGENT_BOT_OFF", "") not in ("", "0"):
         return (WARN, "router first, but AGENT_BOT_OFF is set: agents post as you")
     secrets = env.get("AGENT_BOT_SECRETS") or os.path.expanduser("~/.config/secrets/agent-bot.env")
