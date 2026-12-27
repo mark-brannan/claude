@@ -446,7 +446,7 @@ def section(got, rows, sha, stored):
         out.append("\n".join(["> [!CAUTION]", "> A reader's suspicions, not proofs, each put to a second check unless it says unchecked.", ">"] + [
             ln for r, f in flags for ln in flag_lines(f, "" if r is now else
                 f" _(raised {quote(r['ts'][:10])}{', on an earlier version' if r['sha'] != sha else ', by an earlier reading'})_")]))
-    dropped = sum(len(r.get("dropped") or ()) for r in rows)
+    dropped = len(now.get("dropped") or ())
     if dropped:
         out.append(f"{'' if flags else 'No flag stands. '}{dropped} dropped by the second check, so a doubt in the text above may be one "
                    "it found no fault in. Each is in the readings file, with the reason.")
