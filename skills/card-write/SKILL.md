@@ -114,6 +114,13 @@ repos, it is not a repo.
 There is no `### <project>` group: pass `--repo <owner/name>` when the card's
 link names one.
 
+**A card about setting up one machine joins that machine's collector:** the one
+card per machine, its title ending `(collector)`, that the user opens while
+standing at it. Find it with `work-item list | grep '(collector)'`. Append the
+new card's id to the collector's brief, by "Rewriting a card's brief" in
+[lifecycle.md](lifecycle.md), and log `collector=<its id>` on the new card. A
+machine with no collector gets none from you: the card stands alone.
+
 ## The line
 
 Every card: a title, and a brief that is one line — a link, the action in the
@@ -129,6 +136,10 @@ one, whose brief holds the whole line. Name a card by it in a hand-off — "card
 `blocked: <dependency>` to the brief only when it is actually blocked. There is
 no list to place a card in and `work-item list` reads oldest first, so state
 urgency in the brief's own words; nothing ranks it.
+
+A brief for work that shows a number quotes the user's words on why they want it
+and names the page and chart it goes on, and its card closes only on a picture
+of that chart holding real data.
 
 Three calls, and the item exists and is pickable. The caller makes the id
 (`card-id new`, the store never picks one); `create` writes the item `open`, and
