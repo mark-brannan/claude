@@ -24,14 +24,23 @@ pr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pr)
 
 # Logs each call; FAKE_PLAY says, per call in turn, what to do: "refuse", "page",
-# "lean" (a commit and a named statement) or "mute" (no report).
+# "lean" (a commit and a named statement), "mute" (no report), "crash" (no
+# output), "hang" (past the time limit) or "unpriced" (a refusal with no cost).
+# FAKE_WORD goes into what a "lean" call leaves, at FAKE_WHERE.
 CLAUDE = r'''#!/usr/bin/env python3
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 d = os.environ["FAKE_DIR"]
 n = len([f for f in os.listdir(d) if f.startswith("claude")])
 open(f"{d}/claude{n:02}", "w").write(json.dumps({"argv": sys.argv, "in": sys.stdin.read(), "cwd": os.getcwd()}))
 play = (os.environ.get("FAKE_PLAY") or "page").split(",")
 act = play[n] if n < len(play) else play[-1]
+if act == "crash":
+    sys.exit(1)
+if act == "hang":
+    time.sleep(30)
+if act == "unpriced":
+    print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
+    sys.exit(0)
 if act == "refuse":
     print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
     print(json.dumps({"type": "result", "subtype": "success", "result": "", "total_cost_usd": 0.25}))
@@ -42,10 +51,18 @@ if act == "page":
     open(f"{out}/notes.md", "w").write("# Notes\n\nA page.\n")
     report["page"] = "notes.md"
 if act == "lean":
-    open("Thing.lean", "w").write("theorem t : True := trivial\n")
-    subprocess.run(["git", "add", "Thing.lean"], check=True)
-    subprocess.run(["git", "commit", "-qm", "add t"], check=True)
-    report.update(title="lean: add t", body="Adds t.", targets=[{"package": ".", "target": "Thing:t"}])
+    word, where = os.environ.get("FAKE_WORD", ""), os.environ.get("FAKE_WHERE", "")
+    at = lambda place: f" {word}" if where == place else ""
+    name = f"{word}.lean" if where == "file name" else "Thing.lean"
+    def commit(text, message):
+        os.makedirs(os.path.dirname(name) or ".", exist_ok=True)
+        open(name, "w").write(text)
+        subprocess.run(["git", "add", "-A", "."], check=True)
+        subprocess.run(["git", "commit", "-qm", message], check=True)
+    commit(f"theorem t : True := trivial\n--{at('added line')}\n", "add t" + at("commit message"))
+    commit("theorem t : True := trivial\n", "tidy")  # the first commit is still pushed
+    report.update(title="lean: add t" + at("title"), body="Adds t." + at("body"),
+                  targets=[{"package": ".", "target": "Thing:t"}])
 result = "" if act == "mute" else "Done.\n" + json.dumps(report)
 print(json.dumps({"type": "result", "subtype": "success", "result": result, "total_cost_usd": 1.25}))
 '''
@@ -91,6 +108,7 @@ class PacedRunTest(unittest.TestCase):
             (self.root / "notes" / f"{name}.md").write_text(f"# The {name}\n\nLook for it.")
         (self.root / "queue/prices.json").write_text(json.dumps({"look": {"what": "a look", "usd": 1.5, "guess": True, "from": "a guess"}}))
         self.ranked(("heron", "breadth"), ("owl", "depth"))
+        (self.root / "queue" / pr.NAMES).write_text("moonshot\n")
         git("init", "-q", "--bare", "-b", "main", str(base / "origin.git"))
         git("clone", "-q", str(base / "origin.git"), str(self.clone))
         for k, v in (("user.name", "t"), ("user.email", "t@t"), ("commit.gpgsign", "false")):
@@ -254,6 +272,90 @@ class PacedRunTest(unittest.TestCase):
             self.run_()
         self.assertEqual(self.ledger()[-1]["other_usd"], 0.75)
         self.assertEqual(pr.spend(self.root / "queue", NOW - pr.pace.DAY)[0], 0.75 + 3 * 1.25)
+
+    def test_a_session_that_started_and_told_no_cost_counts_at_its_cap(self):
+        self.config["limits"]["paced_run"]["seconds_per_entry"] = 2
+        os.environ["FAKE_PLAY"] = "hang,crash,unpriced"
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        self.assertEqual([r["usd"] for r in self.runs()], [2.0, 2.0, 2.0])
+        self.assertIn("spent $6.00 of $6.00", out)
+
+    def test_a_session_that_never_started_costs_nothing(self):
+        os.environ["PACED_RUN_CLAUDE"] = str(self.calls / "no-such-program")
+        _, out = self.run_()
+        self.assertEqual([r["usd"] for r in self.runs()], [0, 0, 0])
+        self.assertIn("claude did not start", out)
+
+    def cost_log(self, name):
+        path = Path(pr.state.state_dir()) / "metrics/headless-runs" / f"{name}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def test_a_call_with_no_cost_counts_at_the_call_cap(self):
+        self.config["limits"]["back_translate"]["usd_per_call"] = 0.5
+        for name, cap in (("priced-queue", 1), ("back-translate", 0.5)):
+            self.cost_log(name).write_text('{"ts": "2026-12-26T12:00:00Z", "total_cost_usd": null}\n'
+                                           '{"ts": "2026-12-26T12:00:00Z", "total_cost_usd": 0.25}\n')
+            self.assertEqual(pr.headless_since(name, "2026-12-26"), cap + 0.25)
+
+    def test_a_cost_log_that_cannot_be_read_spends_nothing(self):
+        for name in ("priced-queue", "back-translate"):
+            path = self.cost_log(name)
+            path.mkdir()  # there, and not readable as a file
+            code, out = self.run_()
+            self.assertEqual((code, self.claude_calls(), self.ledger()), (1, [], []))
+            self.assertIn(f"the spend cannot be read: {name}.jsonl", out)
+            path.rmdir()
+
+    def pushed(self):
+        return subprocess.run(["git", "ls-remote", "--heads", "origin", "paced/*"], cwd=self.clone,
+                              capture_output=True, text=True, check=True).stdout
+
+    def assert_kept_local(self, word, where, check=None):
+        os.environ.update(FAKE_PLAY="lean,page", FAKE_WORD=word, FAKE_WHERE=where)
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        line = next(x for x in out.splitlines() if "not pushed" in x)
+        self.assertIn(check or where, line)
+        self.assertNotIn(word, line)
+        self.assertEqual(self.pushed(), "")
+        self.assertFalse((self.calls / "gh").exists())
+        self.assertIn("paced/", subprocess.run(["git", "branch", "--list", "paced/*"], cwd=self.clone,
+                                               capture_output=True, text=True, check=True).stdout)
+        self.assertIn("0 pull requests", out)
+
+    def test_nothing_private_is_pushed_from_any_place(self):
+        for where, said in (("title", "title"), ("body", "body"), ("commit message", "commit messages"),
+                            ("added line", "added lines"), ("file name", "file names")):
+            with self.subTest(where):
+                self.setUp()
+                self.assert_kept_local("moonshot", where, said)
+
+    def test_each_private_string_of_the_entry_and_the_queue_is_looked_for(self):
+        for word in ("notes/heron.md", "heron", "The heron", "queue"):
+            with self.subTest(word):
+                self.setUp()
+                self.assert_kept_local(word, "body")
+
+    def test_the_read_back_the_check_output_and_the_branch_name_are_looked_at(self):
+        for name, word, said in (("read-back", "nothing at all", "body"), ("check output", "nothing refuted", "body"),
+                                 ("branch name", "paced/", "branch name")):
+            with self.subTest(name):
+                self.setUp()
+                (self.root / "queue" / pr.NAMES).write_text(f"{word}\n")
+                os.environ.update(FAKE_PLAY="lean,page")
+                _, out = self.run_()
+                self.assertIn(f"not pushed: a private name in the {said}", out)
+                self.assertEqual(self.pushed(), "")
+
+    def test_with_no_list_of_private_names_nothing_is_spent(self):
+        for text in (None, "\n"):
+            path = self.root / "queue" / pr.NAMES
+            path.unlink(missing_ok=True) if text is None else path.write_text(text)
+            code, out = self.run_()
+            self.assertEqual((code, self.claude_calls()), (1, []))
+            self.assertIn("what must stay private cannot be read", out)
 
 
 if __name__ == "__main__":

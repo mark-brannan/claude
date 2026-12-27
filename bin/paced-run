@@ -21,6 +21,9 @@
 # beside it, holds outside that: its rankings, and an entry cut off mid-run at
 # its session's cap. A run that started and wrote no end counts at its whole
 # budget. A line of either file that is not a row stops the run.
+# A cost nobody reported is never 0: a session that started counts at its cap,
+# and a ranking's or a read-back's call at usd_per_call; their log under the
+# state folder's metrics/headless-runs, when there and unreadable, stops the run.
 #
 # A run, inside one lock:
 #   1. ranks the queue (priced-queue rank) when its cap fits the budget; a
@@ -36,7 +39,12 @@
 #      where the repo's checks run it; the line says whether they did),
 #      bin/back-translate on the statements it names, and a pull request whose
 #      body holds both. The repo's own rules merge it. A page the session left
-#      goes beside the entry.
+#      goes beside the entry. Before the push, what would go public (title, body,
+#      branch, file names, every commit's message and added lines) is searched
+#      for the entry's path, file stem and title, the queue's folder, and each
+#      line of private-names.txt in that folder (exact strings). On a match
+#      nothing is pushed and the branch stays local. No such file, or an empty
+#      one, stops the run.
 #   5. records what the entry cost and found (priced-queue ran)
 #
 # A refusal (the API's safety classifier) of a session is logged with its
@@ -88,6 +96,7 @@ HERE = Path(__file__).resolve().parent
 PROMPT = HERE.parent / "lib" / "paced_run.md"
 pq = SourceFileLoader("priced_queue", str(HERE / "priced-queue")).load_module()
 LEDGER = "paced-runs.jsonl"
+NAMES = "private-names.txt"
 # A full id: a bare alias follows the newest model, and work of this kind was refused on one.
 FULL_ID = re.compile(r"claude-[a-z]+-\d+-\d+")
 KINDS = ("breadth", "depth", "unranked", "rank")
@@ -158,9 +167,13 @@ def lines(path):
     return out
 
 
+def known(v):
+    return type(v) in (int, float) and math.isfinite(v) and v >= 0
+
+
 def dollars(row, key, where):
     v = row.get(key)
-    if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+    if not known(v):
         raise Stop(f"the spend cannot be read: a row of {where} has {key} {v!r}")
     return v
 
@@ -178,6 +191,18 @@ def spend(qdir, since):
     open_ = [r for r in ledger if r.get("event") == "start" and r.get("run") not in ended]
     usd += sum(dollars(r, "budget", LEDGER) for r in open_ if when.epoch(r["ts"]) >= since)
     return usd, len(open_)
+
+
+def private_names(qdir):
+    """The strings the queue's owner keeps out of anything public, one a line."""
+    try:
+        text = (qdir / NAMES).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise Stop(f"what must stay private cannot be read: {NAMES}: {e}") from e
+    names = [x.strip() for x in text.splitlines() if x.strip()]
+    if not names:
+        raise Stop(f"what must stay private cannot be read: {NAMES} is empty")
+    return names
 
 
 def refused(qdir):
@@ -234,7 +259,8 @@ def plan(entries, texts, no, left):
 
 # --------------------------------------------------------------- the run itself
 def git(where, *args, check=True, timeout=300):
-    p = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, timeout=timeout)
+    p = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, errors="replace",
+                       timeout=timeout)
     if check and p.returncode:
         raise RuntimeError(f"git {' '.join(args[:2])}: {(p.stderr or p.stdout).strip()[-200:]}")
     return p.stdout.strip()
@@ -281,7 +307,8 @@ def session(e, cap, wt, outdir, caps, sid, effort):
         out = err.stdout or b""
         out, how = out if isinstance(out, str) else out.decode("utf-8", "replace"), "timed out"
     events, end = stream_end(out)
-    usd = end.get("total_cost_usd") or 0.0
+    usd = end.get("total_cost_usd")
+    usd = usd if known(usd) else cap  # it started, so what it spent and did not say is its cap
     no = pq.refusal(events)
     if no:
         refusals.record(state.state_dir(), sid, [{
@@ -318,11 +345,16 @@ def checks(wt, cfg, caps):
 
 
 def headless_since(name, since):
-    rows = jsonl.read(f"{state.state_dir()}/metrics/headless-runs/{name}.jsonl")
+    """What name's model calls cost since the stamp; a call with no cost counts at its cap."""
+    cap = config.get(f"limits.{name.replace('-', '_')}.usd_per_call")
     try:
-        return sum(r.get("total_cost_usd") or 0 for r in rows if isinstance(r, dict) and str(r.get("ts", "")) >= since)
-    except OSError:
+        rows = list(jsonl.read(f"{state.state_dir()}/metrics/headless-runs/{name}.jsonl"))
+    except FileNotFoundError:
         return 0.0
+    except OSError as e:
+        raise Stop(f"the spend cannot be read: {name}.jsonl: {e}") from e
+    costs = [r.get("total_cost_usd") for r in rows if isinstance(r, dict) and str(r.get("ts", "")) >= since]
+    return sum(c if known(c) else cap for c in costs)
 
 
 def back_translate(wt, outdir, targets, left):
@@ -345,7 +377,11 @@ def back_translate(wt, outdir, targets, left):
     left_out = [t["target"] for t in targets[len(fit):]]
     if left_out:
         parts.append(f"Not read back, no budget left: {', '.join(left_out)}")
-    return "\n\n".join(x for x in parts if x), headless_since("back-translate", since), problem
+    try:
+        usd = headless_since("back-translate", since)
+    except Stop as e:
+        usd, problem = per * len(fit), f"{e}; counted at its cap"
+    return "\n\n".join(x for x in parts if x), usd, problem
 
 
 def targets_of(got, wt):
@@ -358,7 +394,22 @@ def targets_of(got, wt):
     return out
 
 
-def pull_request(cfg, wt, outdir, branch, got, checked, read_back):
+def leaks(wt, private, public):
+    """The places a private string would go public from: those of public, and
+    every commit not on main, since a push carries each one."""
+    def log(*args):
+        return git(wt, "-c", "core.quotePath=false", "log", *args, "--no-renames", "--diff-merges=separate",
+                   "origin/main..HEAD")
+
+    patches = log("--format=", "-p", "--text", "--no-ext-diff", "--no-textconv", "--no-color")
+    public = {**public, "commit messages": git(wt, "log", "--format=%B", "origin/main..HEAD"),
+              "file names": log("--format=", "--name-only"),
+              "added lines": "\n".join(x for x in patches.splitlines() if x.startswith("+"))}
+    return [where for where, text in public.items() if any(x in text for x in private)]
+
+
+def pull_request(cfg, wt, outdir, branch, got, checked, read_back, private):
+    """(the pull request's address, []), or (None, where it would have named something private)."""
     ok, ran, tail = checked
     body = outdir / "pr-body.md"
     body.write_text("\n\n".join(x for x in [
@@ -367,13 +418,16 @@ def pull_request(cfg, wt, outdir, branch, got, checked, read_back):
         f"```\n{tail}\n```",
         "## Read back" if read_back else "", read_back,
         f"Opened by an unattended paced run (`{NAME}`); no person has read it yet."] if x) + "\n", encoding="utf-8")
-    git(wt, "push", "-q", "-u", "origin", branch, timeout=600)
     title = " ".join(str(got.get("title") or f"work: {branch}").split())[:120]
+    found = leaks(wt, private, {"title": title, "body": body.read_text(encoding="utf-8"), "branch name": branch})
+    if found:
+        return None, found
+    git(wt, "push", "-q", "-u", "origin", branch, timeout=600)
     p = subprocess.run([tool("PACED_RUN_GH", "gh"), "pr", "create", "--repo", cfg["repo"], "--head", branch,
                         "--title", title, "--body-file", str(body)], capture_output=True, text=True, cwd=wt)
     if p.returncode:
         raise RuntimeError(f"gh pr create: {' '.join(p.stderr.split())[-200:]}")
-    return p.stdout.strip().splitlines()[-1]
+    return p.stdout.strip().splitlines()[-1], []
 
 
 def page(outdir, entry_file, got):
@@ -420,7 +474,11 @@ def one(e, q, cfg, caps, wt, room, run_id, n):
             if problem:
                 hands.append(f"read-back: {e.entry}: {problem}")
             try:
-                outcome = pull_request(cfg, wt, outdir, branch, got, checked, read_back)
+                outcome, named = pull_request(cfg, wt, outdir, branch, got, checked, read_back, e.private)
+                if named:  # the line says where, never what
+                    outcome = f"none, kept on local branch {branch}"
+                    hands.append(f"not pushed: a private name in the {', '.join(named)}; session {sid[:8]}, "
+                                 f"its branch is kept local in {cfg['clone']}")
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
                 hands.append(f"no pull request: {e.entry}, branch {branch}: {err}")
                 outcome = "no pull request"
@@ -453,7 +511,10 @@ def rank(q, cfg, caps, left):
         said = f"not ranked: {e}; the last order stands"
     except pq.Unranked:
         said = ""
-    return headless_since(pq.NAME, since), said
+    try:
+        return headless_since(pq.NAME, since), said
+    except Stop as e:
+        return cap, f"{e}; the ranking counted at its cap"
 
 
 def would_rank(q, cfg, left):
@@ -502,6 +563,9 @@ def run(a, now=None):
 
 def locked(a, q, cfg, caps, share, resets, now):
     run_id = uuid.uuid4().hex[:12]
+    names = private_names(q.dir)
+    for log in (pq.NAME, "back-translate"):
+        headless_since(log, when.stamp())  # Stop now, before anything is spent, when a cost log cannot be read
     start, _ = pace.week(resets, now)
     week_spent, open_ = spend(q.dir, start)
     day_spent, _ = spend(q.dir, now - pace.DAY)
@@ -547,6 +611,8 @@ def locked(a, q, cfg, caps, share, resets, now):
             hands.append(f"stopped starting entries: {why_not}")
             break
         e.entry_text = texts[e.entry]
+        e.private = [x for x in (e.entry, Path(e.entry).stem, e.title, pq.title(e.entry, e.entry_text),
+                                 cfg["dir"].rstrip("/"), *names) if x]
         try:
             wt = wt or worktree(Path(os.path.expanduser(cfg["clone"])), a.queue)
             usd, outcome, ran, more = one(e, q, cfg, caps, wt, left - spent, run_id, len(done) + 1)
