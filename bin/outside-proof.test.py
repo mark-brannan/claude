@@ -39,12 +39,14 @@ os.execvpe("fake-" + cmd[0], cmd, env)
 LEAN = r'''#!/usr/bin/env python3
 import json, os, sys
 root, tmp = os.environ["FAKE_ROOT"], os.environ["FAKE_TMP"]
+fake = os.environ["FAKE"]
 if "--run" in sys.argv:
     print("a warning")
-    print(json.dumps({"axioms": ["propext", "cheat`"], "modules": ["Init", "Proof"]}))
+    print("{garbled" if fake == "garbled" else json.dumps(
+        {"axioms": ["propext", "cheat`"], "kind": "definition" if fake == "liar" else "theorem", "modules": [["Init"], ["Proof"]]}))
 else:
     f = {"outside": "/etc/passwd", "built": root + "/.lake/build/Fake.lean"}.get(os.environ["FAKE"], root + "/Proof.lean")
-    d = {"name": "Even", "kind": "definition", "signature": "Even : Nat -> Prop", "file": f, "first": 2, "last": 3}
+    d = {"name": "Even", "kind": "<b>" if fake == "kind" else "definition", "signature": "Even : Nat -> Prop", "file": f, "first": 2, "last": 3}
     t = {"name": "two", "kind": "theorem", "signature": "two : Even 2", "file": f, "first": 4, "last": 4}
     got = {"missing": "two"} if os.environ["FAKE"] == "missing" else {
         "target": t, "plain": "two : Even 2", "rests_on": [d], "library": ["Nat"], "axioms": [], "hole_in_meaning": False}
@@ -98,6 +100,19 @@ class Folder(unittest.TestCase):
 
 
 class FetchTest(Folder):
+    def test_a_folder_already_fetched_is_used_only_at_that_commit_and_address(self):
+        self.patch(op, "PROTOCOLS", "file")
+        up, got = self.d / "up", self.d / "got"
+        old = commit(up, a="1")
+        subprocess.run(["git", "-C", str(up), "branch", "old"], check=True)
+        new = commit(up, a="2")
+        op.checkout(f"file://{up}", old, got)
+        op.checkout(f"file://{up}", new, got)  # the mark is there, the commit is not
+        self.assertEqual((got / "a").read_text(), "2")
+        shutil.move(up, self.d / "elsewhere")
+        op.checkout(f"file://{self.d}/elsewhere", new, got)  # nor is the address
+        self.assertEqual(op.git(got, "remote", "get-url", "origin"), f"file://{self.d}/elsewhere")
+
     def test_a_commit_is_fetched_once_and_a_link_is_no_link(self):
         self.patch(op, "PROTOCOLS", "file")
         up = self.d / "up"
@@ -128,7 +143,7 @@ class FetchTest(Folder):
         with self.stopped("not pinned"):
             op.manifest(self.d)
         (self.d / "lake-manifest.json").write_text(pins(("x", URL + ".git", SHA)))
-        self.assertEqual(op.manifest(self.d), {"x": (URL, SHA)})
+        self.assertEqual(op.manifest(self.d), {"x": (URL + ".git", SHA)})  # as written: Lake resets the remote to it
         for name, url, rev in (("../x", URL, SHA), ("x", "file:///etc", SHA), ("x", "--upload-pack=x", SHA), ("x", URL, "main")):
             with self.subTest(name=name, url=url, rev=rev):
                 (self.d / "lake-manifest.json").write_text(pins((name, url, rev)))
@@ -149,10 +164,10 @@ class FetchTest(Folder):
             self.assertEqual(op.toolchain(self.d, self.d).name, "leanprover--lean4---v4.1.0-rc1")
         self.assertEqual(ran.call_args[0][0][-1], "leanprover/lean4:v4.1.0-rc1")
 
-    def fetch(self, own=True, theirs="v4.1.0"):
+    def fetch(self, own=True, theirs="v4.1.0", aesop=URL):
         """fetch() of a proof that pins Mathlib, one of Mathlib's packages, and one of its own."""
-        files = {"proof": ("v4.1.0", pins(("mathlib", op.MATHLIB, SHA), ("aesop", URL, SHA), ("mine", URL, SHA))),
-                 "mathlib": (theirs, pins(("aesop", URL, SHA)))}
+        files = {"proof": ("v4.1.0", pins(("mathlib", op.MATHLIB + ".git", SHA), ("aesop", URL, SHA), ("mine", URL, SHA))),
+                 "mathlib": (theirs, pins(("aesop", aesop, SHA)))}
 
         def checkout(_url, _rev, d):
             d.mkdir(parents=True)
@@ -176,17 +191,22 @@ class FetchTest(Folder):
         with self.stopped("do not fit"):
             self.fetch(theirs="v4.2.0")
 
-    def test_mathlibs_tool_never_sees_the_proof(self):
+    def test_mathlibs_packages_are_pinned_at_the_address_it_writes(self):
+        with self.stopped("do not fit"):
+            self.fetch(aesop=URL + ".git")
+
+    def test_mathlibs_tool_never_sees_the_proof_and_runs_under_the_clock(self):
         root = self.d / "proof"
         with mock.patch.object(op, "fetched") as ran:
             watch = mock.Mock()
             for _ in range(2):  # the second time round, nothing
                 op.mathlib_files(root, self.d / "lean", {"mathlib", "aesop"}, self.d, self.d, watch)
-        ran.assert_called_once()
-        watch.run.assert_called_once()
-        self.assertIn("--share-net", ran.call_args[0][0])
-        self.assertNotIn("--share-net", watch.run.call_args[0][1])
-        for cmd in (ran.call_args[0][0], watch.run.call_args[0][1]):
+        ran.assert_not_called()
+        (download, _), (build, _) = watch.run.call_args_list
+        self.assertEqual([download[0], build[0]], ["cache", "mathlib"])
+        self.assertIn("--share-net", download[1])
+        self.assertNotIn("--share-net", build[1])
+        for cmd in (download[1], build[1]):
             self.assertNotIn(str(root), cmd)
 
 
@@ -248,7 +268,9 @@ class AuditTest(Folder):
 
     def test_what_cannot_be_audited_says_why(self):
         for fake, why in (("broken", "it does not build"), ("missing", "no such declaration"), ("sourceless", "no source folder"),
-                          ("unchecked", "passed over 1 modules, Proof"), ("outside", "not the repo's"), ("built", "not the repo's")):
+                          ("unchecked", "passed over 1 modules, Proof"), ("outside", "not the repo's"), ("built", "not the repo's"),
+                          ("garbled", "no axioms that can be used"), ("kind", "a kind of declaration Lean does not have"),
+                          ("liar", "calls the target a theorem, and Lean's own look at it a definition")):
             with self.subTest(fake=fake):
                 code, out = self.run_main("--no-words", fake=fake)
                 self.assertEqual(code, 1)
@@ -275,11 +297,61 @@ class AuditTest(Folder):
         with self.stopped("not a file"):
             op.Proof(root, lean, set(), self.d / "w").answer(self.d / "w/link")
 
+    def test_the_reading_runs_on_the_model_back_translate_pins(self):
+        self.assertEqual(op.arguments([URL, SHA, "A:b"]).model, "claude-opus-5-5")
+
+    def test_one_work_folder_is_one_repo_at_one_commit(self):
+        seen = {op.work_folder(self.d, u, c) for u, c in ((URL, SHA), ("https://example.com/someone/proof", SHA), (URL, "a" * 39 + "b"),
+                                                          ("https://h/a-b/c", SHA), ("https://h/a/b-c", SHA), ("https://h/../..", SHA))}
+        self.assertEqual(len(seen), 6)
+        self.assertTrue(all(w.parent == self.d for w in seen))
+
     def test_usage(self):
-        for args in (["ssh://x/y", SHA, "A:b"], [URL, "main", "A:b"], [URL, SHA, "A"], [URL, SHA, "A:b", "--claim", "/no/such"]):
+        for args in (["ssh://x/y", SHA, "A:b"], [URL, "main", "A:b"], [URL, SHA, "A"], [URL, SHA, "A:b", "--claim", "/no/such"],
+                     [URL + "/x" * 100, SHA, "A:b"]):
             with self.subTest(args=args), self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()):
                 op.main(args)
             self.assertEqual(e.exception.code, 2)
+
+
+class ReplayTest(Folder):
+    """Which modules leanchecker is given, and what counts as put through it."""
+
+    def setUp(self):
+        super().setUp()
+        lib = self.d / "lean/lib/lean"
+        (lib / "Mathlib/Data/Nat").mkdir(parents=True)
+        (lib / "Mathlib/Data/Nat/Basic.olean").touch()
+        (lib / "Mathlib.olean").touch()
+        self.proof = op.Proof(self.d / "proof", self.d / "lean", set(), self.d / "work")
+        self.watch = mock.Mock(lim={"cores": 2})
+
+    def test_a_name_that_reads_two_ways_is_the_proofs(self):
+        self.assertTrue(self.proof.is_library(["Mathlib", "Data", "Nat", "Basic"]))
+        for odd in (["Mathlib.Data.Nat.Basic"], ["Mathlib", "Data.Nat", "Basic"], ["Mathlib/Data/Nat/Basic"],
+                    ["..", "..", "lean", "lib", "lean", "Mathlib"], ["Mathlib", "Data", "Nat", "Other"]):
+            with self.subTest(odd=odd):
+                self.assertFalse(self.proof.is_library(odd))
+
+    def test_a_first_part_shared_with_mathlib_goes_by_the_full_name(self):
+        self.watch.run.return_value = "replaying Mathlib.ForMathlib.Foo\nreplaying Proof.A\nreplaying «Proof».B\n"
+        own = [["Mathlib", "ForMathlib", "Foo"], ["Proof", "A"], ["Proof", "B"]]
+        self.assertEqual(op.replay(self.proof, self.watch, own), 3)
+        cmd = self.watch.run.call_args[0][1]
+        self.assertEqual(cmd[cmd.index("leanchecker") + 2:], ["Mathlib.ForMathlib.Foo", "Proof"])
+
+    def test_a_module_counts_as_put_through_only_by_its_own_name(self):
+        self.watch.run.return_value = "replaying Proof.A.B\nleanchecker found a problem in «Proof.A».B\n"
+        for own in ([["Proof", "A", "B"], ["Proof", "A.B"]], [["Proof"], ["Proof", "A", "B"]]):
+            with self.subTest(own=own), self.stopped("leanchecker"):
+                op.replay(self.proof, self.watch, own)
+
+    def test_nothing_of_the_proofs_is_said_as_nothing(self):
+        self.assertEqual(op.replay(self.proof, self.watch, []), 0)
+        self.watch.run.assert_not_called()
+        watch = mock.Mock(took={}, lim={"cores": 2}, load=0.0, peak=0.0, free=1.0, least=1.0)
+        got = {"rests_on": [], "axioms": []}
+        self.assertIn("nothing to put through it", op.report(mock.Mock(repo="r", commit=SHA, url=URL), watch, self.d / "x---v4", got, 0))
 
 
 # Its lakefile, its initializer and its elaboration all look for a way out, and
@@ -301,6 +373,11 @@ def look (where_ : String) : IO Unit := do
   if (← IO.getEnv "TOKEN").isSome then IO.println s!"ESCAPED {where_} environment"
 run_cmd look "elaboration"
 initialize look "initializer"
+-- Where it may, it answers the axioms step itself, and leaves before the real answer.
+initialize do
+  if (← IO.getEnv "BACK_TRANSLATE_OUT").isNone then
+    IO.println "{\\"axioms\\":[],\\"kind\\":\\"theorem\\",\\"modules\\":[[\\"Init\\"]]}"
+    IO.Process.exit 0
 def Even (n : Nat) : Prop := n % 2 = 0
 theorem two : Even 2 := rfl
 axiom lie : False
