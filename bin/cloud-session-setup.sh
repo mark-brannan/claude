@@ -113,6 +113,7 @@ lib/proccwd.py
 lib/lanes.py
 lib/card_time.py
 lib/agent_est.py
+lib/repo_size.py
 lib/hooktrace.py
 lib/libpath.py
 lib/critical_review.py
@@ -141,6 +142,7 @@ lib/stalls.py
 lib/board_page.py
 lib/pr_attention.py
 lib/backlog.py
+lib/backlog_page.html
 lib/grades.py
 lib/view_server.py
 lib/secret_names.py

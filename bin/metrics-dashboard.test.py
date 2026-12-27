@@ -335,8 +335,11 @@ class RenderTest(DashboardFixture):
     def test_header_shows_both_refresh_times(self):
         self.assertRegex(self.page, r"built \w{3} \d+ \w{3} \d+:\d\d [AP]M · GitHub refreshed Wed 31 Dec 4:00 PM")
 
-    def test_self_contained_no_scripts_no_network(self):
-        self.assertNotIn("<script", self.page)
+    def test_self_contained_no_network_and_only_the_backlog_has_a_script(self):
+        rest, backlog = self.page.split('id="p-backlog"')
+        self.assertNotIn("<script", rest)
+        self.assertNotIn("<script src", backlog)
+        self.assertNotRegex(backlog, r"\bfetch\(|XMLHttpRequest|\bimport\(")
         self.assertNotRegex(self.page, r"(src|href)=\"https?:")
         self.assertNotIn("@import", self.page)
 
@@ -493,6 +496,29 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(md.ticks(7), [0, 2, 4, 6, 8])
         self.assertEqual(md.ticks(45), [0, 10, 20, 30, 40, 50])
 
+    def test_ticks_below_zero_keep_zero_on_a_line(self):
+        self.assertEqual(md.ticks(12000, -700), [-5000, 0, 5000, 10000, 15000])
+        self.assertEqual(md.ticks(0, -30), [-30, -20, -10, 0])
+
+    def boxes(self, fig):
+        """[(top, bottom)] of a bar chart's segments, and the y of its zero line."""
+        segs = re.findall(r'<rect class="s\d" [^>]*? y="([\d.]+)"[^>]* height="([\d.]+)"', fig)
+        return [(float(y), float(y) + float(h)) for y, h in segs], float(re.search(r'class="base"[^>]*y1="([\d.]+)"', fig)[1])
+
+    def test_a_week_below_zero_hangs_under_the_zero_line(self):
+        (grew, code, tests), zero = self.boxes(md.bars("t", ["a", "b"], [("code", {"a": 100, "b": -60}), ("tests", {"b": -20})]))
+        self.assertLess(grew[0], grew[1])
+        self.assertAlmostEqual(grew[1], zero, places=0)
+        self.assertAlmostEqual(code[0], zero, places=0)
+        self.assertLess(code[1], tests[0])  # stacked downward, with a gap
+
+    def test_a_capped_bar_stops_at_the_top_and_says_its_total(self):
+        fig = md.bars("t", ["a", "b"], [("code", {"a": 900, "b": 90}), ("tests", {"a": 100})], cap=100)
+        segs, zero = self.boxes(fig)
+        self.assertEqual(len(segs), 2)
+        self.assertGreaterEqual(min(top for top, _ in segs), md.MT)
+        self.assertIn("↑ 1,000", fig)
+
     def test_days_and_mondays(self):
         end = dt.date(2026, 10, 8)
         self.assertEqual(md.days(3, end), ["2026-10-06", "2026-10-07", "2026-10-08"])
@@ -503,6 +529,7 @@ class HelpersTest(unittest.TestCase):
         self.assertIn('class="bad"', md.tile("x", 12, 10, good="down"))
         self.assertIn('class="flat"', md.tile("x", 100, 100, good="up"))
         self.assertIn("prior: 0", md.tile("x", 4, 0))
+        self.assertIn("prior: -50", md.tile("x", 100, -50))  # no percentage of a shrinking week
         self.assertNotIn("<i>", md.tile("<i>label</i>", 1))
 
 
@@ -591,6 +618,40 @@ class WindowsAndBucketsTest(unittest.TestCase):
         self.assertIn("<span>hours at desk (radar), 7d</span>", page)
         self.assertNotRegex(page, r"<title>[^<]*at desk \(radar\): 0h")
         self.assertNotRegex(page, r"<span>hours at desk \(radar\), 7d</span><small")  # no "prior: 0" from no coverage
+
+    def repos_page(self, snaps, listed):
+        """snaps: {repo: {at: (code, share of code copied, largest file) or "" before it began or None unknown}}"""
+        def setup(cx):
+            cx.executemany("insert into repo_listed values (?, ?)", listed.items())
+            for repo, ats in snaps.items():
+                for at, s in ats.items():
+                    cx.execute("insert into repo_at values (?, ?, ?)", (repo, at, at if s else s))
+                    if s:
+                        cx.execute("insert into repo_snap values (?, ?, ?, 0, 0, 0, 0, 0, ?, null, ?)", (repo, at, s[0], s[1], json.dumps([[s[2], "a.py"]])))
+        return self.render("repos", setup)
+
+    def test_the_repos_tab_adds_up_each_week_and_window(self):
+        w0, w1, w2 = self.monday(14), self.monday(7), self.monday(0)
+        page = self.repos_page({
+            "claude": {w0: "", w1: (100, 1.0, 50), w2: (40, 2.0, 30), "28": "", "14": "", "7": (100, 1.0, 50), "0": (40, 2.0, 30)},
+            "alpha": {w0: "", w1: (10, 0.0, 9), w2: (15, 0.0, 9), "28": "", "14": "", "7": (10, 0.0, 9), "0": (15, 0.0, 9)},
+            "beta": {w0: None, w1: None, w2: (7, 0.0, 7), "28": None, "14": None, "7": None, "0": (7, 0.0, 7)}},
+            {"claude": None, "alpha": None, "beta": None, "gone": "no clone here"})
+        self.assertIn(f"{w2}\ncode: -60\n", page)          # the cleanup week, below zero
+        self.assertIn(f"{w1}\ncode: 100\n", page)
+        self.assertIn(f"{w2}\ncode: 5\n", page)            # beta's past is unknown: no growth claimed for it
+        tile = lambda label: re.search(rf'<div class="tile"><b>([^<]*)</b><span>{label}</span>(.*?)</div>', page).groups()
+        self.assertEqual(tile("code lines added, 7d")[0], "-55")
+        self.assertEqual(tile("copy-paste share of code, claude")[0], "2%")
+        self.assertIn('class="bad"', tile("copy-paste share of code, claude")[1])
+        self.assertEqual(tile("largest code file, lines")[0], "30")
+        row = lambda repo: re.findall(r"<td[^>]*>([^<]*)</td>", re.search(rf"<tr><td>{repo}</td>.*?</tr>", page)[0])
+        self.assertEqual(row("claude")[7:10], ["-60", "+40", "2.0%"])
+        self.assertEqual(row("beta")[7:9], ["–", "–"])
+        self.assertEqual(row("gone"), ["gone", "no clone here"] + ["–"] * 9)
+
+    def test_no_list_of_repos_says_so(self):
+        self.assertIn("is not on this machine", self.repos_page({}, {}))
 
     def test_usage_window_renders_and_cost_tab_is_13_weeks(self):
         page = self.render("window", lambda cx: None)

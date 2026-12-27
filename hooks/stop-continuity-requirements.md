@@ -10,8 +10,8 @@ Two sources. Sections 1 to 13 describe the bash as it runs today and are
 checkable against it and its tests; a line there is a fact, not a rule, until
 the Python replaces the bash. Section 14 is prescriptive and cites the curia; a
 line there holds only while its ruling does, and a disagreement goes back to the
-curia, never to this file. Where the two disagree, the table records a `no` row
-naming the item that closes the gap, and neither side is edited to match the
+curia, never to this file. Where the two disagree, the row is listed as not
+built in `tests/test_acceptance_ids.py`, and neither side is edited to match the
 other here. Once the Python lands and the bash is retired, this file is the
 source and the code derives from it. Job numbers are the audit's, not the run
 order; the order is under Interfaces.
@@ -345,114 +345,111 @@ them.
 
 ## Acceptance cases
 
-Evidence: **test**, an assertion in `stop-continuity.test.py`; **feature**, a
-scenario in `features/stop-continuity.feature` titled `row <id>`, which a test
-joins to this table both ways; **code**, the code does it and no test asserts
-it; **item N** or a card id, not built, and what builds it. Ids are the job's
-number and a counter, appended, never renumbered or reused; a retired row is
-struck through with a pointer. When the Python lands the column goes: every id
-must then appear in a test name, checked by a lint.
+Every live row's id is in the name of a test that proves it, a scenario's title
+or an assertion's label; `tests/test_acceptance_ids.py` checks that both ways
+and lists the rows not built. Ids are the job's number and a counter, appended,
+never renumbered or reused; a retired row is struck through with a pointer.
 
 A Then may hold several assertions of one scenario, separated by `;`; a test
 asserts each. A Given with `or` is two fixtures sharing the Then.
 
-| # | Given | When | Then | Evidence |
-| -- | -- | -- | -- | -- |
-| 0.1 | any input, including none | Stop | exit 0 | feature |
-| 0.2 | a Stop killed past 290 s after the checkpoint write, before job 6 | the checkpoint is read before the next Stop | its verdict line reads `the Stop hook did not finish` | code |
-| 0.3 | a push lock left by a hook killed past 290 s | the next Stop | it takes the lock | code |
-| 1.1 | an event with no `transcript_path`, or one that does not exist | Stop | nothing written under the state dir | feature |
-| 1.2 | an event with no `session_id` | Stop | nothing written | feature |
-| 1.3 | a transcript `jq -s` cannot parse | Stop | exit 0 | code |
-| 2.1 | a session with commits since its start | Stop | `sessions/<id>.json` has `commits` = `git rev-list --count --since=<start> HEAD` | code |
-| 2.2 | a transcript whose text contains `git commit` but no commit was made | Stop | `commits` is 0 | code |
-| 2.3 | an earlier Stop wrote `decisions/<id>.jsonl` | Stop again | the file holds this transcript's events only, not the earlier ones appended | code |
-| 3.1 | `metrics/live/<id>.json` exists | Stop | it is gone | feature |
-| 3.2 | `metrics-live.sh` holds the session's lock | Stop | the Stop completes inside 10 s and writes the checkpoint | test |
-| 4.1 | a fresh session | Stop | the checkpoint's `**Verdict:**` line is the verdict | test |
-| 4.2 | a checkpoint with a `## Resume` block and a `- consumed:` line | Stop | both survive verbatim, and the section after the block is still there | test |
-| 5.1 | the state-push lock held past 90 s | Stop | exit 0; no salvage, no state commit; verdict line reads `the Stop hook did not finish` | code |
-| 5.2 | `flock` missing | Stop | the state repo is still committed and pushed, and the clone's push lock is released | test |
-| 6.1 | clean, pushed, an open PR, no foreign stamp | Stop | `archivable`, in the checkpoint and in `sessions/<id>.json` with `verdict_at` | test |
-| 6.2 | a dirty tree with unpushed commits | Stop | reasons name dirty, then unpushed, in that order | test |
-| 6.3 | no PR and no pointer | Stop | `no PR and no pointer for <branch>` | test |
-| 6.4 | a branch never pushed, commits ahead | Stop | never pushed is a reason | test |
-| 6.5 | a branch with no upstream and no commits ahead of any origin branch | Stop | not a reason | test |
-| 6.6 | a detached `HEAD` whose commit lives on no remote branch | Stop | a reason; the same `HEAD` on a remote branch is not | test |
-| 6.7 | `@{u}` is `main` and the commits are on a pushed `stack/` branch | Stop | not unpushed | test |
-| 6.8 | the home check cannot reach GitHub | Stop | not archivable, `branch home unverified` | test |
-| 6.9 | `cwd` outside any repo | Stop | `not archivable: not a git repo` | feature |
-| 6.10 | a clean, pushed branch | Stop | `branch-home-gate.py --check` runs once | test |
-| 6.11 | another session's fresh claim stamp on the branch's card | Stop | not archivable; the session's own stamp alone is not a reason | code |
-| 7.1 | a dirty Claude-made worktree, level with origin | Stop | a signed commit on `wip/<id>`, pushed; branch `HEAD` and `@{u}` unchanged; files still dirty | test |
-| 7.2 | 7.1 after a first salvage | Stop again | `wip/<id>` moves; the branch is untouched | test |
-| 7.3 | no signing key | Stop | `refused: commit failed`; files left as they were | test |
-| 7.4 | `GITHUB_ACTIONS` or `CI` set | Stop | `refused: running under CI` | test |
-| 7.5 | a branch-changed file put back to base's bytes, with or without another real edit | Stop | refused as a revert, the file named | test |
-| 7.6 | a branch-changed file edited to neither version | Stop | salvaged | test |
-| 7.7 | an untracked stale leftover (7 in the job) | Stop | refused, the path named | test |
-| 7.8 | a new untracked file, or a path the branch deleted and recreated with new bytes | Stop | salvaged | test |
-| 7.9 | the branch behind `origin/<branch>` | Stop | refused, behind count named | test |
-| 7.10 | the checkout is `$HOME` | Stop | refused, `yadm gate` | code |
-| 7.11 | on `main` or `master`, or detached | Stop | refused, uncommitted work left in place | code |
-| 7.12 | not under `.claude/worktrees/` and not a `claude/` branch | Stop | refused, `does not look Claude-made` | code |
-| 7.13 | no `origin` remote | Stop | refused, `no origin remote` | code |
-| 7.14 | a shallow clone that cannot unshallow | Stop | refused, `repo is shallow` | code |
-| 7.15 | `CLAUDE_STOP_COMMIT=off`, a dirty tree | Stop | no commit, no `## Stop-commit` note | code |
-| 8.1 | archivable, the session holds a stamp | Stop | `claim-stamp.py release` for this session | code |
-| 8.2 | not archivable, the session holds a stamp | Stop | `claim-stamp.py refresh` for this session | code |
-| ~~9.1~~ | ~~a fresh session~~ | ~~Stop~~ | ~~one `pickup/<start-minute>-<id8>.md`, `status: open`, body the last prompt~~ | 9.11 |
-| ~~9.2~~ | ~~a body a model wrote~~ | ~~Stop again~~ | ~~the body survives~~ | 9.12 |
-| ~~9.3~~ | ~~an `until:` header; or none~~ | ~~Stop again~~ | ~~carried; or no `until:` line~~ | 9.11 |
-| ~~9.4~~ | ~~`status: done`, the prompt unchanged~~ | ~~Stop again~~ | ~~still `done`~~ | 9.11 |
-| ~~9.5~~ | ~~the hook's own body, a new prompt~~ | ~~Stop again~~ | ~~body is the new prompt, `status: open`~~ | 9.11 |
-| 9.6 | no PR known, nothing ahead, a lookup missed under 10 minutes ago | Stop | no `gh` call | code |
-| ~~9.7~~ | ~~`status: taken`, a hand-off body, a new prompt~~ | ~~Stop again~~ | ~~still `taken`, the body kept~~ | 14.15 |
-| ~~9.8~~ | ~~the last Stop's hand-off stood, a commit since under its link~~ | ~~Stop~~ | ~~`status: taken`, the checkpoint says why~~ | 9.15 |
-| ~~9.9~~ | ~~9.8, then a new hand-off written over it~~ | ~~Stop again~~ | ~~`status: open`~~ | 9.16 |
-| ~~9.10~~ | ~~taken by `pickup-list take`, the body changes~~ | ~~Stop again~~ | ~~still `taken`~~ | 14.15 |
-| 9.11 | any session | Stop | no file written under `pickup/` | test |
-| 9.12 | a hand-off written by command in the session's first turn | Stop | its item keeps the brief and stays `ready`; nothing minted beside it | test |
-| 9.13 | a hand-off only in the last reply's fenced block | Stop | an item at `ready` with the block as its brief; the checkpoint names it | test |
-| 9.14 | 9.13, and the session holds an item | Stop | the held item is unchanged | test |
-| 9.15 | a hand-off that stood at the last Stop, a commit since under its link | Stop | this session claims its item; the checkpoint says why | test |
-| 9.16 | 9.15 | the session writes a new hand-off | the same item, `ready` | test |
-| 10.1 | a prompt naming `confer <id>`, its digest exists | Stop | one floor block closing `## Where this stands`; text above unchanged | test |
-| 10.2 | 10.1 | Stop again | one block, never two | test |
-| 10.3 | 10.1 | Stop again | the digest is byte-identical to after the first Stop | card 1790975613f676e0a7 |
-| 10.4 | a tool call only read the digest | Stop | digest untouched | test |
-| 10.5 | only `thread.md` exists; or neither | Stop | floor on `thread.md`; or no write | test |
-| 11.1 | `.gitattributes` declares `filter=x`, `filter.x.clean` unset | Stop | no state commit; checkpoint says `NOT COMMITTED`; verdict names the filter | code |
-| 12.1 | the clone has `user.signingkey`; or none | Stop | the state commit is signed; or unsigned | test |
-| 12.2 | a new file under `state/global/items/` | Stop | it is in the state commit | test |
-| 12.3 | nothing changed in the state repo | Stop | no commit, no push | code |
-| 12.4 | signing fails | Stop | no unsigned commit; state staged; verdict `state-repo commit failed` | code |
-| 12.5 | a new file outside `state/`, under 5 MB, no secret | Stop | it is in the second commit | card 1793161639e876a21f |
-| 12.6 | a file over 5 MB; or a second commit the pre-commit scan refuses | Stop | not committed; the `state/` commit stands; the checkpoint names it, its reason and its clone | card 1793161639e876a21f |
-| 12.7 | 12.6 | the next session on the same clone starts; or one on another clone | its continuity brief names the file and asks it to offer the user a resolution; or asks nothing | card 1793161639e876a21f |
-| 13.1 | a push under 300 s ago from this clone | Stop | committed, not pushed | test |
-| 13.2 | 13.1, the push stamp brought in by a pull | Stop | the window still holds | test |
-| 13.3 | cloud, archivable, a push under 300 s ago | Stop | pushed | code |
-| 13.4 | a pull that conflicts | Stop | rebase aborted, no rebase left in progress | test |
-| 13.5 | cloud, the push fails | Stop | `not archivable: state-repo push failed` | test |
-| 13.6 | local, the push fails | Stop | verdict unchanged; the next Stop in the window does not retry | test |
-| 13.7 | an untracked file at a path the pull brings in | Stop | set aside, pulled, put back as a local change | test |
-| 13.8 | files a killed run left set aside | Stop | put back where the path is still absent after the pull, else dropped | test |
-| 14.1 | a session with no item, on a PR no open item is homed at | first Stop | one new item; its first log line `status=open` from this session | test |
-| 14.2 | 14.1 | a later Stop that writes | it writes the same item; no second item is minted | test |
-| 14.3 | a session that claimed an item with `work-item claim` | Stop | that item gets this session's line; nothing minted | test |
-| 14.4 | a minted item, no hand-off | any Stop | no `status=ready` line from the hook | test |
-| 14.5 | the session's branch has an open PR | Stop | the item carries `home=<owner/repo#n>` | test |
-| 14.6 | a fresh session | first Stop | the minted item's brief is the prompt's first line; later Stops leave it unchanged | test |
-| 14.7 | the store refuses the write, or `work-item` crashes | Stop | the state commit is made; exit 0 | test |
-| 14.8 | a fresh session on a PR | first Stop | the item is in that Stop's state commit | test |
-| 14.9 | the hook writes items and the duplicates are retired | Stop | no `pickup/` file, no claim-stamp call, no floor block, no `## Resume` carry | item 5 |
-| 14.10 | an open item homed at the session's PR | Stop | that item gets this session's `stop` line; nothing minted | test |
-| 14.13 | the item homed at the session's PR is done or closed | Stop | nothing written, nothing minted | test |
-| 14.11 | no PR, no claimed item, no hand-off | Stop | no item; the checkpoint says why | test |
-| ~~14.12~~ | ~~14.11, then the session writes a hand-off into its pickup item~~ | ~~the next Stop~~ | ~~one new item, its brief linking the checkpoint~~ | 9.12 |
-| ~~14.14~~ | ~~a hand-off body and `status: taken`, as `handoff-start` leaves it~~ | ~~Stop~~ | ~~one new item, as 14.12~~ | 14.15 |
-| 14.15 | the next session holds the hand-off's item, as `handoff-start` leaves it | Stop | that item is unchanged; nothing minted | test |
-| 14.16 | an item homed at the PR a hand-off links | the hand-off is written | it goes onto that item; no second one | test |
-| 14.17 | 14.16, and another session's hand-off about other work waits on that item | the hand-off is written | a new item; the waiting one is unchanged | test |
-| 14.18 | a card the session filed itself, claimed, stopped on and released | the session hands off | a new item; the card is unchanged | test |
+| # | Given | When | Then |
+| -- | -- | -- | -- |
+| 0.1 | any input, including none | Stop | exit 0 |
+| 0.2 | a Stop killed past 290 s after the checkpoint write, before job 6 | the checkpoint is read before the next Stop | its verdict line reads `the Stop hook did not finish` |
+| 0.3 | a push lock left by a hook killed past 290 s | the next Stop | it takes the lock |
+| 1.1 | an event with no `transcript_path`, or one that does not exist | Stop | nothing written under the state dir |
+| 1.2 | an event with no `session_id` | Stop | nothing written |
+| 1.3 | a transcript `jq -s` cannot parse | Stop | exit 0 |
+| 2.1 | a session with commits since its start | Stop | `sessions/<id>.json` has `commits` = `git rev-list --count --since=<start> HEAD` |
+| 2.2 | a transcript whose text contains `git commit` but no commit was made | Stop | `commits` is 0 |
+| 2.3 | an earlier Stop wrote `decisions/<id>.jsonl` | Stop again | the file holds this transcript's events only, not the earlier ones appended |
+| 3.1 | `metrics/live/<id>.json` exists | Stop | it is gone |
+| 3.2 | `metrics-live.sh` holds the session's lock | Stop | the Stop completes inside 10 s and writes the checkpoint |
+| 4.1 | a fresh session | Stop | the checkpoint's `**Verdict:**` line is the verdict |
+| 4.2 | a checkpoint with a `## Resume` block and a `- consumed:` line | Stop | both survive verbatim, and the section after the block is still there |
+| 5.1 | the state-push lock held past 90 s | Stop | exit 0; no salvage, no state commit; verdict line reads `the Stop hook did not finish` |
+| 5.2 | `flock` missing | Stop | the state repo is still committed and pushed, and the clone's push lock is released |
+| 6.1 | clean, pushed, an open PR, no foreign stamp | Stop | `archivable`, in the checkpoint and in `sessions/<id>.json` with `verdict_at` |
+| 6.2 | a dirty tree with unpushed commits | Stop | reasons name dirty, then unpushed, in that order |
+| 6.3 | no PR and no pointer | Stop | `no PR and no pointer for <branch>` |
+| 6.4 | a branch never pushed, commits ahead | Stop | never pushed is a reason |
+| 6.5 | a branch with no upstream and no commits ahead of any origin branch | Stop | not a reason |
+| 6.6 | a detached `HEAD` whose commit lives on no remote branch | Stop | a reason; the same `HEAD` on a remote branch is not |
+| 6.7 | `@{u}` is `main` and the commits are on a pushed `stack/` branch | Stop | not unpushed |
+| 6.8 | the home check cannot reach GitHub | Stop | not archivable, `branch home unverified` |
+| 6.9 | `cwd` outside any repo | Stop | `not archivable: not a git repo` |
+| 6.10 | a clean, pushed branch | Stop | `branch-home-gate.py --check` runs once |
+| 6.11 | another session's fresh claim stamp on the branch's card | Stop | not archivable; the session's own stamp alone is not a reason |
+| 7.1 | a dirty Claude-made worktree, level with origin | Stop | a signed commit on `wip/<id>`, pushed; branch `HEAD` and `@{u}` unchanged; files still dirty |
+| 7.2 | 7.1 after a first salvage | Stop again | `wip/<id>` moves; the branch is untouched |
+| 7.3 | no signing key | Stop | `refused: commit failed`; files left as they were |
+| 7.4 | `GITHUB_ACTIONS` or `CI` set | Stop | `refused: running under CI` |
+| 7.5 | a branch-changed file put back to base's bytes, with or without another real edit | Stop | refused as a revert, the file named |
+| 7.6 | a branch-changed file edited to neither version | Stop | salvaged |
+| 7.7 | an untracked stale leftover (7 in the job) | Stop | refused, the path named |
+| 7.8 | a new untracked file, or a path the branch deleted and recreated with new bytes | Stop | salvaged |
+| 7.9 | the branch behind `origin/<branch>` | Stop | refused, behind count named |
+| 7.10 | the checkout is `$HOME` | Stop | refused, `yadm gate` |
+| 7.11 | on `main` or `master`, or detached | Stop | refused, uncommitted work left in place |
+| 7.12 | not under `.claude/worktrees/` and not a `claude/` branch | Stop | refused, `does not look Claude-made` |
+| 7.13 | no `origin` remote | Stop | refused, `no origin remote` |
+| 7.14 | a shallow clone that cannot unshallow | Stop | refused, `repo is shallow` |
+| 7.15 | `CLAUDE_STOP_COMMIT=off`, a dirty tree | Stop | no commit, no `## Stop-commit` note |
+| 8.1 | archivable, the session holds a stamp | Stop | `claim-stamp.py release` for this session |
+| 8.2 | not archivable, the session holds a stamp | Stop | `claim-stamp.py refresh` for this session |
+| ~~9.1~~ | ~~a fresh session~~ | ~~Stop~~ | ~~one `pickup/<start-minute>-<id8>.md`, `status: open`, body the last prompt~~; now 9.11 |
+| ~~9.2~~ | ~~a body a model wrote~~ | ~~Stop again~~ | ~~the body survives~~; now 9.12 |
+| ~~9.3~~ | ~~an `until:` header; or none~~ | ~~Stop again~~ | ~~carried; or no `until:` line~~; now 9.11 |
+| ~~9.4~~ | ~~`status: done`, the prompt unchanged~~ | ~~Stop again~~ | ~~still `done`~~; now 9.11 |
+| ~~9.5~~ | ~~the hook's own body, a new prompt~~ | ~~Stop again~~ | ~~body is the new prompt, `status: open`~~; now 9.11 |
+| 9.6 | no PR known, nothing ahead, a lookup missed under 10 minutes ago | Stop | no `gh` call |
+| ~~9.7~~ | ~~`status: taken`, a hand-off body, a new prompt~~ | ~~Stop again~~ | ~~still `taken`, the body kept~~; now 14.15 |
+| ~~9.8~~ | ~~the last Stop's hand-off stood, a commit since under its link~~ | ~~Stop~~ | ~~`status: taken`, the checkpoint says why~~; now 9.15 |
+| ~~9.9~~ | ~~9.8, then a new hand-off written over it~~ | ~~Stop again~~ | ~~`status: open`~~; now 9.16 |
+| ~~9.10~~ | ~~taken by `pickup-list take`, the body changes~~ | ~~Stop again~~ | ~~still `taken`~~; now 14.15 |
+| 9.11 | any session | Stop | no file written under `pickup/` |
+| 9.12 | a hand-off written by command in the session's first turn | Stop | its item keeps the brief and stays `ready`; nothing minted beside it |
+| 9.13 | a hand-off only in the last reply's fenced block | Stop | an item at `ready` with the block as its brief; the checkpoint names it |
+| 9.14 | 9.13, and the session holds an item | Stop | the held item is unchanged |
+| 9.15 | a hand-off that stood at the last Stop, a commit since under its link | Stop | this session claims its item; the checkpoint says why |
+| 9.16 | 9.15 | the session writes a new hand-off | the same item, `ready` |
+| 10.1 | a prompt naming `confer <id>`, its digest exists | Stop | one floor block closing `## Where this stands`; text above unchanged |
+| 10.2 | 10.1 | Stop again | one block, never two |
+| 10.3 | 10.1 | Stop again | the digest is byte-identical to after the first Stop |
+| 10.4 | a tool call only read the digest | Stop | digest untouched |
+| 10.5 | only `thread.md` exists; or neither | Stop | floor on `thread.md`; or no write |
+| 11.1 | `.gitattributes` declares `filter=x`, `filter.x.clean` unset | Stop | no state commit; checkpoint says `NOT COMMITTED`; verdict names the filter |
+| 12.1 | the clone has `user.signingkey`; or none | Stop | the state commit is signed; or unsigned |
+| 12.2 | a new file under `state/global/items/` | Stop | it is in the state commit |
+| 12.3 | nothing changed in the state repo | Stop | no commit, no push |
+| 12.4 | signing fails | Stop | no unsigned commit; state staged; verdict `state-repo commit failed` |
+| 12.5 | a new file outside `state/`, under 5 MB, no secret | Stop | it is in the second commit |
+| 12.6 | a file over 5 MB; or a second commit the pre-commit scan refuses | Stop | not committed; the `state/` commit stands; the checkpoint names it, its reason and its clone |
+| 12.7 | 12.6 | the next session on the same clone starts; or one on another clone | its continuity brief names the file and asks it to offer the user a resolution; or asks nothing |
+| 13.1 | a push under 300 s ago from this clone | Stop | committed, not pushed |
+| 13.2 | 13.1, the push stamp brought in by a pull | Stop | the window still holds |
+| 13.3 | cloud, archivable, a push under 300 s ago | Stop | pushed |
+| 13.4 | a pull that conflicts | Stop | rebase aborted, no rebase left in progress |
+| 13.5 | cloud, the push fails | Stop | `not archivable: state-repo push failed` |
+| 13.6 | local, the push fails | Stop | verdict unchanged; the next Stop in the window does not retry |
+| 13.7 | an untracked file at a path the pull brings in | Stop | set aside, pulled, put back as a local change |
+| 13.8 | files a killed run left set aside | Stop | put back where the path is still absent after the pull, else dropped |
+| 14.1 | a session with no item, on a PR no open item is homed at | first Stop | one new item; its first log line `status=open` from this session |
+| 14.2 | 14.1 | a later Stop that writes | it writes the same item; no second item is minted |
+| 14.3 | a session that claimed an item with `work-item claim` | Stop | that item gets this session's line; nothing minted |
+| 14.4 | a minted item, no hand-off | any Stop | no `status=ready` line from the hook |
+| 14.5 | the session's branch has an open PR | Stop | the item carries `home=<owner/repo#n>` |
+| 14.6 | a fresh session | first Stop | the minted item's brief is the prompt's first line; later Stops leave it unchanged |
+| 14.7 | the store refuses the write, or `work-item` crashes | Stop | the state commit is made; exit 0 |
+| 14.8 | a fresh session on a PR | first Stop | the item is in that Stop's state commit |
+| 14.9 | the hook writes items and the duplicates are retired | Stop | no `pickup/` file, no claim-stamp call, no floor block, no `## Resume` carry |
+| 14.10 | an open item homed at the session's PR | Stop | that item gets this session's `stop` line; nothing minted |
+| 14.13 | the item homed at the session's PR is done or closed | Stop | nothing written, nothing minted |
+| 14.11 | no PR, no claimed item, no hand-off | Stop | no item; the checkpoint says why |
+| ~~14.12~~ | ~~14.11, then the session writes a hand-off into its pickup item~~ | ~~the next Stop~~ | ~~one new item, its brief linking the checkpoint~~; now 9.12 |
+| ~~14.14~~ | ~~a hand-off body and `status: taken`, as `handoff-start` leaves it~~ | ~~Stop~~ | ~~one new item, as 14.12~~; now 14.15 |
+| 14.15 | the next session holds the hand-off's item, as `handoff-start` leaves it | Stop | that item is unchanged; nothing minted |
+| 14.16 | an item homed at the PR a hand-off links | the hand-off is written | it goes onto that item; no second one |
+| 14.17 | 14.16, and another session's hand-off about other work waits on that item | the hand-off is written | a new item; the waiting one is unchanged |
+| 14.18 | a card the session filed itself, claimed, stopped on and released | the session hands off | a new item; the card is unchanged |

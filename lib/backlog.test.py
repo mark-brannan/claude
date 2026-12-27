@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # Tests for backlog.py. Run: python3 lib/backlog.test.py
+import json
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -23,27 +25,17 @@ ROWS = [
 NOW = __import__("datetime").datetime(2026, 12, 21, tzinfo=__import__("datetime").timezone.utc)
 
 
-def frag(rows, known=None, **kw):
+def items(rows, known=None, **kw):
+    """The page's items by id."""
     cards = backlog.parse(rows)
     backlog.grade(cards, known or {})
-    return backlog.fragment(backlog.Board(cards, **kw), now=NOW)
+    return {i["id"]: i for i in backlog.page_items(backlog.Board(cards, **kw), NOW)}
 
 
 class Backlog(unittest.TestCase):
     def test_every_owner_is_kept_and_an_unknown_one_dropped(self):
         rows = ROWS + [["a6", "someone", "open", "", "2026-11-01T00:00:00Z", "-", "**x**"]]
         self.assertEqual([c["id"] for c in backlog.parse(rows)], ["a1", "a2", "a3", "a4", "a5"])
-
-    def test_each_section_shows_its_label_beside_the_owner_in_code(self):
-        out = frag(ROWS)
-        for want in ("Agora queue (<code>human-ruling</code>)", "Click work (<code>human-click</code>)",
-                     "Agent&#x27;s work (<code>agent</code>)"):
-            self.assertIn(want, out)
-
-    def test_the_agents_lane_starts_folded(self):
-        out = frag(ROWS)
-        agent = out[out.index("<code>agent</code>"):]
-        self.assertIn("<details><summary>workshop", agent)
 
     def test_title_link_and_estimate_come_from_the_brief(self):
         c = backlog.parse(ROWS)[0]
@@ -59,9 +51,6 @@ class Backlog(unittest.TestCase):
         self.assertEqual([(k["kind"], k["name"]) for k in c["links"]],
                          [("pull request", "claude#619: the PR"), ("document", "findings (2026-findings.md)"),
                           ("where the session left off", "checkpoint")])
-        out = frag(rows)
-        self.assertIn("<span class=t>Keep the cap?</span>", out)
-        self.assertIn('<i>pull request</i><a href="https://github.com/o/claude/pull/619">', out)
 
     def test_a_card_shows_its_question_and_what_happens_unanswered(self):
         rows = [["1797000000aa", "human-ruling", "ready", "", "2026-12-10T00:00:00Z", "-",
@@ -70,36 +59,25 @@ class Backlog(unittest.TestCase):
         c = backlog.parse(rows)[0]
         self.assertEqual((c["ask"], c["default"], c["undo"], c["due"], c["est"]),
                          ("is it $4.99 on both stores?", "yes, $4.99", "console edit", "2026-12-01", "3 min"))
-        out = frag(rows)
-        self.assertIn("<dt>If unanswered</dt><dd>yes, $4.99</dd>", out)
-        self.assertIn("was due 2026-12-01", out)
+        i = items(rows)["1797000000aa"]
+        self.assertEqual((i["default"], i["due"], i["late"], i["min"]), ("yes, $4.99", "2026-12-01", True, 3))
 
     def test_a_card_whose_until_has_not_come_waits_and_a_blocked_one_is_parked(self):
         rows = [["1797000000aa", "human-ruling", "ready", "", "2026-12-10T00:00:00Z", "-", "**Soon** — a? until: 2026-12-01"],
                 ["1797000000ab", "human-ruling", "ready", "", "2026-12-10T00:00:00Z", "-", "**Later** — b? until: 2999-01-01"],
                 ["1797000000ac", "human-ruling", "blocked", "", "2026-12-10T00:00:00Z", "-", "**Held** — c?"]]
-        out = frag(rows)
-        now_, wait, park = out.index("Decide now"), out.index("Waiting"), out.index("Parked")
-        self.assertTrue(now_ < out.index("Soon") < wait < out.index("Later") < park < out.index("Held"))
-
-    def test_click_work_is_quickest_first_and_totals_its_estimates(self):
-        rows = [["1797000000aa", "human-click", "ready", "", "2026-12-10T00:00:00Z", "-", "**Long** — x why you: hands est: 30 min"],
-                ["1797000000ab", "human-click", "ready", "", "2026-12-10T00:00:00Z", "-", "**Short** — y est: 2 min"],
-                ["1797000000ac", "human-click", "ready", "", "2026-12-10T00:00:00Z", "-", "**Unknown** — z"]]
-        out = frag(rows)
-        self.assertTrue(out.index("Short") < out.index("Long") < out.index("Unknown"))
-        self.assertIn("32 min estimated over 2 of them", out)
-        self.assertIn("<dt>Why you</dt><dd>hands</dd>", out)
+        self.assertEqual({i["title"]: i["lane"] for i in items(rows).values()},
+                         {"Soon": "decide", "Later": "waiting", "Held": "waiting"})
 
     def test_a_session_pickup_is_marked_and_a_cards_own_estimate_prices_it(self):
         rows = [["1797000000aa", "agent", "open", "", "2026-12-10T00:00:00Z", "o/r", "**fix-x session 8499788a**: Checkpoint: https://e.com/log/a.md"],
                 ["1797000000ab", "agent", "ready", "", "2026-12-10T00:00:00Z", "o/r", "**Do the thing**: Estimate $8.00. Model: sonnet, effort medium."]]
-        out = frag(rows)
-        self.assertIn("session pickup", out)
-        self.assertIn("2 cards · $8.00", out)
+        got = items(rows)
+        self.assertTrue(got["1797000000aa"]["pickup"])
+        self.assertEqual((got["1797000000ab"]["lo"], got["1797000000ab"]["hi"]), (8, 8))
 
     def test_a_card_with_no_home_is_global(self):
-        self.assertIn("<span class=chip>global</span>", frag(ROWS))
+        self.assertEqual(items(ROWS)["a5"]["repo"], "global")
 
     def test_one_repo_written_two_ways_is_one_group(self):
         self.assertEqual({backlog._group(c) for c in backlog.parse(ROWS) if c["id"] in ("a2", "a3")}, {"symphony"})
@@ -128,8 +106,34 @@ class Backlog(unittest.TestCase):
                 sys.modules["state"] = real
 
     def test_a_brief_cannot_inject_markup(self):
-        rows = [["x", "human-click", "open", "", "2026-12-01T00:00:00Z", "-", "**<script>x</script>**"]]
-        self.assertNotIn("<script>", frag(rows))
+        rows = [["x", "human-click", "open", "", "2026-12-01T00:00:00Z", "-", "**</script><script>x</script>**"]]
+        out = backlog.fragment(backlog.Board(backlog.parse(rows)), now=NOW)
+        self.assertNotIn("<script>x", out)
+        data = out.split('type="application/json">')[1].split("</script>")[0]
+        self.assertEqual(json.loads(data)["items"][0]["title"], "</script><script>x</script>")
+
+    def test_every_grade_and_owner_has_one_lane(self):
+        known = {i: self.known(g) for i, g in (("g", "green"), ("m", "amber"), ("r", "red"), ("d", "dead"))}
+        rows = [self.agent(i) for i in "gmrdu"] + [["1797000000aa", "human-click", "ready", "", "2026-12-10T00:00:00Z", "-", "**x**"]]
+        self.assertEqual({i: v["lane"] for i, v in items(rows, known).items()},
+                         {"g": "ready", "m": "answer", "r": "yours", "d": "dead", "u": "ungraded", "1797000000aa": "hands"})
+
+    def test_an_open_issue_no_card_carries_is_on_the_page_and_a_closed_or_carried_one_is_not(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "m.db")
+            cx = sqlite3.connect(db)
+            cx.execute("create table gh_items(repo, number, kind, title, created_at, draft, state)")
+            cx.executemany("insert into gh_items values('o/r',?,?,?,'2026-12-01T00:00:00Z',?,?)",
+                           [(1, "issue", "Graded", 0, "OPEN"), (2, "pr", "New", 1, "OPEN"), (3, "issue", "Shut", 0, "CLOSED"),
+                            (4, "issue", "On a card", 0, "OPEN")])
+            cx.commit(); cx.close()
+            known = {"o/r#1": self.known("green", 2), "o/r#3": self.known("green", 1), "o/r#4": {**self.known("green", 1), "carried": True}}
+            with mock.patch.object(backlog.agent_est, "default_db", lambda: db):
+                gh = backlog._open_github(known)
+        got = {i["id"]: i for i in backlog.page_items(backlog.Board([], rate=(5.0, 10.0), github=gh), NOW)}
+        self.assertEqual({k: (v["kind"], v["title"], v["lane"], v["hi"], v["status"]) for k, v in got.items()},
+                         {"o/r#1": ("Issue", "Graded", "ready", 20, ""), "o/r#2": ("Pull request", "New", "ungraded", 0, "draft")})
+        self.assertEqual(got["o/r#2"]["links"][0]["url"], "https://github.com/o/r/pull/2")
 
     def agent(self, i, title="**T**", updated="2026-12-10T00:00:00Z"):
         return [i, "agent", "ready", "", updated, "o/r", title]
@@ -159,19 +163,12 @@ class Backlog(unittest.TestCase):
         b = self.board([self.agent("a1", updated="2026-12-21T00:00:00Z"), self.agent("a2")],
                        {"a1": self.known("green", 1), "a2": self.known("green", 1)})
         self.assertEqual(backlog.summary(b)[0][6], 1)
-        self.assertIn("changed since graded", backlog.fragment(b, now=NOW))
+        self.assertEqual([i["touched"] for i in backlog.page_items(b, NOW)], [True, False])
 
     def test_an_unmeasured_rate_leaves_the_card_unpriced(self):
         b = self.board([self.agent("a1")], {"a1": self.known("green", 1)}, rate=None)
         self.assertEqual(backlog.summary(b)[0][4:6], ("–", 1))
         self.assertIn("No price per session", backlog.text(b))
-
-    def test_every_grade_a_row_links_to_is_on_the_page(self):
-        b = self.board([self.agent("a1"), self.agent("a2")], {"a1": self.known("dead")})
-        out = backlog.fragment(b, now=NOW)
-        for g in ("dead", "ungraded"):
-            self.assertIn(f'href="#backlog-{g}"', out)
-            self.assertIn(f'id="backlog-{g}"', out)
 
     def test_a_parent_with_open_children_keeps_no_price_of_its_own(self):
         with tempfile.TemporaryDirectory() as d:
@@ -189,7 +186,7 @@ class Backlog(unittest.TestCase):
 
     def test_the_survey_text_cannot_inject_markup(self):
         b = self.board([self.agent("a1")], {"a1": self.known("green", 1, "<script>x</script>")})
-        self.assertNotIn("<script>", backlog.fragment(b, now=NOW))
+        self.assertNotIn("<script>x", backlog.fragment(b, now=NOW))
 
 
 if __name__ == "__main__":
