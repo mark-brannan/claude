@@ -37,13 +37,17 @@ SKIP = ("curl-auth-header", "curl-auth-user")
 # Their groups hold a fragment, not the secret, so the whole match goes.
 WHOLE = ("jwt-base64", "microsoft-teams-webhook")
 
-# A curl command, over its continued lines, then each user option in it with the
-# shell word it takes. The command is found once and the options read inside it,
-# which keeps both linear; no part may be read two ways, or that is lost. The
-# word is not another option, nor a date's +%H:%M.
-CURL = re.compile(r"\bcurl\b(?:\\\r?\n|[^\n])*")
-CURL_USER = re.compile(r"""(?P<k>(?<![\w-])(?:-[A-TV-Za-tv-z]*[uU]|--(?:proxy-)?user)(?:["'],|\\\r?\n|[\s=])*)"""
-                       r"""(?!-|["']?\+%)(?P<v>(?:"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'\\])+)""", re.S)
+# A curl command to the end of its line, continued lines and quoted line breaks
+# included, then each user option in it with the shell word it takes. The command
+# is found once and the options read inside it, and nothing follows either
+# pattern's last part to make it back up: that keeps both linear. In a word a
+# quote opens a string at its start, after a colon or after another string; past
+# a plain character it closes one around the command. JSON's \" is a quote too.
+CURL = re.compile(r"""\bcurl\b(?:\\\r\n|\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\n])*""", re.S)
+_PART = r"""(?:\\"(?:\\\\\\"|\\[^"]|[^\\"])*(?:\\")?|"(?:\\.|[^"\\])*"?|'[^']*'?|\\')*(?:\\[^"']|[^\s"'\\:])*"""
+CURL_USER = re.compile(r"""(?P<k>(?<![\w-])(?:-[0-9A-TV-Za-tv-z#:]*[uU]|--(?:proxy-)?user)(?:["'],|\\\r?\n|[\s=])*)"""
+                       r"""(?!-|\\?["']?\+%)"""  # not another option, nor a date's +%H:%M
+                       rf"(?P<v>{_PART}(?::{_PART})*)", re.S)
 
 
 def curl_user(m):
@@ -61,7 +65,7 @@ EXTRA = (
                 r"|_authtoken|passwo?r?d|passphrase|credential)(?P<s>\s*[:=]\s*)[^\s'\"]{6,}"), r"\g<k>\g<s>[redacted]"),
     (re.compile(r"(?i)\b(?P<b>bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\g<b> [redacted]"),
     (re.compile(r"""(?i)(?P<k>\bauthorization[\\"']*\s*[:=][\s\\"']*(?:basic|bearer)\s+)[^\s"'\\]+"""), r"\g<k>[redacted]"),
-    (re.compile(r"""://[^\s/?#"'<>\\:@]*:[^\s/?#"'<>\\]*@"""), "://[redacted]@"),
+    (re.compile(r"""://[^\s/?#"'<>\\:]*:[^\s/?#"'<>\\]*@"""), "://[redacted]@"),
     (CURL, curl_user),
     (re.compile(r"(?:\b|(?<=\\[nrt]))sk-[A-Za-z0-9_-]{20,}"), "[redacted]"),
 )

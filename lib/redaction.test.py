@@ -71,7 +71,15 @@ class Redact(unittest.TestCase):
                            ("curl -x p --proxy-user me:%s x", "curl -x p --proxy-user [redacted] x"),
                            ("curl -s \\\n  -u me:%s \\\n  x", "curl -s \\\n  -u [redacted] \\\n  x"),
                            ('["curl", "-u", "me:%s", "x"]', '["curl", "-u", [redacted] "x"]'),
-                           ("curl -u \"me:%s", "curl -u [redacted]")):
+                           ("curl -u \"me:%s", "curl -u [redacted]"),
+                           ('curl -d "one\ntwo" -u me:%s x', 'curl -d "one\ntwo" -u [redacted] x'),
+                           ("curl -d \"it's\" -u me:%s x", "curl -d \"it's\" -u [redacted] x"),
+                           ("curl -4u me:%s x", "curl -4u [redacted] x"), ("curl -#u me:%s x", "curl -#u [redacted] x"),
+                           ('{"command": "curl -u \\"me:open %s\\" x"}', '{"command": "curl -u [redacted] x"}'),
+                           ('{"command": "curl -u \\"me:a\\\\\\"b %s\\" x"}', '{"command": "curl -u [redacted] x"}'),
+                           ("curl -u 'me:it'\\''s %s' x", "curl -u [redacted] x"),
+                           ('curl -u "me":"my %s" x', "curl -u [redacted] x"),
+                           ('sh -c "curl -u me:%s" && echo "a b"', 'sh -c "curl -u [redacted]" && echo "a b"')):
             with self.subTest(want):
                 self.assertEqual(redact(text % pw), want)
 
@@ -87,10 +95,11 @@ class Redact(unittest.TestCase):
         for text, want in (("git clone https://me:%s@a.example/b.git", "git clone https://[redacted]@a.example/b.git"),
                            ("postgres://me:%s@db:5432/x", "postgres://[redacted]@db:5432/x"),
                            ("redis://:%s@db", "redis://[redacted]@db"),
+                           ("postgres://me@corp.example:%s@db/x", "postgres://[redacted]@db/x"),
                            ("https://me:p@%s@a.example", "https://[redacted]@a.example")):
             with self.subTest(want):
                 self.assertEqual(redact(text % pw), want)
-        for text in ("ssh://git@a.example/b.git", "http://a.example:8080/@scope/pkg", "http://a.example:80 me@b.example"):
+        for text in ("ssh://git@a.example/b.git", "ssh://git@a.example:22/b.git", "http://a.example:8080/@scope/pkg", "http://a.example:80 me@b.example"):
             with self.subTest(text):
                 self.assertEqual(redact(text), text)
 
@@ -108,7 +117,8 @@ class Redact(unittest.TestCase):
     def test_long_runs_that_almost_match_do_not_hang(self):
         n = 100_000
         for text in ("curl " * n, "curl " + "-u " * n, "curl -" + "u" * n, "curl -u" + " " * n, "curl -u " + "\"'" * n,
-                     "curl -u " + "\\" * n, 'curl "-u' + '", ' * n, "curl -u\"," + " " * n, "curl -" + "a" * n, "curl " + "\\\n" * n,
+                     "curl -u " + "\\" * n, 'curl "-u' + '", ' * n, "curl -u\"," + " " * n, "curl -" + "a" * n, "curl " + "\\\n" * n, "curl " + "\"'" * n, "curl '" + '\\"' * n,
+                     "curl -u " + '\\"' * n, "curl -u " + "\\\\\\\"" * n, "curl -u " + ":" * n,
                      "://" * n, "://a:" * n, "://" + ":" * n, "://a:" + "b" * n, "authorization" * n,
                      "authorization" + " " * n, "authorization:" + "\\\"" * n, "authorization: basic" + " " * n):
             with self.subTest(text[:24]):
