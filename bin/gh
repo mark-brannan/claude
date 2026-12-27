@@ -80,10 +80,11 @@ def fallback(args):
     if (not args or os.environ.get("CLAUDECODE") != "1" or args[0] == "auth"
             or args[:2] in (["api", "user"], ["api", "/user"], ["pr", "merge"])):
         return None
-    token = os.environ.get("GH_TOKEN", "")
-    if token:
-        # ghs_ is an App installation token: gh-agent's own, run back through this shim.
-        return None if token.startswith("ghs_") else "GH_TOKEN is set"
+    # ghs_ is an App installation token: gh-agent's own, run back through this shim.
+    if os.environ.get("GH_TOKEN", "").startswith("ghs_"):
+        return None
+    # Any other GH_TOKEN is no choice of identity: a session inherits it from whatever
+    # started the background service, a cron job included. gh-agent replaces it.
     if os.environ.get("AGENT_BOT_OFF", "") not in ("", "0"):
         return "AGENT_BOT_OFF is set"
     if not os.path.exists(SECRETS):
