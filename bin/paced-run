@@ -302,7 +302,7 @@ def session(e, cap, wt, outdir, caps, sid, effort):
            "--append-system-prompt", PROMPT.read_text(encoding="utf-8")]
     try:
         p = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=wt,
-                           timeout=caps["seconds_per_entry"], env={**os.environ, **pq.ENV})
+                           timeout=caps["seconds_per_entry"], env={**os.environ, **{k: v for k, v in pq.ENV.items() if k.startswith("CLAUDE_CODE_DISABLE_REFUSAL_")}})
         out, how = p.stdout, f"exit {p.returncode}"
     except OSError as err:
         return 0.0, None, None, f"claude did not start: {err}"
