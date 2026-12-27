@@ -19,7 +19,9 @@
 #            (only those, read by heading), and the project's toolchain and
 #            packages.
 #   build    the module is screened (one theorem, no axiom, nothing that runs
-#            code at build time), put in the project and `lake build` run. A
+#            code at build time), put in the project and `lake build` run,
+#            like every lake call here, in bubblewrap: no network, and writes
+#            to the project's .lake and the temporary folders only. A
 #            failure goes back to the writer, at most limits.prose_to_lean
 #            .build_fixes times a version; then the run ends, nothing kept.
 #   refuto   Refuto's mechanical search on the theorem, run beside the next
@@ -50,14 +52,16 @@
 #
 # Exit 0 landed, the same or flagged; 1 nothing landed; 2 usage; 3 a refusal.
 # BACK_TRANSLATE_CLAUDE names the claude binary, PROSE_TO_LEAN_REFUTO the
-# Refuto command as a JSON list and PROSE_TO_LEAN_GH the gh binary (tests).
-# Deps: claude, lake, uv (for Refuto), git and gh for --branch and --pr.
+# Refuto command as a JSON list, PROSE_TO_LEAN_GH the gh binary and
+# PROSE_TO_LEAN_BWRAP the bwrap binary (tests).
+# Deps: claude, lake, bwrap, uv (for Refuto), git and gh for --branch and --pr.
 import argparse
 import importlib.machinery
 import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -80,9 +84,12 @@ THEOREM = re.compile(r"^\W*THEOREM\W+([^\s`]+)\W*$", re.M)
 BLOCK = re.compile(r"^(`{3,})lean[ \t]*\n(.*?)^\1[ \t]*$", re.M | re.S)
 VERDICT = re.compile(r"^\W*VERDICT\W+(same|different)\W*$", re.M | re.I)
 DIFF = re.compile(r"^\W*DIFF\W*:\s*(.+)$", re.M)
-# Commands that run code or change the language while the file builds.
-RUNS = re.compile(r"^\s*#|\b(?:run_cmd|run_elab|run_meta|run_tac|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat"
-                  r"|initialize|builtin_initialize|unsafe|implemented_by|extern|native_decide)\b", re.M)
+# Commands that run code or change the language while the file builds. A word
+# list leaks, so it is the second layer: every lake call runs in sandbox().
+RUNS = re.compile(r"#[A-Za-z_]\w*|\b(?:run_cmd|run_elab|run_meta|run_tac|by_elab|elab|elab_rules|macro|macro_rules|syntax"
+                  r"|declare_syntax_cat|notation|infix|infixl|infixr|prefix|postfix|simproc|dsimproc|initialize|builtin_initialize"
+                  r"|unsafe|implemented_by|extern|native_decide|command_elab|term_elab|tactic_elab|env_extension)\b", re.M)
+PLAIN = re.compile(r"[^\W\d][\w']*")
 DECL = re.compile(r"^[ \t]*(?:@\[[^\]]*\][ \t]*)?(?:(?:private|protected|noncomputable)[ \t]+)*(theorem|lemma|axiom|example)\b", re.M)
 
 
@@ -150,7 +157,9 @@ def screened(code, theorem, module):
     said += [f"The file declares an `{k}`; it may not." for k in sorted({"axiom", "example"} & set(decls))]
     said += [f"The file has `{m}`, which runs code or changes the language while it builds; take it out."
              for m in sorted({m.group().strip() for m in RUNS.finditer(bare)})]
-    if not theorem.startswith(module + "."):
+    if not all(PLAIN.fullmatch(p) for p in bt.parts(theorem)):
+        said.append(f"THEOREM names `{theorem}`; each part of the name must be a plain identifier, unquoted.")
+    elif not theorem.startswith(module + "."):
         said.append(f"THEOREM names `{theorem}`; it must be in `namespace {module}`.")
     if said:
         raise Fault("\n".join(said))
@@ -232,6 +241,19 @@ def mark(theorem, sorry, flagged, repairs):
 
 
 # ------------------------------------------------------------------ the checks
+def sandbox(root):
+    """bubblewrap around every lake call: Lean a model wrote runs code as it
+    builds, so it gets no network and writes only the build folder and the
+    temporary folders. Refuto sandboxes its own runs."""
+    bwrap = shutil.which(os.environ.get("PROSE_TO_LEAN_BWRAP", "bwrap"))
+    if not bwrap:
+        raise Stop("bwrap (bubblewrap) is not installed; every lake call runs inside it")
+    (root / ".lake").mkdir(exist_ok=True)
+    writable = sorted({"/tmp", os.path.realpath(tempfile.gettempdir()), str(root / ".lake")})
+    return [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+            *[x for d in writable for x in ("--bind", d, d)], "--unshare-all", "--die-with-parent", "--new-session"]
+
+
 def build(root):
     p = bt.lake(root, "build", seconds=config.get(LIMITS)["build_seconds"])
     out = p.stdout + p.stderr
@@ -501,7 +523,7 @@ def main(argv=None):
         ap.error(f"no lakefile in {a.root}")
     if a.model in ("opus", "sonnet", "haiku", "fable", "best", "default"):
         ap.error(f"--model {a.model} is an alias that moves; name the model by its full id")
-    if len(bt.parts(a.module)) < 2 or not all(re.fullmatch(r"[^\W\d][\w']*", p) for p in bt.parts(a.module)):
+    if len(bt.parts(a.module)) < 2 or not all(PLAIN.fullmatch(p) for p in bt.parts(a.module)):
         ap.error(f"--module is Lib.Name, plain identifiers, not {a.module}")
     if (a.root / relpath(a.module)).exists():
         ap.error(f"{relpath(a.module)} exists already")
@@ -519,6 +541,7 @@ def main(argv=None):
     change = Change(a.root)
     try:
         top = preflight_git(a.root, a.branch) if a.branch else None
+        bt.WRAP = sandbox(a.root)
         built = bt.lake(a.root, "build", "--no-build")
         if built.returncode:
             raise Stop("the project is not built as it stands; run `lake build` first")

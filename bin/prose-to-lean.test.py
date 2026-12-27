@@ -110,6 +110,17 @@ print("Lib.Pigeon.pigeon (open)")
 sys.exit(int(os.environ.get("FAKE_REFUTO", "0")))
 '''
 
+# Logs its options and runs the command after them, unsandboxed.
+BWRAP = r'''#!/usr/bin/env python3
+import os, sys
+args, takes = sys.argv[1:], {"--ro-bind": 2, "--bind": 2, "--dev": 1, "--proc": 1}
+i = 0
+while args[i].startswith("--"):
+    i += 1 + takes.get(args[i], 0)
+open(os.environ["FAKE_DIR"] + "/bwrap.log", "a").write(" ".join(args[:i]) + " | " + " ".join(args[i:i + 2]) + "\n")
+os.execvp(args[i], args[i:])
+'''
+
 GH = r'''#!/usr/bin/env python3
 import os, sys
 open(os.environ["FAKE_DIR"] + "/gh.log", "a").write(" ".join(sys.argv[1:]) + "\n" + open(sys.argv[sys.argv.index("--body-file") + 1]).read())
@@ -147,6 +158,16 @@ class ScreenTest(unittest.TestCase):
                 self.assertIn("runs code", self.fault(module(extra=bad)))
         self.assertIn("native_decide", self.fault(module(body="native_decide")))
 
+    def test_a_command_mid_line_or_a_late_elaborator_is_refused(self):
+        for bad in ("def x := 1 #eval IO.println 1\n", "theorem t : True := by_elab pure ()\n", "simproc s (f _) := fun _ => pure none\n",
+                    "notation \"⊤⊤\" => True\n"):
+            with self.subTest(bad=bad):
+                self.assertIn("runs code", self.fault(module(extra=bad)))
+        pl.screened(module(extra="def xs : Array Nat := #[1, 2]\n"), "Lib.Pigeon.pigeon", "Lib.Pigeon")
+
+    def test_a_quoted_theorem_name_is_refused(self):
+        self.assertIn("plain identifier", self.fault(module(), "Lib.Pigeon.«a -/ #eval»"))
+
     def test_one_theorem_and_no_axiom(self):
         self.assertIn("2 theorems", self.fault(module(extra="lemma helper : True := trivial\n\n")))
         self.assertIn("`axiom`", self.fault(module(extra="axiom cheat : False\n\n")))
@@ -173,11 +194,11 @@ class RunTest(unittest.TestCase):
         (self.root / "lean-toolchain").write_text("leanprover/lean4:v4.37.1\n")
         self.prose = r / "prose.txt"
         self.prose.write_text(PROSE)
-        for name, text in (("lake", LAKE), ("fake-claude", CLAUDE), ("fake-refuto", REFUTO), ("fake-gh", GH)):
+        for name, text in (("lake", LAKE), ("fake-claude", CLAUDE), ("fake-refuto", REFUTO), ("fake-gh", GH), ("fake-bwrap", BWRAP)):
             (tools / name).write_text(text)
             (tools / name).chmod(0o755)
         env = {"PATH": f"{tools}:{os.environ['PATH']}", "BACK_TRANSLATE_CLAUDE": str(tools / "fake-claude"),
-               "PROSE_TO_LEAN_REFUTO": json.dumps([str(tools / "fake-refuto")]), "PROSE_TO_LEAN_GH": str(tools / "fake-gh"),
+               "PROSE_TO_LEAN_REFUTO": json.dumps([str(tools / "fake-refuto")]), "PROSE_TO_LEAN_GH": str(tools / "fake-gh"), "PROSE_TO_LEAN_BWRAP": str(tools / "fake-bwrap"),
                "FAKE_DIR": str(self.calls), "CLAUDE_STATE_REPO": str(self.state), "XDG_CACHE_HOME": str(r / "cache"),
                "FAKE_WRITES": json.dumps([reply(module())])}
         old = dict(os.environ)
@@ -217,6 +238,24 @@ class RunTest(unittest.TestCase):
         self.assertIn("> " + PROSE, out)
         self.assertIn("| Refuto | nothing refuted, 60 s a search |", out)
         self.assertIn("--target Lib.Pigeon:Lib.Pigeon.pigeon", self.log("refuto.log"))
+
+    def test_every_lake_call_runs_sandboxed(self):
+        self.run_main()
+        calls = self.log("bwrap.log").splitlines()
+        self.assertEqual(len(calls), len(self.log("lake.log").splitlines()))
+        for c in calls:
+            opts = c.split(" | ")[0]
+            self.assertIn("--ro-bind / /", opts)
+            self.assertIn("--unshare-all", opts)
+            self.assertIn(f"--bind {self.root}/.lake {self.root}/.lake", opts)
+            self.assertNotIn(f"--bind {self.root} ", opts)
+
+    def test_no_bwrap_no_run(self):
+        os.environ["PROSE_TO_LEAN_BWRAP"] = "no-such-bwrap"
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("bubblewrap", out)
+        self.assertEqual(self.handed(), [])
 
     def test_every_model_call_is_toolless_and_on_the_full_id(self):
         self.run_main()

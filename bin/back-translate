@@ -94,9 +94,12 @@ def quoted(name):
     return ".".join(p if re.fullmatch(r"[^\W\d][\w'!?]*", p) else f"«{p}»" for p in parts(name))
 
 
+WRAP = []  # a command every lake call runs inside: bin/prose-to-lean's sandbox
+
+
 def lake(root, *args, env=None, seconds=600):
     try:
-        return subprocess.run(["lake", *args], cwd=root, capture_output=True, text=True, timeout=seconds,
+        return subprocess.run([*WRAP, "lake", *args], cwd=root, capture_output=True, text=True, timeout=seconds,
                               env={**os.environ, **(env or {})})
     except OSError as e:
         raise Unread(f"lake did not start: {e}") from e
