@@ -93,6 +93,10 @@ class DashboardFixture(unittest.TestCase):
         (sd / "items" / "card-rerouted.md").write_text(
             f"# Rerouted card\n\n## Log\n{day(5)} abcd1234 status=ready owner=human-ruling\n"
             f"{day(2)} abcd1234 owner=agent rerouted\n")
+        # Finished as the agent's, then passed to the user by an owner-only line: nobody answered a ruling.
+        (sd / "items" / "card-done-rerouted.md").write_text(
+            f"# Done then rerouted\n\n## Log\n{day(2)} abcd1234 status=done owner=agent\n"
+            f"{day(2)} abcd1234 owner=human-ruling\n")
         # Timed cards, opened and done the same day so no backlog count moves: one named in its closing
         # session 20 minutes before done (no input data, so the window counts whole), one the user timed,
         # one whose est: has no unit and is left out.
