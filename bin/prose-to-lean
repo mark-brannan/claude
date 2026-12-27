@@ -220,7 +220,8 @@ def place(change, root, module, code, theorem, sorry=False, mark=""):
         if line not in text.splitlines():
             imports = [m.end() for m in re.finditer(r"^import .*$", text, re.M)]
             at = imports[-1] + 1 if imports else 0
-            text = text[:at] + line + "\n" + text[at:]
+            head_part = text[:at] + ("\n" if at > len(text) else "")
+            text = head_part + line + "\n" + text[at:]
         change.write(head, text)
     comparator = root / "comparator.json"
     if comparator.exists():
@@ -529,7 +530,7 @@ def commit(top, branch, paths, title, message, text, pr):
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as m:
         m.write(f"{title}\n\n{message}\n")
         m.flush()
-        git(top, "commit", "-q", "-F", m.name)
+        git(top, "commit", "-q", "-F", m.name, "--", *map(str, paths))
         if not pr:
             return ""
         git(top, "push", "-q", "-u", "origin", branch)
