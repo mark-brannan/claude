@@ -243,13 +243,13 @@ On screen, the proposal the user says yes to carries it like this:
 
 ```
  #  Item                          Est.   Scaled  Model
- 1  config file                  $8.00    $5.36  opus·med
- 2  statusline share            $16.00   $10.72  sonnet·med
- 3  cost table in scoping       $15.00   $10.05  opus·high
- 4  walk spend table            $12.00    $8.04  fable·med
-    Total, 4 items              $51.00   $34.17
+ 1  config file                  \$8.00    \$5.36  opus·med
+ 2  statusline share            \$16.00   \$10.72  sonnet·med
+ 3  cost table in scoping       \$15.00   \$10.05  opus·high
+ 4  walk spend table            \$12.00    \$8.04  fable·med
+    Total, 4 items              \$51.00   \$34.17
       % of week                   2.6%     1.7%
-    Fable items (4)             $12.00    $8.04
+    Fable items (4)             \$12.00    \$8.04
       % of Fable week             2.4%     1.6%
 ```
 
@@ -257,13 +257,13 @@ During the batch and in the walk, actual and status sit beside the estimate:
 
 ```
  #  Item                          Est.   Scaled   Actual  Status     Model
- 1  config file                  $8.00    $5.36   $10.00  done       opus·med
- 2  statusline share            $16.00   $10.72   $22.00  done       sonnet·med
- 3  cost table in scoping       $15.00   $10.05        —  running    opus·high
- 4  walk spend table            $12.00    $8.04        —  waiting    fable·med
-    Total, 4 items              $51.00   $34.17   $32.00
+ 1  config file                  \$8.00    \$5.36   \$10.00  done       opus·med
+ 2  statusline share            \$16.00   \$10.72   \$22.00  done       sonnet·med
+ 3  cost table in scoping       \$15.00   \$10.05        —  running    opus·high
+ 4  walk spend table            \$12.00    \$8.04        —  waiting    fable·med
+    Total, 4 items              \$51.00   \$34.17   \$32.00
       % of week                   2.6%     1.7%     1.6%
-    Fable items (4)             $12.00    $8.04    $0.00
+    Fable items (4)             \$12.00    \$8.04    \$0.00
       % of Fable week             2.4%     1.6%     0.0%
 ```
 
@@ -289,12 +289,12 @@ plan shows that.
 
 ```
  #  Plan                      Items       Est.
- 1  colregs family                7     $41.00
- 2  nav-wright                   11     $84.00
- 3  searoom                      38    $363.00
-    Total, 3 plans               56    $488.00
+ 1  colregs family                7     \$41.00
+ 2  nav-wright                   11     \$84.00
+ 3  searoom                      38    \$363.00
+    Total, 3 plans               56    \$488.00
       % of week                         24.4%
-    Fable items                   5     $60.00
+    Fable items                   5     \$60.00
       % of Fable week                   11.8%
 ```
 

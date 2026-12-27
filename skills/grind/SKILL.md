@@ -35,7 +35,7 @@ batch's stops, and what a grind driver runs, [driver.md](driver.md).
 | budget | means |
 | -- | -- |
 | `15%` | that share of the week, in dollars at this week's measured ratio, spent by the batch's own sessions |
-| `$300` | dollars, as given |
+| `\$300` | dollars, as given |
 | `drain` | what is left before the reset, less the reserve and the others' projected spend; one band, the hard stop |
 | `pace` | the meter's lag behind an even spend to the reset, less the others' projected spend; on pace, no batch |
 | `all` | no budget: price the whole backlog and stop, no yes offered, no flag read (§5, "The whole backlog") |
@@ -68,10 +68,10 @@ The proposal, once, before anything is filed:
 
 ```
 /grind 15% --until 06:00   weekly meter 40% used, resets Tue 14:00 UTC
-ratio $20.00 per 1%, measured: $800.00 spent since the last reset / 40%
-budget 15% = $300, survey so far $8.00 (0.4%): $292.00 (14.6%) to split
-target: batch $240.00 · taper from $180.00 · wrap up at $270.00 · hard stop at $300.00
-  the batch's own sessions' dollars, CI's 20% part taken off; margin $60.00, a quarter of the target
+ratio \$20.00 per 1%, measured: \$800.00 spent since the last reset / 40%
+budget 15% = \$300, survey so far \$8.00 (0.4%): \$292.00 (14.6%) to split
+target: batch \$240.00 · taper from \$180.00 · wrap up at \$270.00 · hard stop at \$300.00
+  the batch's own sessions' dollars, CI's 20% part taken off; margin \$60.00, a quarter of the target
   reserve guard: the account meter at 97% is a hard stop, whoever spent it
 clock 06:00 PST (14:00 UTC), 7h 10m · no PR cap
 room: 6.0 GB available (floor 2.0), load 0.10 per core of 16 (ceiling 0.75)
@@ -79,16 +79,16 @@ preflight: quota ok · signing ok · node ok · claude#590 held by 75630ba6, lef
 
 surveyed  1,200 cards · 150 issues · 40 PRs · 10 curia · 20 research files
 graded    GREEN 130 · AMBER 60 · RED 220 · DEAD 800
-kept      4 plans built ahead, 9h to 2d old, $6.10 to build · 1 built now
+kept      4 plans built ahead, 9h to 2d old, \$6.10 to build · 1 built now
 
  #  Plan                      Children  Runnable     Est.   % wk    Share  % wk  Driver     Proposal
- 1  land the open PRs               20        18  $100.00    5.0   $69.16   3.5  opus·high  <link>
- 2  tooling fixes                   30        30  $200.00   10.0  $153.68   7.7  opus·high  <link>
- 3  build: searoom, portolani       20        12  $150.00    7.5   $69.16   3.5  opus·high  <link>
-    Started, 3 plans                70        60  $450.00   22.5  $292.00  14.6
- 4  build: colregs                  25         5  $180.00    9.0    bench        opus·high  <link>
- 5  backlog close-outs              15        15  $120.00    6.0    bench        opus·high  <link>
-    Filed, 5 plans                 110        80  $750.00   37.5
+ 1  land the open PRs               20        18  \$100.00    5.0   \$69.16   3.5  opus·high  <link>
+ 2  tooling fixes                   30        30  \$200.00   10.0  \$153.68   7.7  opus·high  <link>
+ 3  build: searoom, portolani       20        12  \$150.00    7.5   \$69.16   3.5  opus·high  <link>
+    Started, 3 plans                70        60  \$450.00   22.5  \$292.00  14.6
+ 4  build: colregs                  25         5  \$180.00    9.0    bench        opus·high  <link>
+ 5  backlog close-outs              15        15  \$120.00    6.0    bench        opus·high  <link>
+    Filed, 5 plans                 110        80  \$750.00   37.5
 workers: 80 sonnet·med, 30 opus·high
 filed to 250% of the budget by estimate (limits.grind.bench_pct), started to
   150% (limits.grind.fill_pct): estimates are guesses and past batches spent
@@ -119,15 +119,15 @@ The end, once, complete:
 
 ```
 grind batch 22:50 to 06:14 PST · ended: target
-batch $242.00 (12.1%): $2.00 over the target of $240.00, inside the margin of $60.00
-spent $302.00 (15.1%) of $300 (15%), measured: drivers $230.00 (11.5%),
-CI review $60.00 (3.0%), survey and filing $12.00 (0.6%)
-meter 40% to 58%: other sessions $58.00 (2.9%) of its rise, measured
+batch \$242.00 (12.1%): \$2.00 over the target of \$240.00, inside the margin of \$60.00
+spent \$302.00 (15.1%) of \$300 (15%), measured: drivers \$230.00 (11.5%),
+CI review \$60.00 (3.0%), survey and filing \$12.00 (0.6%)
+meter 40% to 58%: other sessions \$58.00 (2.9%) of its rise, measured
 
  #  Plan                 Children  Merged  Open  No PR  Not started     Est.  % wk   Actual  % wk
- 1  land the open PRs          20      13     5      2            0  $100.00   5.0   $70.00   3.5
- 2  tooling fixes              30      14     6      4            6  $200.00  10.0  $122.00   6.1
- 3  build                      20       8     4      1            7  $150.00   7.5   $58.00   2.9
+ 1  land the open PRs          20      13     5      2            0  \$100.00   5.0   \$70.00   3.5
+ 2  tooling fixes              30      14     6      4            6  \$200.00  10.0  \$122.00   6.1
+ 3  build                      20       8     4      1            7  \$150.00   7.5   \$58.00   2.9
 walks: <link> · <link> · <link>
 
 merged by the batch, 35 (a revert is the undo): claude#601, portolani#90, ...
@@ -135,7 +135,7 @@ merged by the batch, 35 (a revert is the undo): claude#601, portolani#90, ...
 yours, 2 · an agent's, 13 open, each with what would move it
 | whose | PR            | what                              | diff     | why                                        |
 |-------|---------------|-----------------------------------|----------|--------------------------------------------|
-| yours | claude#603    | spend-gate reads the price table  | +22 -9   | Serious: a run past $20 now only warns     |
+| yours | claude#603    | spend-gate reads the price table  | +22 -9   | Serious: a run past \$20 now only warns     |
 | yours | searoom#145   | berth list sorts by arrival       | +62 -14  | Surprising: the home berth drops off       |
 | agent | nav-wright#77 | tide table reads the new feed     | +18 -6   | queue step denied to the agent             |
 | agent | symphony#212  | DC overview: split the house bank | +240 -96 | round cap spent, [should] open             |
@@ -146,9 +146,9 @@ bench never started, 1 plan, still kept: backlog close-outs
 ```
 
 An end outside the margin says so in that line, with its cause:
-`batch $110.00 (5.5%): $130.00 under the target of $240.00, outside the margin of $60.00: out of work, bench empty at 03:10`.
+`batch \$110.00 (5.5%): \$130.00 under the target of \$240.00, outside the margin of \$60.00: out of work, bench empty at 03:10`.
 An end at the reserve guard says that:
-`batch $150.00 (7.5%): stopped by the reserve guard, meter 97%, other sessions $310.00 (15.5%) of its rise`.
+`batch \$150.00 (7.5%): stopped by the reserve guard, meter 97%, other sessions \$310.00 (15.5%) of its rise`.
 
 ## 3. The budget in dollars
 

@@ -149,13 +149,13 @@ reported once as `NOPLAN` and held to the base rows.
 ```sh
 D=<project dir>/<session-id>/subagents; seen=""
 PLAN=$D/dispatch-plan   # one line per dispatch: agent-<id> <issue> <offset>
-lim() { python3 ~/.claude/lib/config.py get "limits.orchestrate.$1"; }
+lim() { python3 ~/.claude/lib/config.py get "limits.orchestrate.${1}"; }
 NUDGE=$(lim context_nudge_tokens); CAP=$(lim context_cap_tokens); STOP=$(lim context_stop_tokens)
 # at each dispatch: echo "agent-<id> <issue> <0 or opus_context_offset_tokens>" >> "$PLAN"
 while true; do
   for f in "$D"/agent-*.jsonl; do
     [ -f "$f" ] || continue; n=$(basename "$f" .jsonl)
-    off=$(awk -v n="$n" '$1==n {print $3; exit}' "$PLAN" 2>/dev/null)
+    off=$(awk -v n="$n" '$(1)==n {print $(3); exit}' "$PLAN" 2>/dev/null)
     p=$(jq -rs '[.[] | select(.type=="assistant") | .message.usage
         | (.input_tokens//0)+(.cache_read_input_tokens//0)+(.cache_creation_input_tokens//0)]
         | max // 0' "$f")

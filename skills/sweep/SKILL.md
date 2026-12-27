@@ -12,7 +12,7 @@ here; that queue is yours to work, not to tidy.
 
 The board is one file per item under `state/global/items/`, written only through
 `~/.claude/bin/work-item`. Read the cards to sweep with
-`work-item list | awk -F'\t' '$2 != "agent"'`: columns are id, owner, status,
+`work-item list | awk -F'\t' '$(2) != "agent"'`: columns are id, owner, status,
 holder, updated, repo, then the card line. Read one item whole with
 `work-item show <id>`.
 
