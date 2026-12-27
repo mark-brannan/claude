@@ -2,12 +2,19 @@
 # back-translate -- say in words what a Lean statement or definition says, think
 # out loud about it, and flag where it may not say what was meant.
 #
-#   back-translate [-C <dir>] <Module:Name>... [--claim <file>] [--again]
+#   back-translate [-C <dir>] <[proof:]Module:Name>... [--claim <file>] [--again]
 #                  [--keep <dir>] [--model <m>] [--effort <e>]
 #
 # <dir> is the folder with the lakefile (default: the cwd), any Lean 4 project
 # that `lake build` has built. A target is Refuto's: the module, a colon, the
-# full Lean name. Markdown for a PR body goes to stdout, one section a target.
+# full Lean name. With a key of config.json `proofs` and a colon before it, as in
+# grh-lean:Lib.Analytic.Landau:New.IsPolar.landau, it is a statement of that
+# published proof at its pinned commit, read from source text with no lakefile,
+# no build and nothing run (lib/lean_source.py): the declaration, the `open` and
+# `variable` lines it is read under, and the definitions its statement names, as
+# the proof's index has them. That is not what Lean elaborated, and the page says
+# so. bin/next-statement prints the next one to read. Markdown for a PR body goes
+# to stdout, one section a target.
 # --claim is a text file with the claim the Lean is meant to capture.
 #
 # Two fresh headless sessions a target and one more a flag, none with a tool, a
@@ -25,8 +32,9 @@
 # Prompts: lib/back_translate.md. What Lean is asked: lib/back_translate.lean.
 #
 # Every reading is a row in <dir>/back-translation/<Name>.jsonl (--keep moves
-# the folder). Rows are only added. A row's `flags` are those that stand, and
-# every one on every row is printed: one from an earlier version of the Lean
+# the folder); of a published proof, in the state-repo folder its config names,
+# as <Module>_<Name>.jsonl. Rows are only added. A row's `flags` are those that
+# stand, and every one on every row is printed: one from an earlier version of the Lean
 # says so, and one with no answer from a second check (it failed, was refused,
 # was past the cap, or the row is older than the check) is marked unchecked. A
 # dropped flag prints as a count; its text and the reason are in the row's
@@ -49,6 +57,7 @@
 # named; 2 usage; 3 a refusal ended the run. BACK_TRANSLATE_CLAUDE names the
 # claude binary (tests). Deps: claude, and lake for the project. Python stdlib.
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -65,26 +74,18 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import config  # noqa: E402
 import jsonl  # noqa: E402
+import lean_source  # noqa: E402
 import refusals  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
+from lean_source import parts, uncommented  # noqa: E402
 
 NAME = "back-translate"
 LIB = Path(__file__).resolve().parent.parent / "lib"
-PART = re.compile(r"«([^»]+)»|([^.«»\s]+)")
 FLAG = re.compile(r"^\W*FLAG\W+(\w+(?:[ -]\w+)*?)\W*?:\s*(.+)$")
 COUNT = re.compile(r"^\W*FLAGS\W+(\d+)\W*$")
 ANSWER = re.compile(r"^\W*(REAL IF|NOT IF|TEXT|VERDICT)\b\W*?:[\s*]*(.*)$")
 VERDICTS = ("holds", "two readings", "dropped")
-# Lean's letters for a name (Lean.isLetterLike): Python's \w is wider, and
-# takes λ, Π and Σ, which Lean reads as symbols. A name goes on with digits,
-# _, ', ! and ? and Lean's subscripts (Lean.isIdRest).
-LETTER = "A-Za-z_\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u017f\u03b1-\u03ba\u03bc-\u03c9\u0391-\u039f\u03a1\u03a2\u03a4-\u03a9\u03ca-\u03fb\u1f00-\u1ffe\u2100-\u214f\U0001d49c-\U0001d59f"
-REST = LETTER + "0-9'!?\u2080-\u2089\u2090-\u209c\u1d62-\u1d6a\u2c7c"
-# What Lean lexes as one piece, so a `--` or `/-` inside it opens no comment:
-# a quoted name, a raw string, a string, a whole name (so the `'` that may end
-# one opens no character), a character.
-LEXEME = re.compile(rf'''«[^»]*»|(?<![{REST}»])r(#*)".*?"\1|"(?:\\.|[^"\\])*"|[{LETTER}][{REST}]*|'(?:\\.|[^'\\])\'''', re.S)
 # The two REFUSAL ones turn off what Claude Code does by itself after a refusal:
 # another model, another try. No prompt cache: one call, nothing to reread.
 ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
@@ -103,12 +104,13 @@ class Refused(Exception):
         self.row, self.done = row, done
 
 
+# What the readers are told of a statement that no Lean elaborated.
+AS_TEXT = ("From the source text; Lean did not run. Implicit arguments, conversions between types and instances that Lean fills in are not shown. "
+           "The `open` and `variable` lines in force come first, and an `omit` line takes a variable away: "
+           "of the variables, the declaration takes only those it mentions, and the instances that are about them.")
+
+
 # ---------------------------------------------------------------- what Lean says
-def parts(name):
-    """The components of a Lean name: "A.«1.2».b" -> ["A", "1.2", "b"]."""
-    return [a or b for a, b in PART.findall(name)]
-
-
 def quoted(name):
     return ".".join(p if re.fullmatch(r"[^\W\d][\w'!?]*", p) else f"«{p}»" for p in parts(name))
 
@@ -169,26 +171,19 @@ def read_lean(root, module, name):
     return got
 
 
-def uncommented(src):
-    """Lean source without its comments and docstrings; a `--` in a string stays."""
-    out, i, deep = [], 0, 0
-    while i < len(src):
-        two = src[i:i + 2]
-        if two == "/-":
-            deep, i = deep + 1, i + 2
-        elif deep and two == "-/":
-            deep, i = deep - 1, i + 2
-        elif deep:
-            i += 1
-        elif two == "--":
-            i = src.find("\n", i) if "\n" in src[i:] else len(src)
-        elif m := LEXEME.match(src, i):
-            out.append(m[0])
-            i += len(m[0])
-        else:
-            out.append(src[i])
-            i += 1
-    return "\n".join(ln.rstrip() for ln in "".join(out).splitlines() if ln.strip())
+def published(target, proofs):
+    """(the proof a target names or None, its module, its name)."""
+    proof, _, rest = target.partition(":")
+    module, _, name = (rest if proof in proofs else target).partition(":")
+    return proof if proof in proofs else None, module, name
+
+
+proof_named = functools.cache(lean_source.Proof)
+
+
+def read_source(proof, module, name):
+    """read_lean's answer for a statement of a published proof, from its source text."""
+    return proof_named(proof).read(module, name, config.get("limits.back_translate")["rests_chars"])
 
 
 def above(lines, first):
@@ -223,14 +218,20 @@ def whole(d):
 
 def handed(got, bare):
     """The Lean as a reader is handed it. A theorem's proof is left out of the bare one."""
-    t = got["target"]
-    told = [f"# The {t['kind']}\n{t['signature']}\n\nThe same with notation written out:\n{got['plain']}"]
+    t, text = got["target"], got.get("from_source")
+    told = [f"# How this was read\n{AS_TEXT}", f"# The {t['kind']} {t['name']}\n{t['signature']}"] if text else \
+        [f"# The {t['kind']}\n{t['signature']}\n\nThe same with notation written out:\n{got['plain']}"]
     if not bare or t["kind"] != "theorem":
         told.append(f"# Its source\n{source(t, bare)}")
     told += [f"# It rests on the {d['kind']} {d['name']}\n{d['signature']}\n\n{source(d, bare)}" for d in got["rests_on"]]
     if got["hole_in_meaning"]:
         told.append("# Lean says\nA definition above, or the statement itself, contains `sorry`: part of its meaning is not written yet.")
-    told.append("# Library names it uses, not shown\n" + (", ".join(got["library"]) or "(none)"))
+    if not text:
+        told.append("# Library names it uses, not shown\n" + (", ".join(got["library"]) or "(none)"))
+    elif text["left"]:
+        told.append("# Definitions it rests on, left out for length\n" + ", ".join(text["left"]))
+    if text and text["unnamed"]:
+        told.append("# Definitions its statement or its proof uses, and the statement does not name\n" + ", ".join(text["unnamed"]))
     return "\n\n".join(told)
 
 
@@ -387,7 +388,7 @@ def reading(got, target, claim, rows, sha, a):
     stand, dropped, check_usd, no = checked(flags, prompts[3].strip(), lean, a, target)
     return {"ts": when.stamp(), "target": target, "sha": sha, "lean": t["signature"], "words": words, "aloud": prose,
             "flags": stand, "dropped": dropped, "note": note, "by": f"{a.model} {a.effort}",
-            "usd": round(usd + more_usd + check_usd, 4)}, no
+            "usd": round(usd + more_usd + check_usd, 4), **({"commit": got["from_source"]["commit"]} if "from_source" in got else {})}, no
 
 
 # --------------------------------------------------------------- what is printed
@@ -401,7 +402,9 @@ def code(name):
 
 def status(got):
     t, axioms = got["target"], got["axioms"]
-    if t["kind"] == "theorem":
+    if got.get("from_source") and t["kind"] == "theorem":
+        said = "its proof is not checked here"
+    elif t["kind"] == "theorem":
         said = "stated, not proved yet (`sorry`)" if "sorryAx" in axioms else "proved"
     else:
         said = "its meaning has a hole (`sorry`)" if got["hole_in_meaning"] or "sorryAx" in axioms else ""
@@ -443,6 +446,12 @@ def section(got, rows, sha, stored):
     out = [f"## {code(t['name'])}", status(got)]
     if stored:
         out.append("_Stored reading, unverified: it was not made in this run, and nothing checks how it got into the readings file._")
+    if text := got.get("from_source"):
+        out.append(f"_Read from [the source]({text['url']}) at commit {text['commit'][:12]}, not from what Lean made of it: an implicit argument, "
+                   "a conversion or an instance Lean fills in can be missed._")
+        if text["left"]:
+            out.append(f"_{len(text['left'])} definitions it rests on were left out for length: {', '.join(map(code, text['left'][:10]))}"
+                       f"{' and more' if len(text['left']) > 10 else ''}._")
     out += [fence(lean), plain(now["words"]), "**Thinking out loud.** " + plain(now["aloud"])]
     flags = [(r, f) for r in reversed(rows) for f in r["flags"]]
     if flags:
@@ -466,7 +475,7 @@ def section(got, rows, sha, stored):
 
 def kept(keep, name):
     """The file in keep that holds a declaration's readings."""
-    return Path(keep) / (re.sub(r"[^\w.'-]", "_", ".".join(parts(name))) + ".jsonl")
+    return lean_source.reading(keep, name)
 
 
 def translate(got, target, claim, keep, a):
@@ -503,7 +512,7 @@ def stopped(e, target, left):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog=NAME, description="Say in words what Lean says, and flag where it may not be what was meant.")
-    ap.add_argument("targets", nargs="+", metavar="Module:Name")
+    ap.add_argument("targets", nargs="+", metavar="[proof:]Module:Name")
     ap.add_argument("-C", dest="root", default=".", help="the folder with the lakefile")
     ap.add_argument("--claim", type=Path, help="a file with the claim the Lean is meant to capture")
     ap.add_argument("--keep", type=Path, help="the folder readings are kept in (default <root>/back-translation)")
@@ -512,10 +521,11 @@ def main(argv=None):
     ap.add_argument("--model", default="claude-opus-5-5")
     ap.add_argument("--effort", default="high")
     a = ap.parse_args(argv)
-    root = os.path.realpath(a.root)
-    if not any(os.path.isfile(f"{root}/{f}") for f in ("lakefile.toml", "lakefile.lean")):
+    root, proofs = os.path.realpath(a.root), lean_source.names()
+    built = [t for t in a.targets if published(t, proofs)[0] is None]
+    if built and not any(os.path.isfile(f"{root}/{f}") for f in ("lakefile.toml", "lakefile.lean")):
         ap.error(f"no lakefile in {root}")
-    bad = [t for t in a.targets if not all(parts(x) for x in t.partition(":")[::2])]
+    bad = [t for t in a.targets if not all(parts(x) for x in published(t, proofs)[1:])]
     if bad:
         ap.error(f"a target is Module:Name, not {' '.join(bad)}")
     if a.claim and len(a.targets) > 1:
@@ -524,16 +534,18 @@ def main(argv=None):
         claim = a.claim.read_text(encoding="utf-8").strip() if a.claim else ""
     except OSError as e:
         ap.error(str(e))
-    keep, missed = a.keep or Path(root) / "back-translation", 0
+    missed = 0
     for i, target in enumerate(a.targets):
-        module, _, name = target.partition(":")
+        proof, module, name = published(target, proofs)
         try:
-            print(told(read_lean(root, module, name), target, claim, keep, a) + "\n", flush=True)
+            keep = a.keep or (lean_source.kept_in(proof) if proof else Path(root) / "back-translation")
+            got = read_source(proof, module, name) if proof else read_lean(root, module, name)
+            print(told(got, target, claim, keep, a) + "\n", flush=True)
         except Refused as e:
             print(stopped(e, target, a.targets[i + 1:]), flush=True)
             print(f"{NAME}: refused, {e.row['category']}, {e.row['request_id']}: the run ends here", file=sys.stderr)
             return 3
-        except Unread as e:
+        except (Unread, lean_source.Missing) as e:
             missed += 1
             print(f"## {code(name)}\n\nNot read: {plain(str(e))}\n", flush=True)
             print(f"{NAME}: {target}: {e}", file=sys.stderr)
