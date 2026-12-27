@@ -1,0 +1,438 @@
+#!/usr/bin/env python3
+# statement-record -- one record of every theorem in a repo of Lean packages:
+# whether it is proved, holds a `sorry`, is set aside or is not built; which
+# checks ran on it and what they flagged; the level of risk that makes; and
+# whether a person has read it. Nothing in it is kept by hand: every line is
+# read again from what Lean and the checks left.
+#
+#   statement-record update <record>          read it all again, keep it, print it
+#   statement-record show <record> [--json]   the record as last kept; no Lean
+#
+# <record> is a key of config.json `records`:
+#   repo         a git checkout; every lakefile it tracks is a package
+#   refuto_runs  the folder a check script leaves Refuto's run records in
+#   prose        state-repo folders of texts bin/prose-check checks
+#   back_translation  optional: the state-repo folder bin/back-translate keeps
+#                its readings in (--keep); else each package's own default
+#   read         a state-repo folder of readings
+#   dir          the state-repo folder the record is kept in:
+#                  record.json   the whole record, rewritten by each update
+#                  record.md     the same as a table, riskiest unread first
+#                  versions.jsonl  a row each time a statement's fingerprint is new
+#
+# A statement is named <repo>:<Module>:<Name>: the repo, the module it is
+# declared in and Lean's own name, as complexity:Walkthrough:double_eq. A
+# renamed theorem is a new statement, unread.
+#
+# What is read, per package:
+#   Lean       lib/statement_record.lean, once a package, if its libraries are
+#              built as they stand; this never starts a build. A package that is
+#              not built keeps the statements the last record had, as not built.
+#   state      the axioms: sorryAx is a sorry; one listed `<package> <theorem>`
+#              in the repo's known-sorries.txt is set aside; any axiom but
+#              Lean's three standard ones is named
+#   refuto     the newest run record whose directory is the package's
+#   back-translate  rows in the back_translation folder, or <package>/back-translation/
+#   prose-check     the newest finding on a text in a prose folder that names
+#              the statement
+#   readings   any file in the read folder naming a statement, alone or as
+#              <statement>@<fingerprint>. A file is one reading.
+#
+# The fingerprint is the first 16 hex of the SHA-256 of what Lean elaborated
+# the statement to and the source, comments out, of every package definition
+# its meaning rests on. A proof is no part of it. A check or a reading counts
+# for the statement as it is now when it is of this fingerprint: a reading that
+# names one must name this one; one that does not, and a Refuto run, count from
+# the update that first saw it; a back-translation must also have read this
+# very statement. A prose-check finding counts while its text is unchanged.
+# What counts for an earlier version is listed and drives no risk.
+#
+# Risk is this script's reading of what counts, never a model's: high for a
+# Refuto finding or refutation, a back-translation flag, a prose-check `high`
+# or an axiom beyond the standard three; medium for a search that ran out of
+# time or a prose-check `medium`; low when a check ran and none of that came
+# up; unknown when none ran. Unread blocks nothing; a ranking may weigh it.
+#
+# Exit 0 kept or shown; 1 a package could not be read, each named; 2 usage.
+# Deps: git, and lake for update. Python stdlib.
+import argparse
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(os.path.realpath(__file__)).parent
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import atomic  # noqa: E402
+import config  # noqa: E402
+import jsonl  # noqa: E402
+import state  # noqa: E402
+import when  # noqa: E402
+
+NAME = "statement-record"
+LEAN = HERE.parent / "lib" / "statement_record.lean"
+STANDARD = ("propext", "Classical.choice", "Quot.sound")
+RISKS = ("high", "unknown", "medium", "low")  # riskiest first; unknown sorts above what was checked
+
+
+def tool(name):
+    """A sibling tool of bin/ as a module, so its own reading of its files is the one used here."""
+    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, str(HERE / name)))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+bt, pc = tool("back-translate"), tool("prose-check")
+
+
+class Unread(Exception):
+    """A package that could not be read; the text says why."""
+
+
+# ----------------------------------------------------------------- the sources
+def git(repo, *args):
+    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def repo_name(repo):
+    """The repo's own name: its origin's last part, else its folder's."""
+    url = git(repo, "remote", "get-url", "origin")
+    return re.sub(r"\.git$", "", url.rstrip("/").rpartition("/")[2].rpartition(":")[2]) or Path(repo).name
+
+
+def packages(repo):
+    """(name, folder, library roots) for every lakefile git tracks in repo."""
+    out = []
+    for f in sorted(git(repo, "ls-files", "--", "lakefile.toml", "lakefile.lean", "*/lakefile.toml", "*/lakefile.lean").splitlines()):
+        where = (Path(repo) / f).parent
+        text = (Path(repo) / f).read_text(encoding="utf-8")
+        if f.endswith(".toml"):
+            try:
+                cfg = tomllib.loads(text)
+            except tomllib.TOMLDecodeError:
+                cfg = {}  # read as naming no library, so the package is reported as not read
+            name = str(cfg.get("name") or where.name)
+            roots = [str(r) for lib in cfg.get("lean_lib", []) if isinstance(lib, dict) and lib.get("name")
+                     for r in lib.get("roots", [lib["name"]])]
+        else:
+            m = re.search(r"^package\s+«?([\w.]+)»?", text, re.M)
+            name, roots = m[1] if m else where.name, re.findall(r"^lean_lib\s+«?([\w.]+)»?", text, re.M)
+        if not any(p[1] == where for p in out):
+            out.append((name, where, roots))
+    return out
+
+
+def known_sorries(repo):
+    """{(package, theorem)} from the repo's known-sorries.txt, the list a check passes a sorry by."""
+    f = Path(repo) / "known-sorries.txt"
+    lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    return {tuple(ln.split()[:2]) for ln in lines if len(ln.split()) >= 2 and not ln.lstrip().startswith("#")}
+
+
+def read_lean(where, roots):
+    """lib/statement_record.lean's theorems for one package. Unread when it is not built as it stands."""
+    root = os.path.realpath(where)
+    if not roots:
+        raise Unread("its lakefile names no lean_lib")
+    try:  # Lake would fetch what is missing, gigabytes for Mathlib, before it said "not built"
+        manifest = json.loads((Path(root) / "lake-manifest.json").read_text(encoding="utf-8"))
+        deps = Path(root) / manifest.get("packagesDir", ".lake/packages")
+        if gone := [p["name"] for p in manifest.get("packages", []) if not (deps / p["name"]).is_dir()]:
+            raise Unread(f"{', '.join(gone)} not fetched; run `lake build` there first")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass  # no manifest: nothing to fetch
+    for r in roots:
+        built = bt.lake(root, "build", "--no-build", f"+{bt.quoted(r)}")
+        if built.returncode:
+            raise Unread(f"{r} is not built as it stands; run `lake build` there first")
+    with tempfile.TemporaryDirectory() as d:
+        script, out = Path(d) / "read.lean", Path(d) / "out.json"
+        script.write_text("import Lean\n" + "".join(f"import {bt.quoted(r)}\n" for r in roots) + LEAN.read_text(encoding="utf-8"), encoding="utf-8")
+        p = bt.lake(root, "env", "lean", str(script), env={
+            "STATEMENT_RECORD_ROOTS": "\n".join(roots), "STATEMENT_RECORD_SRC": "\n".join(bt.own_sources(root)),
+            "STATEMENT_RECORD_OUT": str(out)})
+        if not out.exists():
+            raise Unread("Lean could not read it: " + " ".join((p.stdout + p.stderr).split())[:300])
+        return json.loads(out.read_text(encoding="utf-8"))["theorems"]
+
+
+def fingerprint(t, files):
+    """What the statement says: its elaborated signature, and each definition under it without comments."""
+    def lines(d):
+        if d["file"] not in files:
+            files[d["file"]] = Path(d["file"]).read_text(encoding="utf-8", errors="replace").splitlines()
+        return bt.uncommented("\n".join(files[d["file"]][d["first"] - 1:d["last"]])) if d["first"] else ""
+    said = [t["signature"]] + [f"{d['name']}\n{lines(d)}" for d in sorted(t["rests_on"], key=lambda d: d["name"])]
+    return hashlib.sha256("\n\n".join(said).encode()).hexdigest()[:16]
+
+
+def refuto(runs, where):
+    """{theorem: what the newest Refuto run on this package found}; {} when none ran here."""
+    best, root = None, os.path.realpath(where)
+    for d in sorted(Path(runs).iterdir()) if runs and Path(runs).is_dir() else []:
+        try:
+            info = json.loads((d / "run-info.json").read_text(encoding="utf-8"))
+            report = d / "report.json"
+            if os.path.realpath(info["parameters"]["directory"]) == root and report.exists() and (best is None or info["started"] > best[0]):
+                best = (info["started"], report)
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    if not best:
+        return {}
+    try:
+        report = json.loads(best[1].read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for b in report.get("bindings") or []:
+        steps = b.get("steps") or []
+        out[b["theorem"]] = result(best[0], [s["step"] for s in steps if s.get("state") not in ("not-run", "not-applicable")],
+                                   [(s["step"], f) for s in steps for f in s.get("findings") or []],
+                                   any(s.get("state") == "incomplete" for s in steps), False)
+    for o in report.get("open_statements") or []:
+        hyp = o.get("hypotheses") or {}
+        out[o.get("constant") or o["subject"]] = result(
+            best[0], ["hypotheses", "refute"], [("hypotheses", f) for f in hyp.get("findings") or []],
+            o.get("refute") == "incomplete" or hyp.get("state") == "incomplete", o.get("refute") == "refuted")
+    return out
+
+
+def result(ts, ran, found, incomplete, refuted):
+    flags = [{"kind": str(f.get("verdict") or f.get("direction") or step) if isinstance(f, dict) else step,
+              "why": " ".join(json.dumps(f, ensure_ascii=False).split())[:300]} for step, f in found]
+    if refuted:
+        flags.insert(0, {"kind": "refuted", "why": "a counterexample was found, with a certificate"})
+    said = "refuted" if refuted else f"{len(flags)} found" if flags else "ran out of time" if incomplete else "nothing found"
+    return {"ts": ts, "ran": ran, "result": said, "flags": flags, "incomplete": incomplete}
+
+
+def back_translations(keep, name):
+    """Every back-translate reading of a theorem of this name kept in the folder, oldest first."""
+    f = Path(keep) / (re.sub(r"[^\w.'-]", "_", ".".join(bt.parts(name))) + ".jsonl")
+    rows = list(jsonl.read(f)) if f.exists() else []
+    return [r for r in rows if isinstance(r, dict) and str(r.get("target", "")).rpartition(":")[2] == name
+            and isinstance(r.get("flags"), list) and isinstance(r.get("ts"), str)]
+
+
+def prose(folders, ids):
+    """{statement: [the newest finding on each text that names it, with whether the text is unchanged]}."""
+    out = {}
+    for d in folders:
+        for p in sorted(Path(d).iterdir()) if Path(d).is_dir() else []:
+            if not p.is_file() or p.name == "README.md" or p.name.startswith("."):
+                continue
+            try:
+                text = p.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            last = (pc.findings(pc.kept(p, None)[0]) or [None])[-1]
+            for i in named(text, ids) if last else ():
+                out.setdefault(i, []).append({
+                    "ts": last["ts"], "text": str(p), "risk": last["risk"], "unchanged": pc.digest(text) == last["seed_sha"],
+                    "flags": [{"kind": x["answer"], "why": f"{last['questions'].get(k, k)} {x['why']}"}
+                              for k, x in last["answers"].items() if x["answer"] != "no"]})
+    return out
+
+
+def named(text, ids):
+    """{statement: [the fingerprints named with it, "" for none]} for each statement the text names."""
+    out = {}
+    for i in ids:
+        # A full stop ends a name only before a space: Lean's names are dotted.
+        for m in re.finditer(r"(?<![^\s`(\[<])" + re.escape(i) + r"(?:@([0-9a-f]{8,16}))?(?=$|[\s`,;)\]>]|\.(?:\s|$))", text, re.M):
+            out.setdefault(i, []).append(m[1] or "")
+    return out
+
+
+def readings(folder, ids):
+    """{statement: [{file, at, fp}]}; at is the file's last commit, or its mtime when git has none."""
+    out = {}
+    for p in sorted(Path(folder).iterdir()) if folder and Path(folder).is_dir() else []:
+        if not p.is_file() or p.name == "README.md" or p.name.startswith("."):
+            continue
+        try:
+            text = p.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        at = git(p.parent, "log", "-1", "--format=%cI", "--", p.name) or when.stamp(p.stat().st_mtime)
+        for i, fps in named(text, ids).items():
+            out.setdefault(i, []).extend({"file": p.name, "at": at, "fp": fp} for fp in fps)
+    return out
+
+
+# ------------------------------------------------------------------ the record
+def after(ts, since):
+    """True when ts is no earlier than since; no since means no earlier version is known."""
+    try:
+        return since is None or when.epoch(ts) >= when.epoch(since)
+    except (ValueError, AttributeError):
+        return False
+
+
+def versions(path, now, current):
+    """{statement: since}, appending a row for each fingerprint that is new. since is when
+    the current fingerprint was first seen, None for a statement with no earlier one."""
+    seen = {}
+    for r in jsonl.read(path) if path.exists() else []:
+        if isinstance(r, dict) and {"id", "fp", "ts"} <= r.keys():
+            seen.setdefault(r["id"], []).append(r)
+    out = {}
+    for i, fp in current.items():
+        rows = seen.get(i, [])
+        if not rows or rows[-1]["fp"] != fp:
+            rows.append({"ts": now, "id": i, "fp": fp})
+            jsonl.append(str(path), rows[-1])
+        out[i] = rows[-1]["ts"] if len(rows) > 1 else None
+    return out
+
+
+def risk(row):
+    counted = [c for c in row["checks"] if c["current"]]
+    if [x for x in row["axioms"] if x not in STANDARD + ("sorryAx",)] or any(
+            c["flags"] if c["check"] != "prose-check" else c["risk"] == "high" for c in counted):
+        return "high"
+    if any(c.get("incomplete") or c.get("risk") == "medium" for c in counted):
+        return "medium"
+    return "low" if counted else "unknown"
+
+
+def statement(t, repo, pkg, listed, found, bts, prosed, read, since, fp):
+    sorry = "sorryAx" in t["axioms"]
+    row = {"id": f"{repo}:{t['module']}:{t['name']}", "package": pkg, "module": t["module"], "name": t["name"],
+           "state": ("set aside" if (pkg, t["name"]) in listed else "sorry") if sorry else "proved",
+           "axioms": [x for x in t["axioms"] if x not in STANDARD], "signature": t["signature"], "fp": fp, "since": since}
+    checks = []
+    if t["name"] in found:
+        r = found[t["name"]]
+        checks.append({"check": "refuto", **r, "current": after(r["ts"], since)})
+    if bts:
+        r = bts[-1]
+        same = r.get("lean") == t["signature"]
+        checks.append({"check": "back-translate", "ts": r["ts"], "ran": [str(r.get("by") or "reading")], "current": same and after(r["ts"], since),
+                       "result": f"{len(r['flags'])} flagged" if r["flags"] else "no flags", "flags": r["flags"]})
+    for f in prosed:
+        checks.append({"check": "prose-check", "ts": f["ts"], "ran": [Path(f["text"]).name], "current": f["unchanged"],
+                       "result": f["risk"], "risk": f["risk"], "flags": f["flags"]})
+    row["checks"] = checks
+    row["risk"] = risk(row)
+    ok = [r for r in read if (fp.startswith(r["fp"]) if r["fp"] else after(r["at"], since))]
+    row["read"] = "yes" if ok else "lapsed" if read else "no"
+    row["read_at"] = max((r["at"] for r in ok), default="")
+    return row
+
+
+def update(cfg, now):
+    """(the record, the packages that could not be read)."""
+    repo, out = Path(os.path.expanduser(cfg["repo"])), Path(cfg["dir"])
+    name, listed, missed = repo_name(repo), known_sorries(repo), []
+    try:
+        old = json.loads((out / "record.json").read_text(encoding="utf-8"))["statements"]
+    except (OSError, ValueError, KeyError, TypeError):
+        old = []
+    rows, pkgs = [], []
+    for pkg, where, roots in packages(repo):
+        try:
+            theorems = read_lean(where, roots)
+        except (Unread, bt.Unread) as e:
+            missed.append(f"{pkg}: {e}")
+            pkgs.append({"package": pkg, "built": False, "why": str(e)})
+            for r in (r for r in old if r.get("package") == pkg):
+                r = {**r, "state": "not built", "checks": [{**c, "current": False} for c in r.get("checks", [])]}
+                rows.append({**r, "risk": risk(r)})
+            continue
+        pkgs.append({"package": pkg, "built": True, "why": ""})
+        files, found = {}, refuto(cfg.get("refuto_runs") and os.path.expanduser(cfg["refuto_runs"]), where)
+        prints = {f"{name}:{t['module']}:{t['name']}": fingerprint(t, files) for t in theorems}
+        since = versions(out / "versions.jsonl", now, prints)
+        prosed, read = prose(cfg.get("prose", []), list(prints)), readings(cfg.get("read"), list(prints))
+        for t in theorems:
+            i = f"{name}:{t['module']}:{t['name']}"
+            rows.append(statement(t, name, pkg, listed, found, back_translations(cfg.get("back_translation") or where / "back-translation", t["name"]),
+                                  prosed.get(i, []), read.get(i, []), since[i], prints[i]))
+    rows.sort(key=order)
+    return {"ts": now, "repo": name, "packages": pkgs, "statements": rows}, missed
+
+
+def order(r):
+    return (r["read"] == "yes", RISKS.index(r["risk"]) if r["risk"] in RISKS else 0, r["id"])
+
+
+# --------------------------------------------------------------- what is shown
+def cell(text):
+    """Text that stays inside one table cell: one line, no pipe, no HTML."""
+    return re.sub(r"<(?=[A-Za-z!/?])", "&lt;", " ".join(str(text).split()).replace("|", "\\|"))
+
+
+def table(record):
+    rows = record["statements"]
+    unread = sum(r["read"] != "yes" for r in rows)
+    out = [f"# What stands in {cell(record['repo'])}", "",
+           f"{len(rows)} statements, {unread} not read as they stand. Updated {cell(record['ts'])}; nothing here is kept by hand.", ""]
+    out += [f"- **{cell(p['package'])}** not read: {cell(p['why'])}" for p in record["packages"] if not p["built"]]
+    out += ["", "| Statement | State | Risk | Read | Checks |", "| -- | -- | -- | -- | -- |"]
+    for r in rows:
+        state_ = r["state"] + (f", assumes {', '.join(r['axioms'])}" if [x for x in r["axioms"] if x != "sorryAx"] else "")
+        checks = "; ".join(f"{c['check']} ({', '.join(c['ran'])}): {c['result']}" + ("" if c["current"] else ", on an earlier version")
+                           + "".join(f" · {f['kind']}: {f['why'][:160]}" for f in c["flags"][:3]) + f" ({c['ts'][:10]})"
+                           for c in r["checks"]) or "none ran"
+        read = {"yes": f"yes, {r['read_at'][:10]}", "lapsed": "lapsed: changed since"}.get(r["read"], "no")
+        out.append(f"| {bt.code(r['id']).replace('|', '\\|')} `@{r['fp']}` | {cell(state_)} | {r['risk']} | {read} | {cell(checks)} |")
+    return "\n".join(out) + "\n"
+
+
+def shown(record, as_json):
+    return json.dumps(record, ensure_ascii=False, indent=1) + "\n" if as_json else table(record)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="One record of every Lean statement in a repo, and how surely it stands.")
+    ap.add_argument("command", choices=("update", "show"))
+    ap.add_argument("record", help="a key of config.json records")
+    ap.add_argument("--json", action="store_true", help="show: the record as JSON")
+    a = ap.parse_args(argv)
+    try:
+        cfg = dict(config.get(f"records.{a.record}"))
+    except config.ConfigError as e:
+        ap.error(str(e))
+    root = state.state_repo()
+    if not root:
+        print(f"{NAME}: no state repo here", file=sys.stderr)
+        return 1
+    under = lambda p: str(Path(root) / p)  # noqa: E731
+    cfg.update(dir=under(cfg["dir"]), read=cfg.get("read") and under(cfg["read"]), prose=[under(p) for p in cfg.get("prose", [])],
+               back_translation=cfg.get("back_translation") and under(cfg["back_translation"]))
+    out = Path(cfg["dir"])
+    if a.command == "show":
+        try:
+            record = json.loads((out / "record.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            print(f"{NAME}: no record kept for {a.record} yet ({e}); run update", file=sys.stderr)
+            return 1
+        print(shown(record, a.json), end="")
+        return 0
+    out.mkdir(parents=True, exist_ok=True)
+    record, missed = update(cfg, when.stamp())
+    atomic.write(out / "record.json", json.dumps(record, ensure_ascii=False, indent=1) + "\n")
+    atomic.write(out / "record.md", table(record))
+    print(shown(record, a.json), end="")
+    for m in missed:
+        print(f"{NAME}: {m}", file=sys.stderr)
+    return 1 if missed else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except config.ConfigError as e:
+        sys.exit(f"{NAME}: {e}")
