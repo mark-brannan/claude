@@ -66,9 +66,8 @@ yadm-machine and git-checkout refusals, the ephemeral-marker requirement, the
 INSTALL allowlist, SKIP_GLOBS tripwires, a staged release behind one symlink
 flip, and a status file a session can read.
 
-The continuity hooks prove the two patterns this proposal reuses:
-Stop-hook-grade automation ("commits and pushes every Stop, unprompted") and
-loud degradation ("absence is reported, not repaired" — the state-repo notice).
+The continuity hooks prove the pattern this proposal reuses: loud degradation
+("absence is reported, not repaired" — the state-repo notice).
 
 The env setup-script web form is itself config that nothing version-controls.
 Today it holds clone-and-run logic; anything that stays in it should be a
