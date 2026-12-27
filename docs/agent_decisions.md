@@ -1862,3 +1862,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t233450z
 - apply-edits keeps its reach, a clone at ~/<name>; the curia skill says so Undo: take its root from config.state_repo_dirs ([#795](https://github.com/mark-brannan/claude/pull/795))
+
+### 20261227t233518z
+- grind survey: a question may offer choices, not only yes and no; an answered item is not AMBER; no length limit backlog: questions from both saved surveys rewritten, overtaken ones re-graded ready or done Undo: strike the words, or revert the state-repo commits to state/global/backlog ([#807](https://github.com/mark-brannan/claude/pull/807))
