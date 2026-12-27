@@ -1724,3 +1724,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t051320z
 - A text the API refused is not sent again by prose-check until it changes or its .refused.json is deleted. Undo: the check in checked() ([#771](https://github.com/mark-brannan/claude/pull/771))
+
+### 20261227t051329z
+- The six trial texts with planted faults ship in the repo, so a replaced prompt file can be measured the same way. Undo: delete lib/prose_check_trial/; trial takes any folder ([#771](https://github.com/mark-brannan/claude/pull/771))
