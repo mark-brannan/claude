@@ -9,8 +9,9 @@
 # <loop> is a key of config.json `loops`:
 #   record   a key of `records` (bin/statement-record): the Lean repo whose
 #            packages keep bin/back-translate's readings (or its
-#            back_translation folder), the prose folders bin/prose-check keeps
-#            findings beside, and the kept record of the checks
+#            back_translation folder), the folder of Refuto's runs, the prose
+#            folders bin/prose-check keeps findings beside, and the kept record
+#            of the checks
 #   queue    a key of `queues` (bin/priced-queue): the runs
 #   seeds    the state-repo folder new seeds are written to
 #   dir      the state-repo folder of this tool's own files:
@@ -34,12 +35,15 @@
 # week   Meant to run daily; writes nothing until the last page is `days` old,
 #        unless --again. Gathers everything in red since the last page:
 #        back-translation flags, prose-check findings of medium or high risk,
-#        Refuto's refutations, findings and searches out of time in the kept
-#        record, the queue's runs and what each found, the loop's refusals and
-#        the seeds fed back. The table of counts is this script's. That, and
-#        the page before (of an earlier window), go to one fresh session with no
-#        tools, which writes what repeats and what that says about the approach
-#        and about the loop, and proposes changes to a prompt or a check. Each
+#        Refuto's refutations, findings and searches out of time in every run
+#        started since (the record's refuto_runs) and in the kept record, the
+#        queue's runs and what each found, the loop's refusals and the seeds fed
+#        back. A run, or the folder of runs, that cannot be read is named on the
+#        page, which then says it is not a clean week. The table of counts is
+#        this script's. That, and the page before (of an earlier window), go to
+#        one fresh session with no tools, which writes what repeats and what that
+#        says about the approach and about the loop, and proposes changes to a
+#        prompt or a check. Each
 #        section gets a fair share of limits.loop_back.chars; what is cut to fit
 #        is named on the page. Nothing here makes a change: a proposal waits for
 #        a person and a pull request. Nothing in red: the table alone, and no
@@ -129,13 +133,14 @@ class Loop:
         if not root:
             raise config.ConfigError("no state repo on this machine")
         try:
-            rec = config.get(f"records.{cfg['record']}")
+            rec, self.record_name = config.get(f"records.{cfg['record']}"), cfg["record"]
             self.name, self.root, self.queue = name, Path(root), cfg["queue"]
             self.seeds, self.dir = self.root / cfg["seeds"], self.root / cfg["dir"]
             self.most, self.days = int(cfg["seeds_per_run"]), float(cfg["days"])
             self.tools = tuple(cfg.get("refusals_of") or ())
             self.repo = Path(os.path.expanduser(rec["repo"]))
             self.record = self.root / rec["dir"] / "record.json"
+            self.runs = Path(os.path.expanduser(rec["refuto_runs"])) if rec.get("refuto_runs") else None
             self.prose = [self.root / p for p in rec.get("prose", [])]
             self.kept = [self.root / rec["back_translation"]] if rec.get("back_translation") else \
                 [where / "back-translation" for _, where, _ in sr.packages(self.repo)]
@@ -411,11 +416,16 @@ def gathered(loop, since, now):
         record = json.loads(loop.record.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         record = {}
-    for s in record.get("statements") or [] if isinstance(record, dict) else []:
-        for c in s.get("checks") or []:
-            if c.get("check") == "refuto" and stamped_since(c.get("ts"), since) and (c.get("flags") or c.get("incomplete")):
-                red["refuto"].append({"statement": s.get("id"), "ts": c["ts"], "result": c.get("result"),
-                                      "flags": [f"{f.get('kind')}: {f.get('why')}" for f in c.get("flags") or []]})
+    statements = [s for s in (record.get("statements") or [] if isinstance(record, dict) else []) if isinstance(s, dict)]
+    named = {s.get("name"): s.get("id") for s in statements if s.get("name") and s.get("id")}
+    found, red["unread"], red["no_runs"] = refuto_runs(loop, since)
+    seen = set()
+    for name, c in found + [(s.get("id"), c) for s in statements for c in s.get("checks") or [] if c.get("check") == "refuto"]:
+        sid = named.get(name, name if ":" in str(name) else loop.statement(name))
+        if stamped_since(c.get("ts"), since) and (c.get("flags") or c.get("incomplete")) and (sid, c["ts"]) not in seen:
+            seen.add((sid, c["ts"]))
+            red["refuto"].append({"statement": sid, "ts": c["ts"], "result": c.get("result"),
+                                  "flags": [f"{f.get('kind')}: {f.get('why')}" for f in c.get("flags") or []]})
     try:
         runs = pq.Queue(loop.queue).runs()
     except (config.ConfigError, pq.Unranked):
@@ -431,12 +441,46 @@ def gathered(loop, since, now):
     return red
 
 
+def refuto_runs(loop, since):
+    """([(theorem, what it found)] of every Refuto run started since the epoch since, [<run>: why it could not
+    be read], why no run could be, or ""). The record holds only the newest run a package, and only once
+    statement-record has run, so the runs themselves are read; one that cannot be read is said, never taken as clean."""
+    if not loop.runs:
+        return [], [], f"records.{loop.record_name} names no refuto_runs folder"
+    if not loop.runs.is_dir():
+        return [], [], f"the folder of runs, {loop.runs}, is not there"
+    found, unread = [], []
+    for d in sorted(loop.runs.iterdir()):
+        if not d.is_dir():
+            continue
+        try:
+            started = json.loads((d / "run-info.json").read_text(encoding="utf-8"))["started"]
+            when.epoch(started)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            if d.stat().st_mtime >= since:
+                unread.append(f"{d.name}: no start time ({type(e).__name__})")
+            continue
+        if not stamped_since(started, since):
+            continue
+        try:
+            got = sr.refuto_report(started, json.loads((d / "report.json").read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            unread.append(f"{d.name}: no report yet, still running or stopped")
+            continue
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            unread.append(f"{d.name}: its report cannot be read ({type(e).__name__})")
+            continue
+        found += sorted(got.items())
+    return found, unread, ""
+
+
 def counts(red):
     out = {"read-back flags": len(red["flags"]), "prose-check findings, medium or high": len(red["prose"])}
     out["Refuto: refuted, found something, ran out of time"] = [
         sum(r["result"] == "refuted" for r in red["refuto"]),
         sum(bool(r["flags"]) and r["result"] != "refuted" for r in red["refuto"]),
         sum(not r["flags"] for r in red["refuto"])]
+    out["Refuto runs that could not be read"] = "all" if red["no_runs"] else len(red["unread"])
     out["runs, and those done"] = [len(red["runs"]), sum(r["done"] for r in red["runs"])]
     out["API refusals"] = len(red["refusals"])
     out["seeds fed back"] = len(red["seeds"])
@@ -461,6 +505,16 @@ def fitted(parts, chars):
     return [out[t] for t, _ in parts], cut
 
 
+def unread_note(red):
+    """What of Refuto could not be read, said so that a short count is never read as a clean week; "" when all was."""
+    if not (red["no_runs"] or red["unread"]):
+        return ""
+    what = red["no_runs"] or f"{len(red['unread'])} Refuto run{'s' * (len(red['unread']) != 1)} could not be read: " + \
+        "; ".join(red["unread"])
+    return (f"Refuto's runs could not be read, so its counts above may be short and this is not a clean week: {what}."
+            if red["no_runs"] else f"{what}. So Refuto's counts above may be short, and this is not a clean week.")
+
+
 def week_text(red, last_page, chars):
     """(what the session reads, {section: characters cut to fit})."""
     def lines(kind, fmt):
@@ -472,7 +526,8 @@ def week_text(red, last_page, chars):
         "# Prose-check findings, medium or high risk\n" + lines("prose", lambda x: f"- {x['title']} ({x['text']}, {x['ts'][:10]}), risk {x['risk']}: "
                                                                 + "; ".join(f"{a['question']} {a['answer']}: {a['why']}" for a in x["answers"])),
         "# Refuto, the mechanical search\n" + lines("refuto", lambda x: f"- {x['statement']} ({x['ts'][:10]}): {x['result']}"
-                                                   + "".join(f"; {f}" for f in x["flags"][:3])),
+                                                   + "".join(f"; {f}" for f in x["flags"][:3]))
+        + (f"\n({unread_note(red)})" if unread_note(red) else ""),
         "# Runs and what each found\n" + lines("runs", lambda x: f"- {x['entry']} ({x['ts'][:10]}, ${x['usd'] or 0:.2f}"
                                                + (", done" if x["done"] else "") + f"): {x['found']}"),
         "# Refusals by the API's safety classifier\n" + lines("refusals", lambda x: f"- {x['ts']}: {x['title']}, category {x['category']}"),
@@ -523,6 +578,9 @@ def week(loop, a):
             f"Everything in the {loop.name} loop that went wrong since the last page, and what repeats. `{NAME} week` wrote it, "
             "and it changes nothing: a change it proposes to a prompt or a check waits for a person and a pull request.",
             table(when.stamp(since)[:10], c)]
+    blind = unread_note(red)
+    if blind:
+        head.append(blind)
     if cut:
         head.append("Cut to fit limits.loop_back.chars, so the reading below did not see all of it: "
                     + "; ".join(f"{t}, {n} characters" for t, n in cut.items()) + ".")
@@ -530,9 +588,9 @@ def week(loop, a):
         print("\n\n".join(head + ["Nothing sent or written. What would be sent:", text]))
         return 0
     usd, outcome, extra = 0.0, "written", {}
-    sendable = any(v for k, v in red.items() if k != "flags") or any(not f["held"] for f in red["flags"])
+    sendable = any(v for k, v in red.items() if k not in ("flags", "unread", "no_runs")) or any(not f["held"] for f in red["flags"])
     if not sendable:
-        body, outcome = f"Nothing in red since {when.stamp(since)[:10]}" + (
+        body, outcome = ("Nothing in red was read" if blind else "Nothing in red") + f" since {when.stamp(since)[:10]}" + (
             ", but flags of read-backs the API refused: counted above, not sent." if red["flags"] else "."), "empty"
     else:
         try:

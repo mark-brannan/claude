@@ -67,7 +67,8 @@ class Case(unittest.TestCase):
         (self.pkg / "lakefile.toml").write_text('name = "pkg"\n[[lean_lib]]\nname = "Book"\n')
         subprocess.run(["git", "-C", str(self.repo), "init", "-q"], check=True)
         subprocess.run(["git", "-C", str(self.repo), "add", "."], check=True)
-        self.readings = self.pkg / "back-translation"
+        self.readings, self.runs = self.pkg / "back-translation", self.top / "runs"
+        self.runs.mkdir()
         self.calls = self.top / "calls"
         self.calls.mkdir()
         fake = self.top / "claude"
@@ -81,7 +82,8 @@ class Case(unittest.TestCase):
         self.cfg = {
             "loops": {"book": {"record": "book", "queue": "book", "seeds": "state/book/seeds", "dir": "state/book/loop-back",
                                "seeds_per_run": 2, "days": 7, "refusals_of": ["back-translate", "loop-back"]}},
-            "records": {"book": {"repo": str(self.repo), "prose": ["state/book/seeds"], "read": "state/book/read", "dir": "state/book/record"}},
+            "records": {"book": {"repo": str(self.repo), "refuto_runs": str(self.top / "runs"), "prose": ["state/book/seeds"],
+                                 "read": "state/book/read", "dir": "state/book/record"}},
             "queues": {"book": {"entries": ["state/book/seeds"], "dir": "state/book/queue"}},
             "plan": {"week_usd": 100, "shares": {"book": 10}},
             "limits": {"loop_back": {"usd_per_call": 1, "seconds_per_call": 60, "chars": 60000}}}
@@ -95,6 +97,15 @@ class Case(unittest.TestCase):
         self.readings.mkdir(exist_ok=True)
         with open(self.readings / f"{name}.jsonl", "a") as f:
             f.write(json.dumps(row) + "\n")
+
+    def refuto_run(self, name, started, opens=(), report=True):
+        """A Refuto run record as its check script leaves one: run-info.json, and report.json once it ends."""
+        d = self.runs / name
+        d.mkdir()
+        (d / "run-info.json").write_text(json.dumps({"parameters": {"directory": str(self.pkg)}, "started": started}))
+        if report:
+            (d / "report.json").write_text(report if isinstance(report, str) else json.dumps({"bindings": [], "open_statements": [
+                {"subject": n, "constant": n, "refute": r, "hypotheses": {"state": "nothing-found", "findings": []}} for n, r in opens]}))
 
     def run_(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -381,6 +392,60 @@ class WeekTest(Case):
         self.assertEqual(len(self.sent()), 2)
         self.assertIn("a new flag", self.sent()[1]["in"])
         self.assertNotIn("too_weak: no bound\n", self.sent()[1]["in"].partition("# The page before")[0])
+
+    def test_a_refutation_in_a_run_the_record_has_not_caught_up_with_is_counted(self):
+        # No statement-record update since the run: there is no record.json at all.
+        self.refuto_run("monday", ago(3600), opens=[("legs_two", "refuted"), ("legs_pos", "nothing-found")])
+        self.refuto_run("long-ago", "2000-01-01T00:00:00Z", opens=[("legs_old", "refuted")])
+        code, out, err = self.run_("week", "book")
+        self.assertEqual(code, 0, err)
+        self.assertIn("| Refuto: refuted, found something, ran out of time | 1, 0, 0 |", out)
+        self.assertNotIn("Nothing in red", out)
+        told = self.sent()[0]["in"]
+        self.assertIn("legs_two", told.partition("# Refuto")[2])
+        self.assertNotIn("legs_old", told)
+        self.assertNotIn("legs_pos", told.partition("# Refuto")[2].partition("\n# ")[0])
+
+    def test_a_refutation_in_both_the_record_and_its_run_counts_once(self):
+        started = ago(900)
+        self.refuto_run("r", started, opens=[("legs_two", "refuted")])
+        record = self.state / "state/book/record"
+        record.mkdir(parents=True)
+        (record / "record.json").write_text(json.dumps({"statements": [
+            {"id": "book:Book:legs_two", "name": "legs_two", "checks": [{"check": "refuto", "ts": started, "result": "refuted",
+                                                                       "incomplete": False, "flags": [{"kind": "refuted", "why": "x"}]}]}]}))
+        code, out, err = self.run_("week", "book")
+        self.assertIn("| Refuto: refuted, found something, ran out of time | 1, 0, 0 |", out)
+        self.assertIn("book:Book:legs_two", self.sent()[0]["in"])
+
+    def test_runs_that_cannot_be_read_are_said_and_never_read_as_clean(self):
+        self.refuto_run("broken", ago(600), report="{not json")
+        self.refuto_run("unfinished", ago(300), report=False)
+        (self.runs / "no-info").mkdir()
+        self.refuto_run("long-ago", "2000-01-01T00:00:00Z", report="{not json")
+        code, out, err = self.run_("week", "book")
+        self.assertEqual(code, 0, err)
+        self.assertIn("| Refuto runs that could not be read | 3 |", out)
+        said = out.partition("3 Refuto runs could not be read:")[2]
+        self.assertIn("this is not a clean week", out)
+        for name in ("broken", "unfinished", "no-info"):
+            self.assertIn(name, said)
+        self.assertNotIn("long-ago", out)
+        self.assertNotIn("Nothing in red since", out)
+        self.assertEqual(self.rows("weeks.jsonl")[0]["outcome"], "empty")
+
+    def test_no_folder_of_runs_is_said(self):
+        for case in ("unnamed", "missing"):
+            with self.subTest(case=case):
+                if case == "unnamed":
+                    del self.cfg["records"]["book"]["refuto_runs"]
+                else:
+                    self.cfg["records"]["book"]["refuto_runs"] = str(self.top / "nowhere")
+                code, out, _ = self.run_("week", "book", "--again")
+                self.assertEqual(code, 0)
+                self.assertIn("| Refuto runs that could not be read | all |", out)
+                self.assertIn("this is not a clean week", out)
+                self.assertIn("names no refuto_runs" if case == "unnamed" else "nowhere", out)
 
     def test_a_failed_call_writes_no_page(self):
         self.red()
