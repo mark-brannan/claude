@@ -13,6 +13,7 @@ exclude = [
   "docs/agent_decisions.md",
   "lib/back_translate.md",
   "lib/friction_shadow.md",
+  "lib/loop_back.md",
   "lib/pr_attention.md",
   "lib/pr_judge.md",
   "lib/priced_queue.md",

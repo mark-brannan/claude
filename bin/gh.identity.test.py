@@ -28,10 +28,16 @@ SETTINGS = {
 }
 # Read by bin/gh, and no choice of identity within a session.
 OTHER = {"PATH", "CLAUDECODE"}
-# The page's "Open" list. A gap that closes fails the test until it leaves both.
+# The page's "Not built yet" list. A gap that closes fails the test until it leaves both.
 OPEN = {"AGENT_BOT_OFF": "1", "AGENT_BOT_SECRETS": "missing"}
 # The tools that ask to run as the user, for the page's Mergify exception.
 AS_USER = {"pr-label-audit"}
+
+
+def asks_to_run_as_the_user(source):
+    """Whether a file that runs gh has a line, not a comment, that sets AGENT_BOT_OFF to 1."""
+    return bool(re.search(r"^(?!\s*#).*AGENT_BOT_OFF[\"']?[\s=:,\]]+[\"']?1\b", source, re.M)
+                and re.search(r"\bgh\b", source))
 
 
 def script(path, body):
@@ -58,7 +64,7 @@ class Identity(unittest.TestCase):
         p = subprocess.run([str(self.layer / "gh"), *call.split()], env=env, capture_output=True, text=True, timeout=30)
         return p.returncode, p.stdout.strip()
 
-    def test_1_2_every_environment_runs_as_the_app_but_the_open_gaps(self):
+    def test_1_2_every_environment_runs_as_the_app_but_the_known_gaps(self):
         cases = [(call, dict(zip(SETTINGS, values)))
                  for call in CALLS for values in itertools.product(*SETTINGS.values())]
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
@@ -79,11 +85,18 @@ class Identity(unittest.TestCase):
         self.assertEqual(read - set(SETTINGS) - OTHER, set(), "add it to SETTINGS")
 
     def test_5_only_listed_tools_ask_to_run_as_the_user(self):
-        asks = re.compile(r"^(?!\s*#).*AGENT_BOT_OFF[\"']?\s*[=:,\]]+\s*[\"']?1\b.*\bgh\b", re.M)
+        for form in ("AGENT_BOT_OFF=1 gh pr list", 'env = {**os.environ, "AGENT_BOT_OFF": "1"}\nrun(["gh"], env=env)',
+                     'env["AGENT_BOT_OFF"] = "1"\nrun(["gh"], env=env)', "export AGENT_BOT_OFF=1\ngh pr list"):
+            self.assertTrue(asks_to_run_as_the_user(form), form)
+        self.assertFalse(asks_to_run_as_the_user("# AGENT_BOT_OFF=1\ngh pr list"), "a comment")
+        # The router and gh-agent only name the switch, in what they print.
         found = {p.name for d in ("bin", "hooks", "lib") for p in (ROOT / d).rglob("*")
-                 if p.is_file() and ".test." not in p.name and p.name != "gh-agent"
-                 and asks.search(p.read_text(encoding="utf-8", errors="ignore"))}
+                 if p.is_file() and ".test." not in p.name and p.name not in ("gh", "gh-agent")
+                 and asks_to_run_as_the_user(p.read_text(encoding="utf-8", errors="ignore"))}
         self.assertEqual(found, AS_USER)
+        page = (ROOT / "docs/agent-identity-spec.md").read_text().split("## Exceptions")[1].split("##")[0]
+        for tool in AS_USER:
+            self.assertIn(f"`{tool}`", page, "listed under Exceptions")
 
 
 if __name__ == "__main__":

@@ -780,8 +780,8 @@ type in are untouched.
 `bin/gh` is the router. When the secret is there, a failed mint fails the call
 with a `gh-agent:` message; it never falls back to you. A `GH_TOKEN` of yours
 that a session inherited is replaced by the App's. Mergify refuses the App's
-commands (it lacks write access), so `prt` and `pr-label-audit` post
-`@mergifyio` comments with `AGENT_BOT_OFF=1`.
+commands (it lacks write access), so `pr-label-audit` posts `@mergifyio`
+comments with `AGENT_BOT_OFF=1`.
 
 Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
 `~/.claude/bin` first on the PATH the Claude app starts sessions with (dotfiles'
