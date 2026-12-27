@@ -113,6 +113,11 @@ COMMANDS = {CMD + k for k in ("declaration", "namespace", "section", "end", "ope
 SCOPING = {CMD + k for k in ("namespace", "section", "end", "open", "set_option")}
 DECLARATIONS = {CMD + k for k in ("definition", "theorem", "abbrev", "instance", "structure", "inductive", "classInductive")}
 THEOREMS = {CMD + "theorem", "lemma"}
+# The forms of an `open`, in a command, a term or a proof. The screen does not elaborate declarations, so a
+# namespace the file's own declarations make is unknown to it: `open X` may name it in the build and an
+# imported X in the screen, and the two read the rest with different notation. An open naming any part of a
+# name the file declares, or of an instance's generated name, is refused.
+OPENS = {CMD + k for k in ("openSimple", "openScoped", "openOnly", "openHiding", "openRenaming")}
 # The attributes the file may set, each with only a priority or a direction after
 # it. Any other may install code Lean runs while it builds (tactic, init, ...).
 ATTRIBUTES = {"simp", "reducible", "irreducible", "ext", "instance", "inline", "norm_cast", "push_cast"}
@@ -305,6 +310,8 @@ def screened(root, module, text):
     said, theorems = [], 0
     if [v for name, v in _leaves(header) if not name and v != "import"]:
         said.append(f"The file opens with `{_short(header)}`; it may open with `import` lines only.")
+    own = {p for top in commands for n in _nodes(top) if n["k"] == CMD + "declId"
+           for name, v in _leaves(n["a"][0] if n["a"] else None) if name for p in v}
     for top in commands:
         for c in _commands(top):
             k = c["k"]
@@ -329,6 +336,11 @@ def screened(root, module, text):
                 option = (_words(n) + ["", ""])[1]
                 if option not in OPTIONS and not option.startswith("linter."):
                     said.append(f"The file sets the option `{option}`; it may set only {', '.join(sorted(OPTIONS))} and linter options.")
+            elif n["k"] in OPENS:
+                mine = [".".join(v) for name, v in _leaves(n) if name and any(p in own or p.startswith("inst") for p in v)]
+                if mine:
+                    said.append(f"The file opens `{mine[0]}`, a namespace its own declarations may make; the screen cannot "
+                                "tell it from an imported one. Write the names in full instead.")
         for name, v in _leaves(top):
             if (set(v) & RUN_NAMES) if name else v in RUNS:
                 said.append(f"The file has `{'.'.join(v) if name else v}`, which runs code while it builds; take it out.")

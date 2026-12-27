@@ -225,6 +225,11 @@ REFUSED = {
     "local macro": (statement(extra='local macro "zz" : term => `(1)\n'), "macro"),
     "syntax": (statement(extra='syntax "zz" : term\n'), "syntax"),
     "open ... in run_cmd": (statement(extra="open Nat in run_cmd pure ()\n"), "run_cmd"),
+    # The build opens Lib.Case.Int, the screen only Int and its notation, so `-[3 +1]` reads two ways.
+    "open of a namespace the file declares": (statement(extra="def Int.foo := 1\nopen Int\ndef z : Int := -[3 +1]\n\n"),
+                                              "opens `Int`"),
+    "open ... in a proof, of a namespace the file declares": (statement(extra="def Int.foo := 1\n\n", proof="by open Int in rfl"),
+                                                              "opens `Int`"),
     "attribute on a where-clause": (statement(extra="def f : Nat := g where\n  @[tactic X] g : Nat := 1\n"), "tactic"),
     "implemented_by": (statement(extra="@[implemented_by f] def g := 1\n"), "implemented_by"),
     "a second attribute": (statement(extra="@[simp, scoped term_elab x] def evil := 1\n"), "term_elab"),
@@ -260,7 +265,8 @@ PASSES = {
                                          "attribute [local simp] two\n\nattribute [-simp] two\n\n"),
     "scopes and options": statement(extra="noncomputable section\nopen Nat\nuniverse u\nvariable (m : Nat)\n"
                                           "set_option maxHeartbeats 400000 in\ndef d := m\nend\n\n"),
-    "open in a term and set_option in a proof": statement(proof="by set_option maxRecDepth 1000 in exact (open Nat in rfl)"),
+    "an imported namespace's notation": statement(extra="open Int\ndef z : Int := -[3 +1]\n\n"),
+    "open in a term and set_option in a proof":statement(proof="by set_option maxRecDepth 1000 in exact (open Nat in rfl)"),
     "structures and inductives": statement(extra="structure P where\n  x : Nat\n  y : Nat\nderiving Repr\n\n"
                                                  "inductive C | a | b\n\nclass K (α : Type) where\n  k : α\n\n"
                                                  "instance : K Nat := ⟨0⟩\n\nabbrev N := Nat\n\n"),
