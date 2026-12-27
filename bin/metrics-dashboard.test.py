@@ -80,12 +80,19 @@ class DashboardFixture(unittest.TestCase):
         # Re-owned: the agent's until day 3, then the user's, with a status-only line in between.
         (sd / "items" / "card-two.md").write_text(
             f"# Re-owned card\n\n## Log\n{day(5)} abcd1234 status=open owner=agent\n"
-            f"{day(4)} abcd1234 status=claimed\n{day(3)} abcd1234 status=open owner=human-ruling\n")
+            f"{day(4)} abcd1234 status=claimed\n{day(3)} abcd1234 status=ready owner=human-ruling\n")
+        (sd / "items" / "card-blocked.md").write_text(
+            f"# Blocked card\n\n## Log\n{day(5)} abcd1234 status=ready owner=human-ruling\n"
+            f"{day(2)} abcd1234 status=blocked\n")
         # A ruling answered at an agora: the sitting two days ago names it, and it opens and closes that
         # day, so it is never waiting at a day's end and the backlog counts above stay as they are.
         (sd / "items" / "1788912201d654192b.md").write_text(
             f"# Agora card\n\n## Log\n{day(2)[:10]}T09:00:00Z abcd1234 status=open owner=human-ruling repo=acme/widgets\n"
             f"{day(2)} abcd1234 status=done\n")
+        # Re-routed by a line that names only the owner: the agent's, though still ready.
+        (sd / "items" / "card-rerouted.md").write_text(
+            f"# Rerouted card\n\n## Log\n{day(5)} abcd1234 status=ready owner=human-ruling\n"
+            f"{day(2)} abcd1234 owner=agent rerouted\n")
         # Timed cards, opened and done the same day so no backlog count moves: one named in its closing
         # session 20 minutes before done (no input data, so the window counts whole), one the user timed,
         # one whose est: has no unit and is left out.
@@ -314,11 +321,14 @@ class RenderTest(DashboardFixture):
     def test_a_card_is_counted_under_its_owner_of_the_day_not_its_first_owner(self):
         d = lambda n: (TODAY - dt.timedelta(days=n)).isoformat()
         # Today both cards are the user's; the re-owned one has left the agent's queue.
-        self.assertEqual(self.tile("rulings waiting"), "2")
-        self.assertIn(f"{d(0)}\nhuman-ruling: 2\nhuman-click: 0", self.page)
-        self.assertIn(f"{d(0)}\nagent queue: 0", self.page)
-        # While it was the agent's (a claimed line between keeps the owner), it was not the user's.
-        self.assertIn(f"{d(4)}\nhuman-ruling: 1\nhuman-click: 0", self.page)
+        # Only a ready card waits: the open card-one and the blocked card-blocked are not counted.
+        self.assertEqual(self.tile("rulings waiting"), "1")
+        self.assertIn(f"{d(0)}\nhuman-ruling: 1\nhuman-click: 0", self.page)
+        # card-rerouted left by an owner-only line, so it is the agent's one card today.
+        self.assertIn(f"{d(0)}\nagent queue: 1", self.page)
+        # While it was the agent's (a claimed line between keeps the owner), it was not the user's:
+        # the rulings then are card-blocked and card-rerouted, ready until blocked or re-routed.
+        self.assertIn(f"{d(4)}\nhuman-ruling: 2\nhuman-click: 0", self.page)
         self.assertIn(f"{d(4)}\nagent queue: 1", self.page)
 
     def test_days_under_the_tile_windows_do_not_crash(self):

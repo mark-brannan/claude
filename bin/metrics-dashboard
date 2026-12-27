@@ -563,17 +563,20 @@ def build(db, out, ndays):
     ev = q("select item_id, ts, status, owner from item_events order by item_id, ts")
     hist = defaultdict(list)
     for r in ev:
-        hist[r["item_id"]].append((r["ts"][:10], r["status"], r["owner"]))
-    def cards_open(day, owner):
+        h = hist[r["item_id"]]  # an owner-only line keeps the status before it
+        h.append((r["ts"][:10], r["status"] or (h[-1][1] if h else None), r["owner"]))
+    def cards_open(day, owner, only=None):
+        """The owner's cards at the day's end that are not done or closed; with only, those in that status."""
         n = 0
         for it, h in hist.items():
             seen = [e for e in h if e[0] <= day]
             # the owner is the latest one logged by that day; a status-only line keeps it
-            if seen and seen[-1][1] not in ("done", "closed") and next((o for _, _, o in reversed(seen) if o), None) == owner: n += 1
+            if seen and seen[-1][1] not in ("done", "closed") and (only is None or seen[-1][1] == only) and next((o for _, _, o in reversed(seen) if o), None) == owner: n += 1
         return n
     card_first = min((r["ts"][:10] for r in ev), default=start)
     ckeys = [d for d in dkeys if d >= card_first]
-    user_cards = [(o, {d: cards_open(d, o) for d in ckeys}) for o in ("human-ruling", "human-click")]
+    # waiting on the user: only a ready card can be acted on; open is not yet briefed, blocked cannot move
+    user_cards = [(o, {d: cards_open(d, o, "ready") for d in ckeys}) for o in ("human-ruling", "human-click")]
     agent_cards = [("agent queue", {d: cards_open(d, "agent") for d in ckeys})]
 
     # decision flow: the human's decisions against the machine's (metrics-db load_decision_flow) ---
@@ -884,7 +887,7 @@ def build(db, out, ndays):
         ("time", tile("days with input data, 7d", sum(1 for d in cover if dkeys[a7] <= d <= dkeys[b7]), sum(1 for d in cover if dkeys[a14] <= d <= dkeys[b14]), good="up")),
         ("work", tile("open issues", open_on("issue", dkeys[-1]), open_on("issue", dkeys[-8]), good="down")),
         ("work", tile("open PRs", open_on("pr", dkeys[-1]), open_on("pr", dkeys[-8]), good="down")),
-        ("friction", tile("rulings waiting", cards_open(dkeys[-1], "human-ruling"), cards_open(dkeys[-8], "human-ruling") if dkeys[-8] >= card_first else None, good="down")),
+        ("friction", tile("rulings waiting", cards_open(dkeys[-1], "human-ruling", "ready"), cards_open(dkeys[-8], "human-ruling", "ready") if dkeys[-8] >= card_first else None, good="down")),
         ("cost", tile("API-equivalent $, 7d", round(win(S7 % "sum(cost_usd)", a7, b7)), round(win(S7 % "sum(cost_usd)", a14, b14)), good="down")),
         ("cost", tile("cold context share, 7d", r0(cold(a7, b7)), r0(cold(a14, b14)), unit="%", good="down")),
         ("cost", tile("context per turn, 7d", r0(per_turn(a7, b7)), r0(per_turn(a14, b14)), unit="k", good="down")),
@@ -902,7 +905,7 @@ def build(db, out, ndays):
     def dsum(sql, lo, hi): return q(sql, lo, hi)[0][0] or 0
     def merged_in(lo, hi): return dsum("select count(*) from gh_items where kind='pr' and substr(merged_at,1,10) between ? and ?", lo, hi)
     def waiting(lo, hi):
-        return None if hi < card_first else cards_open(hi, "human-ruling") + cards_open(hi, "human-click")
+        return None if hi < card_first else cards_open(hi, "human-ruling", "ready") + cards_open(hi, "human-click", "ready")
     over = lambda fn: [fn(lo, hi) for lo, hi in W12]
     desk_h, keys_7 = desk.windows(desk.hours), desk.windows(desk.typed, share=desk.recorded)
     def in_games(fn, unit, div=1):
@@ -913,7 +916,7 @@ def build(db, out, ndays):
         kpi("Typing", "keys typed in every app, 7d" + in_games(desk.typed, "k", 1000), [None if v is None else v / 1000 for v in keys_7], "time", "k", nd=0),
         kpi("Smoothness", "friction per hour at the desk, games left out, 7d", desk.windows(desk.per_hour(desk.friction)), "friction", nd=2),
         kpi("Decision load", "decisions per hour at the desk, games left out, 7d", desk.windows(desk.per_hour(desk.decisions)), "friction", good=None, nd=2),
-        kpi("Waiting on you", "board cards owned by you, today", over(waiting), "friction", nd=0),
+        kpi("Waiting on you", "ready board cards owned by you, today", over(waiting), "friction", nd=0),
         kpi("What lands", "PRs merged, 7d", over(merged_in), "work", good=None, nd=0),
         kpi("Cost", "API-equivalent $, 7d", over(lambda lo, hi: dsum(S7 % "sum(cost_usd)", lo, hi)), "cost", nd=0),
         kpi("GitHub API", "highest share of an hourly budget, 7d", over(quota_peak), "api", "%", nd=0),
