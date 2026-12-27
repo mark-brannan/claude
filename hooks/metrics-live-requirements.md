@@ -1,4 +1,4 @@
-# metrics-live.sh: requirements
+# metrics-live.py: requirements
 
 From the strategy review in
 [dotfiles#149](https://github.com/mark-brannan/dotfiles/issues/149) and the
@@ -375,7 +375,7 @@ not. This reverses the earlier "hard-code, no override" reading of the
 
 ## Process
 
-**Display text is plain Python f-strings,** in `hooks/metrics_format.py`, the
+**Display text is plain Python f-strings** in `hooks/metrics_format.py` that the
 user can edit unassisted. jq parses the transcript only.
 
 **Small diffs, one concern per PR.** A display change and a threshold change
