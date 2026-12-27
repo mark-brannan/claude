@@ -44,6 +44,13 @@
 # is valid from any status, and never while another session holds it. A
 # GitHub-homed item carries `home=`, no link back.
 #
+# `log` reads each argument as facts or as text. An argument that is all
+# `k=v` words is facts, one or several; so are the store's own facts at the
+# start of any other (`'status=done evidence=<link> merged by hand'`). The
+# rest is text, as is all after a `note=`, `why=` or `reason=`: a fact word
+# (status=, owner=, model=, ...) there is written `status:ready`, which no reader
+# of the log takes for a fact, and stderr says so.
+#
 # Refused at write: a create whose brief carries no link (kanban-lint's L6); a
 # `status=done` line with no `evidence=`; any `status=closed`, which only the
 # future whole-tree sweep writes (docs/work-item-lifecycle.md).
@@ -105,6 +112,11 @@ STATUSES = ("open", "ready", "claimed", "blocked", "done", "closed")
 OWNERS = ("agent", "human-ruling", "human-click")
 POINTS = ("1", "2", "3", "5", "8", "13")
 FACTS = ("owner", "repo", "parent", "model", "effort", "home", "until", "driver")
+# log's argument rule (the header): all facts, or facts and then text.
+ALL_FACTS = re.compile(r"\s*(?:(?!(?:note|why|reason)=)[\w.-]+=\S*(?:\s+|$))*")
+LEADING = re.compile(rf"\s*(?:(?:status|evidence|handoff|{'|'.join(FACTS)})=\S*(?:\s+|$))*")
+# A fact word in text, behind any opening quote or bracket; not a URL's `?status=`.
+IN_TEXT = re.compile(r"(?<![^\s\"'`(\[{<,;:])(status|evidence|handoff|owner|repo|parent|model|effort|home|until|driver)=")
 # The pen transitions; every self-transition is allowed too.
 ALLOWED = {
     ("open", "ready"), ("ready", "claimed"), ("claimed", "blocked"),
@@ -175,6 +187,16 @@ def word(name, v):
         die(f"{name} must be one line")
     if not v or any(c.isspace() for c in v):
         die(f"{name} must be one word, got [{v}]")
+
+
+def text_kept(arg):
+    """One `log` argument with every fact word in its text made `k:v`. It is
+    done as the line is written, not in fold(): a line already in a log does
+    not say which of its words were text."""
+    if ALL_FACTS.fullmatch(arg):
+        return arg
+    at = LEADING.match(arg).end()
+    return arg[:at] + IN_TEXT.sub(r"\1:", arg[at:])
 
 
 def points_ok(p):
@@ -999,9 +1021,12 @@ def main(argv):
     elif cmd == "log":
         if not args:
             die("log takes one or more words")
-        line = " ".join(args)
-        if not one_line(line):
+        if not one_line(" ".join(args)):
             die("a log line is one line")
+        line = " ".join(map(text_kept, args))
+        if line != " ".join(args):
+            sys.stderr.write("work-item: a fact word (status=, owner=, model=, ...) inside text is logged as text, "
+                             "with a colon; to set one, pass it as its own argument\n")
         sid = me()
         to = ""
         evidence = False
