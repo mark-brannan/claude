@@ -1847,3 +1847,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t230346z
 - redaction takes the whole user:password, not the password alone Undo: keep the user part in a group ([#801](https://github.com/mark-brannan/claude/pull/801))
+
+### 20261227t230353z
+- the broken-pipe race fix in lib/redaction.py rides in this PR Undo: drop the four lines in ask() ([#801](https://github.com/mark-brannan/claude/pull/801))
