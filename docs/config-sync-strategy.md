@@ -61,10 +61,8 @@ This proposal covers gaps 1 and 3.
 
 ## 3. What exists and what it's worth
 
-`bin/cloud-session-setup.sh` is better than the usual community answer: the
-yadm-machine and git-checkout refusals, the ephemeral-marker requirement, the
-INSTALL allowlist, SKIP_GLOBS tripwires, a staged release behind one symlink
-flip, and a status file a session can read.
+`bin/cloud-session-setup.sh` is better than the usual community answer: its
+guards, staged release and status file (§6.2) are what the others lack.
 
 The continuity hooks prove the pattern this proposal reuses: loud degradation
 ("absence is reported, not repaired" — the state-repo notice).
@@ -295,7 +293,8 @@ One or two lines at SessionStart.
 In a cloud session, `session-start-continuity.py` reads `.sync-status.json`:
 
 - `config: main@1a2b3c4 (installed 2026-10-02T23:58:09Z)` — healthy.
-- `config: DEGRADED — <reason>` — no status file, or an incomplete install.
+- `config: DEGRADED — <reason>` — no status file, an incomplete install, or a
+  failed fetch.
 
 On a machine with a clone, `session-start-sync-status.py` is silent while the
 clone is current, and otherwise says how far behind `origin/main` it is and what
