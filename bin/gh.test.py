@@ -102,7 +102,11 @@ class Shim(unittest.TestCase):
 
     def test_an_inherited_user_token_does_not_make_an_agent_the_user(self):
         for token in ("github_pat_t", "ghp_t", "gho_t"):
-            self.assertEqual(self.gh("pr", "create", GH_TOKEN=token), (0, "agent pr create", ""), token)
+            code, out, err = self.gh("pr", "create", GH_TOKEN=token)
+            self.assertEqual((code, out), (0, "agent pr create"), token)
+            self.assertEqual(len(err.splitlines()), 1, f"the replaced token is said once: {err!r}")
+            self.assertIn("AGENT_BOT_OFF=1", err, "the way to use it")
+            self.assertNotIn(token, err)
         self.assertEqual(self.gh("pr", "merge", "3", GH_TOKEN="gho_t")[1], "user pr merge 3", "merging is the user's")
         self.assertEqual(self.gh("pr", "list", GH_TOKEN="gho_t", CLAUDECODE="")[1], "user pr list", "outside a session")
 
