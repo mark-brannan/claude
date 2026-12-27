@@ -404,8 +404,7 @@ if [ "$REFRESH" -eq 1 ]; then
   # Selected outside the pipe: a jq failure inside `| while` would exit 0 with
   # zero targets, which reads exactly like "nothing to refresh".
   targets=$(audit -c refresh) || { echo "pr-label-audit: selecting refresh targets failed" >&2; exit 1; }
-  # Read from a file, not a pipe: a pipe's subshell is not $$. Not an unquoted
-  # here-document either: it would expand `$(...)` in the comment bodies.
+  # Read from a file, not a pipe: a pipe's subshell is not $$.
   targets_file=$(mktemp) || { echo "pr-label-audit: mktemp failed" >&2; exit 1; }
   printf '%s\n' "$targets" > "$targets_file"
   while IFS= read -r target; do

@@ -99,8 +99,7 @@ class Identity(unittest.TestCase):
 
     def test_7_a_command_that_would_run_as_the_user_asks_first(self):
         ask = json.loads((ROOT / "settings.json").read_text())["permissions"]["ask"]
-        for form in ("", "* "):  # first on the line, or after env, export or another assignment
-            self.assertIn(f"Bash({form}AGENT_BOT_OFF=*)", ask)
+        self.assertIn("Bash(*AGENT_BOT_OFF=*)", ask)  # wherever the switch is: after env, another variable, $( or ;
 
 
 if __name__ == "__main__":
