@@ -3,6 +3,8 @@
 at WARN or FAIL (lib/status.py); silent below WARN or when the snapshot is more than two days old.
 A second line, first, when an hourly API budget is nearly gone or on course to
 run out before it resets (lib/ghquota.py, from readings under 20 minutes old).
+Before either, a line when agents' gh calls ran as the user in the last day
+(docs/agent-identity-spec.md).
 
 Reads only ~/.local/state/github-limits (written by bin/github-limits-snapshot
 daily, bin/github-meter every five minutes, bin/gh per call): no network, no git.
@@ -65,7 +67,8 @@ def main():
     path = os.path.join(os.path.expanduser("~"), ".local", "state", "github-limits", "snapshots.jsonl")
     rec = latest(path)
     import ghquota  # lib/, on sys.path above
-    said = [ghquota.warning(datetime.now(timezone.utc).timestamp()), line(rec) if rec and not stale(rec) else None]
+    now = datetime.now(timezone.utc).timestamp()
+    said = [ghquota.ran_as_user(now), ghquota.warning(now), line(rec) if rec and not stale(rec) else None]
     text = "\n".join(t for t in said if t)
     if not text:
         return
