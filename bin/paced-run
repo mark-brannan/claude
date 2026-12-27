@@ -41,7 +41,7 @@
 #      this tool's own worktree of the clone, capped at usd_per_entry and what
 #      is left, and stops starting them after minutes_per_run, when the
 #      machine has no room (lib/memfloor.py), or after a session that exited
-#      by itself before its first event, whose stderr the summary quotes, since
+#      by itself before its first event, whose stderr its line quotes, since
 #      what stopped it (a login, a flag, a limit) would stop the next one too.
 #      A session cannot publish: it
 #      works on a detached HEAD at main, so no Stop hook finds a branch to
@@ -82,18 +82,19 @@
 # request id, the entry skipped and the run goes on. It is never reworded or
 # retried: a refused entry is not sent again while its text is unchanged.
 #
-# Every run ends on one line, printed and kept in the ledger:
+# Every run ends on one line, kept in the ledger:
 #   paced-run complexity pace: spent $4.12 of $28.57 on 2 entries (ranking $0.31); 1 pull request, Refuto ran on 1 change of 1
-# then a line for each thing that needs a hand, and a `kept:` line for each
-# entry whose session made something, naming where it is.
+# and, with it, a line for each thing that needs a hand and one for each entry
+# whose session made something, naming where it is. When something needs a hand
+# (exit 10) those lines alone are printed; otherwise the summary and the `kept:` lines.
 # A session's cap is Claude Code's --max-budget-usd, which may pass it by one turn.
 #
 # --dry-run reads all of it, ranks nothing, starts nothing, writes nothing, and
 # prints what it would take and spend.
 #
 # Exit 0 ran, or nothing to do; 1 nothing spent, and the line says why (a share,
-# a cap, a model or the spend that cannot be read); 10 ran, and each line after
-# the run's names something that needs a hand: a refusal, a failed session or
+# a cap, a model or the spend that cannot be read); 10 ran, and each line
+# printed names something that needs a hand: a refusal, a failed session or
 # check (cron-jobs reads 10 so); 2 usage. PACED_RUN_CLAUDE, PACED_RUN_GH and
 # PACED_RUN_BACK_TRANSLATE name the programs it calls (tests). Python stdlib.
 import argparse
@@ -947,11 +948,10 @@ def locked(a, q, cfg, caps, share, resets, now):
     line = (f"{head}: spent ${r.spent:.2f} of ${left:.2f} on {r.done} entr{'y' if r.done == 1 else 'ies'}"
             f" (ranking ${r.rank_usd:.2f}); {r.prs} pull request{'s' * (r.prs != 1)}, Refuto ran on {r.refuto}"
             f" change{'s' * (r.changes != 1)} of {r.changes}{unfinished}")
-    print(line)
-    for h in r.hands:
-        print(f"  {h}")
-    for k in r.kept:  # what each session made, wherever it ended: the run's summary names where it is
-        print(f"  kept: {k}")
+    # Exit 10 says each printed line is a thing that needs a hand (lib/needs_a_hand.py makes
+    # one item of each), so then the summary and the kept lines are in the ledger alone.
+    for x in r.hands or [line, *(f"  kept: {k}" for k in r.kept)]:
+        print(x)
     jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "end", "other_usd": round(r.other, 4),
                                        "spent_usd": round(r.spent, 4), "line": line, "hands": r.hands, "kept": r.kept})
     return NEEDS_A_HAND if r.hands else 0

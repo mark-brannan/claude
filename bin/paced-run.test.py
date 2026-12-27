@@ -22,6 +22,7 @@ ENGINE = Path(__file__).resolve().parent / "paced-run"
 spec = importlib.util.spec_from_loader("paced_run", importlib.machinery.SourceFileLoader("paced_run", str(ENGINE)))
 pr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pr)
+import needs_a_hand  # noqa: E402 -- in lib/, which paced-run put on the path
 
 # Logs each call, with its environment's switches, where HEAD is and what the
 # real branch-home-gate says of the checkout; FAKE_PLAY says, per call in turn,
@@ -325,7 +326,7 @@ class PacedRunTest(unittest.TestCase):
         code, out = self.run_()
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
         self.assertEqual([r["usd"] for r in self.runs()], [2.0, 2.0, 2.0])
-        self.assertIn("spent $6.00 of $6.00", out)
+        self.assertIn("spent $6.00 of $6.00", self.ledger()[-1]["line"])
 
     def test_a_session_that_dies_at_once_says_why_and_no_more_are_started(self):
         os.environ["FAKE_PLAY"] = "crash"
@@ -389,7 +390,7 @@ class PacedRunTest(unittest.TestCase):
         self.assertFalse((self.calls / "gh").exists())
         self.assertIn("paced/", subprocess.run(["git", "branch", "--list", "paced/*"], cwd=self.clone,
                                                capture_output=True, text=True, check=True).stdout)
-        self.assertIn("0 pull requests", out)
+        self.assertIn("0 pull requests", self.ledger()[-1]["line"])
 
     def test_nothing_private_is_pushed_from_any_place(self):
         for where, said in (("title", "title"), ("body", "body"), ("commit message", "commit messages"),
@@ -481,7 +482,7 @@ class PacedRunTest(unittest.TestCase):
         code, out = self.run_()
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
         self.assertIn("not pushed: a private name in the added lines", out)
-        self.assertIn("its 3 commits on local branch paced/", out)
+        self.assertIn("its 3 commits on local branch paced/", self.kept()[0])
         self.assertEqual(self.pushed(), "")
         self.assertFalse((self.calls / "gh").exists())
 
@@ -588,7 +589,7 @@ class PacedRunTest(unittest.TestCase):
         self.assertEqual(code, pr.NEEDS_A_HAND)
         self.assertIn("its 2 commits on local branch paced/", self.runs()[0]["found"])
         self.assertIn("no report: notes/heron.md", out)
-        self.assertIn("its 2 commits on local branch paced/", out)
+        self.assertIn("its 2 commits on local branch paced/", self.kept()[0])
         self.assertEqual(self.pushed(), "")
 
     def test_what_a_session_cut_off_left_uncommitted_is_kept_and_named(self):
@@ -597,16 +598,16 @@ class PacedRunTest(unittest.TestCase):
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
         branch, = self.local_branches()
         self.assertTrue(branch.endswith("-uncommitted"), branch)
-        self.assertEqual(self.kept(out)[0], f"kept: notes/heron.md: what it left uncommitted on local branch {branch}"
+        self.assertEqual(self.kept()[0], f"kept: notes/heron.md: what it left uncommitted on local branch {branch}"
                                             f" in {self.clone}, not pushed")
         files = subprocess.run(["git", "diff", "--name-only", "origin/main", branch], cwd=self.clone,
                                capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual(files, [".gitignore", "Draft.lean", "check.py"])  # the ignored build is not in it
         self.assertEqual(self.pushed(), "")
 
-    def kept(self, out):
-        """The run's summary lines that name where what a session made is."""
-        return [x.strip() for x in out.splitlines() if x.strip().startswith("kept: ")]
+    def kept(self):
+        """The run's own record of where what each session made is, however the run exited."""
+        return [f"kept: {x}" for x in self.ledger()[-1]["kept"]]
 
     def local_branches(self):
         return subprocess.run(["git", "branch", "--list", "paced/*", "--format=%(refname:short)"], cwd=self.clone,
@@ -618,7 +619,7 @@ class PacedRunTest(unittest.TestCase):
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
         pages = list((self.root / "notes").glob("*-notes.md"))
         self.assertEqual(len(pages), 1)
-        self.assertEqual(self.kept(out), [f"kept: notes/heron.md: its page notes/{pages[0].name}"])
+        self.assertEqual(self.kept(), [f"kept: notes/heron.md: its page notes/{pages[0].name}"])
         self.assertIn(f"Kept: its page notes/{pages[0].name}.", self.runs()[0]["found"])
 
     def test_commits_made_before_a_refusal_are_kept_and_named(self):
@@ -627,7 +628,7 @@ class PacedRunTest(unittest.TestCase):
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
         self.assertIn("refused: notes/heron.md", out)
         branch, = self.local_branches()
-        self.assertEqual(self.kept(out), [f"kept: notes/heron.md: its 2 commits on local branch {branch} in {self.clone}, not pushed"])
+        self.assertEqual(self.kept(), [f"kept: notes/heron.md: its 2 commits on local branch {branch} in {self.clone}, not pushed"])
         self.assertEqual(self.pushed(), "")
 
     def test_what_a_session_made_is_kept_and_named_when_the_job_is_ended(self):
@@ -638,9 +639,8 @@ class PacedRunTest(unittest.TestCase):
         self.assertEqual(len(self.claude_calls()), 1)
         branch, = self.local_branches()
         page, = (self.root / "notes").glob("*-notes.md")
-        self.assertEqual(self.kept(out), [f"kept: notes/heron.md: its 2 commits on local branch {branch} in {self.clone},"
+        self.assertEqual(self.kept(), [f"kept: notes/heron.md: its 2 commits on local branch {branch} in {self.clone},"
                                           f" not pushed; its page notes/{page.name}"])
-        self.assertEqual(self.ledger()[-1]["kept"], [x.removeprefix("kept: ") for x in self.kept(out)])
 
     def test_commits_are_named_when_the_job_is_ended_during_the_checks(self):
         os.environ["FAKE_PLAY"] = "lean"
@@ -652,16 +652,30 @@ class PacedRunTest(unittest.TestCase):
             code, out = self.run_()
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
         branch, = self.local_branches()
-        self.assertEqual(self.kept(out), [f"kept: notes/heron.md: its 2 commits on local branch {branch} in {self.clone}, not pushed"])
+        self.assertEqual(self.kept(), [f"kept: notes/heron.md: its 2 commits on local branch {branch} in {self.clone}, not pushed"])
 
     def test_a_pull_request_and_a_page_are_named_in_the_summary(self):
         os.environ["FAKE_PLAY"] = "lean,page"
         code, out = self.run_()
         self.assertEqual(code, 0, out)
-        kept = self.kept(out)
+        kept = self.kept()
+        self.assertEqual([x.strip() for x in out.splitlines()], [self.ledger()[-1]["line"], *kept])
         self.assertRegex(kept[0], r"^kept: notes/heron.md: its 2 commits on local branch paced/\S+ in .*, "
                                   r"pull request https://github.com/o/r/pull/7$")
         self.assertRegex(kept[1], r"^kept: notes/owl.md: its page notes/\d{4}-\d\d-\d\d-notes.md$")
+
+    def test_a_run_that_needs_a_hand_prints_only_what_needs_one(self):
+        os.environ["FAKE_PLAY"] = "refuse,lean,page"
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        end = self.ledger()[-1]
+        self.assertEqual(len(end["kept"]), 2)  # a pull request and a page, which need nobody
+        self.assertIn("1 pull request", end["line"])
+        name = "paced-run-birds"
+        (self.root / f"{name}.log").write_text(f"=== 2026-12-27T03:00:00Z {name}\n{out}--- {name}: exit 10\n", encoding="utf-8")
+        items = needs_a_hand._found_lines(str(self.root), name, name, "", None)
+        self.assertEqual(len(items), len(end["hands"]))
+        self.assertEqual([x.strip() for x in out.splitlines()], end["hands"])
 
     def test_a_branch_pushed_with_no_pull_request_is_named_on_origin(self):
         os.environ.update(FAKE_PLAY="lean,page", FAKE_GH_FAIL="1")
@@ -670,10 +684,10 @@ class PacedRunTest(unittest.TestCase):
         branch, = self.local_branches()
         self.assertIn(f"refs/heads/{branch}", self.pushed())
         self.assertIn("no pull request: notes/heron.md: gh pr create: HTTP 403", out)
-        self.assertIn("; 0 pull requests,", out)
+        self.assertIn("; 0 pull requests,", self.ledger()[-1]["line"])
         where = (f"its 2 commits on local branch {branch} in {self.clone},"
                  f" pushed to https://github.com/o/r/tree/{branch}, no pull request")
-        self.assertEqual(self.kept(out)[0], f"kept: notes/heron.md: {where}")
+        self.assertEqual(self.kept()[0], f"kept: notes/heron.md: {where}")
         self.assertIn(where, self.runs()[0]["found"])
 
     def read_back_fails(self, **env):
@@ -684,7 +698,7 @@ class PacedRunTest(unittest.TestCase):
         code, out = self.run_()
         self.assertLess(time.monotonic() - started, 20)
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
-        self.assertRegex(self.kept(out)[0], r"^kept: notes/heron.md: .*, pull request https://github.com/o/r/pull/7$")
+        self.assertRegex(self.kept()[0], r"^kept: notes/heron.md: .*, pull request https://github.com/o/r/pull/7$")
         self.assertIn("https://github.com/o/r/pull/7", self.runs()[0]["found"])
         return out
 
