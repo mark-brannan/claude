@@ -148,8 +148,8 @@ verdicts and work items.
 
 - **Models** (pencil, 2026-11-07): Haiku for the rows by default; verdicts and
   work items on the session's model.
-- **Basis to beat:** 121k to 140k peak context, $7 to $8 a run (three Opus runs
-  before 2026-11-07, metrics.db).
+- **Basis to beat:** 121k to 140k peak context, 7 to 8 USD a run (three Opus
+  runs before 2026-11-07, metrics.db).
 - **When no sub-agent can start,** the session fills the rows itself and says
   the trial did not run.
 

@@ -40,6 +40,10 @@ is "pencil: latest answer and its builds, a withdrawn one dropped" \
 : > "$S/list"
 is "pencil: no items prints nothing" "" "$("$DOCKET" pencil </dev/null)"
 
+rm "$S/list"
+"$DOCKET" >/dev/null 2>&1; is "docket: a failed list fails" 1 "$?"
+"$DOCKET" pencil >/dev/null 2>&1; is "pencil: a failed list fails" 1 "$?"
+
 "$DOCKET" bogus 2>/dev/null; is "usage: exit" 2 "$?"
 
 # The fault this script exists for: no dollar-digit in the skill's text.

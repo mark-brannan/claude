@@ -44,8 +44,9 @@ worklist awake/asleep lands, filter to awake only. -->
 Each card printed skips the docket, Admission and `/sweep`, even if blocked,
 overtaken or another owner's. Ask them one card at a time, never several in one
 table: each card gets
-[its own story, then the dialog](#the-story-then-the-dialog), the story ending
-on the answer as it stands:
+[its own story, then the dialog](#the-story-then-the-dialog), told from its
+brief or, with none, from `work-item show <id>` and its `evidence=`; the story
+ends on the answer as it stands:
 
 ```
 Your answer: yes, in pencil, 12-20.

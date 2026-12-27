@@ -318,11 +318,11 @@ paraphrase it into a second version that can drift from this one.
    parent logging `lane=gated`, keeps the user's merge, since they said so for
    that PR.
 
-   After **one honest attempt**, or about **$1 of spend**, stop instead: label
-   the PR `fixup-hard`, leave exactly one comment saying what was tried, why it
-   is hard and what it cost, and end. That comment is the entire handover — a
-   human, or a bigger session, reads it and nothing else. Giving up loudly and
-   cheaply is the wanted outcome, not a failure.
+   After **one honest attempt**, or about **one dollar of spend**, stop instead:
+   label the PR `fixup-hard`, leave exactly one comment saying what was tried,
+   why it is hard and what it cost, and end. That comment is the entire handover
+   — a human, or a bigger session, reads it and nothing else. Giving up loudly
+   and cheaply is the wanted outcome, not a failure.
 
 ## Writing the hand-off
 
