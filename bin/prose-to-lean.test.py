@@ -54,15 +54,21 @@ if sys.argv[2:] == []:
     print("LEAN_SRC_PATH=" + root)
     sys.exit(0)
 name = os.environ["BACK_TRANSLATE_DECL"].split("\n")
-f = os.path.join(root, *name[:-1]) + ".lean"
+cut = len(name) - 1
+while cut > 1 and not os.path.exists(os.path.join(root, *name[:cut]) + ".lean"):
+    cut -= 1
+f = os.path.join(root, *name[:cut]) + ".lean"
 lines = open(f).read().splitlines() if os.path.exists(f) else []
-at = next((i for i, ln in enumerate(lines) if ln.startswith(f"theorem {name[-1]} ")), None)
+kinds = {"theorem": "theorem", "def": "definition", "instance": "theorem", name[-1]: "theorem"}  # the last: a field
+def declares(words):
+    return words[:1] == [name[-1]] or (words[1:2] == [name[-1]] and words[0] in kinds)
+at = next((i for i, ln in enumerate(lines) if declares(ln.split())), None)
 if at is None:
     got = {"missing": ".".join(name)}
 else:
     text = "\n".join(lines)
     sig = ".".join(name) + " " + lines[at].split(" ", 2)[2] + " " + lines[at + 1].strip()
-    got = {"target": {"name": ".".join(name), "kind": "theorem", "signature": sig, "file": f, "first": at + 1, "last": at + 3},
+    got = {"target": {"name": ".".join(name), "kind": kinds[lines[at].split()[0]], "signature": sig, "file": f, "first": at + 1, "last": at + 3},
            "plain": sig, "rests_on": [], "library": ["Fin"],
            "axioms": (["sorryAx"] if "sorry" in lines[at + 2] else []) + (["Lib.cheat"] if "CHEAT" in text else []),
            "hole_in_meaning": "HOLE" in text}
@@ -245,6 +251,29 @@ class RunTest(unittest.TestCase):
     def log(self, name):
         f = self.calls / name
         return f.read_text() if f.exists() else ""
+
+    def test_a_theorem_name_that_is_not_the_theorem_goes_back_to_the_writer(self):
+        for extra, name, kind in (("def claim : Prop :=\n  True\n\n", "claim", "definition"),
+                                  ("instance claim : Nonempty Nat :=\n  inferInstance\n\n", "claim", "theorem"),
+                                  ("structure S : Type where\n  pf : True\n\n", "S.pf", "theorem")):
+            with self.subTest(extra=extra):
+                for p in self.calls.iterdir():
+                    p.unlink()
+                os.environ["FAKE_WRITES"] = json.dumps([reply(module(extra=extra), f"Lib.Pigeon.{name}")] * 4)
+                code, out, _ = self.run_main()
+                self.assertEqual(code, 1)
+                self.assertIn(f"not the file's `theorem` (Lean calls it: {kind})", out)
+                self.assertEqual(self.files(), self.before)
+
+    def test_no_local_path_reaches_the_body(self):
+        os.environ["FAKE_REFUTO"] = "1"
+        said = f"run: /x/runs/1\nerror: {self.root}/Lib.lean and {Path.home()}/.elan"
+        fake = Path(json.loads(os.environ["PROSE_TO_LEAN_REFUTO"])[0])
+        fake.write_text(fake.read_text().replace('print("searched 1 target")', f"print({said!r})"))
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertIn("error: ./Lib.lean and ~/.elan", out)
+        self.assertNotIn("run: ", out)
 
     def test_a_faithful_statement_lands_marked_and_listed(self):
         code, out, _ = self.run_main()
@@ -444,6 +473,8 @@ class RunTest(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "-q", "-m", "start")
         self.git("remote", "add", "origin", str(bare))
+        self.git("push", "-q", "origin", "main")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main", cwd=bare)
         (self.root / "unrelated.txt").write_text("not mine")
         return bare
 
@@ -466,6 +497,15 @@ class RunTest(unittest.TestCase):
         self.assertIn("statements/pigeon", self.git("branch", "--list", cwd=bare))
         self.assertIn("--head statements/pigeon --title statements: pigeon, stated from prose", self.log("gh.log"))
         self.assertIn("🤖 Nothing needed", self.log("gh.log"))
+
+    def test_pr_with_commits_the_remote_lacks_stops_before_any_call(self):
+        bare = self.repo()
+        self.git("commit", "-q", "--allow-empty", "-m", "local only")
+        code, out, _ = self.run_main("--branch", "statements/pigeon", "--pr")
+        self.assertEqual(code, 1)
+        self.assertIn("HEAD holds 1 commit(s) that origin's main does not", out)
+        self.assertEqual(self.handed(), [])
+        self.assertNotIn("statements/pigeon", self.git("branch", "--list", cwd=bare))
 
     def test_an_existing_branch_stops_it_before_any_call(self):
         self.repo()

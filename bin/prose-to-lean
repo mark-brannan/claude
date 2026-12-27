@@ -43,7 +43,9 @@
 # line where it rests on sorry, and the readings back-translate keeps in
 # <dir>/back-translation/. Markdown for a PR body goes to stdout and to --body.
 # --branch makes that branch and commits exactly those files; --pr then pushes
-# it and opens the PR. A run that lands nothing puts every file back as it was.
+# it and opens the PR, and stops before any call when HEAD holds commits
+# origin's default branch does not. A run that lands nothing puts every file
+# back as it was.
 #
 # A refusal ends the run as back-translate's does: never reworded, never
 # retried, its request id printed and logged, every file put back.
@@ -96,6 +98,8 @@ RUNS = re.compile(r"#[A-Za-z_]\w*|\b(?:run_cmd|run_elab|run_meta|run_tac|by_elab
                   r"|unsafe|implemented_by|extern|native_decide|command_elab|term_elab|tactic_elab|env_extension)\b", re.M)
 PLAIN = re.compile(r"[^\W\d][\w']*")
 DECL = re.compile(r"^[ \t]*(?:@\[[^\]]*\][ \t]*)?(?:(?:private|protected|noncomputable)[ \t]+)*(theorem|lemma|axiom|example)\b", re.M)
+# A declaration with the name its source gives it.
+DECLARED = re.compile(DECL.pattern + r"[ \t\n]+([\w'.]+)", re.M)
 
 
 class Fault(Exception):
@@ -295,6 +299,17 @@ def contained(got, root):
             raise Stop(f"Lean's answer names {d['file']} for {d['name']}, outside the project's own sources")
 
 
+def named(target, code, theorem):
+    """THEOREM must name the file's one theorem: the axioms read, so "proved" and the `sorry` mark, are its."""
+    # An `instance` of a Prop and a Prop field are theorems to Lean too, so the source lines must declare the name.
+    lines = "\n".join(code.split("\n")[max(target["first"] - 1, 0):target["last"]])
+    declared = [n.rstrip(".").removeprefix("_root_.") for k, n in DECLARED.findall(bt.uncommented(lines))
+                if k in ("theorem", "lemma")]
+    if target["kind"] != "theorem" or not any(theorem == n or theorem.endswith("." + n) for n in declared):
+        raise Fault(f"THEOREM names `{theorem}`, which is not the file's `theorem` (Lean calls it: {target['kind']}); "
+                    "name the file's theorem.")
+
+
 def build(root):
     p = bt.lake(root, "build", seconds=config.get(LIMITS)["build_seconds"])
     out = p.stdout + p.stderr
@@ -364,8 +379,7 @@ def refuto_end(r, kill=False):
     refuted = code == 1 and found > 0
     said = ("stopped at its time cap" if code is None else "REFUTED" if refuted else "nothing refuted" if code == 0
             else "incomplete" if code == 3 else "could not run")
-    return {"code": code, "refuted": refuted, "said": said,
-            "text": "\n".join([ln for ln in lines if not ln.startswith("run: ")][-15:])}
+    return {"code": code, "refuted": refuted, "said": said, "text": "\n".join([ln for ln in lines if not ln.startswith("run: ")][-15:])}
 
 
 def compare(prose, words, a):
@@ -404,9 +418,8 @@ def attempt(told, change, a, log):
                 got = bt.read_lean(str(a.root), a.module, theorem)
             except bt.Unread as e:
                 raise Fault(str(e)) from e
-            if got["target"]["kind"] != "theorem":
-                raise Fault(f"THEOREM names `{theorem}`, which is a {got['target']['kind']}; name the file's theorem.")
             contained(got, a.root)
+            named(got["target"], code, theorem)
             odd = sorted(set(got["axioms"]) - STANDARD - {"sorryAx"})
             if odd:
                 raise Fault(f"`{theorem}` rests on {', '.join(odd)}: no axiom beyond Lean's three standard ones.")
@@ -508,7 +521,8 @@ def body(a, prose, glossary_named, missing, log):
     agents.append("</details>")
     out.append("\n\n".join(agents))
     out.append(f"🤖 {a.model} · {a.effort} · ${log['usd']:.2f}")
-    return "\n\n".join(out) + "\n"
+    # The body is published: no path of this machine goes into it.
+    return ("\n\n".join(out) + "\n").replace(str(a.root), ".").replace(str(Path.home()), "~")
 
 
 # --------------------------------------------------------------------- landing
@@ -519,11 +533,20 @@ def git(top, *args):
     return p.stdout.strip()
 
 
-def preflight_git(root, branch):
+def preflight_git(root, branch, pr):
     top = Path(git(root, "rev-parse", "--show-toplevel"))
     if subprocess.run(["git", "-C", str(top), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
                       capture_output=True).returncode == 0:
         raise Stop(f"branch {branch} exists already")
+    if pr:  # the push takes all of HEAD's history with it
+        head = re.search(r"^ref: (refs/heads/\S+)\tHEAD$", git(top, "ls-remote", "--symref", "origin", "HEAD"), re.M)
+        if not head:
+            raise Stop("origin names no default branch, so what --pr would publish cannot be checked")
+        git(top, "fetch", "-q", "origin", head[1])
+        ahead = git(top, "rev-list", "--count", "FETCH_HEAD..HEAD")
+        if ahead != "0":
+            raise Stop(f"HEAD holds {ahead} commit(s) that origin's {head[1].removeprefix('refs/heads/')} does not, "
+                       "and --pr would publish them; run from that branch")
     return top
 
 
@@ -586,7 +609,7 @@ def main(argv=None):
     change = Change(a.root)
     exchange = Path(tempfile.mkdtemp(prefix=f"{NAME}-"))
     try:
-        top = preflight_git(a.root, a.branch) if a.branch else None
+        top = preflight_git(a.root, a.branch, a.pr) if a.branch else None
         bt.WRAP = sandbox(a.root, exchange)
         built = bt.lake(a.root, "build", "--no-build")
         if built.returncode:
