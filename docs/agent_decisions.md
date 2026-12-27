@@ -1733,3 +1733,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t051347z
 - prose-check has its own headless call, a third beside back-translate's and priced-queue's, not a shared one. Undo: move the three headless calls into lib/ ([#771](https://github.com/mark-brannan/claude/pull/771))
+
+### 20261227t061019z
+- outside-proof puts every module through the kernel again on every audit, 19 of its 23 minutes Undo: drop the replay() call in audit() ([#772](https://github.com/mark-brannan/claude/pull/772))
