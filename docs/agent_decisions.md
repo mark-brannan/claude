@@ -1856,3 +1856,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t233306z
 - new-words counts a word as new when no inflection of it is in the tree at the merge base new-words reads only docs/jargon.md as defined terms; no private word list new-words has no caller yet: a hook or CI job would be a new check ([#803](https://github.com/mark-brannan/claude/pull/803))
+
+### 20261227t233331z
+- work-item reports a click card for a missing link or estimate only, not why you / why this; an estimate is read as the Backlog page reads it. Undo: revert claude#805. ([#805](https://github.com/mark-brannan/claude/pull/805))
