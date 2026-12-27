@@ -365,7 +365,7 @@ class RunTest(unittest.TestCase):
         self.assertIn("the API refused its check", self.run_main("pile", self.seeds)[1])
         self.heron.write_text("# Where the heron sleeps\n\nReworded by its author.\n")
         self.assertEqual(self.run_main("check", self.heron)[0], 0)
-        self.assertFalse((self.kept / "a-heron.md.refused.json").exists())
+        self.assertNotIn("the API refused", self.run_main("pile", self.seeds)[1])
 
     def test_web_does_not_send_a_refused_text_again(self):
         os.environ["FAKE_STREAM"] = DELTA + "\n" + event(type="result", subtype="success", request_id="req_A")
@@ -374,6 +374,19 @@ class RunTest(unittest.TestCase):
         code, out, _ = self.run_main("check", self.heron, "--web")
         self.assertEqual((code, len(self.handed())), (3, 1))
         self.assertIn("refused this same text", out)
+
+    def test_a_refused_text_is_not_sent_again_from_another_folder_under_keep(self):
+        other, keep = self.seeds.parent / "other", self.seeds.parent / "kept"
+        other.mkdir()
+        copy = other / "renamed.md"
+        copy.write_text(self.heron.read_text())
+        os.environ["FAKE_STREAM"] = DELTA + "\n" + event(type="result", subtype="success", request_id="req_A")
+        self.assertEqual(self.run_main("check", self.heron, "--keep", keep)[0], 3)
+        del os.environ["FAKE_STREAM"]
+        code, out, _ = self.run_main("check", copy, "--keep", keep)
+        self.assertEqual((code, len(self.handed())), (3, 1))
+        self.assertIn("refused this same text", out)
+        self.assertIn("the API refused its check", self.run_main("pile", other, "--keep", keep)[1])
 
     def test_two_texts_of_one_name_share_no_file_under_keep(self):
         other, keep = self.seeds.parent / "other", self.seeds.parent / "kept"

@@ -15,8 +15,9 @@
 #        the last one as a page. A folder of its own, so a queue that takes
 #        every file beside a seed as an entry does not take these. The text is
 #        only ever read: nothing here writes to it, moves it or removes it.
-#        A folder --keep names can serve several text folders, so there each
-#        file name also carries a mark of where its text is, seen from it.
+#        A folder --keep names can serve several text folders, so there the
+#        name of each of these also carries a mark of where its text is, seen
+#        from it.
 # pile   The texts of a folder in their own order, no model. One with a bad
 #        answer moves down: `unsure` below the rest, `yes` to the bottom, in
 #        red. None leaves the list. README.md and dot files are not texts.
@@ -47,9 +48,10 @@
 # A refusal (the API's safety classifier stopping a response) ends the run: the
 # session is stopped before Claude Code can ask again, the request id is printed
 # and logged (lib/refusals.py), and no text after it is checked. Never reworded,
-# never retried: <file name>.refused.json holds it, and the same text is not
-# sent again, with --web or without, until it changes or a person deletes that
-# file.
+# never retried: <the text's digest>.refused.json holds it, in the folder the
+# findings are kept in, and the same text is not sent again, under any name or
+# from any folder that keeps there, with --web or without, until it changes or a
+# person deletes that file.
 #
 # Caps: config.json limits.prose_check. Cost: a row a call in the state folder's
 # metrics/headless-runs/prose-check.jsonl.
@@ -273,7 +275,7 @@ def risk(answers):
 
 # ------------------------------------------------------------------- what is kept
 def kept(path, keep):
-    """The three files a text's findings live in. Never the text's own folder:
+    """The two files a text's findings live in. Never the text's own folder:
     a text named like another one's finding would be written over. In a folder
     other than the text's default one, two texts may share a file name, so the
     text's folder is in the name too: relative, so a checkout moved whole keeps it."""
@@ -283,7 +285,12 @@ def kept(path, keep):
         raise Unchecked(f"findings are kept in a folder of their own, not beside {path.name} in {d}")
     if d.resolve() != own.resolve():
         name += "." + digest(os.path.relpath(path.parent.resolve(), d.resolve()))[:8]
-    return d / f"{name}.jsonl", d / f"{name}.md", d / f"{name}.refused.json"
+    return d / f"{name}.jsonl", d / f"{name}.md"
+
+
+def refusal_record(folder, text):
+    """Where a refusal of this text is remembered. Named by the text alone, not by where it is."""
+    return folder / f"{digest(text)}.refused.json"
 
 
 def finding(r):
@@ -321,7 +328,8 @@ def checked(path, a, told, asked, keep):
         raise Unchecked(e.strerror or str(e)) from e
     if not text.strip():
         raise Unchecked("it is empty")
-    file, page, refused = kept(path, keep)
+    file, page = kept(path, keep)
+    refused = refusal_record(file.parent, text)
     said, cut = handed(text, config.get("limits.prose_check")["text_chars"], a.web)
     sha, by, past = digest(told + "\0" + said), f"{a.model} {a.effort}", findings(file)
     if past and (past[-1]["sha"], past[-1]["by"]) == (sha, by) and not a.again:
@@ -344,7 +352,6 @@ def checked(path, a, told, asked, keep):
                  "cut": cut, "web": a.web, "usd": round(usd, 4)})
     jsonl.append(str(file), past[-1])
     atomic.write(page, section(past, False) + "\n")
-    refused.unlink(missing_ok=True)
     return past, False
 
 
@@ -435,10 +442,10 @@ def pile(folders, keep):
                 text = p.read_text(encoding="utf-8")
             except (UnicodeDecodeError, OSError):
                 text = None
-            file, _, refused = kept(p, keep)
+            file = kept(p, keep)[0]
             last = (findings(file) or [None])[-1]
             out.append({"file": str(p), "title": title(p.name, text or ""), "risk": last and last["risk"], "checked": last and last["ts"],
-                        "changed_since": bool(last) and (text is None or digest(text) != last["seed_sha"]), "refused": refused.exists(),
+                        "changed_since": bool(last) and (text is None or digest(text) != last["seed_sha"]), "refused": text is not None and refusal_record(file.parent, text).exists(),
                         "bad": [{"question": last["questions"][k], "answer": x["answer"], "why": x["why"]}
                                 for k, x in last["answers"].items() if x["answer"] != "no"] if last else []})
     return sorted(out, key=lambda e: LEVELS.index(e["risk"] or "low"))
