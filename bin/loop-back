@@ -39,7 +39,9 @@
 #        started since (the record's refuto_runs) and in the kept record, the
 #        queue's runs and what each found, the loop's refusals and the seeds fed
 #        back. A run, or the folder of runs, that cannot be read is named on the
-#        page, which then says it is not a clean week. The table of counts is
+#        page, which then says it is not a clean week. The next page tries such a
+#        run once more, whenever it started, so one still going when a page is
+#        written is counted on the next. The table of counts is
 #        this script's. That, and the page before (of an earlier window), go to
 #        one fresh session with no tools, which writes what repeats and what that
 #        says about the approach and about the loop, and proposes changes to a
@@ -393,9 +395,9 @@ def seeds(loop, a):
 
 
 # ------------------------------------------------------------------- the week
-def gathered(loop, since, now):
+def gathered(loop, since, now, carried=()):
     """Everything in red since the epoch since, by kind. A flag of a reading the API refused to a seeds call is
-    held: counted, never sent again."""
+    held: counted, never sent again. carried: the Refuto runs the page before could not read."""
     red = {"flags": [], "prose": [], "refuto": [], "runs": [], "refusals": [], "seeds": []}
     held = harvested(loop, "refused")
     for r in readings(loop):
@@ -418,12 +420,15 @@ def gathered(loop, since, now):
         record = {}
     statements = [s for s in (record.get("statements") or [] if isinstance(record, dict) else []) if isinstance(s, dict)]
     named = {s.get("name"): s.get("id") for s in statements if s.get("name") and s.get("id")}
-    found, red["unread"], red["no_runs"] = refuto_runs(loop, since)
+    found, red["unread"], red["no_runs"] = refuto_runs(loop, since, carried)
+    # The runs come already chosen, a carried one from before since; the record's copies are held to since here.
+    found += [(s.get("id"), c) for s in statements for c in s.get("checks") or []
+              if c.get("check") == "refuto" and stamped_since(c.get("ts"), since)]
     by_constant = {r["target"].rpartition(":")[2]: loop.statement(r["target"]) for r in readings(loop)}
     seen = set()
-    for name, c in found + [(s.get("id"), c) for s in statements for c in s.get("checks") or [] if c.get("check") == "refuto"]:
+    for name, c in found:
         sid = named.get(name) or by_constant.get(name) or (name if ":" in str(name) else loop.statement(name))
-        if stamped_since(c.get("ts"), since) and (c.get("flags") or c.get("incomplete")) and (sid, c["ts"]) not in seen:
+        if (c.get("flags") or c.get("incomplete")) and (sid, c["ts"]) not in seen:
             seen.add((sid, c["ts"]))
             red["refuto"].append({"statement": sid, "ts": c["ts"], "result": c.get("result"),
                                   "flags": [f"{f.get('kind')}: {f.get('why')}" for f in c.get("flags") or []]})
@@ -442,15 +447,16 @@ def gathered(loop, since, now):
     return red
 
 
-def refuto_runs(loop, since):
-    """([(theorem, what it found)] of every Refuto run started since the epoch since, [<run>: why it could not
-    be read], why no run could be, or ""). The record holds only the newest run a package, and only once
-    statement-record has run, so the runs themselves are read; one that cannot be read is said, never taken as clean."""
+def refuto_runs(loop, since, carried=()):
+    """([(theorem, what it found)] of every Refuto run started since the epoch since or named in carried,
+    {run: why it could not be read}, why no run could be, or ""). The record holds only the newest run a package,
+    and only once statement-record has run, so the runs themselves are read; one that cannot be read is said,
+    never taken as clean."""
     if not loop.runs:
-        return [], [], f"records.{loop.record_name} names no refuto_runs folder"
+        return [], {}, f"records.{loop.record_name} names no refuto_runs folder"
     if not loop.runs.is_dir():
-        return [], [], f"the folder of runs, {loop.runs}, is not there"
-    found, unread = [], []
+        return [], {}, f"the folder of runs, {loop.runs}, is not there"
+    found, unread = [], {}
     for d in sorted(loop.runs.iterdir()):
         if not d.is_dir():
             continue
@@ -458,20 +464,22 @@ def refuto_runs(loop, since):
             started = json.loads((d / "run-info.json").read_text(encoding="utf-8"))["started"]
             when.epoch(started)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            if d.stat().st_mtime >= since:
-                unread.append(f"{d.name}: no start time ({type(e).__name__})")
+            if d.name in carried or d.stat().st_mtime >= since:
+                unread[d.name] = f"no start time ({type(e).__name__})"
             continue
-        if not stamped_since(started, since):
+        if d.name not in carried and not stamped_since(started, since):
             continue
         try:
             got = sr.refuto_report(started, json.loads((d / "report.json").read_text(encoding="utf-8")))
         except FileNotFoundError:
-            unread.append(f"{d.name}: no report yet, still running or stopped")
+            unread[d.name] = "no report yet, still running or stopped"
             continue
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
-            unread.append(f"{d.name}: its report cannot be read ({type(e).__name__})")
+            unread[d.name] = f"its report cannot be read ({type(e).__name__})"
             continue
         found += sorted(got.items())
+    for name in unread.keys() & set(carried):
+        unread[name] += " (named on the page before too; not looked at again)"
     return found, unread, ""
 
 
@@ -511,7 +519,7 @@ def unread_note(red):
     if not (red["no_runs"] or red["unread"]):
         return ""
     what = red["no_runs"] or f"{len(red['unread'])} Refuto run{'s' * (len(red['unread']) != 1)} could not be read: " + \
-        "; ".join(red["unread"])
+        "; ".join(f"{run}: {why}" for run, why in red["unread"].items())
     return (f"Refuto's runs could not be read, so its counts above may be short and this is not a clean week: {what}."
             if red["no_runs"] else f"{what}. So Refuto's counts above may be short, and this is not a clean week.")
 
@@ -566,10 +574,11 @@ def week(loop, a):
               "not sent again. The next page starts where that one ended.", file=sys.stderr)
         return 3
     since = when.epoch(last["since"] if a.again else last["ts"]) if last else now - loop.days * 86400
-    red, today = gathered(loop, since, now), time.strftime("%Y-%m-%d", time.gmtime(now))
-    c = counts(red)
     # --again rewrites the last page's window, so the page before it is the newest of another window.
     before = next((r for r in reversed(rows) if r["since"] != last["since"]), None) if last and a.again else last
+    carried = (before.get("unread") or []) if before else []
+    red, today = gathered(loop, since, now, carried), time.strftime("%Y-%m-%d", time.gmtime(now))
+    c = counts(red)
     try:
         last_page = (loop.root / before["page"]).read_text(encoding="utf-8") if before else ""
     except OSError:
@@ -609,7 +618,9 @@ def week(loop, a):
     atomic.write(path, page)
     jsonl.append(str(loop.dir / "weeks.jsonl"), {"ts": when.stamp(now), "since": when.stamp(since), "page": loop.shown(path),
                                                  "outcome": outcome, "by": f"{a.model} {a.effort}", "usd": round(usd, 4),
-                                                 "counts": c, "cut": cut, **extra})
+                                                 "counts": c, "cut": cut,
+                                                 # what the next page tries once more; one already tried twice is let go
+                                                 "unread": [run for run in red["unread"] if run not in carried], **extra})
     print(page, end="")
     return 3 if outcome == "refused" else 0
 

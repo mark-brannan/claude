@@ -434,6 +434,35 @@ class WeekTest(Case):
         self.assertNotIn("Nothing in red since", out)
         self.assertEqual(self.rows("weeks.jsonl")[0]["outcome"], "empty")
 
+    def finish(self, name):
+        (self.runs / name / "report.json").write_text(json.dumps({"bindings": [], "open_statements": [
+            {"subject": "legs_two", "constant": "legs_two", "refute": "refuted", "hypotheses": {}}]}))
+
+    def test_a_run_still_going_at_one_page_is_counted_on_the_next_and_once(self):
+        self.refuto_run("slow", ago(600), report=False)
+        self.assertIn("slow: no report yet", self.run_("week", "book")[1])
+        self.assertEqual(self.rows("weeks.jsonl")[0]["unread"], ["slow"])
+        self.finish("slow")
+        self.cfg["loops"]["book"]["days"] = 0  # the next page is due now; the run started before its window
+        refuted = "| Refuto: refuted, found something, ran out of time | 1, 0, 0 |"
+        for argv in (("week", "book"), ("week", "book", "--again")):  # --again reads what its window's first page read
+            code, out, err = self.run_(*argv)
+            self.assertEqual(code, 0, err)
+            self.assertIn(refuted, out)
+            self.assertNotIn("not a clean week", out)
+            self.assertIn("legs_two", self.sent()[-1]["in"].partition("# Refuto")[2])
+        self.assertEqual(self.rows("weeks.jsonl")[-1]["unread"], [])
+        self.assertNotIn(refuted, self.run_("week", "book")[1])
+
+    def test_a_run_that_never_reports_is_named_on_two_pages_and_no_more(self):
+        self.refuto_run("stopped", ago(600), report=False)
+        self.run_("week", "book")
+        self.cfg["loops"]["book"]["days"] = 0
+        out = self.run_("week", "book")[1]
+        self.assertIn("stopped: no report yet, still running or stopped (named on the page before too; not looked at again)", out)
+        self.assertIn("this is not a clean week", out)
+        self.assertNotIn("stopped", self.run_("week", "book")[1].partition("# The page before")[0])
+
     def test_no_folder_of_runs_is_said(self):
         for case in ("unnamed", "missing"):
             with self.subTest(case=case):
