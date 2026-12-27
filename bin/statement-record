@@ -148,7 +148,8 @@ def read_lean(where, roots):
     try:  # Lake would fetch what is missing, gigabytes for Mathlib, before it said "not built"
         manifest = json.loads((Path(root) / "lake-manifest.json").read_text(encoding="utf-8"))
         deps = Path(root) / manifest.get("packagesDir", ".lake/packages")
-        if gone := [p["name"] for p in manifest.get("packages", []) if not (deps / p["name"]).is_dir()]:
+        if gone := [p["name"] for p in manifest.get("packages", [])
+                    if not ((Path(root) / p.get("dir", ".") if p.get("type") == "path" else deps / p["name"]).is_dir())]:
             raise Unread(f"{', '.join(gone)} not fetched; run `lake build` there first")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass  # no manifest: nothing to fetch
@@ -197,6 +198,8 @@ def refuto(runs, where):
     out = {}
     for b in report.get("bindings") or []:
         steps = b.get("steps") or []
+        if not any(s.get("state") not in ("not-run", "not-applicable") or s.get("findings") for s in steps):
+            continue  # nothing looked at it: no check, so risk() reads unknown
         out[b["theorem"]] = result(best[0], [s["step"] for s in steps if s.get("state") not in ("not-run", "not-applicable")],
                                    [(s["step"], f) for s in steps for f in s.get("findings") or []],
                                    any(s.get("state") == "incomplete" for s in steps), False)
@@ -348,7 +351,7 @@ def update(cfg, now):
             missed.append(f"{pkg}: {e}")
             pkgs.append({"package": pkg, "built": False, "why": str(e)})
             for r in (r for r in old if r.get("package") == pkg):
-                r = {**r, "state": "not built", "checks": [{**c, "current": False} for c in r.get("checks", [])]}
+                r = {**r, "state": "not built", "read": "lapsed" if r.get("read") == "yes" else r.get("read", "no"), "checks": [{**c, "current": False} for c in r.get("checks", [])]}
                 rows.append({**r, "risk": risk(r)})
             continue
         pkgs.append({"package": pkg, "built": True, "why": ""})
@@ -421,6 +424,9 @@ def main(argv=None):
             return 1
         print(shown(record, a.json), end="")
         return 0
+    if not packages(Path(os.path.expanduser(cfg["repo"]))):
+        print(f"{NAME}: no Lean package found in {cfg['repo']}; the kept record is left as it is", file=sys.stderr)
+        return 1
     out.mkdir(parents=True, exist_ok=True)
     record, missed = update(cfg, when.stamp())
     atomic.write(out / "record.json", json.dumps(record, ensure_ascii=False, indent=1) + "\n")
