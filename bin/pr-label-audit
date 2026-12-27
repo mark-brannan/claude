@@ -404,7 +404,10 @@ if [ "$REFRESH" -eq 1 ]; then
   # Selected outside the pipe: a jq failure inside `| while` would exit 0 with
   # zero targets, which reads exactly like "nothing to refresh".
   targets=$(audit -c refresh) || { echo "pr-label-audit: selecting refresh targets failed" >&2; exit 1; }
-  # Read from a here-document, not a pipe: a pipe's subshell is not $$.
+  # Read from a file, not a pipe: a pipe's subshell is not $$. Not an unquoted
+  # here-document either: it would expand `$(...)` in the comment bodies.
+  targets_file=$(mktemp) || { echo "pr-label-audit: mktemp failed" >&2; exit 1; }
+  printf '%s\n' "$targets" > "$targets_file"
   while IFS= read -r target; do
     [ -n "$target" ] || continue
     t_owner=$(printf '%s' "$target" | jq -r '.owner')
@@ -428,7 +431,6 @@ if [ "$REFRESH" -eq 1 ]; then
     # from a sender without write access, and the App's contents are read-only.
     AGENT_BOT_OFF=$$ gh pr comment "$t_number" -R "$t_owner/$t_repo" --body '@mergifyio refresh' >/dev/null || \
       echo "pr-label-audit: could not post the refresh comment on $t_owner/$t_repo#$t_number" >&2
-  done <<EOF
-$targets
-EOF
+  done < "$targets_file"
+  rm -f "$targets_file"
 fi
