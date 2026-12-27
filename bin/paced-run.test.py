@@ -372,7 +372,7 @@ class PacedRunTest(unittest.TestCase):
     def test_a_short_name_is_found_only_as_a_word(self):
         (self.root / "queue" / pr.NAMES).write_text("moonshot\nk-m\n")
         self.assert_kept_local("K-M", "body")
-        for word in ("desk-mat", "k-m2", "zk-m"):
+        for word in ("desk-mat", "k-mail", "zk-m"):
             with self.subTest(word):
                 self.setUp()
                 (self.root / "queue" / pr.NAMES).write_text("moonshot\nk-m\n")
@@ -380,6 +380,13 @@ class PacedRunTest(unittest.TestCase):
                 _, out = self.run_()
                 self.assertNotIn("not pushed", out)
                 self.assertIn("1 pull request", out)
+
+    def test_a_short_name_is_found_as_a_word_of_an_identifier(self):
+        zeta = pr.pattern("zeta")
+        for text in ("ZetaCircuit", "Zeta2", "myZeta", "x2zeta", "zeta_x", "theZETA"):
+            self.assertTrue(zeta.search(text), text)
+        for text in ("zetas", "bezeta", "ZETAS"):
+            self.assertFalse(zeta.search(text), text)
 
     def test_the_read_back_the_check_output_and_the_branch_name_are_looked_at(self):
         for name, word, said in (("read-back", "nothing at all", "body"), ("check output", "nothing refuted", "body"),

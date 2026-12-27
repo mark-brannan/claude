@@ -58,7 +58,7 @@
 #      entry's path, file stem with and without its date, and title, the
 #      queue's folder, and each line of private-names.txt in that folder: any
 #      case, a wrapped one too, and a short one (under SHORT letters and
-#      digits) only where no letter or digit touches it. On a match nothing is pushed and
+#      digits) only as a word, an identifier's words included. On a match nothing is pushed and
 #      the branch stays local. No such file, or an empty one, stops the run.
 #      The commit searched is the commit pushed.
 #   5. records what the entry cost and found (priced-queue ran), done only
@@ -126,7 +126,7 @@ CAPS = ("usd_per_run", "usd_per_day", "usd_per_entry", "every_hours", "minutes_p
 NEEDS_A_HAND = 10
 # What opens a comment's line, dropped before a name wrapped over lines is searched for.
 COMMENT = re.compile(r"^\s*(?:<!--|/-[-!]?|--|//+!?|/\*+|\*+|#+|;+|%+)")
-# A private name of fewer letters and digits than this is found only where no letter or digit touches it.
+# A private name of fewer letters and digits than this is found only as a word (see pattern()).
 SHORT = 6
 DATED = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 # What a work session may not run: anything that publishes. The run's push is the only way out.
@@ -572,14 +572,20 @@ def targets_of(got, wt):
     return out
 
 
+# Where a word starts or ends, an identifier's words too: beside no letter or digit,
+# at a CamelCase hump (lower or digit, then upper), or where letters and digits meet.
+EDGE = r"(?-i:(?<=[a-z0-9])(?=[A-Z]))|(?<=\d)(?=[^\W\d_])|(?<=[^\W\d_])(?=\d)"
+
+
 def pattern(name):
     """A private name as a search: any case, any run of whitespace where it has
-    one (a wrapped name), and a short name only where no letter or digit
-    touches it, so that it is not found inside an ordinary word."""
+    one (a wrapped name), and a short name only as a word, an identifier's
+    words included (ZetaCircuit, Zeta2), so that it is not found inside an
+    ordinary word."""
     words = name.split()
     core = r"\s+".join(map(re.escape, words))
     if sum(c.isalnum() for c in name) < SHORT:
-        core = rf"(?<![^\W_]){core}(?![^\W_])"
+        core = rf"(?:(?<![^\W_])|{EDGE}){core}(?:(?![^\W_])|{EDGE})"
     return re.compile(core, re.IGNORECASE)
 
 
