@@ -775,13 +775,14 @@ type in are untouched.
 | `gh api user`, `gh auth ...`, `gh pr merge` | you: who you are, your credentials and a merge by hand; an agent merges through `prt queue`, as the App |
 | GitHub MCP server | the App, through `bin/github-mcp-headers` |
 | `git push` | you |
-| anything with `AGENT_BOT_OFF=1`, outside a session, or with no `~/.config/secrets/agent-bot.env` | you |
+| one command with `AGENT_BOT_OFF=$$` on it, once you approve it | you |
+| anything outside a session | you |
 
-`bin/gh` is the router. When the secret is there, a failed mint fails the call
-with a `gh-agent:` message; it never falls back to you. A `GH_TOKEN` of yours
-that a session inherited is replaced by the App's. Mergify refuses the App's
-commands (it lacks write access), so `pr-label-audit` posts `@mergifyio`
-comments with `AGENT_BOT_OFF=1`.
+`bin/gh` is the router. No App secret, or a failed mint, fails the call with a
+`gh-agent:` message; it never falls back to you. A `GH_TOKEN` of yours that a
+session inherited is replaced by the App's. Mergify refuses the App's commands
+(it lacks write access), so `pr-label-audit` posts `@mergifyio` comments with
+`AGENT_BOT_OFF=$$`.
 
 Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
 `~/.claude/bin` first on the PATH the Claude app starts sessions with (dotfiles'
@@ -798,9 +799,9 @@ gh-agent --login                                      # the App's login: mark-br
 gh pr view <n> --json author --jq .author.login       # app/mark-brannan-agent on an agent's PR
 ```
 
-Turn it off for one command: `AGENT_BOT_OFF=1 gh ...`. For a whole session:
-`export AGENT_BOT_OFF=1` in the shell that starts `claude`. The App's setup and
-undo: `gh-agent --agent-help`.
+Turn it off for one command: `AGENT_BOT_OFF=$$ gh ...`, which asks you first.
+There is no switch for a whole session. The App's setup and undo:
+`gh-agent --agent-help`.
 
 ## Find the pull requests waiting on you
 

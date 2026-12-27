@@ -7,6 +7,7 @@
 # post as the user: fix the shim. An exception is the user's to add, on that page.
 import concurrent.futures
 import itertools
+import json
 import os
 import re
 import shutil
@@ -24,19 +25,16 @@ SETTINGS = {
     "GH_TOKEN": (None, "", "github_pat_x", "ghp_x", "gho_x"),
     "GITHUB_TOKEN": (None, "ghp_x"),
     "AGENT_BOT_OFF": (None, "0", "1"),
-    "AGENT_BOT_SECRETS": ("there", "missing"),
 }
 # Read by bin/gh, and no choice of identity within a session.
 OTHER = {"PATH", "CLAUDECODE"}
-# The page's "Not built yet" list. A gap that closes fails the test until it leaves both.
-OPEN = {"AGENT_BOT_OFF": "1", "AGENT_BOT_SECRETS": "missing"}
 # The tools that ask to run as the user, for the page's Mergify exception.
 AS_USER = {"pr-label-audit"}
 
 
 def asks_to_run_as_the_user(source):
-    """Whether a file that runs gh has a line, not a comment, that sets AGENT_BOT_OFF to 1."""
-    return bool(re.search(r"^(?!\s*#).*AGENT_BOT_OFF[\"']?[\s=:,\]]+[\"']?1\b", source, re.M)
+    """Whether a file that runs gh has a line, not a comment, that sets AGENT_BOT_OFF to other than 0."""
+    return bool(re.search(r"^(?!\s*#).*AGENT_BOT_OFF[\"']?[\s=:,\]]+[\"']?(?:[1-9$]|f[\"']|str\()", source, re.M)
                 and re.search(r"\bgh\b", source))
 
 
@@ -55,29 +53,30 @@ class Identity(unittest.TestCase):
         shutil.copy(BIN / "gh", self.layer / "gh")
         script(self.layer / "gh-agent", "echo app\n")
         script(sysbin / "gh", "echo user\n")
-        (self.T / "there").write_text("")
         self.env = {"PATH": f"{self.layer}:{sysbin}:/usr/bin:/bin", "HOME": str(self.T), "CLAUDECODE": "1"}
 
     def gh(self, call, given):
         env = {**self.env, **{k: v for k, v in given.items() if v is not None}}
-        env["AGENT_BOT_SECRETS"] = str(self.T / given.get("AGENT_BOT_SECRETS", "there"))
         p = subprocess.run([str(self.layer / "gh"), *call.split()], env=env, capture_output=True, text=True, timeout=30)
         return p.returncode, p.stdout.strip()
 
-    def test_1_2_every_environment_runs_as_the_app_but_the_known_gaps(self):
+    def test_1_2_every_environment_runs_as_the_app(self):
         cases = [(call, dict(zip(SETTINGS, values)))
                  for call in CALLS for values in itertools.product(*SETTINGS.values())]
         with concurrent.futures.ThreadPoolExecutor(8) as pool:
             ran = list(pool.map(lambda c: self.gh(*c), cases))
         for (call, given), (code, who) in zip(cases, ran):
-            gap = any(given[k] == v for k, v in OPEN.items())
-            self.assertEqual((code, who), (0, "user" if gap else "app"), f"gh {call} with {given}")
+            self.assertEqual((code, who), (0, "app"), f"gh {call} with {given}")
 
-    def test_3_no_app_token_fails_the_call(self):
+    def test_3_no_app_token_or_secret_fails_the_call(self):
+        def fails(why):
+            for token, off in itertools.product(SETTINGS["GH_TOKEN"], SETTINGS["AGENT_BOT_OFF"]):
+                code, who = self.gh("pr create", {"GH_TOKEN": token, "AGENT_BOT_OFF": off})
+                self.assertEqual((code != 0, who), (True, ""), f"{why}, {token}, {off}")
         script(self.layer / "gh-agent", "exit 1\n")
-        for token in SETTINGS["GH_TOKEN"]:
-            code, who = self.gh("pr create", {"GH_TOKEN": token})
-            self.assertEqual((code != 0, who), (True, ""), token)
+        fails("no token")
+        shutil.copy(BIN / "gh-agent", self.layer / "gh-agent")  # the real one; HOME holds no secret
+        fails("no secret")
 
     def test_4_every_variable_the_shim_reads_is_tried(self):
         read = set(re.findall(r"environ(?:\.get\(|\[)\s*[\"'](\w+)", (BIN / "gh").read_text()))
@@ -97,6 +96,11 @@ class Identity(unittest.TestCase):
         page = (ROOT / "docs/agent-identity-spec.md").read_text().split("## Exceptions")[1].split("##")[0]
         for tool in AS_USER:
             self.assertIn(f"`{tool}`", page, "listed under Exceptions")
+
+    def test_7_a_command_that_would_run_as_the_user_asks_first(self):
+        ask = json.loads((ROOT / "settings.json").read_text())["permissions"]["ask"]
+        for form in ("", "env ", "export "):
+            self.assertIn(f"Bash({form}AGENT_BOT_OFF=*)", ask)
 
 
 if __name__ == "__main__":
