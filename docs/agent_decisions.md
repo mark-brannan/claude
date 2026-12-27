@@ -1823,3 +1823,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t211821z
 - work-item log: status=, owner=, parent= and driver= inside a text argument are stored with a colon as the line is written, with a note on stderr and exit 0; fold() is unchanged Undo: revert claude#788 ([#788](https://github.com/mark-brannan/claude/pull/788))
+
+### 20261227t212606z
+- back-translate reads a published proof from source text, not what Lean elaborated Undo: build the proof in outside-proof's sandbox ([#790](https://github.com/mark-brannan/claude/pull/790))
