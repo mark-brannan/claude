@@ -403,6 +403,8 @@ def attempt(told, change, a, log):
                 got = bt.read_lean(str(a.root), a.module, theorem)
             except bt.Unread as e:
                 raise Fault(str(e)) from e
+            if got["target"]["kind"] != "theorem":
+                raise Fault(f"THEOREM names `{theorem}`, which is a {got['target']['kind']}; name the file's theorem.")
             contained(got, a.root)
             odd = sorted(set(got["axioms"]) - STANDARD - {"sorryAx"})
             if odd:
