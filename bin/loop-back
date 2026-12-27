@@ -1,0 +1,650 @@
+#!/usr/bin/env python3
+# loop-back -- what a loop's runs find goes back into it: after a run, what the
+# back-translator found worth pulling at becomes new seeds; once a week,
+# everything in red becomes one page on what repeats.
+#
+#   loop-back seeds <loop> [--dry-run] [--model <m>] [--effort <e>]
+#   loop-back week <loop> [--again] [--dry-run] [--model <m>] [--effort <e>]
+#
+# <loop> is a key of config.json `loops`:
+#   record   a key of `records` (bin/statement-record): the Lean repo whose
+#            packages keep bin/back-translate's readings (or its
+#            back_translation folder), the folder of Refuto's runs, the prose
+#            folders bin/prose-check keeps findings beside, and the kept record
+#            of the checks
+#   queue    a key of `queues` (bin/priced-queue): the runs
+#   seeds    the state-repo folder new seeds are written to
+#   dir      the state-repo folder of this tool's own files:
+#              harvested.jsonl  a row a seeds call: the readings it handed over
+#                               and the seeds it wrote
+#              weeks/<date>.md  a weekly page; weeks.jsonl, a row a page
+#   seeds_per_run  the most seeds one call writes
+#   days     how long a page stands before `week` writes the next
+#   refusals_of  the tools whose refusals are the loop's: the first word of a
+#            refusal row's title (lib/refusals.py)
+#
+# seeds  Meant to run after each run. Every reading back-translate kept since
+#        the last call goes, oldest first and as many as limits.loop_back.chars
+#        holds, to one fresh session with no tools, no settings and no repo,
+#        with the titles of the seeds there are. It picks at most seeds_per_run
+#        threads worth pulling at and writes each one's title, line and body.
+#        This script names the file, <date>-<slug>.md, never writes over one,
+#        and writes its "Where it came from" list: each reading by statement,
+#        time and file. A reading handed over is not handed over again, whether
+#        a seed came of it or not; one that did not fit waits for the next call.
+# week   Meant to run daily; writes nothing until the last page is `days` old,
+#        unless --again. Gathers everything in red since the last page:
+#        back-translation flags, prose-check findings of medium or high risk,
+#        Refuto's refutations, findings and searches out of time in every run
+#        started since (the record's refuto_runs) and in the kept record, the
+#        queue's runs and what each found, the loop's refusals and the seeds fed
+#        back. A run, or the folder of runs, that cannot be read is named on the
+#        page, which then says it is not a clean week. The next page tries such a
+#        run once more, whenever it started, so one still going when a page is
+#        written is counted on the next. The table of counts is
+#        this script's. That, and the page before (of an earlier window), go to
+#        one fresh session with no tools, which writes what repeats and what that
+#        says about the approach and about the loop, and proposes changes to a
+#        prompt or a check. Each section gets a fair share of
+#        limits.loop_back.chars; what is cut to fit is named on the page.
+#        Nothing here makes a change: a proposal waits for
+#        a person and a pull request. Nothing in red: the table alone, and no
+#        call. --again writes a new page over the last one's window.
+#
+# Prompts: lib/loop_back.md. A refusal (the API's safety classifier stopping a
+# response) is never reworded or retried. Its request id is printed and logged
+# (lib/refusals.py). A seeds call marks the readings it handed over as refused,
+# so they are never handed over again, by seeds or by week, whose table counts
+# their flags and sends none of them; a week writes its page with the refusal
+# on it, --again does not send that window again, and the next page starts
+# where it ended.
+#
+# The state repo is written to and not committed: whoever calls this commits.
+# Caps: config.json limits.loop_back. Cost: a row a call in the state folder's
+# metrics/headless-runs/loop-back.jsonl.
+#
+# Exit 0 written, or nothing to do; 1 the call failed or its reply could not be
+# used, and nothing is kept; 2 usage; 3 a refusal, new or remembered.
+# LOOP_BACK_CLAUDE names the claude binary (tests). Python stdlib.
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unicodedata
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(os.path.realpath(__file__)).parent
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import atomic  # noqa: E402
+import config  # noqa: E402
+import jsonl  # noqa: E402
+import refusals  # noqa: E402
+import state  # noqa: E402
+import when  # noqa: E402
+
+NAME = "loop-back"
+PROMPT = HERE.parent / "lib" / "loop_back.md"
+# The full id: the bare name `opus` follows the newest Opus, and 5.6 refused work of this kind (bin/prose-check, MODEL).
+MODEL = "claude-opus-5-5"
+# The two REFUSAL ones turn off what Claude Code does by itself after a refusal:
+# another model, another try. No prompt cache: one call, nothing to reread.
+ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
+RED = ("medium", "high")  # prose-check's risks that count as red
+
+
+def tool(name):
+    """A sibling tool of bin/ as a module, so its own reading of its files is the one used here."""
+    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, str(HERE / name)))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+sr, pq = tool("statement-record"), tool("priced-queue")
+bt, pc = sr.bt, sr.pc
+
+
+class Failed(Exception):
+    """No usable answer; the text says why. Nothing is kept."""
+
+
+class Refused(Exception):
+    """The API refused; row is what is logged of it. at is when, for one remembered from an earlier call."""
+
+    def __init__(self, row, at=""):
+        super().__init__(row["request_id"])
+        self.row, self.at = row, at
+
+
+# ------------------------------------------------------------------- the files
+class Loop:
+    """One loop's settings, its folders made absolute."""
+
+    def __init__(self, name):
+        cfg, root = config.get(f"loops.{name}"), state.state_repo()
+        if not root:
+            raise config.ConfigError("no state repo on this machine")
+        try:
+            rec, self.record_name = config.get(f"records.{cfg['record']}"), cfg["record"]
+            self.name, self.root, self.queue = name, Path(root), cfg["queue"]
+            self.seeds, self.dir = self.root / cfg["seeds"], self.root / cfg["dir"]
+            self.most, self.days = int(cfg["seeds_per_run"]), float(cfg["days"])
+            self.tools = tuple(cfg.get("refusals_of") or ())
+            self.repo = Path(os.path.expanduser(rec["repo"]))
+            self.record = self.root / rec["dir"] / "record.json"
+            self.runs = Path(os.path.expanduser(rec["refuto_runs"])) if rec.get("refuto_runs") else None
+            self.prose = [self.root / p for p in rec.get("prose", [])]
+            self.kept = [self.root / rec["back_translation"]] if rec.get("back_translation") else \
+                [where / "back-translation" for _, where, _ in sr.packages(self.repo)]
+        except (KeyError, TypeError, ValueError) as e:
+            raise config.ConfigError(f"loops.{name} or the record it names is not usable: {type(e).__name__}: {e}") from e
+        self.repo_name = sr.repo_name(self.repo) if self.repo.is_dir() else self.repo.name
+
+    def statement(self, target):
+        """The record's name for a back-translate target: <repo>:<Module>:<Name>."""
+        return f"{self.repo_name}:{target}"
+
+    def shown(self, path):
+        """A path as a reader of the state repo finds it."""
+        try:
+            return str(Path(path).relative_to(self.root))
+        except ValueError:
+            return str(path)
+
+
+def stamped_since(ts, t0):
+    try:
+        return when.epoch(ts) >= t0
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
+def readings(loop):
+    """Every back-translate reading with its thinking out loud, oldest first, each with its file and key."""
+    out = []
+    for d in loop.kept:
+        for f in sorted(d.glob("*.jsonl")) if d.is_dir() else ():
+            for r in jsonl.read(f):
+                if isinstance(r, dict) and all(isinstance(r.get(k), str) for k in ("ts", "target", "sha", "aloud")) \
+                        and isinstance(r.get("flags"), list):
+                    out.append({**r, "file": f, "key": f"{f.name}|{r['target']}|{r['ts']}|{r['sha']}"})
+    return sorted(out, key=lambda r: r["ts"])
+
+
+def harvested(loop, outcome=None):
+    """The key of every reading a seeds call has handed over; with outcome, only by calls that ended so."""
+    f = loop.dir / "harvested.jsonl"
+    return {k for r in (jsonl.read(f) if f.exists() else ()) if isinstance(r, dict) and outcome in (None, r.get("outcome"))
+            for k in (r.get("readings") if isinstance(r.get("readings"), list) else ()) if isinstance(k, str)}
+
+
+def seed_titles(loop):
+    """The title of every seed there is, as a listing shows it."""
+    out = []
+    for p in sorted(loop.seeds.iterdir()) if loop.seeds.is_dir() else ():
+        if p.is_file() and p.name != "README.md" and not p.name.startswith("."):
+            try:
+                out.append(pq.title(p.name, p.read_text(encoding="utf-8")))
+            except UnicodeDecodeError:
+                out.append(p.name)
+    return out
+
+
+def prompts():
+    """{"Seeds": ..., "Week": ...} from the one prompt file. Its opening comment is not sent."""
+    told = re.sub(r"\A\s*<!--.*?-->\s*", "", PROMPT.read_text(encoding="utf-8"), flags=re.S)
+    parts = re.split(r"^# (Seeds|Week)\n", told, flags=re.M)
+    got = {k: v.strip() for k, v in zip(parts[1::2], parts[2::2])}
+    if sorted(got) != ["Seeds", "Week"]:
+        raise config.ConfigError(f"{PROMPT} needs a `# Seeds` and a `# Week` section")
+    return got
+
+
+# ------------------------------------------------------------------- the model
+def ask(system, text, a, target):
+    """(the reply, its cost) from a fresh session with no tools. Refused at the
+    first sign of a refusal, with the session stopped; Failed for anything else."""
+    lim, session = config.get("limits.loop_back"), str(uuid.uuid4())
+    cmd = [os.environ.get("LOOP_BACK_CLAUDE", "claude"), "-p", "--session-id", session, "--setting-sources", "",
+           "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1", "--model", a.model,
+           "--effort", a.effort, "--max-budget-usd", str(lim["usd_per_call"]), "--output-format", "stream-json",
+           "--include-partial-messages", "--verbose", "--system-prompt", system]
+    end, seen, request = {}, None, ""
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryFile("w+", encoding="utf-8") as told, \
+            tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
+        told.write(text)
+        told.seek(0)
+        try:
+            p = subprocess.Popen(cmd, stdin=told, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
+                                 errors="replace", cwd=d, env={**os.environ, **ENV})
+        except OSError as e:
+            raise Failed(f"claude did not start: {e}") from e
+        clock = threading.Timer(lim["seconds_per_call"], p.kill)
+        clock.start()
+        try:
+            for e in jsonl.rows(p.stdout):
+                if not isinstance(e, dict):
+                    continue
+                request = str(e.get("request_id") or e.get("requestId") or request)
+                if e.get("type") == "result":
+                    end = e
+                # The id can come an event after the refusal; a second request never gets to start.
+                again = seen and (e.get("event") or {}).get("type") == "message_start"
+                seen = seen or bt.refusal(e)
+                if seen and (request or again or end):
+                    p.kill()
+                    break
+        finally:
+            timed_out = not clock.is_alive()
+            clock.cancel()
+            p.stdout.close()
+            p.wait()
+        err.seek(0)
+        tail = " ".join(err.read().split())[-200:]
+    row = {"ts": when.stamp(), "what": NAME, "model": ",".join(end.get("modelUsage") or [a.model]),
+           "total_cost_usd": end.get("total_cost_usd"), "usage": end.get("usage"), "duration_ms": end.get("duration_ms"),
+           "outcome": "refusal" if seen else end.get("subtype") or ("timeout" if timed_out else f"exit {p.returncode}"), "target": target}
+    if seen:
+        seen = {**seen, "request_id": request or "unknown", "model": seen["model"] or a.model}
+        row.update(request_id=seen["request_id"], category=seen["category"])
+    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{NAME}.jsonl", row)
+    if seen:
+        # These sessions run no hooks and leave no transcript, so hooks/refusal-log.py never sees them.
+        refusals.record(state.state_dir(), session, [{
+            "ts": row["ts"], **seen, "fallback_model": "", "branch": "", "cwd": "", "cut_off": "reply",
+            "cost_usd": row["total_cost_usd"], "agent_id": "", "mode": "headless", "title": f"{NAME} {target}", "item": ""}])
+        raise Refused(seen)
+    reply = str(end.get("result") or "").strip()
+    if end.get("is_error") or not reply:
+        raise Failed(f"no answer from the model: {reply or tail or row['outcome']}"[:300])
+    return reply, end.get("total_cost_usd") or 0.0
+
+
+# ------------------------------------------------------------------- seeds
+def reading_block(loop, n, r):
+    flags = "\n".join(f"- {f.get('kind')}: {f.get('why')}" for f in r["flags"] if isinstance(f, dict)) or "(none)"
+    return (f"# Read-back {n}: {loop.statement(r['target'])}, {r['ts'][:10]}\n\n## The Lean\n{r.get('lean') or '(not kept)'}\n\n"
+            f"## In words\n{r.get('words') or '(not kept)'}\n\n## Out loud\n{r['aloud']}\n\n## Flags\n{flags}")
+
+
+def seed_text(loop, new, chars):
+    """(what the session reads, the readings in it): oldest first while they fit; the rest wait for the next call."""
+    titles = seed_titles(loop)
+    head = "# The seeds there are\n" + ("\n".join(f"- {t}" for t in titles) or "(none)")
+    blocks, taken, used = [], [], len(head)
+    for r in new:
+        block = reading_block(loop, len(taken) + 1, r)
+        if taken and used + len(block) > chars:
+            break
+        blocks.append(pq.clipped(block, max(chars - used, 2000)))
+        taken.append(r)
+        used += len(blocks[-1])
+    return head + "\n\n" + "\n\n".join(blocks), taken
+
+
+def read_seeds(reply, count, most):
+    """([{from, title, line, body}] up to most, the note, how many past most were left out).
+    Failed for a reply that cannot be used."""
+    try:
+        got = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
+        if not isinstance(got["seeds"], list):
+            raise ValueError("seeds is not a list")
+        out = []
+        for s in got["seeds"]:
+            src = s["from"]
+            if not (isinstance(src, list) and src and all(type(n) is int and 1 <= n <= count for n in src)):
+                raise ValueError(f"a seed's from is not a list of read-back numbers from 1 to {count}")
+            title, line, body = (" ".join(s["title"].split()), " ".join(s["line"].split()), s["body"].strip())
+            if not (title and line and body):
+                raise ValueError("a seed has no title, line or body")
+            out.append({"from": sorted(set(src)), "title": title, "line": line, "body": body})
+        note = " ".join(str(got.get("note") or "").split())
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise Failed(f"the reply cannot be used: {type(e).__name__}: {e}") from e
+    return out[:most], note, max(0, len(out) - most)
+
+
+def slug(title):
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    return "-".join(re.findall(r"[a-z0-9]+", plain)[:6]) or "seed"
+
+
+def came_from(loop, r, seed):
+    f, flags = r["file"], len(r["flags"])
+    try:
+        where = f"[{f.name}]({os.path.relpath(f, seed.parent)})" if f.resolve().is_relative_to(loop.root.resolve()) \
+            else f"`{f.relative_to(loop.repo)}` in the {loop.repo_name} checkout"
+    except ValueError:
+        where = f"`{f}`"
+    return (f"- `{loop.statement(r['target'])}`, read back {r['ts']} by {r.get('by') or 'a reader'}, "
+            f"{flags} flag{'s' * (flags != 1)}: the row of that time in {where}")
+
+
+def write_seed(loop, s, taken, a, today):
+    """The new seed's path. A file never takes the place of another."""
+    loop.seeds.mkdir(parents=True, exist_ok=True)
+    stem, n = f"{today}-{slug(s['title'])}", 2
+    while True:
+        path = loop.seeds / (f"{stem}.md" if n == 2 else f"{stem}-{n - 1}.md")
+        came = "\n".join(came_from(loop, taken[i - 1], path) for i in s["from"])
+        text = (f"# {s['title']}\n\n{s['line']}\n\n{s['body']}\n\n## Where it came from\n\n{came}\n\n"
+                f"_An agent's seed: `{NAME}` wrote it on {today} from the read-backs above ({a.model}, {a.effort}). "
+                f"Nothing in it has been checked._\n")
+        try:
+            with open(path, "x", encoding="utf-8") as fh:
+                fh.write(text)
+            return path
+        except FileExistsError:
+            n += 1
+
+
+def ledger(loop, taken, written, outcome, a, usd=0.0, **more):
+    jsonl.append(str(loop.dir / "harvested.jsonl"), {
+        "ts": when.stamp(), "readings": [r["key"] for r in taken], "seeds": [loop.shown(p) for p in written],
+        "outcome": outcome, "by": f"{a.model} {a.effort}", "usd": round(usd, 4), **more})
+
+
+def seeds(loop, a):
+    done = harvested(loop)
+    new = [r for r in readings(loop) if r["key"] not in done]
+    if not new:
+        print(f"No read-back since the last call: no seed. Read in {', '.join(map(loop.shown, loop.kept)) or 'no folder'}.")
+        return 0
+    text, taken = seed_text(loop, new, config.get("limits.loop_back")["chars"])
+    left = len(new) - len(taken)
+    if a.dry_run:
+        print(f"{len(taken)} read-backs would be handed over, {left} left for a later call; nothing sent or written.\n\n{text}")
+        return 0
+    system = prompts()["Seeds"].replace("<most>", str(loop.most))
+    try:
+        reply, usd = ask(system, text, a, f"seeds {loop.name}")
+    except Refused as e:
+        ledger(loop, taken, [], "refused", a, request_id=e.row["request_id"])
+        print(f"## Stopped: the API refused\n\nThe safety classifier stopped the reading of {len(taken)} read-backs "
+              f"(category {e.row['category']}, request `{e.row['request_id']}`). They were not sent again and will not be.")
+        print(f"{NAME}: refused, {e.row['category']}, {e.row['request_id']}", file=sys.stderr)
+        return 3
+    except Failed as e:
+        print(f"{NAME}: {e}; nothing kept, the read-backs wait for the next call", file=sys.stderr)
+        return 1
+    try:
+        picked, note, dropped = read_seeds(reply, len(taken), loop.most)
+    except Failed as e:
+        print(f"{NAME}: {e}; nothing kept, the read-backs wait for the next call", file=sys.stderr)
+        return 1
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    written = [write_seed(loop, s, taken, a, today) for s in picked]
+    ledger(loop, taken, written, "seeded" if written else "none", a, usd, note=note, left_out=dropped)
+    out = [f"## Seeds from {len(taken)} read-back{'s' * (len(taken) != 1)}"]
+    out += [f"- [{s['title']}]({loop.shown(p)}): {s['line']}" for s, p in zip(picked, written)] or ["No thread was worth a seed."]
+    out += [x for x in (note, f"{dropped} more past the cap of {loop.most} were left out." if dropped else "",
+                        f"{left} newer read-backs did not fit and wait for the next call." if left else "") if x]
+    out.append(f"<sub>🤖 {a.model} {a.effort} · ${usd:.2f}</sub>")
+    print("\n\n".join(out))
+    return 0
+
+
+# ------------------------------------------------------------------- the week
+def gathered(loop, since, now, carried=()):
+    """Everything in red since the epoch since, by kind. A flag of a reading the API refused to a seeds call is
+    held: counted, never sent again. carried: the Refuto runs the page before could not read."""
+    red = {"flags": [], "prose": [], "refuto": [], "runs": [], "refusals": [], "seeds": []}
+    held = harvested(loop, "refused")
+    for r in readings(loop):
+        if stamped_since(r["ts"], since):
+            red["flags"] += [{"statement": loop.statement(r["target"]), "ts": r["ts"], "kind": f.get("kind"), "why": f.get("why"),
+                              "held": r["key"] in held}
+                             for f in r["flags"] if isinstance(f, dict)]
+    for d in loop.prose:
+        for p in sorted(d.iterdir()) if d.is_dir() else ():
+            if not p.is_file() or p.name == "README.md" or p.name.startswith("."):
+                continue
+            for f in pc.findings(pc.kept(p, None)[0]):
+                if f["risk"] in RED and stamped_since(f["ts"], since):
+                    red["prose"].append({"text": loop.shown(p), "title": f["title"], "ts": f["ts"], "risk": f["risk"],
+                                         "answers": [{"question": f["questions"].get(k, k), "answer": x["answer"], "why": x["why"]}
+                                                     for k, x in f["answers"].items() if x["answer"] != "no"]})
+    try:
+        record = json.loads(loop.record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    statements = [s for s in (record.get("statements") or [] if isinstance(record, dict) else []) if isinstance(s, dict)]
+    named = {s.get("name"): s.get("id") for s in statements if s.get("name") and s.get("id")}
+    found, red["unread"], red["no_runs"] = refuto_runs(loop, since, carried)
+    # The runs come already chosen, a carried one from before since; the record's copies are held to since here.
+    found += [(s.get("id"), c) for s in statements for c in s.get("checks") or []
+              if c.get("check") == "refuto" and stamped_since(c.get("ts"), since)]
+    by_constant = {r["target"].rpartition(":")[2]: loop.statement(r["target"]) for r in readings(loop)}
+    seen = set()
+    for name, c in found:
+        sid = named.get(name) or by_constant.get(name) or (name if ":" in str(name) else loop.statement(name))
+        if (c.get("flags") or c.get("incomplete")) and (sid, c["ts"]) not in seen:
+            seen.add((sid, c["ts"]))
+            red["refuto"].append({"statement": sid, "ts": c["ts"], "result": c.get("result"),
+                                  "flags": [f"{f.get('kind')}: {f.get('why')}" for f in c.get("flags") or []]})
+    try:
+        runs = pq.Queue(loop.queue).runs()
+    except (config.ConfigError, pq.Unranked):
+        runs = {}
+    red["runs"] = sorted(({"entry": k, "ts": r["ts"], "usd": r.get("usd"), "found": r.get("found"), "done": bool(r.get("done"))}
+                          for k, rows in runs.items() for r in rows if stamped_since(r.get("ts"), since)), key=lambda r: r["ts"])
+    red["refusals"] = [{"ts": r.get("ts"), "title": r.get("title"), "category": r.get("category"), "request_id": r.get("request_id"),
+                        "model": r.get("model")}
+                       for r in refusals.recent(state.state_dir(), now - since, now) if str(r.get("title") or "").split(" ")[0] in loop.tools]
+    f = loop.dir / "harvested.jsonl"
+    red["seeds"] = [s for r in (jsonl.read(f) if f.exists() else ()) if isinstance(r, dict) and stamped_since(r.get("ts"), since)
+                    for s in r.get("seeds") or []]
+    return red
+
+
+def refuto_runs(loop, since, carried=()):
+    """([(theorem, what it found)] of every Refuto run started since the epoch since or named in carried,
+    {run: why it could not be read}, why no run could be, or ""). The record holds only the newest run a package,
+    and only once statement-record has run, so the runs themselves are read; one that cannot be read is said,
+    never taken as clean."""
+    if not loop.runs:
+        return [], {}, f"records.{loop.record_name} names no refuto_runs folder"
+    if not loop.runs.is_dir():
+        return [], {}, f"the folder of runs, {loop.runs}, is not there"
+    found, unread = [], {}
+    for d in sorted(loop.runs.iterdir()):
+        if not d.is_dir():
+            continue
+        try:
+            started = json.loads((d / "run-info.json").read_text(encoding="utf-8"))["started"]
+            when.epoch(started)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            if d.name in carried or d.stat().st_mtime >= since:
+                unread[d.name] = f"no start time ({type(e).__name__})"
+            continue
+        if d.name not in carried and not stamped_since(started, since):
+            continue
+        try:
+            got = sr.refuto_report(started, json.loads((d / "report.json").read_text(encoding="utf-8")))
+        except FileNotFoundError:
+            unread[d.name] = "no report yet, still running or stopped"
+            continue
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+            unread[d.name] = f"its report cannot be read ({type(e).__name__})"
+            continue
+        found += sorted(got.items())
+    for name in unread.keys() & set(carried):
+        unread[name] += " (named on the page before too; not looked at again)"
+    return found, unread, ""
+
+
+def counts(red):
+    out = {"read-back flags": len(red["flags"]), "prose-check findings, medium or high": len(red["prose"])}
+    out["Refuto: refuted, found something, ran out of time"] = [
+        sum(r["result"] == "refuted" for r in red["refuto"]),
+        sum(bool(r["flags"]) and r["result"] != "refuted" for r in red["refuto"]),
+        sum(not r["flags"] for r in red["refuto"])]
+    out["Refuto runs that could not be read"] = "all" if red["no_runs"] else len(red["unread"])
+    out["runs, and those done"] = [len(red["runs"]), sum(r["done"] for r in red["runs"])]
+    out["API refusals"] = len(red["refusals"])
+    out["seeds fed back"] = len(red["seeds"])
+    return out
+
+
+def table(since_day, c):
+    rows = [f"| {k[0].upper()}{k[1:]} | {', '.join(map(str, v)) if isinstance(v, list) else v} |" for k, v in c.items()]
+    return "\n".join([f"| Since {since_day} | Count |", "| -- | -- |", *rows])
+
+
+def fitted(parts, chars):
+    """(each part cut to a fair share of chars, {title: characters cut}). The shortest are served first and
+    keep all of theirs; what they leave goes to the longer ones, so one large part cannot push the others out."""
+    room, left, out, cut = chars, len(parts), {}, {}
+    for title, body in sorted(parts, key=lambda p: len(p[1])):
+        share = room // left
+        out[title] = pq.clipped(body, share)
+        if len(body) > share:
+            cut[title] = len(body) - share
+        room, left = room - min(len(body), share), left - 1
+    return [out[t] for t, _ in parts], cut
+
+
+def unread_note(red):
+    """What of Refuto could not be read, said so that a short count is never read as a clean week; "" when all was."""
+    if not (red["no_runs"] or red["unread"]):
+        return ""
+    what = red["no_runs"] or f"{len(red['unread'])} Refuto run{'s' * (len(red['unread']) != 1)} could not be read: " + \
+        "; ".join(f"{run}: {why}" for run, why in red["unread"].items())
+    return (f"Refuto's runs could not be read, so its counts above may be short and this is not a clean week: {what}."
+            if red["no_runs"] else f"{what}. So Refuto's counts above may be short, and this is not a clean week.")
+
+
+def week_text(red, last_page, chars):
+    """(what the session reads, {section: characters cut to fit})."""
+    def lines(kind, fmt):
+        return "\n".join(fmt(x) for x in red[kind] if not (isinstance(x, dict) and x.get("held"))) or "(none)"
+    held = sum(bool(x.get("held")) for x in red["flags"])
+    parts = [
+        "# Read-back flags\n" + lines("flags", lambda x: f"- {x['statement']} ({x['ts'][:10]}), {x['kind']}: {x['why']}")
+        + (f"\n({held} more, of read-backs the API refused, are counted and not sent)" if held else ""),
+        "# Prose-check findings, medium or high risk\n" + lines("prose", lambda x: f"- {x['title']} ({x['text']}, {x['ts'][:10]}), risk {x['risk']}: "
+                                                                + "; ".join(f"{a['question']} {a['answer']}: {a['why']}" for a in x["answers"])),
+        "# Refuto, the mechanical search\n" + lines("refuto", lambda x: f"- {x['statement']} ({x['ts'][:10]}): {x['result']}"
+                                                   + "".join(f"; {f}" for f in x["flags"][:3]))
+        + (f"\n({unread_note(red)})" if unread_note(red) else ""),
+        "# Runs and what each found\n" + lines("runs", lambda x: f"- {x['entry']} ({x['ts'][:10]}, ${x['usd'] or 0:.2f}"
+                                               + (", done" if x["done"] else "") + f"): {x['found']}"),
+        "# Refusals by the API's safety classifier\n" + lines("refusals", lambda x: f"- {x['ts']}: {x['title']}, category {x['category']}"),
+        "# Seeds fed back\n" + lines("seeds", lambda x: f"- {x}"),
+    ] + (["# The page before this one\n" + last_page] if last_page else [])
+    fit, cut = fitted([(p.split("\n", 1)[0][2:], p) for p in parts], chars - 2 * len(parts))
+    return "\n\n".join(fit), cut
+
+
+def weeks(loop):
+    f = loop.dir / "weeks.jsonl"
+    return [r for r in (jsonl.read(f) if f.exists() else ()) if isinstance(r, dict) and isinstance(r.get("ts"), str)
+            and isinstance(r.get("since"), str) and isinstance(r.get("page"), str)]
+
+
+def page_path(loop, today):
+    d, n = loop.dir / "weeks", 2
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / f"{today}.md"
+    while path.exists():
+        path, n = d / f"{today}-{n}.md", n + 1
+    return path
+
+
+def week(loop, a):
+    now, rows = time.time(), weeks(loop)
+    last = rows[-1] if rows else None
+    if last and not a.again:
+        until = when.epoch(last["ts"]) + loop.days * 86400
+        if now < until:
+            print(f"The page of {last['ts'][:10]} stands until {when.stamp(until)[:10]}: {last['page']}.")
+            return 0
+    if last and a.again and last.get("outcome") == "refused":
+        print(f"{NAME}: the API refused the reading of this window on {last['ts'][:10]}, request {last.get('request_id')}; "
+              "not sent again. The next page starts where that one ended.", file=sys.stderr)
+        return 3
+    since = when.epoch(last["since"] if a.again else last["ts"]) if last else now - loop.days * 86400
+    # --again rewrites the last page's window, so the page before it is the newest of another window.
+    before = next((r for r in reversed(rows) if r["since"] != last["since"]), None) if last and a.again else last
+    carried = (before.get("unread") or []) if before else []
+    red, today = gathered(loop, since, now, carried), time.strftime("%Y-%m-%d", time.gmtime(now))
+    c = counts(red)
+    try:
+        last_page = (loop.root / before["page"]).read_text(encoding="utf-8") if before else ""
+    except OSError:
+        last_page = ""
+    text, cut = week_text(red, last_page, config.get("limits.loop_back")["chars"])
+    head = [f"# In red: {when.stamp(since)[:10]} to {today}",
+            f"Everything in the {loop.name} loop that went wrong since the last page, and what repeats. `{NAME} week` wrote it, "
+            "and it changes nothing: a change it proposes to a prompt or a check waits for a person and a pull request.",
+            table(when.stamp(since)[:10], c)]
+    blind = unread_note(red)
+    if blind:
+        head.append(blind)
+    if cut:
+        head.append("Cut to fit limits.loop_back.chars, so the reading below did not see all of it: "
+                    + "; ".join(f"{t}, {n} characters" for t, n in cut.items()) + ".")
+    if a.dry_run:
+        print("\n\n".join(head + ["Nothing sent or written. What would be sent:", text]))
+        return 0
+    usd, outcome, extra = 0.0, "written", {}
+    sendable = any(v for k, v in red.items() if k not in ("flags", "unread", "no_runs")) or any(not f["held"] for f in red["flags"])
+    if not sendable:
+        body, outcome = ("Nothing in red was read" if blind else "Nothing in red") + f" since {when.stamp(since)[:10]}" + (
+            ", but flags of read-backs the API refused: counted above, not sent." if red["flags"] else "."), "empty"
+    else:
+        try:
+            reply, usd = ask(prompts()["Week"], text, a, f"week {loop.name}")
+            body = re.sub(r"^# ", "## ", reply, flags=re.M)
+        except Refused as e:
+            body, outcome, extra = (f"The API's safety classifier refused this page's reading (category {e.row['category']}, "
+                                    f"request `{e.row['request_id']}`). It was not asked again; the table stands alone."), \
+                "refused", {"request_id": e.row["request_id"]}
+        except Failed as e:
+            print(f"{NAME}: {e}; no page written", file=sys.stderr)
+            return 1
+    path = page_path(loop, today)
+    page = "\n\n".join(head + [body, f"<sub>🤖 {a.model} {a.effort} · {today} · ${usd:.2f}</sub>"]) + "\n"
+    atomic.write(path, page)
+    jsonl.append(str(loop.dir / "weeks.jsonl"), {"ts": when.stamp(now), "since": when.stamp(since), "page": loop.shown(path),
+                                                 "outcome": outcome, "by": f"{a.model} {a.effort}", "usd": round(usd, 4),
+                                                 "counts": c, "cut": cut,
+                                                 # what the next page tries once more; one already tried twice is let go
+                                                 "unread": [run for run in red["unread"] if run not in carried], **extra})
+    print(page, end="")
+    return 3 if outcome == "refused" else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="Feed what a loop's runs find back into it: new seeds, and a weekly page.")
+    ap.add_argument("command", choices=("seeds", "week"))
+    ap.add_argument("loop", help="a key of config.json loops")
+    ap.add_argument("--again", action="store_true", help="week: write a page though the last one still stands")
+    ap.add_argument("--dry-run", action="store_true", help="print what would be sent; send nothing, write nothing")
+    ap.add_argument("--model", default=MODEL)
+    ap.add_argument("--effort", default="high")
+    a = ap.parse_args(argv)
+    if a.again and a.command != "week":
+        ap.error("--again goes with week")
+    try:
+        loop = Loop(a.loop)
+    except config.ConfigError as e:
+        ap.error(str(e))
+    return seeds(loop, a) if a.command == "seeds" else week(loop, a)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except config.ConfigError as e:
+        sys.exit(f"{NAME}: {e}")
