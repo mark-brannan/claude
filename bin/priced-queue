@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+# priced-queue -- what an agent should work on next, in order, each entry with
+# its estimated cost, beside the share of the plan week that pays for it.
+#
+#   priced-queue show <queue> [--json]     the queue as it stands; no model
+#   priced-queue rank <queue> [--again]    order and price it, then show it
+#                [--model <m>] [--effort <e>]
+#   priced-queue ran <queue> <entry> --usd <dollars> --found <text> [--done]
+#                                          record a run; --done takes the entry out
+#
+# <queue> is a key of config.json `queues`; its paths are inside the state repo:
+#   entries  folders. Every text file in one is an entry, in any shape, named by
+#            its path; dropping a file in adds it. README.md is not one.
+#   dir      queue.json   the last ranking, whole; `rank` alone writes it
+#            runs.jsonl   a row a run, only added
+#            prices.json  what one unit of work costs: {unit: {what, usd, guess, from, minutes?}}
+#            refused.json the last ranking the API refused, until one succeeds
+# The share is config.json `plan.shares.<queue>`, a percent of `plan.week_usd`.
+#
+# rank hands every entry and its past runs to one fresh headless session with no
+# tools, no settings and no repo, so nothing an entry says can act. The model
+# picks the order, the next run and how many units of which price it uses; the
+# dollars are this script's sum. Prompt: lib/priced_queue.md. Nothing changed
+# since the last ranking: it is shown again, for nothing, unless --again.
+#
+# A refusal (the API's safety classifier stopping a response) is never retried or
+# reworded: its request id is printed, shown with the queue and logged where
+# bin/refusal-digest reads, the old ranking stands, and the same text is not sent
+# again, --again or not. Sending it again is a person's choice: delete
+# refused.json. The old ranking also stands when the reply cannot be used.
+#
+# Caps: config.json limits.priced_queue. Cost: a row a call in the state folder's
+# metrics/headless-runs/priced-queue.jsonl.
+#
+# Exit 0 shown, ranked or recorded; 1 not ranked, with why; 2 usage; 3 refused.
+# PRICED_QUEUE_CLAUDE names the claude binary (tests). Python stdlib only.
+import argparse
+import hashlib
+import json
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import atomic  # noqa: E402
+import config  # noqa: E402
+import jsonl  # noqa: E402
+import refusals  # noqa: E402
+import state  # noqa: E402
+import when  # noqa: E402
+
+NAME = "priced-queue"
+PROMPT = Path(__file__).resolve().parent.parent / "lib" / "priced_queue.md"
+# Both turn off what Claude Code does by itself after a refusal: another model, another try.
+ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
+KINDS = ("breadth", "depth")
+
+
+class Unranked(Exception):
+    """No new ranking; the text says why."""
+
+
+class Refused(Unranked):
+    def __init__(self, request, at=""):
+        super().__init__(f"the API refused{f' this same text on {at[:10]}' if at else ''}, request {request}; not asked again")
+        self.request = request
+
+
+# ------------------------------------------------------------------- the files
+class Queue:
+    def __init__(self, name):
+        self.name, root = name, state.state_repo()
+        cfg = config.get(f"queues.{name}")
+        if not isinstance(cfg, dict):
+            raise config.ConfigError(f"config.json has no queue {name}")
+        if not root:
+            raise config.ConfigError("no state repo on this machine")
+        self.root, self.dir = Path(root), Path(root) / cfg["dir"]
+        self.folders = [self.root / d for d in cfg["entries"]]
+        percent = config.get(f"plan.shares.{name}")
+        week = config.get("plan.week_usd") * percent / 100
+        self.share = {"percent": percent, "week_usd": round(week, 2), "day_usd": round(week / 7, 2)}
+
+    def runs(self):
+        """{entry: its rows, oldest first}"""
+        out, file = {}, self.dir / "runs.jsonl"
+        for r in jsonl.read(file) if file.exists() else ():
+            if isinstance(r, dict) and r.get("entry"):
+                out.setdefault(r["entry"], []).append(r)
+        return out
+
+    def entries(self):
+        """{entry: its text} for every one not done, by path."""
+        runs, out = self.runs(), {}
+        for d in self.folders:
+            if not d.is_dir():
+                raise Unranked(f"no folder {d}")
+            for p in sorted(d.iterdir()):
+                key = str(p.relative_to(self.root))
+                if p.is_file() and p.name != "README.md" and not p.name.startswith(".") \
+                        and not any(r.get("done") for r in runs.get(key, ())):
+                    try:
+                        out[key] = p.read_text(encoding="utf-8")
+                    except UnicodeDecodeError:
+                        out[key] = f"(not text: a {p.suffix or 'nameless'} file, not read)"
+        return out
+
+    def prices(self):
+        """{unit: {what, usd, guess, from[, minutes]}}; Unranked for a file that is not that."""
+        try:
+            got = json.loads((self.dir / "prices.json").read_text(encoding="utf-8"))
+            for k, p in got.items():
+                if not (isinstance(p, dict) and isinstance(p.get("what"), str) and isinstance(p.get("from"), str)
+                        and isinstance(p.get("guess"), bool) and type(p.get("usd")) in (int, float)
+                        and type(p.get("minutes") or 0) in (int, float)):
+                    raise ValueError(f"unit {k!r} needs what, usd, guess and from (minutes optional)")
+            return got
+        except (OSError, ValueError, AttributeError) as e:
+            raise Unranked(f"no usable prices.json: {e}") from e
+
+    def read(self, name):
+        file = self.dir / name
+        return json.loads(file.read_text(encoding="utf-8")) if file.exists() else {}
+
+
+def title(key, text):
+    m = re.search(r"^#\s+(.+)$", text, re.M)
+    return m[1].strip() if m else Path(key).name
+
+
+# ----------------------------------------------------------------- the ranking
+def handed(q, entries, prices, chars):
+    """What the session reads: the prices, then each entry under a number."""
+    runs = q.runs()
+    out = ["# What a unit of work costs"] + [
+        f"- `{k}`: {p['what']}. ${p['usd']:.2f}{', ' + str(p['minutes']) + ' min of checks' if p.get('minutes') else ''}. "
+        f"{'A guess' if p['guess'] else 'Measured'}: {p['from']}" for k, p in prices.items()]
+    for n, (key, text) in enumerate(entries.items(), 1):
+        cut = f"\n(cut here: {len(text) - chars} more characters)" if len(text) > chars else ""
+        past = [f"- {r['ts'][:10]}, ${r['usd']:.2f}: {r['found']}" for r in runs.get(key, ())]
+        out.append(f"\n# Entry {n}: {key}\n\n{text[:chars]}{cut}\n\n## Runs so far on entry {n}\n" + ("\n".join(past) or "(none)"))
+    return "\n".join(out)
+
+
+def refusal(events):
+    """The first refusal in a session's stream, as lib/refusals.py logs one; None for none."""
+    for i, e in enumerate(events):
+        m = e.get("message") if isinstance(e.get("message"), dict) else {}
+        said = next((x for x in (m, e) if x.get("stop_reason") == "refusal"), None)
+        if said is None and not str(e.get("subtype") or "").startswith("model_refusal"):
+            continue
+        ids = [x.get("request_id") or x.get("requestId") for x in [e, *events[i:], *events[:i]]]
+        return {"request_id": next(filter(None, ids), "unknown"), "form": "stopped" if said else "fallback",
+                "category": str(((said or {}).get("stop_details") or {}).get("category") or e.get("api_refusal_category")
+                                or e.get("apiRefusalCategory") or "unknown"),
+                "model": str(m.get("model") or e.get("original_model") or e.get("originalModel") or "")}
+    return None
+
+
+def ask(text, model, effort):
+    """The reply of a fresh session with no tools, and its cost."""
+    lim, session = config.get("limits.priced_queue"), str(uuid.uuid4())
+    cmd = [os.environ.get("PRICED_QUEUE_CLAUDE", "claude"), "-p", "--session-id", session, "--setting-sources", "", "--strict-mcp-config",
+           "--no-session-persistence", "--tools", "", "--max-turns", "1", "--model", model, "--effort", effort,
+           "--max-budget-usd", str(lim["usd_per_call"]), "--output-format", "stream-json", "--verbose",
+           "--system-prompt", PROMPT.read_text(encoding="utf-8")]
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            p = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               cwd=d, timeout=lim["seconds_per_call"], env={**os.environ, **ENV})
+            out, how = p.stdout, f"exit {p.returncode}"
+            said = " ".join(p.stderr.split())[-200:]
+        except OSError as e:
+            raise Unranked(f"claude did not start: {e}") from e
+        except subprocess.TimeoutExpired as e:
+            out = e.stdout or b""  # bytes even under text=True
+            out, how, said = out if isinstance(out, str) else out.decode("utf-8", "replace"), "timeout", ""
+    events = [e for e in jsonl.rows(out.splitlines()) if isinstance(e, dict)]
+    end = next((e for e in reversed(events) if e.get("type") == "result"), {})
+    row = {"ts": when.stamp(), "what": NAME, "model": ",".join(end.get("modelUsage") or [model]),
+           "total_cost_usd": end.get("total_cost_usd"), "usage": end.get("usage"), "duration_ms": end.get("duration_ms"),
+           "outcome": end.get("subtype") or how}
+    no = refusal(events)
+    if no:
+        row.update(outcome="refusal", request_id=no["request_id"], category=no["category"])
+    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{NAME}.jsonl", row)
+    if no:  # logged here because the session runs no hooks
+        refusals.record(state.state_dir(), session, [{
+            "ts": row["ts"], **no, "model": no["model"] or model, "fallback_model": "", "cost_usd": row["total_cost_usd"],
+            "cut_off": "reply", "agent_id": "", "mode": "headless", "title": NAME, "item": "", "branch": "", "cwd": ""}])
+        raise Refused(no["request_id"])
+    reply = str(end.get("result") or "").strip()
+    if end.get("is_error") or not reply:
+        raise Unranked(f"no answer from the model: {reply or said or row['outcome']}"[:300])
+    return reply, end.get("total_cost_usd") or 0.0
+
+
+def read_reply(reply, keys, prices):
+    """(the model's order as [(entry, item)], its note); Unranked for a reply
+    that leaves an entry out, repeats one or uses a price that is not there."""
+    try:
+        got = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
+        order = [(int(x["n"]), x) for x in got["order"]]
+        if sorted(n for n, _ in order) != list(range(1, len(keys) + 1)):
+            raise ValueError(f"it ordered entries {[n for n, _ in order]} of 1 to {len(keys)}")
+        for n, x in order:
+            if x["kind"] not in KINDS or not all(isinstance(x[k], str) and x[k].strip() for k in ("run", "why")):
+                raise ValueError(f"entry {n} has no usable kind, run or why")
+            if not x["uses"] or not all(k in prices and type(c) is int and c > 0 for k, c in x["uses"].items()):
+                raise ValueError(f"entry {n} uses {x['uses']}")
+            if not isinstance(x["reads"], list):
+                raise ValueError(f"entry {n} has no list of what to read")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise Unranked(f"the reply cannot be used: {type(e).__name__}: {e}") from e
+    return [(keys[n - 1], x) for n, x in order], str(got.get("note") or "")
+
+
+def priced(uses, prices):
+    """An entry's dollars, how much of them rests on a guess, and its minutes of checks."""
+    rows = [(prices[k], n) for k, n in uses.items()]
+    return {"usd": round(sum(p["usd"] * n for p, n in rows), 2),
+            "guessed_usd": round(sum(p["usd"] * n for p, n in rows if p["guess"]), 2),
+            "minutes": round(sum((p.get("minutes") or 0) * n for p, n in rows), 1)}
+
+
+def rank(q, a):
+    entries, prices = q.entries(), q.prices()
+    if not entries:
+        raise Unranked("nothing is open")
+    text = handed(q, entries, prices, config.get("limits.priced_queue.entry_chars"))
+    sha = hashlib.sha256((PROMPT.read_text(encoding="utf-8") + text).encode()).hexdigest()[:16]
+    no = q.read("refused.json")
+    if no.get("sha") == sha:
+        raise Refused(no["request_id"], no["ts"])
+    last = q.read("queue.json")
+    if last.get("sha") == sha and last.get("by") == f"{a.model} {a.effort}" and not a.again:
+        return
+    try:
+        reply, usd = ask(text, a.model, a.effort)
+    except Refused as e:
+        atomic.write(q.dir / "refused.json", json.dumps({"ts": when.stamp(), "request_id": e.request, "sha": sha}) + "\n")
+        raise
+    order, note = read_reply(reply, list(entries), prices)
+    rows = [{"entry": key, "title": title(key, entries[key]), "kind": x["kind"], "run": x["run"].strip(),
+             "reads": [str(r) for r in x["reads"]], "uses": x["uses"], **priced(x["uses"], prices), "why": x["why"].strip()}
+            for key, x in order]
+    atomic.write(q.dir / "queue.json", json.dumps(
+        {"ranked": when.stamp(), "by": f"{a.model} {a.effort}", "usd": round(usd, 4), "sha": sha, "note": note, "entries": rows},
+        indent=1, ensure_ascii=False) + "\n")
+    (q.dir / "refused.json").unlink(missing_ok=True)
+
+
+# ------------------------------------------------------------------- the queue
+def standing(q):
+    """The queue now: the last ranking less what is done, what came since, the share."""
+    last, no, open_, runs = q.read("queue.json"), q.read("refused.json"), q.entries(), q.runs()
+    rows = [{**e, "runs": len(runs.get(e["entry"], ())), "spent_usd": round(sum(r["usd"] for r in runs.get(e["entry"], ())), 2)}
+            for e in last.get("entries", []) if e["entry"] in open_]
+    ranked = {e["entry"] for e in rows}
+    return {"queue": q.name, "share": q.share, "ranked": last.get("ranked"), "by": last.get("by"), "note": last.get("note", ""),
+            "refused": {k: no[k] for k in ("ts", "request_id")} if no else None,
+            **{k: round(sum(e[k] for e in rows), 2) for k in ("usd", "guessed_usd", "minutes")}, "entries": rows,
+            "unranked": [{"entry": k, "title": title(k, t)} for k, t in open_.items() if k not in ranked]}
+
+
+def shown(s):
+    share, total, day = s["share"], 0.0, 0
+    out = [f"{s['queue']} · " + (f"ranked {s['ranked'][:16].replace('T', ' ')}Z by {s['by']}" if s["ranked"] else "not ranked yet"), ""]
+    if s["refused"]:
+        out += [f"The API refused the last ranking, {s['refused']['ts'][:16].replace('T', ' ')}Z, request {s['refused']['request_id']}.", ""]
+    if s["note"]:
+        out += [s["note"], ""]
+    for n, e in enumerate(s["entries"], 1):
+        total += e["usd"]
+        day += total <= share["day_usd"]
+        past = f" · {e['runs']} run{'s' * (e['runs'] != 1)} so far, ${e['spent_usd']:.2f}" if e["runs"] else ""
+        out += [f"{n:>2}  ${e['usd']:>6.2f}  {e['title']}",
+                f"             {e['kind']}{past} · {', '.join(f'{c} {k}' for k, c in e['uses'].items())}",
+                f"             {e['run']}", f"             Why here: {e['why']}", ""]
+    out += [f" -  not ranked yet: {e['title']} ({e['entry']})" for e in s["unranked"]] + [""] * bool(s["unranked"])
+    if s["entries"]:
+        out.append(f"One run of each: ${s['usd']:.2f}, ${s['guessed_usd']:.2f} of it resting on guessed prices, and {s['minutes']:g} min of checks")
+    out.append(f"The share: {share['percent']:g}% of the week, ${share['week_usd']:.2f}; an even day is ${share['day_usd']:.2f}"
+               + (f", which covers the first {day} of {len(s['entries'])}" if s["entries"] else ""))
+    return "\n".join(out)
+
+
+def dollars(text):
+    v = float(text)
+    if not math.isfinite(v) or v < 0:
+        raise ValueError(text)
+    return v
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="What to work on next, in order and priced, beside its share of the week.")
+    sub = ap.add_subparsers(dest="do", required=True)
+    cmds = {n: sub.add_parser(n, help=h) for n, h in (
+        ("show", "the queue as it stands"), ("rank", "order and price it"), ("ran", "record a run"))}
+    for p in cmds.values():
+        p.add_argument("queue")
+    cmds["show"].add_argument("--json", action="store_true")
+    cmds["rank"].add_argument("--again", action="store_true", help="rank though nothing changed")
+    cmds["rank"].add_argument("--model", default="opus")
+    cmds["rank"].add_argument("--effort", default="high")
+    cmds["ran"].add_argument("entry")
+    cmds["ran"].add_argument("--usd", type=dollars, required=True)
+    cmds["ran"].add_argument("--found", required=True, help="what it found, in a sentence the next ranking reads")
+    cmds["ran"].add_argument("--done", action="store_true", help="nothing is left to do on it")
+    a = ap.parse_args(argv)
+    try:
+        q = Queue(a.queue)
+    except config.ConfigError as e:
+        ap.error(str(e))
+    code = 0
+    try:
+        if a.do == "ran":
+            if a.entry not in q.entries():
+                ap.error(f"no open entry {a.entry}")
+            jsonl.append(str(q.dir / "runs.jsonl"), {"ts": when.stamp(), "entry": a.entry, "usd": a.usd,
+                                                    "found": " ".join(a.found.split()), "done": a.done})
+            return 0
+        if a.do == "rank":
+            try:
+                rank(q, a)
+            except Unranked as e:
+                print(f"{NAME}: not ranked: {e}", file=sys.stderr)
+                code = 3 if isinstance(e, Refused) else 1
+        s = standing(q)
+    except Unranked as e:
+        print(f"{NAME}: {e}", file=sys.stderr)
+        return 1
+    print(json.dumps(s, indent=1, ensure_ascii=False) if a.do == "show" and a.json else shown(s))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
