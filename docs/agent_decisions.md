@@ -1859,3 +1859,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t233331z
 - work-item reports a click card for a missing link or estimate only, not why you / why this; an estimate is read as the Backlog page reads it. Undo: revert claude#805. ([#805](https://github.com/mark-brannan/claude/pull/805))
+
+### 20261227t233450z
+- apply-edits keeps its reach, a clone at ~/<name>; the curia skill says so Undo: take its root from config.state_repo_dirs ([#795](https://github.com/mark-brannan/claude/pull/795))
