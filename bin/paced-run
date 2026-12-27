@@ -42,9 +42,10 @@
 #      goes beside the entry. Before the push, what would go public (title, body,
 #      branch, file names, every commit's message and added lines) is searched
 #      for the entry's path, file stem and title, the queue's folder, and each
-#      line of private-names.txt in that folder (exact strings). On a match
-#      nothing is pushed and the branch stays local. No such file, or an empty
-#      one, stops the run.
+#      line of private-names.txt in that folder (exact strings, case and all;
+#      a wrapped one too). On a match nothing is pushed and the branch stays
+#      local. No such file, or an empty one, stops the run. The commit searched
+#      is the commit pushed; a HEAD off the branch pushes nothing.
 #   5. records what the entry cost and found (priced-queue ran)
 #
 # A refusal (the API's safety classifier) of a session is logged with its
@@ -103,6 +104,8 @@ KINDS = ("breadth", "depth", "unranked", "rank")
 CAPS = ("usd_per_run", "usd_per_day", "usd_per_entry", "every_hours", "minutes_per_run", "seconds_per_entry",
         "seconds_per_check")
 NEEDS_A_HAND = 10
+# What opens a comment's line, dropped before a name wrapped over lines is searched for.
+COMMENT = re.compile(r"^\s*(?:<!--|/-[-!]?|--|//+!?|/\*+|\*+|#+|;+|%+)")
 
 
 class Stop(Exception):
@@ -394,18 +397,30 @@ def targets_of(got, wt):
     return out
 
 
-def leaks(wt, private, public):
-    """The places a private string would go public from: those of public, and
-    every commit not on main, since a push carries each one."""
-    def log(*args):
-        return git(wt, "-c", "core.quotePath=false", "log", *args, "--no-renames", "--diff-merges=separate",
-                   "origin/main..HEAD")
+def squashed(text):
+    return " ".join(text.split())
 
-    patches = log("--format=", "-p", "--text", "--no-ext-diff", "--no-textconv", "--no-color")
-    public = {**public, "commit messages": git(wt, "log", "--format=%B", "origin/main..HEAD"),
-              "file names": log("--format=", "--name-only"),
-              "added lines": "\n".join(x for x in patches.splitlines() if x.startswith("+"))}
-    return [where for where, text in public.items() if any(x in text for x in private)]
+
+def leaks(wt, sha, private, public):
+    """The places a private string would go public from: those of public, and
+    every commit of sha not on main, since a push carries each one. Each place is
+    searched as it is, and with each run of whitespace as one space, so that a
+    wrapped name is found; added lines lose their + and comment marker first."""
+    def log(*args):
+        p = subprocess.run(["git", "-C", str(wt), "-c", "core.quotePath=false", "log", *args, "--no-renames",
+                            "--diff-merges=separate", "--no-color", f"origin/main..{sha}", "--"],
+                           capture_output=True, timeout=300)
+        if p.returncode:
+            raise RuntimeError(f"git log: {p.stderr.decode('utf-8', 'replace').strip()[-200:]}")
+        return p.stdout.decode("utf-8", "replace")  # bytes: only a newline ends git's line
+
+    patches = log("--format=", "-p", "--text", "--no-ext-diff", "--no-textconv")
+    added = [x for x in patches.split("\n") if x.startswith("+")]
+    public = {**public, "commit messages": log("--format=%B"), "file names": log("--format=", "--name-only"),
+              "added lines": "\n".join(added)}
+    joined = {**public, "added lines": "\n".join(COMMENT.sub("", x[1:]) for x in added)}
+    return [where for where, text in public.items()
+            if any(x in text or squashed(x) in squashed(joined[where]) for x in private)]
 
 
 def pull_request(cfg, wt, outdir, branch, got, checked, read_back, private):
@@ -419,10 +434,14 @@ def pull_request(cfg, wt, outdir, branch, got, checked, read_back, private):
         "## Read back" if read_back else "", read_back,
         f"Opened by an unattended paced run (`{NAME}`); no person has read it yet."] if x) + "\n", encoding="utf-8")
     title = " ".join(str(got.get("title") or f"work: {branch}").split())[:120]
-    found = leaks(wt, private, {"title": title, "body": body.read_text(encoding="utf-8"), "branch name": branch})
+    # One commit is read, searched and pushed: the branch's, which the checks must have run on.
+    sha = git(wt, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+    if git(wt, "rev-parse", "HEAD") != sha:
+        raise RuntimeError("HEAD is not the branch's commit; nothing pushed")
+    found = leaks(wt, sha, private, {"title": title, "body": body.read_text(encoding="utf-8"), "branch name": branch})
     if found:
         return None, found
-    git(wt, "push", "-q", "-u", "origin", branch, timeout=600)
+    git(wt, "push", "-q", "origin", f"{sha}:refs/heads/{branch}", timeout=600)
     p = subprocess.run([tool("PACED_RUN_GH", "gh"), "pr", "create", "--repo", cfg["repo"], "--head", branch,
                         "--title", title, "--body-file", str(body)], capture_output=True, text=True, cwd=wt)
     if p.returncode:

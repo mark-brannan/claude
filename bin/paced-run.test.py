@@ -61,6 +61,9 @@ if act == "lean":
         subprocess.run(["git", "commit", "-qm", message], check=True)
     commit(f"theorem t : True := trivial\n--{at('added line')}\n", "add t" + at("commit message"))
     commit("theorem t : True := trivial\n", "tidy")  # the first commit is still pushed
+    if where == "detached":
+        subprocess.run(["git", "checkout", "-q", "--detach"], check=True)
+        commit(f"-- {word}\n", "off the branch")
     report.update(title="lean: add t" + at("title"), body="Adds t." + at("body"),
                   targets=[{"package": ".", "target": "Thing:t"}])
 result = "" if act == "mute" else "Done.\n" + json.dumps(report)
@@ -348,6 +351,27 @@ class PacedRunTest(unittest.TestCase):
                 _, out = self.run_()
                 self.assertIn(f"not pushed: a private name in the {said}", out)
                 self.assertEqual(self.pushed(), "")
+
+    def test_a_name_wrapped_over_lines_is_found(self):
+        for where, said, word in (("body", "body", "The\n  heron"), ("commit message", "commit messages", "The\nheron"),
+                                  ("added line", "added lines", "The\n-- heron")):
+            with self.subTest(where):
+                self.setUp()
+                self.assert_kept_local(word, where, said)
+
+    def test_only_a_newline_ends_an_added_line(self):
+        for mark in ("\x0c", "\r", "\u2028"):
+            with self.subTest(repr(mark)):
+                self.setUp()
+                self.assert_kept_local(f"x{mark}moonshot", "added line", "added lines")
+
+    def test_a_head_off_the_branch_pushes_nothing(self):
+        os.environ.update(FAKE_PLAY="lean,page", FAKE_WORD="moonshot", FAKE_WHERE="detached")
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        self.assertIn("HEAD is not the branch's commit", out)
+        self.assertEqual(self.pushed(), "")
+        self.assertFalse((self.calls / "gh").exists())
 
     def test_with_no_list_of_private_names_nothing_is_spent(self):
         for text in (None, "\n"):
