@@ -63,7 +63,7 @@
 # readings. Cost: a row a call in the state folder's
 # metrics/headless-runs/prose-to-lean.jsonl (back-translate.jsonl for readings).
 #
-# Exit 0 landed, the same or flagged; 1 nothing landed; 2 usage; 3 a refusal.
+# Exit 0 landed, the same or flagged; 1 nothing landed, or landed in the working tree and --branch or --pr then failed (stderr says which); 2 usage; 3 a refusal.
 # BACK_TRANSLATE_CLAUDE names the claude binary, PROSE_TO_LEAN_REFUTO the
 # Refuto command as a JSON list, PROSE_TO_LEAN_GH the gh binary and
 # PROSE_TO_LEAN_BWRAP the bwrap binary (tests).
