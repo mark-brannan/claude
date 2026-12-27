@@ -47,7 +47,6 @@ author nothing.
   leaves out `gh api` REST calls, which the log can't tell from `gh api user`,
   and includes a command the user approved.
 - The question is asked of a command typed in a session. A script that sets
-  `AGENT_BOT_OFF` itself, or one quoted in `sh -c`, isn't asked, which is why
-  requirement 5 lists them.
+  `AGENT_BOT_OFF` itself isn't asked, which is why requirement 5 lists them.
 - The count doesn't cover the GitHub MCP server.
   `bin/github-mcp-headers.test.sh` proves it gets only the App's token.
