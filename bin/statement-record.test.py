@@ -372,6 +372,30 @@ end S
 '''
 
 
+# Statements that read the same, printed short, after their meaning changes.
+# Each pair is (before, after) for one line of ALIKE.
+ALIKE = '''namespace S
+
+notation "selfLe" => ∃ x, Nat.le x x
+notation "noneLen" => List.length (List.nil : List Nat)
+
+theorem receiver : selfLe := by
+  sorry
+
+theorem implicit : noneLen = 0 := rfl
+
+theorem arm (n : Nat) : (match n with | 0 => True | _ => True) ∨ True := Or.inr trivial
+
+end S
+'''
+
+CHANGES = {
+    "S.receiver": ("∃ x, Nat.le x x", "∃ x, Int.le x x"),
+    "S.implicit": ("List.nil : List Nat", "List.nil : List Int"),
+    "S.arm": ("| _ => True", "| _ => False"),
+}
+
+
 @unittest.skipUnless(shutil.which("lake") and has_lean(), "no Lean here")
 class LeanTest(unittest.TestCase):
     def test_what_lean_is_asked(self):
@@ -391,25 +415,39 @@ class LeanTest(unittest.TestCase):
             self.assertEqual(got["S.double_two"]["module"], "S")
             self.assertIn("(4 : Nat)", got["S.double_two"]["signature"])
 
+    def reader(self):
+        """A function of a source: {theorem: (signature, fingerprint)} of it, built and read by Lean."""
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        root = Path(os.path.realpath(d.name))
+        (root / "lakefile.toml").write_text('name = "s"\n[[lean_lib]]\nname = "S"\n')
+
+        def read(src):
+            (root / "S.lean").write_text(src)
+            subprocess.run(["lake", "build", "S"], cwd=root, capture_output=True, check=True, timeout=300)
+            got = sr.read_lean(root, ["S"])
+            return {t["name"]: (t["signature"], sr.fingerprint(t, {})) for t in got}
+
+        return read
+
     def test_a_notation_that_changes_meaning(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(os.path.realpath(d))
-            (root / "lakefile.toml").write_text('name = "s"\n[[lean_lib]]\nname = "S"\n')
+        read = self.reader()
+        old = read(NOTED)
+        other = "def other (n : Nat) : Nat := match n with\n  | 0 => 1\n  | _ + 1 => 2\n\n"
+        self.assertEqual(read(NOTED.replace("def Under", other + "def Under").replace("-- Lean puts", "-- Lean puts,")), old,
+                         "unrelated code changes nothing")
+        new = read(NOTED.replace("=> Nat.le", "=> Nat.lt"))
+        for name in ("S.direct", "S.through"):
+            self.assertEqual(new[name][0], old[name][0], "it reads the same")
+            self.assertNotEqual(new[name][1], old[name][1], name)
 
-            def read(src):
-                (root / "S.lean").write_text(src)
-                subprocess.run(["lake", "build", "S"], cwd=root, capture_output=True, check=True, timeout=300)
-                got = sr.read_lean(root, ["S"])
-                return {t["name"]: (t["signature"], sr.fingerprint(t, {})) for t in got}
-
-            old = read(NOTED)
-            other = "def other (n : Nat) : Nat := match n with\n  | 0 => 1\n  | _ + 1 => 2\n\n"
-            self.assertEqual(read(NOTED.replace("def Under", other + "def Under").replace("-- Lean puts", "-- Lean puts,")), old,
-                             "unrelated code changes nothing")
-            new = read(NOTED.replace("=> Nat.le", "=> Nat.lt"))
-            for name in ("S.direct", "S.through"):
-                self.assertEqual(new[name][0], old[name][0], "it reads the same")
-                self.assertNotEqual(new[name][1], old[name][1], name)
+    def test_meanings_that_read_alike_differ(self):
+        read = self.reader()
+        old = read(ALIKE)
+        for name, (before, now) in CHANGES.items():
+            new = read(ALIKE.replace(before, now))
+            self.assertNotEqual(new[name][1], old[name][1], name)
+            self.assertEqual({n: f for n, f in new.items() if n != name}, {n: f for n, f in old.items() if n != name})
 
 
 if __name__ == "__main__":
