@@ -384,7 +384,7 @@ theorem receiver : selfLe := by
 
 theorem implicit : noneLen = 0 := rfl
 
-theorem arm (n : Nat) : (match n with | 0 => True | _ => True) ∨ True := Or.inr trivial
+theorem arm (n : Nat) : (match n with | 0 => True | _ => False) ∨ True := Or.inr trivial
 
 end S
 '''
@@ -392,7 +392,7 @@ end S
 CHANGES = {
     "S.receiver": ("∃ x, Nat.le x x", "∃ x, Int.le x x"),
     "S.implicit": ("List.nil : List Nat", "List.nil : List Int"),
-    "S.arm": ("| _ => True", "| _ => False"),
+    "S.arm": ("| 0 =>", "| 1 =>"),
 }
 
 
