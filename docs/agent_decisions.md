@@ -1778,3 +1778,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t083527z
 - statement-record hashes pp.all output with proofs off, not only field notation off Undo: revert the PR ([#777](https://github.com/mark-brannan/claude/pull/777))
+
+### 20261227t084642z
+- project-dashboard counts the last look from the newest committed reading or priority, with an I've-looked link that commits a reading naming nothing Undo: last_look() ([#779](https://github.com/mark-brannan/claude/pull/779))
