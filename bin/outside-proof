@@ -123,6 +123,7 @@ def checkout(url, rev, d, built):
         except Stopped:
             pass
     built.unlink(missing_ok=True)
+    (d / ".git/audited").unlink(missing_ok=True)  # a wipe cut short must not pass for a checkout
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)
     git(d, "init", "-q")
