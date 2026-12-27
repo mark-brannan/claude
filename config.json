@@ -189,13 +189,13 @@
   },
   "queues": {
     "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs and the prices. A queue's budget is plan.shares under the same name, a percent of plan.week_usd",
-    "p-np": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue"}
+    "complexity": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue"}
   },
   "plan": {
     "week_usd": 2000,
     "fable_week_usd": 510,
     "resets": "Tuesday 14:00 UTC",
-    "shares": {"p-np": 10},
+    "shares": {"complexity": 10},
     "source": "estimated: /usage on 2026-11-05 showed $947 priced at 47% of the all-models week and Fable's $253 at 50% of its own"
   }
 }
