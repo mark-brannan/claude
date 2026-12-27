@@ -36,7 +36,7 @@ if act == "refuse":
     print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
     print(json.dumps({"type": "result", "subtype": "success", "result": "", "total_cost_usd": 0.25}))
     sys.exit(0)
-report = {"found": f"run {n} found a thing", "done": False, "page": None}
+report = {"found": f"--run {n} found a thing, dashes first", "done": False, "page": None}
 if act == "page":
     out = sys.argv[sys.argv.index("--add-dir") + 1]
     open(f"{out}/notes.md", "w").write("# Notes\n\nA page.\n")

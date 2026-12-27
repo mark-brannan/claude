@@ -435,7 +435,7 @@ def one(e, q, cfg, caps, wt, room, run_id, n):
 
 
 def record(q, e, usd, found, done):
-    pq.main(["ran", q.name, e.entry, "--usd", f"{usd:.4f}", "--found", found, *(["--done"] if done else [])])
+    pq.main(["ran", q.name, e.entry, f"--usd={usd:.4f}", f"--found={found}", *(["--done"] if done else [])])
 
 
 def rank(q, cfg, caps, left):
