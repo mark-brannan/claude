@@ -79,9 +79,19 @@ class Redact(unittest.TestCase):
                            ('{"command": "curl -u \\"me:a\\\\\\"b %s\\" x"}', '{"command": "curl -u [redacted] x"}'),
                            ("curl -u 'me:it'\\''s %s' x", "curl -u [redacted] x"),
                            ('curl -u "me":"my %s" x', "curl -u [redacted] x"),
+                           ('{"command": "curl -u me:%s", "about": "a b"}', '{"command": "curl -u [redacted]", "about": "a b"}'),
+                           ('"sh -c \\"curl -u me:%s\\" x"', '"sh -c \\"curl -u [redacted]\\" x"'),
                            ('sh -c "curl -u me:%s" && echo "a b"', 'sh -c "curl -u [redacted]" && echo "a b"')):
             with self.subTest(want):
                 self.assertEqual(redact(text % pw), want)
+
+    def test_where_the_quoting_round_a_curl_user_is_unclear_more_goes(self):
+        pw = "hunter" + "22"
+        for text in ('curl -u me:ab"cd %s"', "curl -u $'me:%s'", "curl -u $'me:it\\'s %s'", 'curl -u $"me:%s"', 'curl -u me:ab\\"%s',
+                     "curl -u me:ab\\'%s", 'sh -c "curl -u me:ab"%s', 'sh -c "curl -u me:"\'a %s\'', 'sh -c "curl "-u" me:%s"',
+                     '"curl" -u me:ab"cd %s"', "sh -c 'curl -u me:it'\\''s %s'", 'sh -c "cd x && curl -u me:%s" && echo "a b"'):
+            with self.subTest(text):
+                self.assertNotIn(pw, redact(text % pw))
 
     def test_what_only_looks_like_a_curl_user_stays(self):
         for text in ("curl -u me https://a.example", "docker run -u 1000:1000 img", "curl x | sort -u -t: -k1",
@@ -118,7 +128,8 @@ class Redact(unittest.TestCase):
         n = 100_000
         for text in ("curl " * n, "curl " + "-u " * n, "curl -" + "u" * n, "curl -u" + " " * n, "curl -u " + "\"'" * n,
                      "curl -u " + "\\" * n, 'curl "-u' + '", ' * n, "curl -u\"," + " " * n, "curl -" + "a" * n, "curl " + "\\\n" * n, "curl " + "\"'" * n, "curl '" + '\\"' * n,
-                     "curl -u " + '\\"' * n, "curl -u " + "\\\\\\\"" * n, "curl -u " + ":" * n,
+                     "curl -u " + '\\"' * n, "curl -u " + "\\\\\\\"" * n, "curl -u " + ":" * n, '"curl ' + '\\"' * n, '\\"curl ' + "\\\\\\\"" * n,
+                     '"curl" ' * n, "curl " + "$'" * n,
                      "://" * n, "://a:" * n, "://" + ":" * n, "://a:" + "b" * n, "authorization" * n,
                      "authorization" + " " * n, "authorization:" + "\\\"" * n, "authorization: basic" + " " * n):
             with self.subTest(text[:24]):

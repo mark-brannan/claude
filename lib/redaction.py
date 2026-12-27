@@ -40,19 +40,24 @@ WHOLE = ("jwt-base64", "microsoft-teams-webhook")
 # A curl command to the end of its line, continued lines and quoted line breaks
 # included, then each user option in it with the shell word it takes. The command
 # is found once and the options read inside it, and nothing follows either
-# pattern's last part to make it back up: that keeps both linear. In a word a
-# quote opens a string at its start, after a colon or after another string; past
-# a plain character it closes one around the command. JSON's \" is a quote too.
-CURL = re.compile(r"""\bcurl\b(?:\\\r\n|\\.|"(?:\\.|[^"\\])*"|'[^']*'|[^\n])*""", re.S)
-_PART = r"""(?:\\"(?:\\\\\\"|\\[^"]|[^\\"])*(?:\\")?|"(?:\\.|[^"\\])*"?|'[^']*'?|\\')*(?:\\[^"']|[^\s"'\\:])*"""
+# pattern's last part to make it back up: that keeps both linear. A quote opens a
+# string wherever it stands, and JSON's \" is one too, so where the quoting is
+# unclear more goes, never less. Only a quote known to close a string that opened
+# right before curl ends a word.
+_JSON = r"""\\"(?:\\\\\\"|\\\\(?!\\")|\\[^"\\]|[^\\"])*"""
+CURL = re.compile(r"""(?:\\?["'])?\bcurl\b(?:\\\r\n|\\.|\$'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|'[^']*'|[^\n])*""", re.S)
+CURL_QUOTED = re.compile(rf"""(?P<cmd>{_JSON}(?=\\")|"(?:\\.|[^"\\])*(?=")|'[^']*(?='))\\?["'](?=[\s,;)\]}}&|]|$)""", re.S)
 CURL_USER = re.compile(r"""(?P<k>(?<![\w-])(?:-[0-9A-TV-Za-tv-z#:]*[uU]|--(?:proxy-)?user)(?:["'],|\\\r?\n|[\s=])*)"""
                        r"""(?!-|\\?["']?\+%)"""  # not another option, nor a date's +%H:%M
-                       rf"(?P<v>{_PART}(?::{_PART})*)", re.S)
+                       rf"""(?P<v>(?:{_JSON}(?:\\")?|\$'(?:\\.|[^'\\])*'?|"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'\\])+)""", re.S)
 
 
 def curl_user(m):
     """A curl command without its user:password; a user name alone stays."""
-    return CURL_USER.sub(lambda u: u["k"] + "[redacted]" if ":" in u["v"] else u[0], m[0])
+    quoted = CURL_QUOTED.match(m[0])
+    end = quoted.end("cmd") if quoted else 0
+    return "".join(CURL_USER.sub(lambda u: u["k"] + "[redacted]" if ":" in u["v"] else u[0], part)
+                   for part in (m[0][:end], m[0][end:]))
 
 
 # What gitleaks passes over and a chat holds: a key block cut off before its
