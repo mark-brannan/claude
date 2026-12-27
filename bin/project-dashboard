@@ -107,13 +107,17 @@ def last_look(root, folders):
 
 
 def added(root, folders, since):
-    """{path: when it was first committed} for each file now in the folders that came after since."""
-    out, at = {}, ""
+    """{path: when it was first committed} for each entry now in the folders that came after since.
+
+    An entry is what priced-queue reads as one: a direct, non-hidden file, not a README. prose-check's
+    findings, in a folder below, are none."""
+    out, at, parents = {}, "", {Path(d) for d in folders}
     log = git(root, "log", "--diff-filter=A", "--format=@%cI", "--name-only", "--", *folders) if folders else ""
     for line in log.splitlines():  # newest first, so the last time a path shows is when it was first added
         if line.startswith("@"):
             at = line[1:]
-        elif line.strip() and Path(line).name != "README.md" and (Path(root) / line).is_file():
+        elif (line.strip() and Path(line).parent in parents and Path(line).name != "README.md"
+              and not Path(line).name.startswith(".") and (Path(root) / line).is_file()):
             out[line] = at
     return {k: when.stamp(when.epoch(t)) for k, t in out.items() if t and later(t, since)}
 

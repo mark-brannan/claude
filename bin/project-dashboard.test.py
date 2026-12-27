@@ -355,6 +355,15 @@ class GitTest(unittest.TestCase):
             self.assertEqual(set(pd.added(root, ["seeds"], None)), {"seeds/new.md", "seeds/old.md"})
             self.assertEqual(pd.added(root, [], None), {})
 
+    def test_added_holds_only_what_the_queue_reads_as_an_entry(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = repo(d)
+            for path in ("seeds/kite.md", "seeds/.hidden.md", "seeds/prose-check/kite.md.md", "seeds/prose-check/kite.md.jsonl",
+                         "seeds/prose-check/0a1b.refused.json"):
+                commit(root, path, "1", "2026-03-05T00:00:00Z")
+            for folder in ("seeds", "seeds/"):
+                self.assertEqual(pd.added(root, [folder], None), {"seeds/kite.md": "2026-03-05T00:00:00Z"})
+
     def test_a_file_with_a_non_ascii_name_is_seen(self):
         with tempfile.TemporaryDirectory() as d:
             root = repo(d)
