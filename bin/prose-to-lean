@@ -18,14 +18,21 @@
 #            easy. It is handed the prose, the glossary entries --term names
 #            (only those, read by heading), and the project's toolchain and
 #            packages.
-#   build    the module is screened (one theorem, no axiom, nothing that runs
-#            code at build time), put in the project and `lake build` run,
-#            like every lake call here, in bin/outside-proof's bubblewrap
-#            box: no network, the project read-only, its .lake/build and
-#            .lake/config throwaway copies, and a clear environment
-#            (sandbox()). The project's own build folder is never written. A
-#            failure goes back to the writer, at most limits.prose_to_lean
-#            .build_fixes times a version; then the run ends, nothing kept.
+#   screen   the module is put in the project, and Lean's own parser lists
+#            its commands, after the imports and options Lake gives a build
+#            of it (lib/prose_to_lean_screen.lean). The list must cover the
+#            file to its last byte, hold only commands on a short list, one
+#            theorem and no axiom, only listed attributes and options, and
+#            nothing in a term or proof that runs code at build time; else the
+#            version goes back to the writer. A parse error, a timeout or a
+#            listing that is missing or malformed is a refusal too.
+#   build    `lake build`, like every lake call here, the screen's included,
+#            in bin/outside-proof's bubblewrap box: no network, the project
+#            read-only, its .lake/build and .lake/config throwaway copies, and
+#            a clear environment (sandbox()). The project's own build folder
+#            is never written. A failure goes back to the writer, at most
+#            limits.prose_to_lean.build_fixes times a version; then the run
+#            ends, nothing kept.
 #   refuto   Refuto's mechanical search on the theorem, run beside the next
 #            step. A refutation is a mismatch: an exit 1 whose report names a
 #            finding. A crash exits 1 too, and is said as "could not run".
@@ -36,7 +43,8 @@
 # A mismatch goes back to the writer, at most limits.prose_to_lean.repairs
 # times; then the last version lands flagged. A statement resting on `sorry`
 # lands marked: a comment at the end of its file says so, and so does the
-# project's known-sorries.txt where there is one.
+# project's known-sorries.txt where there is one. A marked file is screened and
+# built once more, as it lands.
 #
 # Landing: the module, an import of it in <Lib>.lean, its theorem in
 # comparator.json's theorem_names where that file exists, a known-sorries.txt
@@ -65,6 +73,7 @@ import importlib.util
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -85,22 +94,41 @@ _spec.loader.exec_module(op)
 NAME = "prose-to-lean"
 LIMITS = "limits.prose_to_lean"
 LIB = HERE.parent / "lib"
+SCREEN = LIB / "prose_to_lean_screen.lean"
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 REFUTO = ["uvx", "--python", "3.14", "refuto@0.1.0"]
 THEOREM = re.compile(r"^\W*THEOREM\W+([^\s`]+)\W*$", re.M)
 BLOCK = re.compile(r"^(`{3,})lean[ \t]*\n(.*?)^\1[ \t]*$", re.M | re.S)
 VERDICT = re.compile(r"^\W*VERDICT\W+(same|different)\W*$", re.M | re.I)
 DIFF = re.compile(r"^\W*DIFF\W*:\s*(.+)$", re.M)
-# Commands that run code or change the language while the file builds. A word
-# list leaks, so it is the second layer: every lake call runs in sandbox().
-RUNS = re.compile(r"#[A-Za-z_]\w*|\b(?:run_cmd|run_elab|run_meta|run_tac|by_elab|elab|elab_rules|macro|macro_rules|syntax"
-                  r"|declare_syntax_cat|notation|infix|infixl|infixr|prefix|postfix|simproc|dsimproc|initialize|builtin_initialize"
-                  r"|unsafe|implemented_by|extern|native_decide|command_elab|term_elab|tactic_elab|env_extension)\b", re.M)
 PLAIN = re.compile(r"[^\W\d][\w']*")
+# The screen reads the file as Lean's own parser lists it (lib/prose_to_lean_screen.lean, screened()), by
+# syntax kind. The commands the file may hold; any other, `#` commands, notation, macros and syntax among
+# them, is refused, so nothing in the file changes the grammar the rest of it is read with.
+CMD = "Lean.Parser.Command."
+COMMANDS = {CMD + k for k in ("declaration", "namespace", "section", "end", "open", "variable", "universe", "set_option",
+                              "attribute", "moduleDoc", "in", "eoi")} | {"lemma"}
+# Those the screen elaborates as well as parses, as a build would before it reads on: each changes the
+# names, notation or options in scope. None holds code.
+SCOPING = {CMD + k for k in ("namespace", "section", "end", "open", "set_option")}
+DECLARATIONS = {CMD + k for k in ("definition", "theorem", "abbrev", "instance", "structure", "inductive", "classInductive")}
+THEOREMS = {CMD + "theorem", "lemma"}
 # The attributes the file may set, each with only a priority or a direction after
 # it. Any other may install code Lean runs while it builds (tactic, init, ...).
 ATTRIBUTES = {"simp", "reducible", "irreducible", "ext", "instance", "inline", "norm_cast", "push_cast"}
 ATTRIBUTE_ARGS = {"←", "<-", "↓", "high", "mid", "low", "default"}
+# The options set_option may set, in a command, a term or a proof; others turn off checks (debug.*) or more.
+OPTIONS = {"maxHeartbeats", "maxRecDepth", "synthInstance.maxHeartbeats", "synthInstance.maxSize", "autoImplicit",
+           "relaxedAutoImplicit"}
+# Inside terms and proofs: the tokens that open syntax whose elaborator runs code of the file as it builds,
+# and the names that let it run code (a config's `+native`, kernel reduction by compiled code, meta monads
+# an imported tactic would run). A list, so it leaks; every lake call runs in sandbox() all the same.
+RUNS = {"by_elab", "run_tac", "run_cmd", "run_elab", "run_meta", "native_decide", "bv_decide", "bv_decide?", "bv_check",
+        "unsafe", "eval%", "trace", "success_if_fail_with_msg", "plausible", "slim_check", "by_elabq", "run_tacq",
+        "pi_lower_bound", "pi_upper_bound", "compile_def%", "compile_inductive%"}
+RUN_NAMES = {"native", "reduceBool", "ofReduceBool", "evalExpr", "evalTerm", "evalConst", "unsafeIO", "unsafeBaseIO",
+             "unsafeEIO", "IO", "EIO", "BaseIO", "CoreM", "MetaM", "TermElabM", "TacticM", "CommandElabM", "MacroM"}
+# named() reads the theorem's name from its source lines with these.
 DECL = re.compile(r"^[ \t]*(?:@\[[^\]]*\][ \t]*)?(?:(?:private|protected|noncomputable)[ \t]+)*(theorem|lemma|axiom|example)\b", re.M)
 # A declaration with the name its source gives it.
 DECLARED = re.compile(DECL.pattern + r"[ \t\n]+([\w'.]+)", re.M)
@@ -162,120 +190,152 @@ def written(reply):
     return name[1], blocks[-1][1].rstrip() + "\n"
 
 
-def _string(src, i, holes):
-    """Where the string opening at src[i] ends, read plain or (holes) as an interpolated one; None if it never does."""
-    j = i + 1
-    while j < len(src):
-        if src[j] == "\\":
-            j += 2
-        elif src[j] == '"':
-            return j + 1
-        elif src[j] == "{" and holes:
-            try:
-                j = _hole(src, j + 1)
-            except Fault:
-                j = None
-            if j is None:
-                return None
-        else:
-            j += 1
-    return None
-
-
-def _hole(src, i):
-    """Where the hole whose code starts at src[i] ends, after its `}`; None if it never does."""
-    depth = 0
-    while i < len(src):
-        end, _ = _piece(src, i)
-        if src[i] == "{":
-            depth += 1
-        elif src[i] == "}":
-            if not depth:
-                return i + 1
-            depth -= 1
-        i = end
-    return None
-
-
-def _piece(src, i):
-    """(where the piece Lean reads at src[i] ends, whether it is a comment)."""
-    two = src[i:i + 2]
-    if two == "/-":
-        deep, j = 1, i + 2
-        while deep:
-            if j >= len(src):
-                raise Fault("The file has a `/-` comment that never closes; close it.")
-            deep, j = (deep + 1, j + 2) if src[j:j + 2] == "/-" else (deep - 1, j + 2) if src[j:j + 2] == "-/" else (deep, j + 1)
-        return j, True
-    if two == "--":
-        j = src.find("\n", i)
-        return (j if j >= 0 else len(src)), True
-    if src[i] == '"':
-        # Which strings Lean reads as interpolated depends on the syntax before them (s!, m!, f!, throwError, ...),
-        # so the screen reads every string both ways, and refuses one whose two readings end apart.
-        # A string that never closes is read on as code, as the old lexer did: Lean stops there, after what came before.
-        end = _string(src, i, False)
-        if end is None:
-            return i + 1, False
-        if end != _string(src, i, True):
-            raise Fault(f"The file has the string at `{src[i:i + 30].splitlines()[0]}`, which could end in a different place "
-                        "if Lean reads `{` in it as a hole; balance its braces, or write them `\\{`, with no `\"` in a hole.")
-        return end, False
-    m = bt.LEXEME.match(src, i)
-    return (m.end() if m else i + 1), False
-
-
-def code_of(src):
-    """Lean source without its comments and docstrings, lexed as Lean lexes it, interpolated strings included."""
-    out, i = [], 0
-    while i < len(src):
-        end, comment = _piece(src, i)
-        if not comment:
-            out.append(src[i:end])
-        i = end
-    return "\n".join(ln.rstrip() for ln in "".join(out).splitlines() if ln.strip())
-
-
-def attributes(bare):
-    """The attributes the file sets that are not on ATTRIBUTES, each as written."""
-    bad = []
-    for m in re.finditer(r"@\[|\battribute\s*\[", bare):
-        depth, j = 1, m.end()
-        while j < len(bare) and depth:
-            depth += {"[": 1, "]": -1}.get(bare[j], 0)
-            j += 1
-        if depth:
-            bad.append(bare[m.start():m.start() + 30].splitlines()[0])
-            continue
-        for entry in bare[m.end():j - 1].split(","):
-            words = entry.split()
-            words = words[1:] if words[:1] in (["local"], ["scoped"]) else words
-            name = words[0].removeprefix("-") if words else ""
-            if name not in ATTRIBUTES or not all(w in ATTRIBUTE_ARGS or w.isdigit() for w in words[1:]):
-                bad.append(entry.strip())
-    return bad
-
-
-def screened(code, theorem, module):
-    said, bare = [], code_of(code)
-    decls = DECL.findall(bare)
-    if decls.count("theorem") + decls.count("lemma") != 1:
-        said.append(f"The file has {decls.count('theorem') + decls.count('lemma')} theorems or lemmas; it must have exactly one.")
-    said += [f"The file declares an `{k}`; it may not." for k in sorted({"axiom", "example"} & set(decls))]
-    said += [f"The file has `{m}`, which runs code or changes the language while it builds; take it out."
-             for m in sorted({m.group().strip() for m in RUNS.finditer(bare)})]
-    said += [f"The file sets the attribute `{a}`; it may set only {', '.join(sorted(ATTRIBUTES))}, with a priority or a direction."
-             for a in sorted(set(attributes(bare)))]
-    # A later Lean may take more letters into names than bt.LETTER knows; then a `'` after one could start a
-    # character for the screen and not for Lean, so the screen refuses the doubt.
-    said += [f"The file has `{m[0]}`: write a `'` after a plain letter only." for m in
-             sorted(set(re.findall(rf"[^\x00-\x7f{bt.REST}]'", bare)))]
+def theorem_named(theorem, module):
+    """The THEOREM line: a plain name in the module's namespace."""
     if theorem != ".".join(bt.parts(theorem)) or not all(PLAIN.fullmatch(p) for p in bt.parts(theorem)):
-        said.append(f"THEOREM names `{theorem}`; each part of the name must be a plain identifier, unquoted.")
-    elif not theorem.startswith(module + "."):
-        said.append(f"THEOREM names `{theorem}`; it must be in `namespace {module}`.")
+        raise Fault(f"THEOREM names `{theorem}`; each part of the name must be a plain identifier, unquoted.")
+    if not theorem.startswith(module + "."):
+        raise Fault(f"THEOREM names `{theorem}`; it must be in `namespace {module}`.")
+
+
+def _well_formed(tree):
+    """Whether a syntax tree is as the screen writes it: a node {"k", "a"}, a token, a name {"i"}, or null."""
+    todo = [tree]
+    while todo:
+        t = todo.pop()
+        if isinstance(t, dict) and set(t) == {"k", "a"} and isinstance(t["k"], str) and isinstance(t["a"], list):
+            todo += t["a"]
+        elif not (t is None or isinstance(t, str) or isinstance(t, dict) and set(t) == {"i"} and isinstance(t["i"], list)
+                  and all(isinstance(p, str) for p in t["i"])):
+            return False
+    return True
+
+
+def _nodes(tree):
+    """Every node of the tree, the tree first."""
+    todo = [tree]
+    while todo:
+        t = todo.pop()
+        if isinstance(t, dict) and "k" in t:
+            yield t
+            todo += reversed(t["a"])
+
+
+def _leaves(tree):
+    """The tree's tokens in order: (False, a token) or (True, a name's parts)."""
+    out, todo = [], [tree]
+    while todo:
+        t = todo.pop()
+        if isinstance(t, str):
+            out.append((False, t))
+        elif isinstance(t, dict) and "i" in t:
+            out.append((True, t["i"]))
+        elif isinstance(t, dict):
+            todo += reversed(t["a"])
+    return out
+
+
+def _words(tree):
+    return [".".join(v) if name else v for name, v in _leaves(tree)]
+
+
+def _short(tree):
+    said = " ".join(_words(tree))
+    return said if len(said) <= 60 else said[:57] + "..."
+
+
+def _commands(tree):
+    """A command, and each one `a in b` holds."""
+    if tree["k"] == CMD + "in" and len(tree["a"]) == 3:
+        yield from _commands(tree["a"][0])
+        yield from _commands(tree["a"][2])
+    else:
+        yield tree
+
+
+def listing(root, module, text):
+    """Lean's own parse of the module as placed, which must be text byte for byte: (its header, its commands),
+    each a syntax tree. Lake gives the imports and options a build of that file uses, and Lean parses it after
+    them, in sandbox() only, since loading imports runs their initializers. A Fault when Lean gives no
+    listing, or one that is not the whole file."""
+    path, data = root / relpath(module), text.encode("utf-8")
+    if path.read_bytes() != data:
+        raise Stop(f"{relpath(module)} is not the text that was screened")
+    seconds = config.get(LIMITS)["screen_seconds"]
+    try:
+        setup = bt.lake(root, "setup-file", str(path), seconds=seconds)
+        said = next((ln for ln in reversed(setup.stdout.splitlines()) if ln.startswith("{")), "")
+        if setup.returncode or not said:
+            raise Fault("Lake could not set up the file's imports: " + " ".join((setup.stdout + setup.stderr).split())[-600:])
+        with tempfile.TemporaryDirectory(dir=bt.TMP) as d:
+            d = Path(d)
+            (d / "setup.json").write_text(said, encoding="utf-8")
+            shutil.copyfile(SCREEN, d / "screen.lean")
+            nonce, out = secrets.token_hex(16), d / "listing.json"
+            p = bt.lake(root, "env", "lean", str(d / "screen.lean"), seconds=seconds, env={
+                "PROSE_TO_LEAN_FILE": str(path), "PROSE_TO_LEAN_SETUP": str(d / "setup.json"), "PROSE_TO_LEAN_OUT": str(out),
+                "PROSE_TO_LEAN_NONCE": nonce, "PROSE_TO_LEAN_ELAB": "\n".join(sorted(SCOPING))})
+            if out.is_symlink() or not out.is_file():  # written in the sandbox, read outside it
+                raise Fault("Lean gave no listing of the file's commands: " + " ".join((p.stdout + p.stderr).split())[-600:])
+            got = json.loads(out.read_text(encoding="utf-8"))
+        if got["nonce"] != nonce:
+            raise Fault("Lean's listing of the file's commands is not the one this run asked for.")
+        errors, parts = got["errors"], got["commands"]
+        whole = got["size"] == len(data) and isinstance(errors, list) and isinstance(parts, list)
+        at = 0
+        for c in parts if whole else []:
+            whole = whole and c["start"] == at and c["stop"] >= at and _well_formed(c["syntax"]) and isinstance(c["syntax"], dict)
+            at = c["stop"]
+    except bt.Unread as e:
+        raise Fault(f"Lean could not list the file's commands: {e}") from e
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise Fault(f"Lean's listing of the file's commands could not be read: {e!r}") from e
+    if whole and errors:
+        raise Fault("Lean could not read the file as a build would:\n" + "\n".join(str(e) for e in errors[:5]).replace(str(root) + "/", ""))
+    if not (whole and at == len(data) and len(parts) > 1 and parts[0]["syntax"]["k"] == "Lean.Parser.Module.header"
+            and parts[-1]["syntax"]["k"] == CMD + "eoi"):
+        raise Fault("Lean's listing of the file's commands does not cover it to its last byte.")
+    return parts[0]["syntax"], [c["syntax"] for c in parts[1:]]
+
+
+def screened(root, module, text):
+    """Refuse the file unless Lean lists it whole, every command is on COMMANDS, it states one theorem, and
+    nothing in it, terms and proofs included, sets an attribute or option off the lists or runs code."""
+    header, commands = listing(root, module, text)
+    said, theorems = [], 0
+    if [v for name, v in _leaves(header) if not name and v != "import"]:
+        said.append(f"The file opens with `{_short(header)}`; it may open with `import` lines only.")
+    for top in commands:
+        for c in _commands(top):
+            k = c["k"]
+            decl = c["a"][1]["k"] if k == CMD + "declaration" and len(c["a"]) > 1 and isinstance(c["a"][1], dict) else ""
+            if k not in COMMANDS:
+                said.append(f"The file has `{_short(c)}`, a command it may not hold: only declarations and namespace, "
+                            "section, end, open, variable, universe, set_option and attribute.")
+            elif decl in (CMD + "axiom", CMD + "example"):
+                said.append(f"The file declares an `{decl.rsplit('.', 1)[1]}`; it may not.")
+            elif decl and decl not in DECLARATIONS:
+                said.append(f"The file has `{_short(c)}`; it may declare only with def, theorem, abbrev, instance, "
+                            "structure, class and inductive.")
+            theorems += decl in THEOREMS or k in THEOREMS
+        for n in _nodes(top):
+            if n["k"] in ("Lean.Parser.Term.attrInstance", CMD + "eraseAttr"):
+                words = _words(n)
+                words = words[1:] if words[:1] in (["local"], ["scoped"], ["-"]) else words
+                if not words or words[0] not in ATTRIBUTES or not all(w in ATTRIBUTE_ARGS or w.isdigit() for w in words[1:]):
+                    said.append(f"The file sets the attribute `{_short(n)}`; it may set only {', '.join(sorted(ATTRIBUTES))}, "
+                                "with a priority or a direction.")
+            elif n["k"] in (CMD + "set_option", "Lean.Parser.Term.set_option", "Lean.Parser.Tactic.set_option"):
+                option = (_words(n) + ["", ""])[1]
+                if option not in OPTIONS and not option.startswith("linter."):
+                    said.append(f"The file sets the option `{option}`; it may set only {', '.join(sorted(OPTIONS))} and linter options.")
+        for name, v in _leaves(top):
+            if (set(v) & RUN_NAMES) if name else v in RUNS:
+                said.append(f"The file has `{'.'.join(v) if name else v}`, which runs code while it builds; take it out.")
+    if theorems != 1:
+        said.append(f"The file has {theorems} theorems or lemmas; it must have exactly one.")
     if said:
-        raise Fault("\n".join(said))
+        raise Fault("\n".join(dict.fromkeys(said)))
 
 
 class Change:
@@ -516,8 +576,9 @@ def attempt(told, change, a, log):
         code = reply
         try:
             theorem, code = written(reply)
-            screened(code, theorem, a.module)
+            theorem_named(theorem, a.module)
             place(change, a.root, a.module, code, theorem)
+            screened(a.root, a.module, code)
             ok, out = build(a.root)
             if not ok:
                 raise Fault("Lean's errors:\n" + errors(out))
@@ -587,6 +648,10 @@ def run(a, prose, glossary, change):
     note = mark(theorem, sorry, version["flagged"], used)
     place(change, a.root, a.module, code, theorem, sorry, note)
     if note:
+        try:
+            screened(a.root, a.module, code + f"\n{note}\n")
+        except Fault as f:
+            raise Stop(f"the landed version, once marked, did not pass the screen:\n{f}") from f
         ok, out = build(a.root)
         if not ok:
             raise Stop("the landed version no longer built once marked:\n" + errors(out))

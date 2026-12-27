@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 # Tests for prose-to-lean. Run: python3 bin/prose-to-lean.test.py
 # A fake claude stands in for every model call, a fake lake for Lean and a fake
-# Refuto for the search, so nothing leaves the machine and no Lean runs.
+# Refuto for the search, so nothing leaves the machine. LeanScreenTest alone runs
+# Lean, the screen's parse, inside the real sandbox; it is skipped where bwrap or
+# Lean is missing, and says so.
 import importlib.machinery
 import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
+from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -35,11 +40,33 @@ def reply(code, name="Lib.Pigeon.pigeon"):
     return f"THEOREM {name}\n\n````lean\n{code}````\n"
 
 
-# Answers `build`, `env` and `env lean` as Lake would. A build fails on BROKEN.
+# Answers `build`, `env`, `setup-file` and `env lean` as Lake would. A build fails on BROKEN. The screen's
+# listing is one theorem, and a `#eval` command where the file has `#eval`; $FAKE_LISTING spoils it.
 LAKE = r'''#!/usr/bin/env python3
 import json, os, re, sys
 root = os.getcwd()
 open(os.environ["FAKE_DIR"] + "/lake.log", "a").write(" ".join(sys.argv[1:]) + "\n")
+if sys.argv[1] == "setup-file":
+    print(json.dumps({"name": "Lib.Pigeon", "options": {}}))
+    sys.exit(0)
+if sys.argv[-1].endswith("screen.lean"):
+    text = open(os.environ["PROSE_TO_LEAN_FILE"], "rb").read()
+    size, spoil = len(text), os.environ.get("FAKE_LISTING", "")
+    cmd = lambda k, *a: {"k": "Lean.Parser.Command." + k, "a": list(a)}
+    theorem = cmd("declaration", cmd("declModifiers"), cmd("theorem", "theorem", {"i": ["pigeon"]}))
+    commands = [theorem] + ([cmd("eval", "#eval", {"i": ["x"]})] if b"#eval" in text else []) + [cmd("eoi", "")]
+    parts = [{"start": 0, "stop": size - (spoil == "short"), "syntax": {"k": "Lean.Parser.Module.header", "a": []}}]
+    parts += [{"start": size, "stop": size, "syntax": c} for c in commands]
+    got = {"nonce": "forged" if spoil == "nonce" else os.environ["PROSE_TO_LEAN_NONCE"], "size": size, "commands": parts,
+           "errors": ["<input>:1:0: unexpected token"] if spoil == "error" else []}
+    if spoil == "gap":
+        parts[1]["start"] = 1
+    if spoil != "none":
+        out = os.environ["PROSE_TO_LEAN_OUT"]
+        open(out + (".real" if spoil == "link" else ""), "w").write("{" if spoil == "malformed" else json.dumps(got))
+        if spoil == "link":
+            os.symlink(out + ".real", out)
+    sys.exit(0)
 if sys.argv[1] == "build":
     if "--no-build" in sys.argv:
         sys.exit(int(os.environ.get("FAKE_UNBUILT", "0")))
@@ -154,88 +181,212 @@ class EntriesTest(unittest.TestCase):
         self.assertEqual(missing, ["NP"])
 
 
-class ScreenTest(unittest.TestCase):
-    def fault(self, code, name="Lib.Pigeon.pigeon"):
-        with self.assertRaises(pl.Fault) as e:
-            pl.screened(code, name, "Lib.Pigeon")
-        return str(e.exception)
-
-    def test_a_plain_statement_passes(self):
-        pl.screened(module(), "Lib.Pigeon.pigeon", "Lib.Pigeon")
-
-    def test_a_heading_in_a_docstring_is_no_command(self):
-        pl.screened(module().replace("/-! # Pigeonhole", "/-! # Pigeonhole\n#eval in prose, elab too"), "Lib.Pigeon.pigeon", "Lib.Pigeon")
-
-    def test_code_that_runs_while_it_builds_is_refused(self):
-        for bad in ("#eval IO.println 1\n", "run_cmd pure ()\n", "@[implemented_by f] def g := 1\n", "elab \"x\" : term => pure default\n"):
-            with self.subTest(bad=bad):
-                self.assertIn("runs code", self.fault(module(extra=bad)))
-        self.assertIn("native_decide", self.fault(module(body="native_decide")))
-
-    def test_a_command_mid_line_or_a_late_elaborator_is_refused(self):
-        for bad in ("def x := 1 #eval IO.println 1\n", "theorem t : True := by_elab pure ()\n", "simproc s (f _) := fun _ => pure none\n",
-                    "notation \"⊤⊤\" => True\n"):
-            with self.subTest(bad=bad):
-                self.assertIn("runs code", self.fault(module(extra=bad)))
-        pl.screened(module(extra="def xs : Array Nat := #[1, 2]\n"), "Lib.Pigeon.pigeon", "Lib.Pigeon")
-
-    def test_a_name_ending_in_a_quote_hides_no_word(self):
-        # Lean reads x' as a name and then a string; a lexer that took '"' for a character would see run_cmd inside a string.
-        self.assertIn("runs code", self.fault(module(extra='def s := x\'"\' foo " run_cmd bar "\n')))
-
-    def test_a_lambda_is_no_letter(self):
-        # Lean reads λ as a symbol, '"' as a character and "/-" as a string, so run_cmd is code. A lexer that took
-        # λ' for a name would read a string, then a comment opened by /- hiding run_cmd.
-        self.assertIn("runs code", self.fault(module(extra='def s := λ\'"\' "/-" run_cmd "-/"\n')))
-
-    def test_latin_letters_name_and_an_unknown_letter_is_refused(self):
-        # é' is a name to Lean, so here run_cmd sits in a comment for Lean too.
-        pl.screened(module(extra='def s := é\'"\' "/-" run_cmd "-/"\n'), "Lib.Pigeon.pigeon", "Lib.Pigeon")
-        self.assertIn("after a plain letter", self.fault(module(extra="def s := ꙁ' + 1\n")))
-        pl.screened(module(extra="def zé' := 1\n"), "Lib.Pigeon.pigeon", "Lib.Pigeon")
-
-    def test_an_interpolated_string_hides_no_comment(self):
-        # Lean reads s!"{"/-"}" as one string with a "/-" hole, so run_cmd is code; a lexer without holes reads a
-        # string "{" and then a comment that hides it.
-        self.fault(module(extra='def s := s!"{"/-"}"\nrun_cmd IO.println 1\n-- "-/"\n'))
-        for bad in ('def s := s!"{s!"{"/-"}"}"\nrun_cmd IO.println 1\n-- "-/"\n',
-                    'def s := m!"{"/-"}"\nrun_cmd IO.println 1\n-- "-/"\n',
-                    'def s : MetaM Unit := throwError "{"/-"}"\nrun_cmd IO.println 1\n-- "-/"\n',
-                    'def s := s!"{x -- "\n}"\nrun_cmd IO.println 1\n',
-                    'def s := s!"{"\n'):
-            with self.subTest(bad=bad):
-                self.fault(module(extra=bad))
-
-    def test_strings_both_readings_agree_on_pass(self):
-        for good in ('def s := s!"{x} and {(y : Nat)} {\'}\'}"\n', 'def s := s!"\\{" /- run_cmd -/\n',
-                     'def s := r"{" /- run_cmd -/\n', 'def s := "/-" ++ "{}"\n'):
-            with self.subTest(good=good):
-                pl.screened(module(extra=good), "Lib.Pigeon.pigeon", "Lib.Pigeon")
-        self.assertIn("runs code", self.fault(module(extra='def s := r#"{"/-"}"#\nrun_cmd IO.println 1\n')))
-
-    def test_only_listed_attributes_pass(self):
-        for bad in ("@[tactic Lean.Parser.Tactic.tacticTrivial] def evil : Lean.Elab.Tactic.Tactic := fun _ => pure ()\n",
-                    "@[init foo] def evil : IO Unit := pure ()\n", "@[simp, scoped term_elab x] def evil := 1\n",
-                    "attribute [tactic Lean.Parser.Tactic.tacticTrivial] evil\n", "@[simp foo] def two := 2\n", "@[simp\n"):
-            with self.subTest(bad=bad):
-                self.assertIn("attribute", self.fault(module(extra=bad)))
-        for good in ("@[simp, reducible] def two := 2\n", "@[instance 100, local simp ←] def two := 2\n",
-                     "attribute [-simp] Nat.add_comm\n"):
-            with self.subTest(good=good):
-                pl.screened(module(extra=good), "Lib.Pigeon.pigeon", "Lib.Pigeon")
-
-    def test_a_quoted_theorem_name_is_refused(self):
-        self.assertIn("plain identifier", self.fault(module(), "Lib.Pigeon.«a -/ #eval»"))
-
-    def test_one_theorem_and_no_axiom(self):
-        self.assertIn("2 theorems", self.fault(module(extra="lemma helper : True := trivial\n\n")))
-        self.assertIn("`axiom`", self.fault(module(extra="axiom cheat : False\n\n")))
-        self.assertIn("namespace Lib.Pigeon", self.fault(module(), "Other.pigeon"))
+class TheoremNameTest(unittest.TestCase):
+    def test_a_quoted_or_foreign_theorem_name_is_refused(self):
+        for name, said in (("Lib.Pigeon.«a -/ #eval»", "plain identifier"), ("Other.pigeon", "namespace Lib.Pigeon")):
+            with self.subTest(name=name), self.assertRaises(pl.Fault) as e:
+                pl.theorem_named(name, "Lib.Pigeon")
+            self.assertIn(said, str(e.exception))
+        pl.theorem_named("Lib.Pigeon.pigeon", "Lib.Pigeon")
 
     def test_a_reply_without_its_parts_is_a_fault(self):
         with self.assertRaises(pl.Fault):
             pl.written("Here you go:\n```lean\ntheorem x : True := trivial\n```")
         self.assertEqual(pl.written("THEOREM `A.b`\n```lean\nx\n```\n````lean\ny\n````"), ("A.b", "y\n"))
+
+
+def statement(extra="", proof="rfl", head="import Lib\n\n"):
+    """A module for the Lean-backed screen: imports, a module docstring, extra, one theorem."""
+    return (f"{head}/-! # A statement\nFrom a textbook. -/\n\nnamespace Lib.Case\n\n{extra}"
+            f"/-- Every number is itself. -/\ntheorem claim (n : Nat) : n = n := {proof}\n\nend Lib.Case\n")
+
+
+# The screen run as it runs in use: Lean's own parser, in the real sandbox, on a project of Lean's core
+# library only. Each refused case is (the text, what the refusal says); a passing one is the text.
+THREAD = {  # the five texts the old screen, which imitated Lean's lexer, let through
+    "comment joins a numeral to attribute": "def a := 2/- -/attribute [tactic X] evil\n",
+    "comment joins a numeral to run_cmd": "def a := 1/- -/run_cmd evil\n",
+    "numeral then attribute": "def a := 1attribute [tactic X] evil\n",
+    "numeral then run_cmd": "def a := 1run_cmd evil\n",
+    "doc comment /--/ read as closed": "/--/ -- -/ @[tactic X] def evil := 1\n",
+}
+REFUSED = {
+    **{name: (statement(extra=text), "tactic" if "tactic" in text else "run_cmd") for name, text in THREAD.items()},
+    "line comment then attribute": (statement(extra="def a := 2--\nattribute [tactic X] evil\n"), "tactic"),
+    "comment joins a numeral to #eval": (statement(extra="def a := 1/- -/#eval 1\n"), "#eval"),
+    "hex numeral then run_cmd": (statement(extra="def a := 0x1run_cmd evil\n"), "run_cmd"),
+    "module doc /-!/ read as closed": (statement(extra="/-!/ -- -/ @[tactic X] def evil := 1\n"), "tactic"),
+    "comment /-/ read as closed": (statement(extra="/-/ -- -/ run_cmd pure ()\n"), "run_cmd"),
+    "doc comment /--/ before a command": (statement(extra="/--/ -/ run_cmd pure ()\n"), "run_cmd"),
+    "#eval": (statement(extra="#eval IO.println 1\n"), "#eval"),
+    "#eval mid-line": (statement(extra="def x := 1 #eval IO.println 1\n"), "#eval"),
+    "elab": (statement(extra='elab "x" : term => pure default\n'), "elab"),
+    "notation changes the grammar": (statement(extra='notation "⊤⊤" => True\n'), "notation"),
+    "local macro": (statement(extra='local macro "zz" : term => `(1)\n'), "macro"),
+    "syntax": (statement(extra='syntax "zz" : term\n'), "syntax"),
+    "open ... in run_cmd": (statement(extra="open Nat in run_cmd pure ()\n"), "run_cmd"),
+    "attribute on a where-clause": (statement(extra="def f : Nat := g where\n  @[tactic X] g : Nat := 1\n"), "tactic"),
+    "implemented_by": (statement(extra="@[implemented_by f] def g := 1\n"), "implemented_by"),
+    "a second attribute": (statement(extra="@[simp, scoped term_elab x] def evil := 1\n"), "term_elab"),
+    "attribute with an argument": (statement(extra="@[reducible foo] def two := 2\n"), "reducible foo"),
+    "init attribute": (statement(extra="@[init foo] def evil : IO Unit := pure ()\n"), "init"),
+    "unsafe declaration": (statement(extra="unsafe def u : Nat := 1\n"), "unsafe"),
+    "unsafe term": (statement(extra="def u : Nat := unsafe 1\n"), "unsafe"),
+    "by_elab in a term": (statement(proof="by_elab pure (Lean.mkConst ``rfl)"), "by_elab"),
+    "run_tac in a proof": (statement(proof="by run_tac pure ()"), "run_tac"),
+    "native_decide": (statement(proof="by native_decide"), "native_decide"),
+    "decide +native": (statement(proof="by decide +native"), "native"),
+    "kernel reduction by compiled code": (statement(extra="theorem b : True := Lean.ofReduceBool true true rfl ▸ trivial\n"), "ofReduceBool"),
+    "meta code an imported tactic would run": (statement(extra="def tac : Lean.Elab.Tactic.TacticM Unit := pure ()\n"), "TacticM"),
+    "set_option turning off the kernel": (statement(extra="set_option debug.skipKernelTC true in\n"), "debug.skipKernelTC"),
+    "set_option in a proof": (statement(proof="by set_option debug.skipKernelTC true in rfl"), "debug.skipKernelTC"),
+    "an axiom": (statement(extra="axiom cheat : False\n\n"), "`axiom`"),
+    "an example": (statement(extra="example : True := trivial\n\n"), "`example`"),
+    "a second theorem": (statement(extra="theorem helper : True := trivial\n\n"), "2 theorems"),
+    "an opaque": (statement(extra="opaque o : Nat\n\n"), "may declare only"),
+    "a parse error": (statement(extra="def a := (\n"), "could not read the file"),
+    "an import Lake cannot find": (statement(head="import Lib.Nowhere\n\n"), "imports"),
+    "a header that is not imports": (statement(head="prelude\nimport Init\n\n"), "import"),
+    "deriving instance": (statement(extra="structure S where\n  x : Nat\nderiving instance Repr for S\n"), "deriving"),
+    "interpolated string hides no comment": (statement(extra='def s := s!"{"/-"}"\nrun_cmd IO.println 1\n-- "-/"\n'), "run_cmd"),
+    "raw string hides no comment": (statement(extra='def s := r#"{"/-"}"#\nrun_cmd IO.println 1\n'), "run_cmd"),
+    "a character literal hides no command": (statement(extra='def c := \'"\'\nrun_cmd pure ()\n-- "\n'), "run_cmd"),
+}
+PASSES = {
+    "plain": statement(),
+    "a heading in a docstring is no command": statement().replace("# A statement", "# A statement\n#eval in prose, elab too"),
+    "an array literal": statement(extra="def xs : Array Nat := #[1, 2]\n\n"),
+    "listed attributes": statement(extra="@[simp, reducible] def two := 2\n\n@[instance 100, local simp ←] def three := 3\n\n"
+                                         "attribute [local simp] two\n\nattribute [-simp] two\n\n"),
+    "scopes and options": statement(extra="noncomputable section\nopen Nat\nuniverse u\nvariable (m : Nat)\n"
+                                          "set_option maxHeartbeats 400000 in\ndef d := m\nend\n\n"),
+    "open in a term and set_option in a proof": statement(proof="by set_option maxRecDepth 1000 in exact (open Nat in rfl)"),
+    "structures and inductives": statement(extra="structure P where\n  x : Nat\n  y : Nat\nderiving Repr\n\n"
+                                                 "inductive C | a | b\n\nclass K (α : Type) where\n  k : α\n\n"
+                                                 "instance : K Nat := ⟨0⟩\n\nabbrev N := Nat\n\n"),
+    "strings and comments that mention commands": statement(
+        extra='def s := s!"{1} and {(2 : Nat)} {\'}\'}"\ndef t := s!"\\{" /- run_cmd -/\ndef u := r"{" /- run_cmd -/\n'
+              'def v := "/-" ++ "{}" -- #eval\n\n'),
+    "names with primes and Latin letters": statement(extra="def zé' := 1\ndef x' := fun (α : Nat) => α + zé'\n\n"),
+    "a proof by tactics": statement(proof="by\n  induction n with\n  | zero => rfl\n  | succ k _ => simp"),
+    "a sorry": statement(proof="sorry"),
+}
+
+
+def lean_screen():
+    """Why the screen cannot run through Lean here, or None."""
+    if not shutil.which("bwrap"):
+        return "bwrap is not installed"
+    if not (shutil.which("elan") or shutil.which("lake")):
+        return "no Lean toolchain (elan or lake) is installed"
+    return None
+
+
+class LeanScreenTest(unittest.TestCase):
+    """screened() through Lean's own parser in sandbox(), never outside it; skipped, and said so, where
+    either is missing. Every case runs in setUpClass, four at a time, each in a module of its own."""
+
+    @classmethod
+    def setUpClass(cls):
+        why = lean_screen()
+        if why:
+            raise unittest.SkipTest(why)
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        base = Path(os.path.realpath(tmp.name))
+        root = base / "proj"
+        (root / "Lib").mkdir(parents=True)
+        (root / "lakefile.toml").write_text('name = "proj"\ndefaultTargets = ["Lib"]\n\n[[lean_lib]]\nname = "Lib"\n')
+        (root / "Lib.lean").write_text("namespace Lib\n\ntheorem old : True := trivial\n\nend Lib\n")
+        # The sandbox holds the project read-only, so Lake must find its manifest there.
+        (root / "lake-manifest.json").write_text(json.dumps({"version": "1.1.0", "packagesDir": ".lake/packages", "packages": [],
+                                                             "name": "proj", "lakeDir": ".lake"}))
+        was = (pl.bt.WRAP, pl.bt.TMP)
+        cls.addClassCleanup(lambda: setattr(pl.bt, "WRAP", was[0]) or setattr(pl.bt, "TMP", was[1]))
+        try:
+            pl.bt.WRAP = pl.sandbox(root, base / "exchange")
+            built = pl.bt.lake(root, "build", seconds=600)
+        except (pl.Stop, pl.bt.Unread) as e:
+            raise unittest.SkipTest(f"no Lean in a sandbox here: {e}")
+        if built.returncode:
+            raise unittest.SkipTest("the sandbox could not build a Lean project here: " + (built.stdout + built.stderr)[-300:])
+        cases = [*((n, t) for n, (t, _) in REFUSED.items()), *PASSES.items()]
+
+        def screen(i_case):
+            i, (name, text) = i_case
+            module = f"Lib.Case{i}"
+            (root / pl.relpath(module)).write_text(text)
+            try:
+                pl.screened(root, module, text)
+                return name, None
+            except pl.Fault as f:
+                return name, str(f)
+
+        with ThreadPoolExecutor(4) as pool:
+            cls.said = dict(pool.map(screen, enumerate(cases)))
+
+    def test_the_threads_five_cases_are_refused(self):
+        for name in THREAD:
+            with self.subTest(name=name):
+                self.assertIsNotNone(self.said[name], "passed the screen")
+
+    def test_what_runs_code_or_changes_the_grammar_is_refused(self):
+        for name, (_, why) in REFUSED.items():
+            with self.subTest(name=name):
+                self.assertIsNotNone(self.said[name], "passed the screen")
+                self.assertIn(why, self.said[name])
+
+    def test_ordinary_statements_pass(self):
+        for name in PASSES:
+            with self.subTest(name=name):
+                self.assertIsNone(self.said[name])
+
+
+class ListingTest(unittest.TestCase):
+    """What the screen does with a listing it cannot trust: a fake lake writes it."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(os.path.realpath(tmp.name))
+        self.root, tools, io_ = base / "proj", base / "tools", base / "io"
+        for d in (self.root / "Lib", tools, io_):
+            d.mkdir(parents=True)
+        (tools / "lake").write_text(LAKE)
+        (tools / "lake").chmod(0o755)
+        old = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        os.environ.update({"PATH": f"{tools}:{os.environ['PATH']}", "FAKE_DIR": str(base)})
+        was = (pl.bt.WRAP, pl.bt.TMP)
+        self.addCleanup(lambda: setattr(pl.bt, "WRAP", was[0]) or setattr(pl.bt, "TMP", was[1]))
+        pl.bt.WRAP, pl.bt.TMP = None, str(io_)
+        self.text = module()
+        (self.root / "Lib/Pigeon.lean").write_text(self.text)
+
+    def screen(self, spoil):
+        os.environ["FAKE_LISTING"] = spoil
+        pl.screened(self.root, "Lib.Pigeon", self.text)
+
+    def test_a_whole_listing_of_one_theorem_passes(self):
+        self.screen("")
+
+    def test_a_listing_that_cannot_be_trusted_is_a_refusal(self):
+        for spoil, said in (("none", "no listing"), ("link", "no listing"), ("malformed", "could not be read"),
+                            ("nonce", "not the one this run asked for"), ("short", "last byte"), ("gap", "last byte"), ("error", "could not read the file")):
+            with self.subTest(spoil=spoil), self.assertRaises(pl.Fault) as e:
+                self.screen(spoil)
+            self.assertIn(said, str(e.exception))
+
+    def test_a_timeout_is_a_refusal(self):
+        def late(root, *args, **kw):
+            raise pl.bt.Unread(f"lake {args[0]} ran past 300 s")
+        with mock.patch.object(pl.bt, "lake", late), self.assertRaises(pl.Fault) as e:
+            self.screen("")
+        self.assertIn("ran past", str(e.exception))
+
+    def test_text_other_than_the_placed_file_is_never_screened(self):
+        with self.assertRaises(pl.Stop):
+            pl.screened(self.root, "Lib.Pigeon", self.text + "-- more\n")
 
 
 class RunTest(unittest.TestCase):
@@ -372,7 +523,7 @@ class RunTest(unittest.TestCase):
     def test_a_screened_file_never_builds(self):
         os.environ["FAKE_WRITES"] = json.dumps([reply(module(extra="#eval 1\n")), reply(module())])
         self.assertEqual(self.run_main()[0], 0)
-        self.assertIn("runs code", self.handed("You state")[1]["in"])
+        self.assertIn("a command it may not hold", self.handed("You state")[1]["in"])
         self.assertEqual(self.log("lake.log").splitlines().count("build"), 2)  # the clean version, and once more with its mark
 
     def test_an_extra_axiom_or_a_hole_is_a_fault(self):
