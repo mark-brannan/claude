@@ -63,6 +63,30 @@ class Line(unittest.TestCase):
         self.assertTrue(said[0].startswith("GitHub API: app graphql 1,800 of 6,550 (27%), WARN; at this rate empty by "), said)
         self.assertTrue(said[1].startswith("github-limits: "), said)
 
+    def calls(self, *rows):
+        d = self.snaps.parent / "calls"
+        d.mkdir(exist_ok=True)
+        for who, caller, call, ago in rows:
+            at = stamp(ago)
+            with (d / (at[:10] + ".jsonl")).open("a") as f:
+                f.write(json.dumps({"at": at, "who": who, "caller": caller, "call": call}) + "\n")
+
+    def test_agents_calls_that_ran_as_the_user_speak_first(self):
+        hour = timedelta(hours=1)
+        self.calls(("user", "session", "pr create", 3 * hour), ("user", "session", "pr edit", 2 * hour),
+                   ("user", "session", "pr edit", hour))
+        self.snap(row("deepest path", 30, 50, "WARN"))
+        said = self.run_hook().split("\n")
+        self.assertIn("3 times in the last 24 h (pr edit 2, pr create 1), last at ", said[0])
+        self.assertTrue(said[1].startswith("github-limits: "), said)
+
+    def test_calls_that_are_the_users_or_the_apps_or_old_are_silent(self):
+        hour = timedelta(hours=1)
+        self.calls(("app", "session", "pr create", hour), ("user", "session", "pr merge", hour),
+                   ("user", "session", "api rest", hour), ("user", "shell", "pr create", hour),
+                   ("user", "prt", "pr view", hour), ("user", "session", "pr create", 25 * hour))
+        self.assertIsNone(self.run_hook())
+
     def test_ok_rows_are_silent(self):
         self.snap(row("deepest path", 5, 50, "OK"))
         self.assertIsNone(self.run_hook())
