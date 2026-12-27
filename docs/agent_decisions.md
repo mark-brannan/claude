@@ -1802,3 +1802,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t103504z
 - the count of agent calls made as the user lives in the existing GitHub limits session-start hook Undo: move the call to its own hook ([#783](https://github.com/mark-brannan/claude/pull/783))
+
+### 20261227t103517z
+- the count speaks at one call or more over the last 24 hours Undo: raise the threshold in ran_as_user ([#783](https://github.com/mark-brannan/claude/pull/783))
