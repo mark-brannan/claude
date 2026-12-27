@@ -55,7 +55,8 @@
 #
 # Exit 0 every target read, flags or none; 1 a target could not be read, each
 # named; 2 usage; 3 a refusal ended the run. BACK_TRANSLATE_CLAUDE names the
-# claude binary (tests). Deps: claude, and lake for the project. Python stdlib.
+# claude binary (tests). Deps: claude, lake for the project, and git the first
+# time a published proof is read. Python stdlib.
 import argparse
 import functools
 import hashlib
