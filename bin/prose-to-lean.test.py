@@ -236,6 +236,12 @@ REFUSED = {
                               ("structure constructor", "structure S where\n  Int.mk ::\n  x : Nat", "S"),
                               ("where clause", "def f : Nat := Int.g where\n  Int.g : Nat := 1", "f"),
                               ("let rec", "def h : Nat := let rec Int.k : Nat := 1; Int.k", "h"))},
+    "open of a namespace a computed field makes": (
+        statement(extra="inductive T | a\nwith\n  @[computed_field] Int.k : T → Nat\n    | .a => 1\nnamespace T\nopen Int\nend T\n\n"),
+        "opens `Int`"),
+    "a late open of a namespace a signature mentions": (statement(extra="def two : Nat := 2\nopen Nat\n\n"),
+                                                        "Put the `open` before the file's first declaration"),
+    "open in a proof, of a namespace a signature mentions": (statement(proof="by open Nat in rfl"), "write the names in full"),
     "attribute on a where-clause": (statement(extra="def f : Nat := g where\n  @[tactic X] g : Nat := 1\n"), "tactic"),
     "implemented_by": (statement(extra="@[implemented_by f] def g := 1\n"), "implemented_by"),
     "a second attribute": (statement(extra="@[simp, scoped term_elab x] def evil := 1\n"), "term_elab"),
@@ -272,7 +278,9 @@ PASSES = {
     "scopes and options": statement(extra="noncomputable section\nopen Nat\nuniverse u\nvariable (m : Nat)\n"
                                           "set_option maxHeartbeats 400000 in\ndef d := m\nend\n\n"),
     "an imported namespace's notation": statement(extra="open Int\ndef z : Int := -[3 +1]\n\n"),
-    "open in a term and set_option in a proof":statement(proof="by set_option maxRecDepth 1000 in exact (open Nat in rfl)"),
+    "an early open, then a declaration that makes that name": statement(extra="open Int\ndef Int.foo := 1\ndef z : Int := -[3 +1]\n\n"),
+    "an early open ... in": statement(extra="open Int in\ndef z : Int := -[3 +1]\n\n"),
+    "open in a term and set_option in a proof": statement(proof="by set_option maxRecDepth 1000 in exact (open List in rfl)"),
     "structures and inductives": statement(extra="structure P where\n  x : Nat\n  y : Nat\nderiving Repr\n\n"
                                                  "inductive C | a | b\n\nclass K (α : Type) where\n  k : α\n\n"
                                                  "instance : K Nat := ⟨0⟩\n\nabbrev N := Nat\n\n"),
