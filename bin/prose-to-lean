@@ -116,7 +116,8 @@ THEOREMS = {CMD + "theorem", "lemma"}
 # The forms of an `open`, in a command, a term or a proof. The screen does not elaborate declarations, so a
 # namespace the file's own declarations make is unknown to it: `open X` may name it in the build and an
 # imported X in the screen, and the two read the rest with different notation. An open naming any part of a
-# name the file binds (BINDS), or an instance's generated name, is refused.
+# name the file binds (BINDS), or any identifier in one of its declarations, or an instance's generated name,
+# is refused.
 OPENS = {CMD + k for k in ("openSimple", "openScoped", "openOnly", "openHiding", "openRenaming")}
 # Where the file binds a name, as the node's own name child: a declaration, a constructor of an inductive or a
 # structure, and a `let`, `let rec` or `where` name. A plain `let` makes no namespace; it is counted all the same.
@@ -316,6 +317,15 @@ def screened(root, module, text):
         said.append(f"The file opens with `{_short(header)}`; it may open with `import` lines only.")
     own = {p for top in commands for n in _nodes(top) if n["k"] in BINDS
            for c in n["a"] if isinstance(c, dict) and "i" in c for p in c["i"]}
+    # Fail closed: any identifier in a declaration, outside an `open`, counts as well, so a kind of node that
+    # binds a name and is on no list (a computed field, say) is refused, not passed.
+    todo = [c for top in commands for c in _commands(top) if c["k"] == CMD + "declaration"]
+    while todo:
+        t = todo.pop()
+        if isinstance(t, dict) and "i" in t:
+            own.update(t["i"])
+        elif isinstance(t, dict) and "k" in t and t["k"] not in OPENS:
+            todo += t["a"]
     for top in commands:
         for c in _commands(top):
             k = c["k"]
