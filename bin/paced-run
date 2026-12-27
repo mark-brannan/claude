@@ -57,7 +57,8 @@
 #      at that commit, nothing uncommitted, and on it the repo's local checks
 #      (Refuto among them where the repo's checks run it; the line says
 #      whether they did), bin/back-translate on the statements it names (its
-#      calls cut off at seconds_per_check, as the checks are), and
+#      calls cut off at seconds_per_check, as the checks are; its readings go in
+#      back-translation/ beside the queue's own files), and
 #      a pull request whose body holds both, a draft when the checks failed.
 #      The repo's own rules merge it. However a session ends (its report, no
 #      report, a refusal, an error, the job's end), each page it left goes
@@ -266,11 +267,13 @@ def settings(name):
     try:
         cfg, caps = config.get(f"queues.{name}"), config.get("limits.paced_run")
         percent, week, resets = config.get(f"plan.shares.{name}"), config.get("plan.week_usd"), config.get("plan.resets")
-        calls = [config.get(f"limits.{k}.usd_per_call") for k in ("priced_queue", "back_translate")]
+        calls = [config.get(f"limits.{k}") for k in ("priced_queue.usd_per_call", "back_translate.usd_per_call",
+                                                     "back_translate_check.usd_per_call", "back_translate_check.flags")]
     except config.ConfigError as e:
         raise Stop(str(e)) from e
     if not all(type(c) in (int, float) and c > 0 for c in calls):
-        raise Stop("limits.priced_queue.usd_per_call and limits.back_translate.usd_per_call must be numbers over 0")
+        raise Stop("usd_per_call of limits.priced_queue, limits.back_translate and limits.back_translate_check, and "
+                   "limits.back_translate_check.flags, must be numbers over 0")
     if not isinstance(cfg, dict):
         raise Stop(f"config.json has no queue {name}")
     for k, v in (("plan.week_usd", week), (f"plan.shares.{name}", percent)):
@@ -595,7 +598,8 @@ def back_translate(wt, outdir, targets, left, env, seconds):
     """(markdown, dollars, a problem or ""): each named statement read back, as many as fit,
     each package's call killed after seconds. One that cannot start or is cut off ends the
     read-back, and the pull request opens with what was read."""
-    per = 2 * config.get("limits.back_translate.usd_per_call")
+    per = 2 * config.get("limits.back_translate.usd_per_call") + \
+        config.get("limits.back_translate_check.flags") * config.get("limits.back_translate_check.usd_per_call")
     fit = targets[:max(0, int(left // per))]
     if not fit:
         return "", 0.0, ("no budget left to read back " + ", ".join(t["target"] for t in targets)) if targets else ""
@@ -815,6 +819,13 @@ def worked(e, q, cfg, caps, wt, room, env, t, outdir, sid):
         read_back, bt_usd, problem = back_translate(wt, outdir, targets_of(got, wt), room - t.usd, env,
                                                    caps["seconds_per_check"])
         t.usd += bt_usd
+        # outdir goes with the run, and a flag back-translate's second check dropped is written nowhere else.
+        for f in sorted((outdir / "back-translation").glob("*.jsonl")):
+            try:
+                for r in jsonl.read(f):
+                    jsonl.append(str(q.dir / "back-translation" / f.name), r)
+            except OSError as err:
+                t.hands.append(f"readings not kept: {e.entry}: {f.name}: {err}")
         if not checked[0]:
             t.hands.append(f"checks failed: {e.entry}, on branch {t.branch}; its pull request is a draft")
         if problem:

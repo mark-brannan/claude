@@ -307,6 +307,15 @@ class ChecksTest(Case):
         self.cfg["records"]["book"]["back_translation"] = "state/bt"
         self.assertEqual(self.update()["legs_two"]["checks"][0]["check"], "back-translate")
 
+    def test_flags_the_second_check_dropped_are_counted(self):
+        self.theorems()
+        f = self.pkg / "back-translation/legs_two.jsonl"
+        f.parent.mkdir()
+        gone = [{"kind": "false", "why": "at 3"}, {"kind": "trivial", "why": "at 5"}]
+        for dropped, said in ((gone, "no flag stands, 2 dropped by the second check"), ([], "no flags")):
+            f.write_text(json.dumps({"ts": "2026-01-01T00:00:00Z", "target": "Book:legs_two", "lean": "", "flags": [], "dropped": dropped}) + "\n")
+            self.assertEqual(self.update()["legs_two"]["checks"][0]["result"], said)
+
     def test_prose_check_on_a_text_that_names_it(self):
         self.theorems()
         seeds = self.state / "state/seeds"

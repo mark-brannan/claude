@@ -113,6 +113,8 @@ echo https://github.com/o/r/pull/7
 BACK = '''#!/bin/sh
 echo "$@" > "$FAKE_DIR/back"
 if [ -n "$FAKE_BACK_HANG" ]; then sleep 30; fi
+mkdir -p "$4"
+echo '{"target":"Thing:t","flags":[],"dropped":[{"why":"not so"}]}' > "$4/t.jsonl"
 echo "### Thing:t says nothing at all"
 '''
 # FAKE_NEED names a file the checks need, FAKE_LAKE that `lake` must be on PATH.
@@ -131,7 +133,7 @@ CONFIG = {
                          "models": {"breadth": "claude-opus-5-5", "depth": "claude-fable-5-2",
                                     "unranked": "claude-opus-5-5", "rank": "claude-fable-5-2"}}},
     "limits": {"priced_queue": {"usd_per_call": 1, "seconds_per_call": 60, "entry_chars": 600},
-               "back_translate": {"usd_per_call": 1},
+               "back_translate": {"usd_per_call": 1}, "back_translate_check": {"usd_per_call": 0.25, "flags": 2},
                "paced_run": {"usd_per_run": 6, "usd_per_day": 8, "usd_per_entry": 2, "every_hours": 24,
                              "minutes_per_run": 60, "seconds_per_entry": 60, "seconds_per_check": 60}},
 }
@@ -234,6 +236,8 @@ class PacedRunTest(unittest.TestCase):
         body = (self.calls / "body").read_text()
         self.assertIn("Refuto ran", body)
         self.assertIn("Thing:t says nothing", body)
+        kept = json.loads((self.root / "queue/back-translation/t.jsonl").read_text())  # the run's own folder is gone
+        self.assertEqual(kept["dropped"], [{"why": "not so"}])
         self.assertIn("1 pull request, Refuto ran on 1 change of 1", out)
         self.assertEqual(len(list((self.root / "notes").glob("*-notes*.md"))), 2)  # two pages, neither over the other
         self.assertEqual([r["event"] for r in self.ledger()], ["start", "spent", "spent", "spent", "end"])
@@ -726,6 +730,13 @@ class PacedRunTest(unittest.TestCase):
     def test_a_read_back_that_hangs_is_cut_off_and_the_pull_request_opens(self):
         out = self.read_back_fails(FAKE_BACK_HANG="1")
         self.assertIn("read-back: notes/heron.md: read-back did not finish: timed out after 2 s", out)
+
+    def test_a_read_back_is_priced_with_its_second_checks(self):
+        one = [{"package": ".", "target": "Thing:t"}]  # two readers at $1 and two checks at $0.25
+        for left, read in ((2.49, False), (2.5, True)):
+            with self.subTest(left=left):
+                said, _, problem = pr.back_translate(self.clone, self.calls, one, left, dict(os.environ), 60)
+                self.assertEqual((bool(said), "no budget left" in problem), (read, not read))
 
     def test_what_to_read_first_is_handed_over_as_paths_that_open(self):
         self.ranked(("heron", "breadth"), ("owl", "depth"),
