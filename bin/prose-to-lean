@@ -50,7 +50,8 @@
 # comparator.json's theorem_names where that file exists, a known-sorries.txt
 # line where it rests on sorry, and the readings back-translate keeps in
 # <dir>/back-translation/. Markdown for a PR body goes to stdout and to --body.
-# --branch makes that branch and commits exactly those files; --pr then pushes
+# --branch makes that branch and commits exactly those files, and stops before
+# any call when one of them already holds uncommitted changes; --pr then pushes
 # it and opens the PR, and stops before any call when HEAD holds commits
 # origin's default branch does not. A run that lands nothing puts every file
 # back as it was.
@@ -414,11 +415,19 @@ class Change:
                 d.rmdir()
 
 
+def shared(root, module):
+    """The files a landing adds a line to, where the project has them:
+    <Lib>.lean, comparator.json and the nearest known-sorries.txt upwards."""
+    known = next((d / "known-sorries.txt" for d in [root, *root.parents] if (d / "known-sorries.txt").exists()), None)
+    head, comparator = root / (bt.parts(module)[0] + ".lean"), root / "comparator.json"
+    return head if head.exists() else None, comparator if comparator.exists() else None, known
+
+
 def place(change, root, module, code, theorem, sorry=False, mark=""):
     """The module and every file that names it, as the project keeps them."""
     change.write(root / relpath(module), code + (f"\n{mark}\n" if mark else ""))
-    head = root / (bt.parts(module)[0] + ".lean")
-    if head.exists():
+    head, comparator, known = shared(root, module)
+    if head:
         text = change.before.get(head)
         text = text.decode("utf-8") if text is not None else head.read_text(encoding="utf-8")
         line = f"import {bt.quoted(module)}"
@@ -428,15 +437,13 @@ def place(change, root, module, code, theorem, sorry=False, mark=""):
             head_part = text[:at] + ("\n" if at > len(text) else "")
             text = head_part + line + "\n" + text[at:]
         change.write(head, text)
-    comparator = root / "comparator.json"
-    if comparator.exists():
+    if comparator:
         was = change.before.get(comparator)
         text = was.decode("utf-8") if was is not None else comparator.read_text(encoding="utf-8")
         m = re.search(r'("theorem_names"\s*:\s*)(\[[^\]]*\])', text)
         if m:
             names = [n for n in json.loads(m[2]) if n != theorem] + [theorem]
             change.write(comparator, text[:m.start(2)] + json.dumps(names) + text[m.end(2):])
-    known = next((d / "known-sorries.txt" for d in [root, *root.parents] if (d / "known-sorries.txt").exists()), None)
     if known:
         was = change.before.get(known)
         text = was.decode("utf-8") if was is not None else known.read_text(encoding="utf-8")
@@ -755,11 +762,16 @@ def git(top, *args):
     return p.stdout.strip()
 
 
-def preflight_git(root, branch, pr):
+def preflight_git(root, module, branch, pr):
     top = Path(git(root, "rev-parse", "--show-toplevel"))
     if subprocess.run(["git", "-C", str(top), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
                       capture_output=True).returncode == 0:
         raise Stop(f"branch {branch} exists already")
+    # The commit takes each file whole, so an edit already in one would go with it.
+    dirty = [str(p) for p in shared(root, module) if p and git(top, "status", "--porcelain", "--untracked-files=all", "--", str(p))]
+    if dirty:
+        raise Stop(f"{', '.join(dirty)}: changed and not committed, and --branch would commit those changes too; "
+                   "commit or stash them first")
     if pr:  # the push takes all of HEAD's history with it
         head = re.search(r"^ref: (refs/heads/\S+)\tHEAD$", git(top, "ls-remote", "--symref", "origin", "HEAD"), re.M)
         if not head:
@@ -831,7 +843,7 @@ def main(argv=None):
     change = Change(a.root)
     exchange = Path(tempfile.mkdtemp(prefix=f"{NAME}-"))
     try:
-        top = preflight_git(a.root, a.branch, a.pr) if a.branch else None
+        top = preflight_git(a.root, a.module, a.branch, a.pr) if a.branch else None
         bt.WRAP = sandbox(a.root, exchange)
         built = bt.lake(a.root, "build", "--no-build")
         if built.returncode:

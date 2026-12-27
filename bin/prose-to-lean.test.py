@@ -732,6 +732,24 @@ class RunTest(unittest.TestCase):
         self.assertEqual(self.handed(), [])
         self.assertNotIn("statements/pigeon", self.git("branch", "--list", cwd=bare))
 
+    def test_a_shared_file_with_uncommitted_edits_stops_before_any_call(self):
+        self.repo()
+        for name in ("Lib.lean", "comparator.json", "known-sorries.txt"):
+            for staged in (False, True):
+                with self.subTest(name, staged=staged):
+                    path = self.root / name
+                    was = path.read_text()
+                    path.write_text(was + "\n")
+                    if staged:
+                        self.git("add", name)
+                    code, out, _ = self.run_main("--branch", "statements/pigeon")
+                    self.assertEqual(code, 1)
+                    self.assertIn(f"{name}: changed and not committed", out)
+                    self.assertEqual(path.read_text(), was + "\n")
+                    self.assertEqual(self.handed(), [])
+                    self.assertEqual(self.git("branch", "--list", "statements/pigeon"), "")
+                    self.git("checkout", "-q", "HEAD", "--", name)
+
     def test_an_existing_branch_stops_it_before_any_call(self):
         self.repo()
         self.git("branch", "statements/pigeon")
