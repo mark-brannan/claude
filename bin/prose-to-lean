@@ -59,9 +59,10 @@
 # A refusal ends the run as back-translate's does: never reworded, never
 # retried, its request id printed and logged, every file put back.
 #
-# Caps: config.json limits.prose_to_lean, and limits.back_translate for the
-# readings. Cost: a row a call in the state folder's
-# metrics/headless-runs/prose-to-lean.jsonl (back-translate.jsonl for readings).
+# Caps: config.json limits.prose_to_lean, and limits.back_translate and
+# limits.back_translate_check for the readings and the checks of their flags.
+# Cost: a row a call in the state folder's metrics/headless-runs/
+# prose-to-lean.jsonl (back-translate.jsonl for readings and checks).
 #
 # Exit 0 landed, the same or flagged; 1 nothing landed, or landed in the working tree and --branch or --pr then failed (stderr says which); 2 usage; 3 a refusal.
 # BACK_TRANSLATE_CLAUDE names the claude binary, PROSE_TO_LEAN_REFUTO the
