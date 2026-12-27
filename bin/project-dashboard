@@ -41,6 +41,7 @@
 # Exit 0 written, though a part could not be read (the page says which); 1 no
 # state repo, or the page could not be written; 2 usage. Python stdlib only.
 import argparse
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -80,7 +81,7 @@ pq, pc = tool("priced-queue"), tool("prose-check")
 
 # ---------------------------------------------------------------- what is read
 def git(root, *args):
-    p = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    p = subprocess.run(["git", "-c", "core.quotePath=false", "-C", str(root), *args], capture_output=True, text=True)
     return p.stdout.rstrip("\n") if p.returncode == 0 else ""
 
 
@@ -211,7 +212,8 @@ def reading(f, rows):
         return ""
     name = rows[0]["name"] if len(rows) == 1 else f"{len(rows)}-statements"
     value = "".join(f"{r['id']}@{r['fp']}\n" for r in rows)
-    return new_file(f, f["read"], f"{minute(f)}-{slug(name)}.md", value)
+    uid = hashlib.sha1("\n".join(str(r["id"]) for r in rows).encode()).hexdigest()[:6]
+    return new_file(f, f["read"], f"{minute(f)}-{slug(name)}-{uid}.md", value)
 
 
 def minute(f):
