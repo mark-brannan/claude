@@ -148,6 +148,28 @@ class PageTest(unittest.TestCase):
                       "seeds/prose-check/kite.md.md", "refused the check of [Hawks]", "request `req_A`"):
             self.assertIn(words, part)
 
+    def test_a_text_edited_since_its_check_says_so_in_red(self):
+        f = facts(texts=[{"file": "/r/seeds/kite.md", "title": "Kites", "risk": "high", "checked": "2026-03-08T00:00:00Z", "changed_since": True,
+                          "refused": False, "bad": [{"question": "Is it already known?", "answer": "yes", "why": "a 1990 paper"}]}])
+        part = pd.page(f).split("## In red")[1].split("##")[0]
+        self.assertIn("[Kites](https://github.com/someone/state/blob/main/seeds/kite.md) is in red, and the text has changed since: ", part)
+
+    def test_a_refused_text_is_news_since_the_last_look_and_sorts_by_when(self):
+        with tempfile.TemporaryDirectory() as d:
+            seeds = Path(d) / "seeds"
+            (seeds / "prose-check").mkdir(parents=True)
+            (seeds / "hawk.md").write_text("# Hawks\n")
+            marker = pd.pc.refusal_record(pd.pc.kept(seeds / "hawk.md", None)[0].parent, "# Hawks\n")
+            marker.write_text(json.dumps({"ts": "2026-03-09T12:00:00Z", "request_id": "req_B", "category": "x"}))
+            hawk = {"file": str(seeds / "hawk.md"), "title": "Hawks", "risk": None, "checked": None, "changed_since": False,
+                    "refused": True, "bad": []}
+            got = pd.page(facts(root=d, texts=[hawk]))
+            later = pd.page(facts(root=d, texts=[hawk], since="2026-03-09T13:00:00Z"))
+        self.assertIn("- **The API refused** the check of 1 text: [Hawks](https://github.com/someone/state/blob/main/seeds/hawk.md)", got)
+        reds = got.split("> [!CAUTION]\n")[1].split("\n\n")[0].splitlines()
+        self.assertIn("refused the check of [Hawks]", reds[0])  # newest first, ahead of the 2026-03-05 statement
+        self.assertNotIn("The API refused** the check", later)
+
     def test_no_red_says_so(self):
         f = facts()
         f["record"]["statements"] = [stmt("a", "low", checks=[CLEAN])]
@@ -178,6 +200,13 @@ class PageTest(unittest.TestCase):
         self.assertEqual(urls[2], "https://github.com/someone/state/blob/main/pri/more-owls.md")
         self.assertIn("(not read yet)", part)
         self.assertEqual(value(urls[3]), f"Looked at the page written {NOW}.\n")
+        self.assertIn("/new/main/read?filename=2026-03-10-0800-looked.md", urls[3])
+
+    def test_a_reading_names_its_file_by_the_pages_time_so_a_later_page_names_a_new_one(self):
+        rows = facts()["record"]["statements"][:3]
+        names = [urllib.parse.parse_qs(urllib.parse.urlsplit(pd.reading(facts(now=now), rows)).query)["filename"][0]
+                 for now in (NOW, "2026-03-10T15:30:00Z")]
+        self.assertEqual(names, ["2026-03-10-0800-3-statements.md", "2026-03-10-1530-3-statements.md"])
 
     def test_what_could_not_be_read_is_named_and_the_rest_still_shows(self):
         got = pd.page(facts(queue=None, record=None, missing=["the record: no record kept yet"]))
@@ -194,6 +223,14 @@ class PageTest(unittest.TestCase):
         self.assertIn("Herons\\](https://elsewhere) \\<script\\>", got)
         self.assertNotIn("<script>", got)
         self.assertIn("> ````lean\n> a `b` ```c```\n> ````", got)
+
+    def test_a_signature_of_several_lines_stays_inside_the_callout(self):
+        f = facts()
+        f["record"]["statements"][0]["signature"] = "foo (n : Nat)\n    (h : 0 < n) :\n    n ≠ 0"
+        top = pd.page(f).split("> [!IMPORTANT]\n")[1].split("\n\n")[0].splitlines()
+        self.assertEqual(top[1:6], ["> ```lean", "> foo (n : Nat)", ">     (h : 0 < n) :", ">     n ≠ 0", "> ```"])
+        self.assertTrue(all(x.startswith(">") for x in top))
+        self.assertIn("[I read this](", top[-1])
 
 
 class PickTest(unittest.TestCase):
