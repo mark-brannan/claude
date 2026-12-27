@@ -290,7 +290,18 @@ is not enough. Grade every item:
   no governing document and sets no convention, and doing it gives no
   reason to wait under "PR ownership" in `~/.claude/rules/code.md` (read
   that section first).
-- AMBER: GREEN after one closed answer from the user. Write the question.
+- AMBER: GREEN after one closed answer from the user. Write the question
+  so that a reader with nothing else open can answer it. Read the card or
+  issue whole first; one already answered or overtaken is not AMBER. Then,
+  in a few full sentences: ask one closed question that names its
+  subject in words, say what a yes and a no each do (or each choice, where
+  it is a pick), and give your pick and why. No card, issue or PR number:
+  those go with the ids. Two decisions are two questions.
+  Not: "#455 yes? #468 no (keep the deny)?"
+  But: "Should the printed card of a boat's lights carry the app's 'Not
+  fit for navigation' line? The app shows it on screen, but printing hides
+  it. Yes: every printed card carries it. No: the card prints without it.
+  Pick: yes, since paper cannot be corrected once it is handed out."
 - RED: the user's own: judgment, hardware, click work, governance.
 - DEAD: done, duplicate, superseded or stale. Say why; check cheaply.
 Write your whole section to <scratchpad>/survey/<slice>.md: counts; GREEN
@@ -305,6 +316,8 @@ reason:
 {"grade": "green", "items": ["<card id>", "<owner/repo#n>"], "sessions": 2, "what": "<the cluster, question or reason>"}
 grade is green, amber, red or dead; sessions is the whole line's size in
 worker sessions, on green and amber only.
+An AMBER line's what is the question whole, pick included: the Backlog
+page shows it to the user as it stands.
 An item is a card id or owner/repo#n: leave out anything else, and write
 no .jsonl when the slice has none.
 Return one screen: the counts, the cluster names with sizes, the AMBER
