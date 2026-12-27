@@ -1297,11 +1297,11 @@ def driver_pass(seen, dirs, minutes, clock, stop_usd, cost, now, parent=None, re
 
 def short_detail(job):
     """What a blocked job says it needs, fit for a card: one line, no secret, no fact."""
+    import redaction
     try:
-        import redaction
-    except ImportError:  # Python before 3.11: no filter, so no text
+        text = redaction.redact(str(job.get("needs") or job.get("detail") or ""))
+    except redaction.Unavailable:  # no filter, so no text
         return ""
-    text = redaction.redact(str(job.get("needs") or job.get("detail") or ""))
     return " ".join(text.replace("=", " ").split())[:60].rstrip()
 
 
