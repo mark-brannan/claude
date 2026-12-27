@@ -134,6 +134,7 @@ lib/atomic.py
 lib/cksum.py
 lib/memfloor.py
 lib/memsample.py
+lib/pace.py
 lib/status.py
 lib/ghquota.py
 lib/pr_record.py

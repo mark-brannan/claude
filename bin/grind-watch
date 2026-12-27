@@ -272,6 +272,7 @@ try:
     import config  # noqa: E402
     import ids  # noqa: E402
     import lease as leaselib  # noqa: E402
+    from pace import band, window_start  # noqa: E402,F401
     import refusals  # noqa: E402
     import sidlive  # noqa: E402
     import state  # noqa: E402
@@ -546,15 +547,6 @@ def say_stuck(parent, log, seen, now, driver, known):
             seen.note(mark)
             minutes = int(max(0, now - (utc(since) or now)) // 60)
             print(f"{word} {parent} {name} {minutes}m elsewhere {detail}".rstrip(), flush=True)
-
-
-def band(mine, target, margin):
-    """The band the batch's own dollars stand in, against its target and margin in dollars."""
-    for name, line in (("run", target - margin), ("taper", target), ("target", target + margin / 2),
-                       ("wrap", target + margin)):
-        if mine < line:
-            return name
-    return "hard"
 
 
 def transcripts_here(sid):
@@ -897,14 +889,6 @@ def logged_ratios(texts):
         m = RATIO.search(text)
         out += [float(m[1] or m[2])] if m else []
     return out
-
-
-def window_start(resets_at, resets, now):
-    """(start, moved): the later of resets_at less seven days and the newest reset
-    inside this week and not after now; moved when a reset is the start."""
-    week = resets_at - 7 * 86400
-    later = [r for r in resets if week < r <= now]
-    return (max(later), True) if later else (week, False)
 
 
 def spend_since(since):
