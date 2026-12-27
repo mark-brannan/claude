@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # metrics-dashboard -- render the metrics SQLite file (see metrics-db) as one
-# self-contained HTML page: inline SVG, no scripts, no network, so it opens
+# self-contained HTML page: inline SVG, no network, a script only in the Backlog tab, so it opens
 # from file://, survives being mailed to a phone, and reads the same in the
-# dark. Seven tabs, switched by CSS radios: an overview of one number per aim, then
-# the charts behind each (your time, decisions and friction, work landed, cost, GitHub API),
+# dark. Eight tabs, switched by CSS radios: an overview of one number per aim, then
+# the charts behind each (your time, decisions and friction, work landed, cost, GitHub API, repos),
 # and the backlog: what it would cost, decisions, click work, the agent's queue (lib/backlog.py).
 # What each figure means: docs/metrics-dashboard-spec.md.
 #
@@ -11,7 +11,7 @@
 #   --days   the daily window (default 90); weekly series cover the whole span.
 # Writes <state>/metrics/dashboard/index.html by default and prints its path.
 # Python 3 stdlib only.
-import argparse, datetime as dt, html, math, os, re, sqlite3, sys
+import argparse, datetime as dt, html, json, math, os, re, sqlite3, sys
 from collections import defaultdict
 
 sys.dont_write_bytecode = True  # no __pycache__ left in the seeded tree
@@ -55,15 +55,14 @@ def fmt(v):
     v = int(v)
     return f"{v/1000:.1f}k" if abs(v) >= 10000 else f"{v:,}"
 
-def ticks(vmax):
-    if vmax <= 0: return [0, 1]
-    import math
-    step = 10 ** math.floor(math.log10(vmax))
-    for m in (1, 2, 5, 10):
-        if vmax / (step * m) <= 5:
+def ticks(vmax, vmin=0):
+    far = max(vmax, -vmin)
+    if far <= 0: return [0, 1]
+    step = 10 ** math.floor(math.log10(far)) / (10 if vmin < 0 else 1)  # finer below zero: half the axis may hold little
+    for m in (1, 2, 5, 10, 20, 50):
+        if far / (step * m) <= 5:
             step *= m; break
-    n = math.ceil(vmax / step)
-    return [i * step for i in range(n + 1)]
+    return [i * step for i in range(-math.ceil(-vmin / step), math.ceil(vmax / step) + 1)]
 
 def x_labels(keys, every):
     out = []
@@ -73,9 +72,9 @@ def x_labels(keys, every):
     return out
 
 def frame(keys, vmax, every, tk=None, lab=fmt):
-    tk = tk or ticks(vmax); top = tk[-1] or 1
+    tk = tk or ticks(vmax); top, low = tk[-1] or 1, tk[0]
     pw, ph = W - ML - MR, H - MT - MB
-    y = lambda v: MT + ph - ph * v / top
+    y = lambda v: MT + ph - ph * (v - low) / (top - low)
     g = []
     for t in tk:
         g.append(f'<line class="grid" x1="{ML}" x2="{W-MR}" y1="{y(t):.1f}" y2="{y(t):.1f}"/>'
@@ -137,24 +136,31 @@ def lines(title, keys, series, every=7, unit="", right=None, ycap=None, ystep=No
         body.append(f'<rect class="hit" x="{xs(i)-pw/n/2:.1f}" y="{MT}" width="{pw/n:.1f}" height="{ph}"><title>{html.escape(tip)}</title></rect>')
     return card(title, "".join(body), ([n for n, _ in series] + [rn + " (right axis)" for rn, _ in (right or ())]) if len(series) > 1 or right else [])
 
-def bars(title, keys, series, every=7, unit="", over=None, marks=()):
+def bars(title, keys, series, every=7, unit="", over=None, marks=(), cap=None):
     """Stacked bars. series: [(name, {key: value})]; segments keep a 2px gap.
+    A value below zero stacks downward. cap: a taller bar runs off the top, its total written there.
     over: (name, {key: value}) drawn as a line on the same axis, for a flow
     against what drained it. marks: [(key, label)] dotted verticals."""
     tot = {k: sum((s.get(k) or 0) for _, s in series) for k in keys}
-    vmax = max(list(tot.values()) + [v for v in (over[1].values() if over else ()) if v is not None] or [0])
-    g, y, pw, ph, top = frame(keys, vmax, every, None, (lambda t: "$" + fmt(t)) if unit == "$" else fmt)
+    stack = lambda sign: [sum(max(sign * (s.get(k) or 0), 0) for _, s in series) for k in keys]
+    ups = stack(1)
+    vmax = cap or max(ups + [v for v in (over[1].values() if over else ()) if v is not None] or [0])
+    g, y_at, pw, ph, top = frame(keys, vmax, every, ticks(vmax, -max(stack(-1) or [0])), (lambda t: "$" + fmt(t)) if unit == "$" else fmt)
+    y = lambda v: y_at(min(v, top))
     n = max(len(keys), 1); bw = pw / n
     body = [g, marks_svg(keys, marks, n, pw, ph)]
     for i, k in enumerate(keys):
-        acc = 0; x0 = ML + bw * i + max(bw * 0.12, 1)
+        acc = {1: 0, -1: 0}; x0 = ML + bw * i + max(bw * 0.12, 1)
         for si, (name, s) in enumerate(series):
-            v = s.get(k) or 0
-            if v <= 0: continue
-            y1, y0 = y(acc + v), y(acc)
-            hgt = max(y0 - y1 - (2 if acc else 0), 0.5)
-            body.append(f'<rect class="s{slot(name, si)}" x="{x0:.1f}" y="{y1:.1f}" width="{max(bw-2*max(bw*0.12,1),1):.1f}" height="{hgt:.1f}" rx="1"/>')
-            acc += v
+            v = s.get(k) or 0; side = 1 if v > 0 else -1
+            if not v or acc[1] >= top and v > 0: continue
+            y1, y0 = sorted((y(acc[side] + v), y(acc[side])))
+            gap = 2 if acc[side] else 0
+            hgt = max(y0 - y1 - gap, 0.5)
+            body.append(f'<rect class="s{slot(name, si)}" x="{x0:.1f}" y="{y1 + (gap if v < 0 else 0):.1f}" width="{max(bw-2*max(bw*0.12,1),1):.1f}" height="{hgt:.1f}" rx="1"/>')
+            acc[side] += v
+        if ups[i] > top:
+            body.append(f'<text class="lbl" x="{x0:.1f}" y="{MT-2}">↑ {fmt(tot[k])}</text>')
         tip = k + "".join(f"\n{name}: {fmt(s.get(k) or 0)}{unit}" for name, s in series) + (f"\ntotal: {fmt(tot[k])}{unit}" if len(series) > 1 else "") \
             + (f"\n{over[0]}: {fmt(over[1].get(k) or 0)}{unit}" if over else "")
         body.append(f'<rect class="hit" x="{ML+bw*i:.1f}" y="{MT}" width="{bw:.1f}" height="{ph}"><title>{html.escape(tip)}</title></rect>')
@@ -235,7 +241,7 @@ CI_CHECKS = ["claude-review", "claude-maxims", "claude-arete"]
 
 def delta(now, prev, good):
     """good: "up", "down", or None when no direction is wanted (the delta stays uncoloured)."""
-    if prev not in (None, 0) and now is not None:
+    if prev is not None and prev > 0 and now is not None:
         pct = (now - prev) / prev * 100
         cls = "flat" if good is None or abs(pct) < 1 else "good" if (pct > 0) == (good == "up") else "bad"  # not a status: a trend's CSS class
         return f'<small class="{cls}">{"+" if pct >= 0 else ""}{pct:.0f}% vs prior</small>'
@@ -266,7 +272,7 @@ def kpi(aim, label, vals, tab, unit="", good="down", nd=1):
 
 # Tabs in order: (id, label). The overview's cards point into the others.
 TABS = [("overview", "Overview"), ("time", "Your time"), ("friction", "Decisions & friction"),
-        ("work", "Work landed"), ("cost", "Cost"), ("api", "GitHub API"), ("backlog", "Backlog")]
+        ("work", "Work landed"), ("cost", "Cost"), ("api", "GitHub API"), ("repos", "Repos"), ("backlog", "Backlog")]
 
 # --- data ----------------------------------------------------------------------
 def days(n, end):
@@ -368,6 +374,84 @@ def quota_figs(q, today):
                    [(r["k"].replace("T", " ") + "h", label(r["who"], r["resource"]), callers(r), fmt(round(r["p"])),
                      f"{100 * r['p'] / cap[(r['who'], r['resource'])]:.0f}%") for r in hot], labels=3),
     ], peak
+
+class RepoSizes:
+    """What metrics-db measured of the standard repos, by repo and moment: "0" to "28" days ago, or a week's Monday for its end."""
+    KINDS = [("code", "code"), ("comments", "comment"), ("tests", "test"), ("markdown", "markdown")]
+    LINES = [c for _, c in KINDS] + ["blank", "generated"]
+
+    def __init__(self, q):
+        self.listed = q("select repo, unread from repo_listed order by repo")
+        self.read = [r["repo"] for r in self.listed if not r["unread"]]
+        self.largest = q("select * from repo_largest order by lines desc, repo, path")
+        self.at, self.weeks = {}, defaultdict(list)
+        none_yet = {**dict.fromkeys(self.LINES, 0), "paste_code": None, "paste_test": None, "largest": "[]"}
+        for r in q("select a.repo r, a.at, a.commit_sha sha, s.* from repo_at a left join repo_snap s on s.repo = a.repo and s.commit_sha = a.commit_sha order by a.at"):
+            if "-" in r["at"]: self.weeks[r["r"]].append(r["at"])
+            if r["sha"] is not None:  # null: before what a shallow clone holds
+                self.at[r["r"], r["at"]] = r if r["sha"] else none_yet
+
+    def get(self, repo, moment, col):
+        return self.at[repo, moment][col] if (repo, moment) in self.at else None
+
+    def added(self, repo, col, a, b):
+        return self.at[repo, b][col] - self.at[repo, a][col] if (repo, a) in self.at and (repo, b) in self.at else None
+
+    def all_added(self, col, a, b):
+        got = [v for v in (self.added(r, col, a, b) for r in self.read) if v is not None]
+        return sum(got) if got else None
+
+    def biggest(self, moment):
+        return max((n for r in self.read for n, _ in json.loads(self.get(r, moment, "largest") or "[]")), default=None)
+
+    def weekly(self, repos):
+        """{week: {kind: lines added, these repos together}}"""
+        by = defaultdict(lambda: defaultdict(int))
+        for repo in repos:
+            for a, b in zip(self.weeks[repo], self.weeks[repo][1:]):
+                if (repo, a) in self.at:
+                    for name, col in self.KINDS: by[b][name] += self.added(repo, col, a, b)
+        return by
+
+def growth_fig(title, by):
+    keys = sorted(by)
+    tall = sorted(sum(v for v in by[k].values() if v > 0) for k in keys)
+    cap = tall[-2] if len(tall) > 2 and tall[-1] > 2 * tall[-2] > 0 else None  # one week, a repo's arrival, would flatten the rest
+    return bars(f"Lines added per week, by kind: {title}", keys, [(n, {k: by[k][n] for k in keys}) for n, _ in RepoSizes.KINDS], every=max(len(keys) // 8, 1), cap=cap)
+
+def repos_table(z):
+    num = lambda v: "–" if v is None else f"{v:,}"
+    signed = lambda v: "–" if v is None else f"{v:+,}" if v else "0"
+    share = lambda v: "–" if v is None else f"{v:.1f}%"
+    month = {r: z.added(r, "code", "28", "0") for r in z.read}
+    rows = [[r, *(num(z.get(r, "0", c)) for c in z.LINES), signed(z.added(r, "code", "7", "0")), signed(month[r]),
+             share(z.get(r, "0", "paste_code")), share(z.get(r, "0", "paste_test"))] for r in sorted(z.read, key=lambda r: (month[r] is None, -(month[r] or 0), r))]
+    head = ["repo", "code", "comments", "tests", "markdown", "blank", "generated", "code added, 7d", "code added, 28d", "copy-paste, code", "copy-paste, tests"]
+    return table_card("Every standard repo, today", head, rows + [[r["repo"], r["unread"]] + ["–"] * 9 for r in z.listed if r["unread"]])
+
+def repo_figs(q):
+    """The standard repos' size by kind of line: (tiles, figures, note)."""
+    z = RepoSizes(q)
+    if not z.listed:
+        return [], [], "The list of standard repos (~/.local/share/vended-repos.txt) is not on this machine, so there is nothing to show."
+    pct = lambda v: None if v is None else round(v, 1)
+    shown, others = [r for r in ("claude", "languette") if r in z.read], [r for r in z.read if r not in ("claude", "languette")]
+    figs = [growth_fig(r, z.weekly([r])) for r in shown] + ([growth_fig("the other standard repos", z.weekly(others))] if others else [])
+    keys = sorted({w for r in shown for w in z.weeks[r][1:]})
+    if keys:
+        figs.append(lines("Copy-paste share, weekly", keys, [(f"{r}, {name}", {w: pct(z.get(r, w, col)) for w in keys})
+                                                             for r in shown for name, col in (("code", "paste_code"), ("tests", "paste_test"))],
+                          every=max(len(keys) // 8, 1), unit="%"))
+    figs += [repos_table(z), table_card("Ten largest code files", ["repo", "file", "lines today", "lines 28 days ago"],
+                                        [[r["repo"], r["path"], f"{r['lines']:,}", "–" if r["lines_before"] is None else f"{r['lines_before']:,}"] for r in z.largest], labels=2)]
+    tiles = [tile("code lines added, 7d", z.all_added("code", "7", "0"), z.all_added("code", "14", "7"), good=None),
+             tile("copy-paste share of code, claude", pct(z.get("claude", "0", "paste_code")), pct(z.get("claude", "7", "paste_code")), unit="%"),
+             tile("largest code file, lines", z.biggest("0"), z.biggest("7"))]
+    note = ("Every repo's main branch, read from its clone on this machine as last fetched. Lines added are the lines at the end of the week less those at its start, so moved or "
+            "rewritten lines count nothing and a cleanup goes below zero; a repo's first week is all it arrived with. Code is program files that are neither tests nor generated. "
+            "Copy-paste share is the part of the lines, comments included, that sit in a run of six found more than once in the repo. It cannot see the same job done twice in "
+            "different words, prose repeated in markdown, or code that nothing calls.")
+    return tiles, figs, note
 
 def ratio_bar(r):
     """actual ÷ estimate on a log scale, 1× in the middle, ±10× at the ends:
@@ -810,6 +894,8 @@ def build(db, out, ndays):
     tiles += [("api", t) for t in quota_tiles]
     stall_tiles, stall_charts = stall_figs(q, dkeys)
     tiles += [("friction", t) for t in stall_tiles]
+    repo_tiles, repo_charts, repo_note = repo_figs(q)
+    tiles += [("repos", t) for t in repo_tiles]
 
     # overview: one number per aim, over twelve 7-day windows ending today ---------
     W12 = [((today - dt.timedelta(days=7 * k + 6)).isoformat(), (today - dt.timedelta(days=7 * k)).isoformat()) for k in range(11, -1, -1)]
@@ -906,6 +992,7 @@ def build(db, out, ndays):
         ],
         "ci": ci_figs,
         "api": quota_charts,
+        "repos": repo_charts,
         "cost": model_charts + [
             areas("API-equivalent $ per week, by model, last 13 whole weeks (91 days)", w90, model_series, every=1, wide=True),
             lines("API-equivalent $ per merged PR, weekly mean", w90, [pr_cost], every=4),
@@ -948,6 +1035,7 @@ def build(db, out, ndays):
         "agent": "A touch is one typed prompt. A PR's touches are the prompts typed into every session that committed on its branch. Words per merged PR divides all words typed in the week by the PRs merged in it.",
         "cost": cost_note + "Dollars are the Stop hook's estimate at API list price, pricing each session's four token counts per model (hooks/session-metrics.jq): a weight for comparing sessions, models and weeks, not a bill. A sub-agent's spend lands on its own model. Cold context and context per turn are split by session length, because a one-shot fixer and a long sitting are different work and their mean says nothing about either. Cold context is the share of context tokens written to the cache instead of re-read from it; a write is priced far above a re-read, and a gap past the cache window makes the next turn cold for the whole context. A merged PR's dollars are those of the sessions that committed on its branch, each session's figure split evenly across the branches it committed on; PRs with no session are left out of the mean.",
         "ci": ci_note,
+        "repos": repo_note,
         "api": ("GitHub gives each identity an hourly budget, one for REST and one for GraphQL; you and the agent App each have both, and every machine "
                 "and session shares them. The readings are GitHub's own (github-meter, every five minutes). Who spent it is an estimate: the points "
                 "used between two readings, split evenly over the gh calls this machine made in between. High points per call is the mark of an "
@@ -957,17 +1045,17 @@ def build(db, out, ndays):
     notes["desk"] = ("The radar sees you at the desk whichever computer you use. Keys are ActivityWatch's, from every app on the computers "
                      "that export them. A day runs 8am to 8am, so a late night stays whole.")
     titles = {"desk": "At the desk", "open": "Open work", "sessions": "Sessions", "friction": "Friction", "stalls": "Stalled at a dialog", "decisions": "Decisions", "flow": "Decision flow",
-              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks", "api": "GitHub API budgets"}
+              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks", "api": "GitHub API budgets", "repos": "Repos"}
     layout = {"time": ["desk", "sessions", "typing", "input", "estimates", "agent_estimates"], "friction": ["friction", "stalls", "decisions", "flow"],
-              "work": ["open", "agent"], "cost": ["cost", "ci"], "api": ["api"]}
+              "work": ["open", "agent"], "cost": ["cost", "ci"], "api": ["api"], "repos": ["repos"]}
     figs["cost"].insert(0, lanes.window_html(db, model_name))
-    section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid{" big" if k == "desk" else ""}">{"".join(figs[k])}</div>'
+    section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid{" big" if k in ("desk", "repos") else ""}">{"".join(figs[k])}</div>'
     win = lanes.window_html(db, model_name)
     panels = {"overview": (f'<div class="cols"><div>{lanes.sittings_html(desk)}</div><div>{win}<div class="kpis">{"".join(kpis)}</div>{lanes.agents_html(db, desk.end)}<p class="note">Each card is the last 7 days against the 7 before, '
                            'with twelve such windows as its trend; click one for its tab. Green moves the wanted way; '
                            'decisions and merged PRs have no wanted direction, so they stay grey.</p></div></div>')}
     board = backlog.load()
-    panels["backlog"] = (f'<p class="note">The board as of this build: what the agent&#x27;s queue would cost, what waits on a decision, what waits on your hands. Live at <code>localhost:8740/backlog</code>, or from <code>backlog</code> in a terminal.'
+    panels["backlog"] = (f'<p class="note">The board as of this build. Live at <code>localhost:8740/backlog</code>, or from <code>backlog</code> in a terminal.'
                        f'{" Board not read: " + html.escape(board.err) if board.err else ""}</p>' + backlog.fragment(board))
     for t, ks in layout.items():
         panels[t] = f'<div class="tiles">{"".join(x for tt, x in tiles if tt == t)}</div>' + "".join(section(k) for k in ks)

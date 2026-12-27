@@ -238,8 +238,9 @@ and everything that changes lives in git.
 
 ### 6.4 CI in other repos
 
-A composite action in this repo, `.github/actions/claude-config`, replaces the
-bespoke curl. Consumers call it at `@main`, like every first-party action:
+A composite action in mark-brannan/dotfiles, `.github/actions/claude-config`,
+replaces the bespoke curl. Consumers call it at `@main`, like every first-party
+action:
 
 ```yaml
 - uses: mark-brannan/dotfiles/.github/actions/claude-config@main

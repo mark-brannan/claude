@@ -4,7 +4,7 @@
 #
 # Usage: backlog [--repo OWNER/NAME]               the counts and the cost, as text
 #        backlog page [--repo OWNER/NAME] [--fragment] [--refresh SECONDS]
-#                                                  the whole board as one dark HTML page
+#                                                  the whole board as one HTML page
 #        backlog save DIR [--at 2026-12-24T18:43Z] keep the grades in DIR's *.jsonl (skills/grind §4)
 #   --repo      only cards homed in that repo
 #   --fragment  the block alone, for a page that embeds it
@@ -49,7 +49,7 @@ def main():
     if a.cmd != "page":
         print(backlog.text(b))
     elif a.fragment:
-        sys.stdout.write(backlog.fragment(b, open_groups=99 if a.repo else None))
+        sys.stdout.write(backlog.fragment(b))
     else:
         title = f"Backlog: {a.repo.rsplit('/', 1)[-1]}" if a.repo else "Backlog"
         sys.stdout.write(backlog.page(b, title, a.refresh))
