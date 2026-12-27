@@ -1811,3 +1811,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t113628z
 - A Lean statement that cannot be printed leaves its whole package unread, exit 1 and the statement named, as any other Lean error does there Undo: catch the error per theorem in lib/statement_record.lean ([#784](https://github.com/mark-brannan/claude/pull/784))
+
+### 20261227t113952z
+- the one-command switch is AGENT_BOT_OFF=$$, the shell process id Undo: a flag or wrapper command ([#785](https://github.com/mark-brannan/claude/pull/785))
