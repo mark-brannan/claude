@@ -97,6 +97,8 @@ jobs:
       # lib/wording.test.py runs config.json's rules in the pinned Vale.
       # Cost per push: one 14 MB release download, about 2 s.
       - run: bin/vale-install
+      # bin/md-format.test.py skips its real-formatter tests without uv.
+      - run: pipx install uv==0.13.6
       # Four at a time: one at a time the Python suites alone took 89s. Every
       # suite runs whatever fails, and bin/run-suites says how a red is named.
       - name: Test suites
@@ -131,18 +133,12 @@ jobs:
       - name: Every languette option in settings.json is defined by the plugin
         run: python3 bin/languette-options-check
 
-  # Every tracked .md is what mdformat would write (.mdformat.toml), so no
-  # review comments on how source wraps. Cost per push: one job, installing uv
-  # and the pinned mdformat, under a minute (estimated).
+  # Every tracked .md is what mdformat would write (.mdformat.toml); the shared
+  # workflow runs this PR's own bin/md-format.
   markdown:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: pipx install uv==0.13.6
-      - run: python3 bin/md-format --check
-      - run: python3 bin/md-format.test.py
+    permissions:
+      contents: read
+    uses: mark-brannan/.github/.github/workflows/markdown-wrap.yml@claude/ct-shared-wrap-check
 
   nonempty:
     permissions:
