@@ -37,15 +37,32 @@ SKIP = ("curl-auth-header", "curl-auth-user")
 # Their groups hold a fragment, not the secret, so the whole match goes.
 WHOLE = ("jwt-base64", "microsoft-teams-webhook")
 
+# A curl command, over its continued lines, then each user option in it with the
+# shell word it takes. The command is found once and the options read inside it,
+# which keeps both linear; no part may be read two ways, or that is lost. The
+# word is not another option, nor a date's +%H:%M.
+CURL = re.compile(r"\bcurl\b(?:\\\r?\n|[^\n])*")
+CURL_USER = re.compile(r"""(?P<k>(?<![\w-])(?:-[A-TV-Za-tv-z]*[uU]|--(?:proxy-)?user)(?:["'],|\\\r?\n|[\s=])*)"""
+                       r"""(?!-|["']?\+%)(?P<v>(?:"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'\\])+)""", re.S)
+
+
+def curl_user(m):
+    """A curl command without its user:password; a user name alone stays."""
+    return CURL_USER.sub(lambda u: u["k"] + "[redacted]" if ":" in u["v"] else u[0], m[0])
+
+
 # What gitleaks passes over and a chat holds: a key block cut off before its
-# end, a password too short or plain for its entropy test, a bearer header
-# outside a curl command, and the sk- tokens it has no rule for, Claude's own
-# OAuth token among them.
+# end, a password too short or plain for its entropy test, an Authorization
+# header outside a curl command, a user and password in a URL or given to curl,
+# and the sk- tokens it has no rule for, Claude's own OAuth token among them.
 EXTRA = (
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S), "[redacted]"),
     (re.compile(r"(?i)(?P<k>(api|access|auth|oauth|bearer|client|secret|private|refresh|session)[_-]?(key|token|secret)"
                 r"|_authtoken|passwo?r?d|passphrase|credential)(?P<s>\s*[:=]\s*)[^\s'\"]{6,}"), r"\g<k>\g<s>[redacted]"),
     (re.compile(r"(?i)\b(?P<b>bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\g<b> [redacted]"),
+    (re.compile(r"""(?i)(?P<k>\bauthorization[\\"']*\s*[:=][\s\\"']*(?:basic|bearer)\s+)[^\s"'\\]+"""), r"\g<k>[redacted]"),
+    (re.compile(r"""://[^\s/?#"'<>\\:@]*:[^\s/?#"'<>\\]*@"""), "://[redacted]@"),
+    (CURL, curl_user),
     (re.compile(r"(?:\b|(?<=\\[nrt]))sk-[A-Za-z0-9_-]{20,}"), "[redacted]"),
 )
 
@@ -144,6 +161,10 @@ def ask(worker, text):
         pass
     worker.kill()
     worker.wait()
+    try:
+        worker.stdin.close()  # here, or Python prints the broken pipe when it frees the worker
+    except OSError:
+        pass
     return None
 
 
