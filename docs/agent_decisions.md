@@ -1817,3 +1817,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t114000z
 - the ask rules match AGENT_BOT_OFF= after any space, so searching for that text prompts too Undo: list the forms one by one ([#785](https://github.com/mark-brannan/claude/pull/785))
+
+### 20261227t201618z
+- back-translate's second check: a dropped flag shows as a count with its text kept in the readings file; a check that fails or is refused leaves the flag printed, marked unchecked; the checker is the reader's model; one session a flag, at most 5 a reading at 0.25 dollars and 120 s; paced-run keeps its readings beside the queue. Undo: print dropped flags; hold unchecked ones back; set another model; limits.back_translate_check for the caps ([#786](https://github.com/mark-brannan/claude/pull/786))
