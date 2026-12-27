@@ -1814,3 +1814,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t113952z
 - the one-command switch is AGENT_BOT_OFF=$$, the shell process id Undo: a flag or wrapper command ([#785](https://github.com/mark-brannan/claude/pull/785))
+
+### 20261227t114000z
+- the ask rules match AGENT_BOT_OFF= after any space, so searching for that text prompts too Undo: list the forms one by one ([#785](https://github.com/mark-brannan/claude/pull/785))
