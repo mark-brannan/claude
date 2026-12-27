@@ -119,6 +119,12 @@ class QueueTest(unittest.TestCase):
         self.assertRegex(call["in"], r"cut here: \d+ more")
         self.assertNotIn("How to add a note", call["in"])
 
+    def test_the_default_model_is_named_in_full(self):
+        self.run_main("rank", "birds")
+        (call,) = self.handed()
+        self.assertEqual(call["argv"][call["argv"].index("--model") + 1], "claude-opus-5-5")  # `opus` alone is the newest
+        self.assertEqual(self.now()["by"], "claude-opus-5-5 high")
+
     def test_nothing_new_costs_nothing(self):
         self.run_main("rank", "birds")
         self.run_main("rank", "birds")

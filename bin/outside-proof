@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+# outside-proof -- audit a Lean proof someone else published: does it build,
+# does Lean's kernel accept it again, what does it assume, and what must a
+# reader trust to believe it says what it claims.
+#
+#   outside-proof <https repo url> <commit> <Module:Name>
+#                 [--claim <file>] [--no-words] [--again] [--work <dir>]
+#                 [--model <m>] [--effort <e>]
+#
+# <commit> is the full 40-character hash. Markdown goes to stdout; the build's
+# log and the reading stay in the work folder (default ~/.cache/outside-proof),
+# which is safe to delete and several GB with Mathlib. For a proof that builds
+# for minutes: heavy-job outside-proof ...
+#
+# Building Lean runs its author's code, so nothing of the repo runs outside a
+# sandbox (bubblewrap) that has no network, no home folder, no credentials, and
+# may write only to build folders:
+#   1. fetch    git alone, no credentials: the commit, and the packages its
+#               lake-manifest.json pins. Nothing fetched is run.
+#   2. mathlib  its prebuilt files, by Mathlib's own tool, in a sandbox with a
+#               network that sees Mathlib and never the proof. Only at a commit
+#               on Mathlib's own branch or tags: GitHub serves a fork's commit
+#               under the parent's address too. Lake then accepts each file, with
+#               no network.
+#   3. build    the one module and what it imports
+#   4. axioms   lib/outside_proof.lean, which runs nothing of the proof's
+#   5. replay   leanchecker puts every module that is not Mathlib's through the
+#               kernel again: a build can be made to skip it
+#   6. read     what the statement says and every definition its meaning rests
+#               on, packages other than Mathlib's included
+# Then back-translate says it in words, unless --no-words. That costs money; the
+# rest does not.
+#
+# Steps 2 to 6 share one clock, a few cores and a floor of free memory
+# (config.json limits.outside_proof); crossing one stops them.
+#
+# What it cannot see: step 6 loads the proof, so its author's code could print a
+# false statement there. Steps 4 and 5 do not depend on it.
+#
+# Exit 0 audited, whatever was found; 1 it could not be, and why; 2 usage; 3 a
+# refusal ended the reading. Linux only. Deps: bwrap, git, elan. Python stdlib.
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import config  # noqa: E402
+import memfloor  # noqa: E402
+
+NAME = "outside-proof"
+HERE = Path(__file__).resolve().parent
+MATHLIB = "https://github.com/leanprover-community/mathlib4"
+STANDARD = {"propext", "Classical.choice", "Quot.sound"}
+OLEANS = ".lake/build/lib/lean"
+PROTOCOLS = "https"
+FETCH_SECONDS = 1800  # a network that hangs, not a budget
+URL = re.compile(r"https://[\w.-]+(/[\w.-]+)+")
+SHA = re.compile(r"[0-9a-f]{40}")
+TOOLCHAIN = re.compile(r"leanprover/lean4:(v[\w.-]+)")
+
+
+def load_back_translate():
+    loader = importlib.machinery.SourceFileLoader("back_translate", str(HERE / "back-translate"))
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("back_translate", loader))
+    loader.exec_module(mod)
+    return mod
+
+
+bt = load_back_translate()
+
+
+class Stopped(Exception):
+    """The audit ends here; the text says why."""
+
+
+# ------------------------------------------------------------------------ fetch
+def fetched(cmd, what, **kw):
+    """Run one command of the fetch; its stdout."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=FETCH_SECONDS, check=False, **kw)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Stopped(f"{what}: {e}") from e
+    if p.returncode:
+        raise Stopped(f"{what}: " + " ".join((p.stderr or p.stdout).split())[-400:])
+    return p.stdout.strip()
+
+
+def git(d, *args):
+    """git with none of this machine's settings or credentials, https only, no hook, no symlink."""
+    env = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": PROTOCOLS}
+    return fetched(["git", "-C", str(d), "-c", "core.hooksPath=/dev/null", *args], f"git {args[0]} in {Path(d).name}", env=env)
+
+
+def checkout(url, rev, d):
+    """url at rev in d, unless it is there already."""
+    if (d / ".git/audited").exists():
+        return
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir(parents=True)
+    git(d, "init", "-q")
+    git(d, "config", "core.symlinks", "false")  # a link in the repo could name a file of ours
+    git(d, "remote", "add", "origin", url)
+    git(d, "fetch", "-q", "--depth", "1", "origin", rev)
+    git(d, "checkout", "-q", "--detach", rev)
+    (d / ".git/audited").touch()
+
+
+def is_mathlibs_own(rev, history):
+    """Whether rev is on Mathlib's main branch or one of its tags, not only in some fork."""
+    if not (history / "HEAD").exists():
+        history.mkdir(parents=True, exist_ok=True)
+        git(history, "init", "-q", "--bare")
+        git(history, "remote", "add", "origin", MATHLIB)
+    git(history, "fetch", "-q", "--filter=tree:0", "origin", "+refs/heads/master:refs/heads/master", "+refs/tags/*:refs/tags/*")
+    try:
+        return bool(git(history, "for-each-ref", "--count=1", f"--contains={rev}"))
+    except Stopped:  # git does not know the commit
+        return False
+
+
+def manifest(d):
+    """{name: (url, rev)} of the packages a project pins."""
+    try:
+        rows = json.loads((d / "lake-manifest.json").read_text(encoding="utf-8"))["packages"]
+        out = {r["name"]: (r["url"].removesuffix(".git"), r["rev"]) for r in rows}
+    except FileNotFoundError as e:
+        raise Stopped(f"{d.name} has no lake-manifest.json, so what it builds on is not pinned") from e
+    except (KeyError, TypeError, AttributeError, ValueError) as e:
+        raise Stopped(f"{d.name}/lake-manifest.json pins a package this cannot fetch: {e!r}") from e
+    for name, (url, rev) in out.items():
+        if not (re.fullmatch(r"[\w-]+", name) and URL.fullmatch(url) and SHA.fullmatch(rev)):
+            raise Stopped(f"package {name!r} is not an https address at a full commit")
+    return out
+
+
+def toolchain(root, base):
+    """The folder of the Lean the project pins, an official release or nothing."""
+    try:
+        said = (root / "lean-toolchain").read_text(encoding="utf-8").strip()
+    except OSError as e:
+        raise Stopped("the repo pins no Lean version (no lean-toolchain)") from e
+    m = TOOLCHAIN.fullmatch(said)
+    if not m:
+        raise Stopped(f"not an official Lean release: {said[:80]!r}")
+    d = base / "elan/toolchains" / f"leanprover--lean4---{m[1]}"
+    if not d.exists():
+        fetched(["elan", "toolchain", "install", said], f"elan could not install {said}", env={**os.environ, "ELAN_HOME": str(base / "elan")})
+    return d
+
+
+def fetch(url, commit, base, work):
+    """(the checkout, its Lean, the names of the packages that are Mathlib's). Runs nothing that was fetched."""
+    root = work / "proof"
+    checkout(url, commit, root)
+    lean, pins, packages = toolchain(root, base), manifest(root), root / ".lake/packages"
+    for name, (where, rev) in pins.items():
+        checkout(where, rev, packages / name)
+    if pins.get("mathlib", ("",))[0] != MATHLIB:
+        return root, lean, set()
+    if not is_mathlibs_own(pins["mathlib"][1], base / "mathlib-history"):
+        raise Stopped(f"the Mathlib commit it pins, {pins['mathlib'][1]}, is not on Mathlib's main branch or a tag")
+    theirs = manifest(packages / "mathlib")
+    if any(pins.get(n) != pin for n, pin in theirs.items()) or toolchain(packages / "mathlib", base) != lean:
+        raise Stopped("it pins another Lean or other packages than its Mathlib does, so Mathlib's prebuilt files do not fit")
+    return root, lean, {"mathlib", *theirs}
+
+
+# ---------------------------------------------------------------------- sandbox
+def boxed(cmd, *, cwd, lean, tmp, read=(), write=(), env=None, network=False):
+    """cmd as bubblewrap runs it: the system's programs, one Lean, the folders named, and nothing else of this machine."""
+    out = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv", "--ro-bind", "/usr", "/usr",
+           "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+           "--proc", "/proc", "--dev", "/dev", "--bind", str(tmp), "/tmp", "--ro-bind", str(lean), str(lean)]
+    if network:
+        out += ["--share-net", "--ro-bind", "/etc/ssl", "/etc/ssl", "--ro-bind", os.path.realpath("/etc/resolv.conf"), "/etc/resolv.conf"]
+    for flag, pairs in (("--ro-bind", read), ("--bind", write)):
+        for p in pairs:
+            source, seen_at = p if isinstance(p, tuple) else (p, p)
+            out += [flag, str(source), str(seen_at)]
+    env = {"PATH": f"{lean}/bin:/usr/bin", "HOME": "/tmp", "LANG": "C.UTF-8", "LAKE_NO_CACHE": "1", **(env or {})}
+    for k, v in env.items():
+        out += ["--setenv", k, v]
+    return [*out, "--chdir", str(cwd), "--", *cmd]
+
+
+def mathlib_files(root, lean, theirs, base, work, watch):
+    """Mathlib's prebuilt files, unpacked into it and its own packages."""
+    done, mathlib = work / "mathlib-files", root / ".lake/packages/mathlib"
+    if done.exists() or not theirs:
+        return
+    cache, tmp = base / "mathlib-files", work / "tmp-mathlib"
+    for d in (cache, tmp, mathlib / ".lake/packages"):
+        d.mkdir(parents=True, exist_ok=True)
+    inside = [(root / ".lake/packages" / n, mathlib / ".lake/packages" / n) for n in sorted(theirs - {"mathlib"})]
+    where = {"cwd": mathlib, "lean": lean, "tmp": tmp, "write": [mathlib, *inside, cache], "env": {"MATHLIB_CACHE_DIR": str(cache)}}
+    fetched(boxed(["lake", "exe", "cache", "get"], network=True, **where), "Mathlib's prebuilt files")
+    # Lake writes a mark beside each file it accepts, and a few come without one; later the folder is read-only.
+    watch.run("mathlib", boxed(["lake", "build", "Mathlib"], **where))
+    done.touch()
+
+
+class Watch:
+    """One clock and one floor of free memory over every step run under it."""
+
+    def __init__(self, lim, log):
+        self.lim, self.log, self.start = lim, log, time.monotonic()
+        self.load = os.getloadavg()[0]
+        self.free = self.least = self.available()
+        self.peak, self.took = self.load, {}
+
+    @staticmethod
+    def available():
+        return memfloor.gb(memfloor.meminfo()["MemAvailable"])
+
+    def crossed(self):
+        """Why the step must stop now, or None."""
+        free, load = self.available(), os.getloadavg()[0]
+        self.least, self.peak = min(self.least, free), max(self.peak, load)
+        if free < self.lim["mem_available_floor_gb"]:
+            return f"available memory fell to {free:.1f} GB, under the {self.lim['mem_available_floor_gb']} GB floor"
+        if time.monotonic() - self.start > self.lim["seconds"]:
+            return f"the clock ran out at {self.lim['seconds'] / 60:.0f} minutes"
+        return None
+
+    def run(self, step, cmd):
+        """Run one step to its end or a limit; its output, which is also kept in the log."""
+        began, said = time.monotonic(), self.log / f"{step}.log"
+        print(f"{NAME}: {step}, load {os.getloadavg()[0]:.1f}, {self.available():.1f} GB available", file=sys.stderr, flush=True)
+        with said.open("w", encoding="utf-8") as out:
+            p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT)
+            try:
+                while p.poll() is None:
+                    if why := self.crossed():
+                        raise Stopped(f"stopped in the {step} step after {clock(time.monotonic() - began)}: {why}")
+                    time.sleep(self.lim["poll_seconds"])
+            finally:
+                p.kill()
+                p.wait()
+        self.took[step] = time.monotonic() - began
+        text = said.read_text(encoding="utf-8", errors="replace")
+        if p.returncode:
+            raise Stopped(f"the {step} step failed (exit {p.returncode}; {said}): " + " ".join(text.split())[-400:])
+        return text
+
+
+# ----------------------------------------------------------------- what is asked
+class Proof:
+    """A fetched proof, and the commands that ask about it from inside the sandbox."""
+
+    def __init__(self, root, lean, theirs, work):
+        self.root, self.lean, self.tmp = root, lean, work / "tmp"
+        # The scripts we write, read-only inside: the proof can write to tmp, and a link left there would redirect them.
+        self.scripts = work / "scripts"
+        packages = {p.name: p for p in sorted((root / ".lake/packages").glob("*"))}
+        self.trusted = [packages[n] for n in sorted(theirs)]
+        self.others = [root, *(p for n, p in packages.items() if n not in theirs)]
+        self.write = [root / ".lake/build", root / ".lake/config", *(p / ".lake" for p in self.others[1:])]
+        for d in (self.tmp, self.scripts, *self.write):
+            d.mkdir(parents=True, exist_ok=True)
+        # Lean's own first and Mathlib's next, so that no module of the proof can stand in for one of theirs.
+        self.library = [lean / "lib/lean", *(p / OLEANS for p in self.trusted)]
+        self.path = os.pathsep.join(map(str, [*self.library, *(p / OLEANS for p in self.others)]))
+
+    def boxed(self, *cmd, build=False, **env):
+        """Only the build may write to the build folders."""
+        return boxed(cmd, cwd=self.root, lean=self.lean, tmp=self.tmp, read=[self.root, (self.scripts, "/scripts")],
+                     write=self.write if build else (), env=env)
+
+    def is_library(self, module):
+        """Whether Lean finds this module in its own folder or Mathlib's."""
+        return any((d / (module.replace(".", "/") + ".olean")).exists() for d in self.library)
+
+    def sources(self, lake_env):
+        """The source folders of everything that is not Mathlib's."""
+        said = re.search(r"^LEAN_SRC_PATH=(.*)$", lake_env, re.M)
+        real = {os.path.realpath(self.root / d) for d in (said[1].split(os.pathsep) if said else []) if d}
+        return sorted(d for d in real if within(d, [self.root]) and not within(d, self.trusted))
+
+    def answer(self, file):
+        """The reading, once every file it names is one the commit holds."""
+        try:
+            if not stat.S_ISREG(file.lstat().st_mode):
+                raise Stopped("the reading is not a file")
+            got = json.loads(file.read_text(encoding="utf-8"))
+            if "missing" in got:
+                raise Stopped("Lean found no such declaration")
+            for d in [got["target"], *got["rests_on"]]:
+                if d["file"] and (not within(os.path.realpath(d["file"]), [self.root]) or within(os.path.realpath(d["file"]), self.write)):
+                    raise Stopped("the reading names a file that is not the repo's")
+            return got
+        except (OSError, KeyError, TypeError, ValueError) as e:
+            raise Stopped(f"Lean gave no reading that can be used: {e!r}") from e
+
+
+def within(path, folders):
+    return any(Path(path).is_relative_to(os.path.realpath(d)) for d in folders)
+
+
+def replay(proof, watch, own):
+    """Put every module in own through the kernel again. leanchecker is given the
+    first part of their names and finds the rest: it searches every compiled
+    file once for each name it is given, which for a few hundred takes longer
+    than the checking. Without a cap it takes a thread a core of the machine,
+    each with all of Mathlib loaded."""
+    roots = sorted({bt.quoted(m.split(".")[0]) for m in own})
+    said = watch.run("replay", proof.boxed("leanchecker", "-v", *roots, LEAN_PATH=proof.path, LEAN_NUM_THREADS=str(watch.lim["cores"])))
+    checked = {ln.removeprefix("replaying ").replace("«", "").replace("»", "") for ln in said.splitlines()}
+    if left := [m for m in own if m not in checked]:
+        raise Stopped(f"leanchecker passed over {len(left)} modules, {left[0]} the first")
+
+
+def audit(proof, watch, module, name):
+    """(what Lean says of the statement, how many modules were put through the kernel again)."""
+    watch.run("build", proof.boxed("lake", "build", "+" + bt.quoted(module), build=True))
+    shutil.copy(HERE.parent / "lib/outside_proof.lean", proof.scripts / "axioms.lean")
+    said = watch.run("axioms", proof.boxed("lean", "--run", "/scripts/axioms.lean", "\n".join(bt.parts(module)), "\n".join(bt.parts(name)),
+                                           LEAN_PATH=proof.path))
+    clean = json.loads(said.splitlines()[-1])
+    own = [m for m in clean["modules"] if not proof.is_library(m)]
+    replay(proof, watch, own)
+    sources = proof.sources(watch.run("sources", proof.boxed("lake", "env")))
+    if not sources:
+        raise Stopped("`lake env` named no source folder of the repo")
+    (proof.scripts / "read.lean").write_text(bt.question(module), encoding="utf-8")
+    answer = proof.tmp / "read.json"
+    answer.unlink(missing_ok=True)
+    watch.run("read", proof.boxed("lean", "/scripts/read.lean", LEAN_PATH=proof.path, **bt.asked(name, sources, "/tmp/read.json")))
+    return {**proof.answer(answer), "axioms": clean["axioms"]}, len(own)
+
+
+# --------------------------------------------------------------- what is printed
+def clock(seconds):
+    return f"{seconds:.0f} s" if seconds < 90 else f"{seconds / 60:.0f} min"
+
+
+def assumed(axioms):
+    odd = sorted(set(axioms) - STANDARD)
+    said = ", ".join(map(bt.code, sorted(set(axioms) & STANDARD))) or "none"
+    if not odd:
+        return f"{said}: no more than Lean's standard three"
+    return f"{said}, and **beyond Lean's standard three**: {', '.join(map(bt.code, odd))}"
+
+
+def report(a, watch, lean, got, replayed):
+    """The audit as a table. Every number in it was measured in this run."""
+    lines = sum(len(bt.source(d, True).splitlines()) for d in got["rests_on"])
+    took = ", ".join(f"{step} {clock(s)}" for step, s in watch.took.items())
+    rows = [("Builds", f"yes, with no network and no credentials; Lean {lean.name.rpartition('---')[2]}"),
+            ("Kernel, a second time", f"accepts all {replayed} modules that are not Mathlib's"),
+            ("Assumes", assumed(got["axioms"])),
+            ("Definitions to trust", f"{len(got['rests_on'])}, {lines} lines without comments"),
+            ("Took", f"{took}; {watch.lim['cores']} cores"),
+            ("Machine", f"load {watch.load:.1f} at the start, {watch.peak:.1f} at most; "
+                        f"{watch.free:.1f} GB available at the start, {watch.least:.1f} GB at least")]
+    return "\n".join([f"[{a.repo}@{a.commit[:12]}]({a.url}/tree/{a.commit})", "", "| | |", "| -- | -- |", *(f"| {k} | {v} |" for k, v in rows)])
+
+
+def arguments(argv):
+    ap = argparse.ArgumentParser(prog=NAME, description="Audit a Lean proof someone else published, in a sandbox.")
+    ap.add_argument("url", help="the repo's https address")
+    ap.add_argument("commit", help="the full commit hash")
+    ap.add_argument("target", metavar="Module:Name")
+    ap.add_argument("--claim", type=Path, help="a file with the claim the Lean is meant to capture")
+    ap.add_argument("--no-words", action="store_true", help="skip back-translate, the one step that costs money")
+    ap.add_argument("--again", action="store_true", help="read it in words again though nothing changed")
+    ap.add_argument("--work", type=Path, default=Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / NAME)
+    ap.add_argument("--model", default="opus")
+    ap.add_argument("--effort", default="high")
+    a = ap.parse_args(argv)
+    a.url = a.url.removesuffix("/").removesuffix(".git")
+    if not URL.fullmatch(a.url):
+        ap.error(f"not an https address of a repo: {a.url}")
+    if not SHA.fullmatch(a.commit):
+        ap.error("the commit is its full 40-character hash, so that what was audited is one thing")
+    if not all(bt.parts(x) for x in a.target.partition(":")[::2]):
+        ap.error(f"a target is Module:Name, not {a.target}")
+    try:
+        a.claim = a.claim.read_text(encoding="utf-8").strip() if a.claim else ""
+    except OSError as e:
+        ap.error(str(e))
+    a.repo = "/".join(a.url.split("/")[3:])
+    return a
+
+
+def main(argv=None):
+    a = arguments(argv)
+    module, _, name = a.target.partition(":")
+    base = Path(os.path.realpath(a.work))
+    work = base / f"{a.repo.replace('/', '-')}-{a.commit[:12]}"
+    lim = config.get("limits.outside_proof")
+    print(f"## {bt.code(name)}, an outside proof\n", flush=True)
+    try:
+        if missing := [x for x in ("bwrap", "git", "elan") if not shutil.which(x)]:
+            raise Stopped(f"not on this machine: {', '.join(missing)}")
+        os.sched_setaffinity(0, sorted(os.sched_getaffinity(0))[:lim["cores"]])  # every step inherits it
+        work.mkdir(parents=True, exist_ok=True)
+        root, lean, theirs = fetch(a.url, a.commit, base, work)
+        watch = Watch(lim, work)
+        mathlib_files(root, lean, theirs, base, work, watch)
+        got, replayed = audit(Proof(root, lean, theirs, work), watch, module, name)
+    except Stopped as e:
+        print(f"Not audited: {bt.plain(str(e))}")
+        print(f"{NAME}: {e}", file=sys.stderr)
+        return 1
+    print(report(a, watch, lean, got, replayed) + "\n", flush=True)
+    if a.no_words:
+        print(bt.fence(got["target"]["signature"]))
+        return 0
+    a.root = str(root)
+    try:
+        print(bt.told(got, a.target, a.claim, work / "back-translation", a))
+    except bt.Refused as e:
+        print(bt.stopped(e.row, a.target, []))
+        return 3
+    except bt.Unread as e:
+        print(f"Not put in words: {bt.plain(str(e))}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except config.ConfigError as e:
+        sys.exit(f"{NAME}: {e}")

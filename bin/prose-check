@@ -1,0 +1,547 @@
+#!/usr/bin/env python3
+# prose-check -- screen reasoning that is not formal yet: a seed (a speculative
+# note someone wants taken up) or the prose a run left. A fresh session answers
+# the questions in lib/prose_check.md; what it found is written beside the text,
+# with sources and a level of risk.
+#
+#   prose-check check <file>... [--web] [--again] [--keep <dir>]
+#                     [--model <m>] [--effort <e>]
+#   prose-check pile <folder>... [--keep <dir>] [--json] [--color]
+#   prose-check trial <folder> [--web] [--model <m>] [--effort <e>]
+#
+# check  Markdown for a PR body or a page goes to stdout, one section a text.
+#        The finding is kept in <the text's folder>/prose-check/ (--keep moves
+#        it): <file name>.jsonl, a row a check, only added, and <file name>.md,
+#        the last one as a page. A folder of its own, so a queue that takes
+#        every file beside a seed as an entry does not take these. The text is
+#        only ever read: nothing here writes to it, moves it or removes it.
+# pile   The texts of a folder in their own order, no model. One with a bad
+#        answer moves down: `unsure` below the rest, `yes` to the bottom, in
+#        red. None leaves the list. README.md and dot files are not texts.
+# trial  Checks every text named in <folder>/expected.json, {file: [the keys a
+#        fault was planted for]}, and counts hits, misses and false alarms, and
+#        the dollars the calls reported. Keeps nothing.
+#
+# The questions are the `## key: question` headings of lib/prose_check.md, each
+# asked so that yes is the bad answer. Replace that file whole to ask others;
+# nothing here names one. Risk is this script's reading of the answers, never
+# the model's word: high for any yes, medium for any unsure, else low.
+#
+# The model lists what it relies on; how each source was read is this script's
+# to say. Without --web the session has no tool, a setting or the repo, so
+# nothing in a text can act, nothing was opened and every source is `memory`.
+# With --web it has WebSearch and WebFetch and nothing else, on any site, so
+# words of the text can leave the machine as a search or inside an address it
+# fetches: leave --web off for a text that must not. A source is then
+#   summary  the fetch tool reported its page fetched in this run, status 2xx;
+#            it hands back a summary of a page, not its text, so never "opened"
+#   search   a search in this run listed its address; the page was not fetched
+#   memory   anything else, whatever the reply says of it
+#
+# Text and model unchanged since the last finding: it is printed again, for
+# nothing, unless --again, and marked as stored and unverified, since a file is
+# no proof that a check was ever made.
+#
+# A refusal (the API's safety classifier stopping a response) ends the run: the
+# session is stopped before Claude Code can ask again, the request id is printed
+# and logged (lib/refusals.py), and no text after it is checked. Never reworded,
+# never retried: <file name>.refused.json holds it, and the same text is not
+# sent again until it changes or a person deletes that file.
+#
+# Caps: config.json limits.prose_check. Cost: a row a call in the state folder's
+# metrics/headless-runs/prose-check.jsonl.
+#
+# Exit 0 every text checked, whatever was found; 1 one could not be checked,
+# each named; 2 usage; 3 a refusal, new or remembered. PROSE_CHECK_CLAUDE names
+# the claude binary (tests). Deps: claude. Python stdlib only.
+import argparse
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import atomic  # noqa: E402
+import config  # noqa: E402
+import jsonl  # noqa: E402
+import refusals  # noqa: E402
+import state  # noqa: E402
+import when  # noqa: E402
+
+NAME = "prose-check"
+# The full id, on the owner's word: the bare name `opus` follows the newest Opus, and 5.6's
+# safety classifier refused a text of this kind that 5.5 then read. Fable is the step up.
+MODEL = "claude-opus-5-5"
+PROMPT =Path(__file__).resolve().parent.parent / "lib" / "prose_check.md"
+QUESTION = re.compile(r"^## (\w+): (.+?)\s*$", re.M)
+RISK = {"no": "low", "unsure": "medium", "yes": "high"}  # an answer, and the risk it alone makes
+LEVELS = tuple(RISK.values())
+BOX = {"medium": "WARNING", "high": "CAUTION"}  # GitHub draws the second in red
+PAINT = {"medium": "\x1b[33m", "high": "\x1b[31m"}
+READ = {"summary": "read in this run, through a fetch tool's summary of the page",
+        "search": "listed by a search in this run; the page was not opened",
+        "memory": "from the model's memory; not opened"}
+URL = re.compile(r"https?://[^\s<>()\[\]`\"'\\\x00-\x1f\x7f-\x9f]+")
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+WEB = "WebSearch,WebFetch"
+# The two REFUSAL ones turn off what Claude Code does by itself after a refusal:
+# another model, another try. No prompt cache: one text, nothing to reread.
+ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
+
+
+class Unchecked(Exception):
+    """This text got no finding; the message says why."""
+
+
+class Refused(Exception):
+    """The API refused; row is what is kept of it. at is when, for one remembered from an earlier run."""
+
+    def __init__(self, row, at=""):
+        super().__init__(row["request_id"])
+        self.row, self.at = row, at
+
+
+# ------------------------------------------------------------------ what is asked
+def prompt():
+    """(what the session is told, {key: question}) from the one prompt file.
+    The comment it opens with is for whoever replaces it, and is not sent."""
+    told = re.sub(r"\A\s*<!--.*?-->\s*", "", PROMPT.read_text(encoding="utf-8"), flags=re.S)
+    asked = dict(QUESTION.findall(told))
+    if not asked:
+        raise config.ConfigError(f"{PROMPT} asks nothing: no heading in it is `## key: question`")
+    return told, asked
+
+
+def handed(text, chars, web):
+    """(what the session reads, how many characters of the text were cut). The text comes last."""
+    cut = max(0, len(text) - chars)
+    run = "You have WebSearch and WebFetch in this run." if web else \
+        "You have no tools in this run: everything you cite is from memory."
+    if cut:
+        run += f"\nThe text was cut: its last {cut} characters are not below."
+    return f"# This run\n{run}\n\n# The text\nEverything from here to the end is the text to screen.\n\n{text[:chars]}", cut
+
+
+def refusal(e):
+    """What is logged of a refusal, from one event of the stream; None for any other event."""
+    m = e.get("message") if isinstance(e.get("message"), dict) else {}
+    delta = (e.get("event") or {}).get("delta") or {} if isinstance(e.get("event"), dict) else {}
+    said = m if m.get("stop_reason") == "refusal" else delta if delta.get("stop_reason") == "refusal" else \
+        e if e.get("stop_reason") == "refusal" or str(e.get("subtype") or "").startswith("model_refusal") else None
+    if said is None:
+        return None
+    details = said.get("stop_details") or {}
+    return {"form": "fallback" if e.get("subtype") == "model_refusal_fallback" else "stopped",
+            "category": str(details.get("category") or e.get("api_refusal_category") or e.get("apiRefusalCategory") or "unknown"),
+            "model": str(m.get("model") or e.get("original_model") or e.get("originalModel") or "")}
+
+
+def bare(url):
+    """An address as two mentions of one page compare: no fragment, no closing slash."""
+    return url.strip().split("#")[0].rstrip("/")
+
+
+def opened(e, calls, seen):
+    """Adds to seen what one event of the stream shows the session opening: a page a
+    fetch brought back, the addresses a search listed. Both are read off what the tool
+    itself reported beside its result (a status, a list of links), never off the result's
+    text, which repeats the query and whatever a page said. An event that reports nothing
+    in that form adds nothing: a fetch with no 2xx status was not read."""
+    m = e.get("message") if isinstance(e.get("message"), dict) else {}
+    parts = [x for x in m["content"] if isinstance(x, dict)] if isinstance(m.get("content"), list) else []
+    for x in parts:
+        if x.get("type") == "tool_use":
+            calls[x.get("id")] = (x.get("name"), x.get("input") if isinstance(x.get("input"), dict) else {})
+    results, said = [x for x in parts if x.get("type") == "tool_result"], e.get("tool_use_result")
+    if len(results) != 1 or results[0].get("is_error") or not isinstance(said, dict):
+        return  # what the tool reported rides on the event, so it is one result's only when the event holds one
+    name, given = calls.get(results[0].get("tool_use_id"), ("", {}))
+    if name == "WebFetch" and re.fullmatch(r"2\d\d", str(said.get("code"))):
+        seen["summary"].add(bare(str(given.get("url") or "")))
+    elif name == "WebSearch":
+        for hit in said["results"] if isinstance(said.get("results"), list) else []:
+            for link in hit["content"] if isinstance(hit, dict) and isinstance(hit.get("content"), list) else []:
+                if isinstance(link, dict) and isinstance(link.get("url"), str):
+                    seen["search"].add(bare(link["url"]))
+
+
+def ask(system, text, a, target):
+    """(the reply, its cost, what the session opened) from a fresh session.
+    Refused at the first sign of a refusal, with the session stopped; Unchecked for anything else."""
+    lim, session = config.get("limits.prose_check"), str(uuid.uuid4())
+    cmd = [os.environ.get("PROSE_CHECK_CLAUDE", "claude"), "-p", "--session-id", session, "--setting-sources", "",
+           "--strict-mcp-config", "--no-session-persistence", "--tools", WEB if a.web else "",
+           *(["--allowedTools", WEB] if a.web else []), "--max-turns", str(lim["web_turns"] if a.web else 1),
+           "--model", a.model, "--effort", a.effort, "--max-budget-usd", str(lim["web_usd_per_call" if a.web else "usd_per_call"]),
+           "--output-format", "stream-json", "--include-partial-messages", "--verbose", "--system-prompt", system]
+    end, no, request, calls, seen = {}, None, "", {}, {"summary": set(), "search": set()}
+    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryFile("w+", encoding="utf-8") as told, \
+            tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
+        told.write(text)
+        told.seek(0)
+        try:
+            p = subprocess.Popen(cmd, stdin=told, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
+                                 errors="replace", cwd=d, env={**os.environ, **ENV})
+        except OSError as e:
+            raise Unchecked(f"claude did not start: {e}") from e
+        clock = threading.Timer(lim["seconds_per_call"], p.kill)
+        clock.start()
+        try:
+            for e in jsonl.rows(p.stdout):
+                if not isinstance(e, dict):
+                    continue
+                request = str(e.get("request_id") or e.get("requestId") or request)
+                if e.get("type") == "result":
+                    end = e
+                # The id can come an event after the refusal; a second request never gets to start.
+                again = no and (e.get("event") or {}).get("type") == "message_start"
+                no = no or refusal(e)
+                if no and (request or again or end):
+                    p.kill()
+                    break
+                opened(e, calls, seen)
+        finally:
+            timed_out = not clock.is_alive()
+            clock.cancel()
+            p.stdout.close()
+            p.wait()
+        err.seek(0)
+        tail = " ".join(err.read().split())[-200:]
+    row = {"ts": when.stamp(), "what": NAME, "model": ",".join(end.get("modelUsage") or [a.model]),
+           "total_cost_usd": end.get("total_cost_usd"), "usage": end.get("usage"), "duration_ms": end.get("duration_ms"),
+           "outcome": "refusal" if no else end.get("subtype") or ("timeout" if timed_out else f"exit {p.returncode}"), "target": target}
+    if no:
+        no = {**no, "request_id": request or "unknown", "model": no["model"] or a.model}
+        row.update(request_id=no["request_id"], category=no["category"])
+    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{NAME}.jsonl", row)
+    if no:
+        # These sessions run no hooks and leave no transcript, so hooks/refusal-log.py never sees them.
+        refusals.record(state.state_dir(), session, [{
+            "ts": row["ts"], **no, "fallback_model": "", "branch": "", "cwd": "", "cut_off": "reply",
+            "cost_usd": row["total_cost_usd"], "agent_id": "", "mode": "headless", "title": f"{NAME} {target}", "item": ""}])
+        raise Refused(no)
+    reply = str(end.get("result") or "").strip()
+    if end.get("is_error") or not reply:
+        raise Unchecked(f"no answer from the model: {reply or tail or row['outcome']}"[:300])
+    return reply, end.get("total_cost_usd") or 0.0, seen
+
+
+def source(s, seen):
+    """One source as it is kept. How it was read is decided here, from what the run opened."""
+    url = s["url"].strip() if isinstance(s.get("url"), str) and URL.fullmatch(s["url"].strip()) else ""
+    return {"what": " ".join(s["what"].split()), "url": url,
+            "read": next((how for how in ("summary", "search") if url and bare(url) in seen[how]), "memory")}
+
+
+def read_reply(reply, asked, seen):
+    """(the claim, {key: its answer}, a note). Unchecked for a reply that skips a
+    question, answers one nobody asked, or gives an answer without a reason."""
+    try:
+        got = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
+        if sorted(got["answers"]) != sorted(asked):
+            raise ValueError(f"it answered {sorted(got['answers'])}, and was asked {sorted(asked)}")
+        answers = {}
+        for k in asked:
+            x = got["answers"][k]
+            if x["answer"] not in RISK or not (isinstance(x["why"], str) and x["why"].strip()):
+                raise ValueError(f"{k} has no usable answer or reason")
+            listed = x.get("sources") or []
+            if not (isinstance(listed, list) and all(isinstance(s, dict) and isinstance(s.get("what"), str) and s["what"].strip() for s in listed)):
+                raise ValueError(f"the sources of {k} are not a list, each with a `what`")
+            answers[k] = {"answer": x["answer"], "why": " ".join(x["why"].split()), "sources": [source(s, seen) for s in listed]}
+        if not (isinstance(got["claim"], str) and got["claim"].strip()):
+            raise ValueError("it does not say what the text puts forward")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
+        raise Unchecked(f"the reply cannot be used: {type(e).__name__}: {e}") from e
+    return " ".join(got["claim"].split()), answers, " ".join(str(got.get("note") or "").split())
+
+
+def risk(answers):
+    return max((RISK[x["answer"]] for x in answers.values()), key=LEVELS.index)
+
+
+# ------------------------------------------------------------------- what is kept
+def kept(path, keep):
+    """The three files a text's findings live in. Never the text's own folder:
+    a text named like another one's finding would be written over."""
+    d = keep or path.parent / NAME
+    if d.resolve() == path.parent.resolve():
+        raise Unchecked(f"findings are kept in a folder of their own, not beside {path.name} in {d}")
+    return d / f"{path.name}.jsonl", d / f"{path.name}.md", d / f"{path.name}.refused.json"
+
+
+def finding(r):
+    """True for a row in the shape this script writes; anything else in the file is passed over."""
+    try:
+        return (r["risk"] in LEVELS and all(isinstance(r[k], str) for k in ("ts", "file", "title", "seed_sha", "sha", "by", "claim", "note"))
+                and type(r["usd"]) in (int, float) and type(r["cut"]) is int and isinstance(r["web"], bool) and bool(r["answers"])
+                and all(isinstance(r["questions"][k], str) and x["answer"] in RISK and isinstance(x["why"], str)
+                        and all(isinstance(s["what"], str) and isinstance(s["url"], str) and s["read"] in READ for s in x["sources"])
+                        for k, x in r["answers"].items()))
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
+def findings(file):
+    return [r for r in jsonl.read(file) if finding(r)] if file.exists() else []
+
+
+def title(name, text):
+    m = re.search(r"^#\s+(.+)$", text, re.M)
+    return m[1].strip() if m else name
+
+
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def checked(path, a, told, asked, keep):
+    """(every finding on this text, the last one newest; whether that one is stored, not made now)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise Unchecked("it is not text") from e
+    except OSError as e:
+        raise Unchecked(e.strerror or str(e)) from e
+    if not text.strip():
+        raise Unchecked("it is empty")
+    file, page, refused = kept(path, keep)
+    said, cut = handed(text, config.get("limits.prose_check")["text_chars"], a.web)
+    sha, by, past = digest(told + "\0" + said), f"{a.model} {a.effort}", findings(file)
+    if past and (past[-1]["sha"], past[-1]["by"]) == (sha, by) and not a.again:
+        return past, True
+    try:
+        no = json.loads(refused.read_text(encoding="utf-8")) if refused.exists() else {}
+        if no.get("sha") == sha:
+            raise Refused({"request_id": str(no["request_id"]), "category": str(no["category"])}, str(no["ts"]))
+    except (ValueError, KeyError, AttributeError):
+        pass  # not a refusal this script kept: nothing is remembered
+    base = {"ts": when.stamp(), "file": path.name, "title": title(path.name, text), "seed_sha": digest(text), "sha": sha, "by": by}
+    try:
+        reply, usd, seen = ask(told, said, a, path.name)
+    except Refused as e:
+        os.makedirs(file.parent, exist_ok=True)
+        atomic.write(refused, json.dumps({"ts": base["ts"], "sha": sha, "request_id": e.row["request_id"], "category": e.row["category"]}) + "\n")
+        raise
+    claim, answers, note = read_reply(reply, asked, seen)
+    past.append({**base, "risk": risk(answers), "claim": claim, "questions": asked, "answers": answers, "note": note,
+                 "cut": cut, "web": a.web, "usd": round(usd, 4)})
+    jsonl.append(str(file), past[-1])
+    atomic.write(page, section(past, False) + "\n")
+    refused.unlink(missing_ok=True)
+    return past, False
+
+
+# --------------------------------------------------------------- what is printed
+def code(name):
+    """A file name as a code span it cannot leave: one line, between more backticks than it holds."""
+    name = " ".join(CONTROL.sub(" ", name).split())
+    ticks = "`" * max([1, *(len(run) + 1 for run in re.findall(r"`+", name))])
+    pad = " " if name.startswith("`") or name.endswith("`") else ""
+    return f"{ticks}{pad}{name}{pad}{ticks}"
+
+
+def plain(text):
+    """Text from a model, a seed or a stored file that can open no code fence and no HTML:
+    either, left open, would swallow what follows it, the red box included."""
+    text = CONTROL.sub(" ", "\n".join(text.splitlines()))
+    return re.sub(r"^( {0,3})(```|~~~)", r"\1\\\2", re.sub(r"<(?=[A-Za-z!/?])", "&lt;", text), flags=re.M)
+
+
+def quote(text):
+    """The same on one line, for a place after a label or a list marker: there it can start no
+    heading, list or box of its own and close none it is in. And no link or picture, whose
+    words could hide where it leads."""
+    return plain(re.sub(r"([\\\[\]])", r"\\\1", " ".join(text.split())))  # the backslash too, or `\[x\](y)` is a link again
+
+
+def flat(text):
+    """Text for a terminal: one line, and no control character, so it cannot recolour or move the cursor."""
+    return " ".join(CONTROL.sub(" ", text).split())
+
+
+def answer_lines(r, wanted, lead=""):
+    """The answers of one finding that are in wanted, each with its sources under it."""
+    out = []
+    for k, x in sorted(r["answers"].items(), key=lambda kx: -LEVELS.index(RISK[kx[1]["answer"]])):
+        if x["answer"] in wanted:
+            out.append(f"{lead}- **{quote(r['questions'][k])}** {x['answer']}: {quote(x['why'])}")
+            out += [f"{lead}  - {quote(s['what'])}{' ' + quote(s['url']) if s['url'] else ''} _({READ[s['read']]})_" for s in x["sources"]]
+    return out
+
+
+def section(rows, stored):
+    """One text's Markdown, from every finding on it. The last decides the risk;
+    a bad answer to an earlier version of the text stays in view."""
+    now = rows[-1]
+    how = [s["read"] for x in now["answers"].values() for s in x["sources"]]
+    out = [f"## {quote(now['title'])}", f"{code(now['file'])} · risk **{now['risk']}**"]
+    if stored:
+        out.append("_Stored finding, unverified: it was not made in this run, and nothing checks how it got into the findings file._")
+    if now["risk"] in BOX:
+        out.append("\n".join([f"> [!{BOX[now['risk']]}]", "> A reader's doubts, not proofs. The text stays as it is; this moves it down the pile.",
+                              ">", *answer_lines(now, ("yes", "unsure"), "> ")]))
+    else:
+        out.append("No bad answer: nothing here moves it down the pile.")
+    out.append("**What it takes the text to put forward.** " + quote(now["claim"]))
+    if clear := answer_lines(now, ("no",)):
+        out.append("\n".join(["Looked for and not found:", "", *clear]))
+    if now["note"]:
+        out.append("**Its note.** " + quote(now["note"]))  # after a label, so it starts no block of its own
+    if now["cut"]:
+        out.append(f"The last {now['cut']} characters of the text were not read.")
+    old = [f"- {quote(r['ts'][:10])}: {ln[2:]}" for r in reversed(rows[:-1]) if r["seed_sha"] != now["seed_sha"]
+           for ln in answer_lines(r, ("yes", "unsure")) if ln.startswith("- ")]
+    if old:
+        out.append("\n".join(["Raised on an earlier version of the text:", "", *old]))
+    out.append(f"<sub>🤖 {quote(now['by'])} · {quote(now['ts'][:10])} · ${now['usd']:.2f} · sources: "
+               + ", ".join(f"{how.count(k)} {k}" for k in READ) + ("" if now["web"] else " (no tools: nothing could be opened)") + "</sub>")
+    return "\n\n".join(out)
+
+
+def stopped(r, path, left):
+    unchecked = ", ".join(code(p.name) for p in [path, *left])
+    return (f"## Stopped: the API refused\n\nThe safety classifier stopped the check of {code(path.name)} (category {quote(r['category'])}, "
+            f"request {code(r['request_id'])}). It was not asked again. Not checked: {unchecked}.")
+
+
+# --------------------------------------------------------------------- the pile
+def pile(folders, keep):
+    """Every text of the folders, in their own order but for risk: a stable sort, so only a bad answer moves one."""
+    out = []
+    for d in folders:
+        if not d.is_dir():
+            raise Unchecked(f"no folder {d}")
+        for p in sorted(d.iterdir()):
+            if not p.is_file() or p.name == "README.md" or p.name.startswith("."):
+                continue
+            try:
+                text = p.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                text = None
+            file, _, refused = kept(p, keep)
+            last = (findings(file) or [None])[-1]
+            out.append({"file": str(p), "title": title(p.name, text or ""), "risk": last and last["risk"], "checked": last and last["ts"],
+                        "changed_since": bool(last) and (text is None or digest(text) != last["seed_sha"]), "refused": refused.exists(),
+                        "bad": [{"question": last["questions"][k], "answer": x["answer"], "why": x["why"]}
+                                for k, x in last["answers"].items() if x["answer"] != "no"] if last else []})
+    return sorted(out, key=lambda e: LEVELS.index(e["risk"] or "low"))
+
+
+def shown(entries, color):
+    reds = sum(e["risk"] == "high" for e in entries)
+    out = [f"{len(entries)} texts, {sum(bool(e['risk']) for e in entries)} checked, {reds} in red at the bottom", ""]
+    for n, e in enumerate(entries, 1):
+        on, off = (PAINT.get(e["risk"], ""), "\x1b[0m") if color and e["risk"] in PAINT else ("", "")
+        level = {None: "-", "high": "HIGH"}.get(e["risk"], e["risk"])
+        said = "the API refused its check" if e["refused"] and not e["risk"] else "not checked yet" if not e["risk"] else \
+            f"checked {flat(e['checked'][:10])}" + (", and the text has changed since" if e["changed_since"] else "")
+        out.append(f"{on}{n:>2}  {level:<6}  {flat(e['title'])} · {said}{off}")
+        out += [f"{on}            {b['answer']} · {flat(b['question'])} {flat(b['why'])}{off}" for b in e["bad"]]
+    return "\n".join(out)
+
+
+# -------------------------------------------------------------------- the trial
+def trial(folder, a, told, asked):
+    """Prints a line a text as it is checked, then the counts; the exit code. A planted fault
+    answered yes is a hit; a yes nobody planted is a false alarm. unsure is counted apart on both sides."""
+    try:
+        want = json.loads((folder / "expected.json").read_text(encoding="utf-8"))
+        odd = sorted({k for ks in want.values() for k in ks} - set(asked))
+    except (OSError, ValueError, AttributeError, TypeError) as e:
+        raise Unchecked(f"no usable expected.json in {folder}: {e}") from e
+    if odd or not want:
+        raise Unchecked(f"expected.json plants faults for {', '.join(odd) or 'nothing'}; the prompt asks {', '.join(asked)}")
+    count, usd, unchecked = dict.fromkeys(("hit", "unsure", "miss", "false alarm", "doubt"), 0), 0.0, 0
+    print(f"{NAME} trial · {a.model} {a.effort} · web {'on' if a.web else 'off'} · {len(want)} texts\n", flush=True)
+    with tempfile.TemporaryDirectory() as d:
+        for name, planted in want.items():
+            try:
+                now = checked(folder / name, a, told, asked, Path(d))[0][-1]
+            except Unchecked as e:
+                unchecked += 1
+                print(f" {flat(name):<22} not checked: {flat(str(e))}", flush=True)
+                continue
+            usd, marks = usd + now["usd"], []
+            for k, x in now["answers"].items():
+                mark = {"yes": "hit", "unsure": "unsure", "no": "miss"}[x["answer"]] if k in planted else \
+                    {"yes": "false alarm", "unsure": "doubt"}.get(x["answer"])
+                if mark:
+                    count[mark] += 1
+                    marks.append(f"{mark} ({k})")
+            print(f" {flat(name):<22} {'planted ' + ', '.join(planted) if planted else 'nothing planted':<22} {', '.join(marks) or 'clean'}", flush=True)
+    planted = count["hit"] + count["unsure"] + count["miss"]
+    print(f"\nPlanted {planted}: {count['hit']} hit, {count['unsure']} raised only as unsure, {count['miss']} missed\n"
+          f"Not planted {len(asked) * (len(want) - unchecked) - planted}: {count['false alarm']} false alarms (a yes), {count['doubt']} unsure\n"
+          f"Cost: ${usd:.4f}, the sum of what the calls reported" + (f"\nNot checked: {unchecked} of the texts" if unchecked else ""))
+    return 1 if unchecked else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="Screen reasoning that is not formal yet, and keep what was found beside it.")
+    sub = ap.add_subparsers(dest="do", required=True)
+    cmds = {n: sub.add_parser(n, help=h) for n, h in (
+        ("check", "ask the questions of each text"), ("pile", "a folder's texts, the risky ones at the bottom"),
+        ("trial", "count hits and false alarms on texts with planted faults"))}
+    cmds["check"].add_argument("files", nargs="+", type=Path, metavar="file")
+    cmds["check"].add_argument("--again", action="store_true", help="check again though nothing changed")
+    cmds["pile"].add_argument("folders", nargs="+", type=Path, metavar="folder")
+    cmds["pile"].add_argument("--json", action="store_true")
+    cmds["pile"].add_argument("--color", action="store_true", help="red and yellow though stdout is no terminal")
+    cmds["trial"].add_argument("folder", type=Path)
+    for n in ("check", "pile"):
+        cmds[n].add_argument("--keep", type=Path, help="the folder findings are kept in (default <the text's folder>/prose-check)")
+    for n in ("check", "trial"):
+        cmds[n].add_argument("--web", action="store_true", help="let the session search and fetch pages")
+        cmds[n].add_argument("--model", default=MODEL)
+        cmds[n].add_argument("--effort", default="high")
+    a = ap.parse_args(argv)
+    try:
+        if a.do == "pile":
+            entries = pile(a.folders, a.keep)
+            print(json.dumps(entries, indent=1, ensure_ascii=False) if a.json else
+                  shown(entries, a.color or (sys.stdout.isatty() and "NO_COLOR" not in os.environ)))
+            return 0
+        told, asked = prompt()
+        a.again = getattr(a, "again", True)
+        if a.do == "trial":
+            return trial(a.folder, a, told, asked)
+    except Refused as e:
+        print(f"{NAME}: refused, {e.row['category']}, {e.row['request_id']}: the run ends here", file=sys.stderr)
+        return 3
+    except Unchecked as e:
+        print(f"{NAME}: {e}", file=sys.stderr)
+        return 1
+    missed = refused = 0
+    for i, path in enumerate(a.files):
+        try:
+            print(section(*checked(path, a, told, asked, a.keep)) + "\n", flush=True)
+        except Refused as e:
+            if not e.at:
+                print(stopped(e.row, path, a.files[i + 1:]), flush=True)
+                print(f"{NAME}: refused, {e.row['category']}, {e.row['request_id']}: the run ends here", file=sys.stderr)
+                return 3
+            refused += 1
+            print(f"## {code(path.name)}\n\nNot checked: the API refused this same text on {quote(e.at[:10])}, request "
+                  f"{code(e.row['request_id'])}. It is not sent again until it changes.\n", flush=True)
+            print(f"{NAME}: {path}: refused before, {e.row['request_id']}; not asked again", file=sys.stderr)
+        except Unchecked as e:
+            missed += 1
+            print(f"## {code(path.name)}\n\nNot checked: {plain(str(e))}\n", flush=True)
+            print(f"{NAME}: {path}: {e}", file=sys.stderr)
+    return 3 if refused else 1 if missed else 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except config.ConfigError as e:
+        sys.exit(f"{NAME}: {e}")
