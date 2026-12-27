@@ -456,36 +456,6 @@ class StopContinuityTest(unittest.TestCase):
         self.has("6.8: unverified is not archivable", r"^\*\*Verdict:\*\* not archivable: branch home unverified",
                  w.ckpt(SID))
 
-    # -------------------------------------------------------- the resume block
-    def resume_block(self):
-        w = self.world("resume")
-        _, WORK = w.make_work()
-
-        def stop(**kw):
-            w.run_hook(SID, WORK, **{"GH_PRS": PR7, **kw})
-            return w.ckpt(SID)
-
-        # --- a resume block survives the rewrite -------------------------------
-        CKPT = stop()
-        with open(CKPT, "a") as fh:
-            fh.write("\n## Resume\n\n- next: Finish the resume-list fixtures\n- link: o/r#7\n"
-                     "- model: opus\n- effort: high\n")
-        CKPT = stop()
-        self.has("4.2: the heading survives", r"^## Resume$", CKPT)
-        self.has("4.2: next survives", r"^- next: Finish the resume-list fixtures$", CKPT)
-        self.has("4.2: effort survives", r"^- effort: high$", CKPT)
-        self.assertEqual(len(re.findall(r"^## Resume$", read(CKPT), re.M)), 1, "4.2: exactly one resume block")
-        self.assertEqual(len(re.findall(r"^\*\*Verdict:\*\* ", read(CKPT), re.M)), 1, "4.1: exactly one verdict line")
-        self.has("4.2: the block did not swallow the rest of the file", r"^## Commits this session$", CKPT)
-
-        # --- and so does a consumed marker, so the record of who took it stays
-        Path(CKPT).write_text(re.sub(r"^- effort: high$",
-                                     "- effort: high\n- consumed: session abcd1234 at 2026-09-09T13:00:00Z",
-                                     read(CKPT), flags=re.M))
-        CKPT = stop()
-        self.has("4.2: consumed marker survives", r"^- consumed: session abcd1234", CKPT)
-        self.assertFalse(w.PICKD.exists(), "9.11: a Stop makes no pickup file")
-
     # ------------------------------------------- a hand-off written by command
     def hand_offs(self):
         w = self.world("handoffs")
@@ -855,78 +825,6 @@ class StopContinuityTest(unittest.TestCase):
         w.run_hook(SID, WORK, GH_PRS=PR7)
         self.has("a non-hex session id is skipped, and said", r"^skipped: session id ", w.ckpt(SID))
         self.assertFalse(w.PICKD.exists(), "9.11: a Stop makes no pickup file")
-
-    # ------------------------------------------------------- curia digests
-    def curia_digests(self):
-        # The transcript names a curia (`confer <id>` here); the Stop hook
-        # stamps a floor block at the end of the file -- model text above
-        # survives -- and nothing else. Idempotent across Stops. The user's
-        # words are not its to write: roll.md is the curia-roll hook's, and
-        # the digest refers to it by stamp.
-        w = self.world("curia")
-        _, WORK = w.make_work()
-        CURD = w.GS / "curia" / "test-question"
-        CURD.mkdir(parents=True)
-        # The "Human's words" section is what the live digests still carry
-        # until the curia lint curates it out: the place the hook used to
-        # append quotes.
-        (CURD / "digest.md").write_text(
-            "# Curia: test question\n\n- id: `test-question`\n- status: open\n\n## Where this stands\n\n"
-            "Model text that must survive.\n\n## Decided\n\n## Human's words\n\nLeft from before the words log.\n")
-        (CURD / "roll.md").write_text("\n### 20260926t110000z\n```\nwords\n```\n")
-        ROLL_BEFORE = read(CURD / "roll.md")
-        TP3 = w.transcript("curia-transcript.jsonl",
-                           '{"type":"queue-operation","operation":"enqueue","content":"confer test-question '
-                           'please","timestamp":"2026-09-26T12:00:00.000Z"}')
-        w.run_hook(SID, WORK, tp=TP3, GH_PRS=PR7)
-        TH = CURD / "digest.md"
-        self.has("10.1: the floor block is written", r"^<!-- floor", TH)
-        self.has("the floor carries last-touched and the session", rf"^- last touched: .* session {SID[:8]} ", TH)
-        self.has("the floor carries the branch state", r"^- branch: work claude/work \(0 ahead, clean\)", TH)
-        self.has("10.1: model text above the floor survives", r"^Model text that must survive\.$", TH)
-        self.assertEqual(read(TH).rstrip("\n").split("\n")[-1], "<!-- /floor -->",
-                         "10.1: the floor is the last thing in the digest")
-        self.assertTrue("confer test-question please" not in read(TH) and "(hook)" not in read(TH),
-                        "the user's words are not copied into the digest")
-
-        BLANKS1 = read(TH).split("\n").count("")
-        # A second Stop rewrites, never duplicates.
-        w.run_hook(SID, WORK, tp=TP3, GH_PRS=PR7)
-        self.assertEqual(len(re.findall(r"^<!-- floor", read(TH), re.M)), 1, "10.2: one floor block after two Stops")
-        self.assertEqual(read(TH).split("\n").count(""), BLANKS1, "the blank lines do not grow across Stops")
-
-        # Reading a digest is not sitting on it: a session whose tool calls
-        # cat or ls the digest file, with no prompt naming the curia, leaves
-        # it untouched. Once bare `/curia` lists every curia (#403), every
-        # sitting would otherwise stamp every curia with its own floor.
-        cat = {"type": "assistant", "uuid": "a-cat", "timestamp": "2026-09-26T14:00:01.000Z",
-               "message": {"role": "assistant", "model": "m", "content": [
-                   {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": f"cat {TH}; ls {CURD}"}},
-                   {"type": "tool_use", "id": "t2", "name": "Read", "input": {"file_path": str(TH)}}]}}
-        TP5 = w.transcript("curia-transcript-cat.jsonl",
-                           '{"type":"queue-operation","operation":"enqueue","content":"what is open on the '
-                           'board?","timestamp":"2026-09-26T14:00:00.000Z"}', json.dumps(cat))
-        SID2 = "catsess0-1111-2222-3333"
-        before = read(TH)
-        w.run_hook(SID2, WORK, tp=TP5, GH_PRS=PR7)
-        self.assertEqual(read(TH), before, "10.4: a cat/ls of the digest does not stamp it")
-        self.assertNotIn(f"session {SID2[:8]}", read(TH), "no floor for the reading session")
-
-        # A curia not yet moved to digest.md still gets its floor on thread.md.
-        OLDD = w.GS / "curia" / "old-question"
-        OLDD.mkdir(parents=True)
-        (OLDD / "thread.md").write_text("# Curia: old question\n\n## Where this stands\n\nOld text.\n")
-        TP6 = w.transcript("curia-transcript-old.jsonl",
-                           '{"type":"queue-operation","operation":"enqueue","content":"confer old-question, then confer no-such-question",'
-                           '"timestamp":"2026-09-26T15:00:00.000Z"}')
-        w.run_hook(SID, WORK, tp=TP6, GH_PRS=PR7)
-        self.has("10.5: a thread.md-only curia still gets the floor", r"^<!-- floor", OLDD / "thread.md")
-        self.assertFalse((OLDD / "digest.md").exists(), "and no digest.md is invented beside it")
-        self.assertEqual(read(CURD / "roll.md"), ROLL_BEFORE, "the words log roll.md is never written by the Stop hook")
-
-        # A named curia whose digest does not exist is skipped without a write.
-        self.assertEqual(sorted(os.listdir(w.GS / "curia")), ["old-question", "test-question"],
-                         "10.5: no digest is invented for an unknown id")
 
     # ------------------------------------------- sc_salvage (dotfiles#196)
     def salvage(self):
@@ -2122,6 +2020,37 @@ exec {shutil.which("git")} "$@"
         self.assertTrue(link and (w.ITEMS / link[1]).is_file(), "a fence with no link gets its session's checkpoint")
         self.assertFalse(w.PICKD.exists(), "9.11: a Stop makes no pickup file")
 
+    def older_python(self):
+        # --- a Python before 3.11, faked by a tomllib that will not import
+        w = self.world("olderpython")
+        _, WORK = w.make_work()
+        old, newer = w.S / "old", w.S / "newer"
+        old.mkdir()
+        newer.mkdir()
+        (old / "tomllib.py").write_text("raise ModuleNotFoundError('tomllib')\n")
+        (newer / "python3.99").symlink_to(sys.executable)
+        value = "abcdef" + "123456789"
+        TPO = w.transcript("older.jsonl", typed("go", WORK),
+                           reply(f"Hand-off:\n\n```\nFinish it.\npassword: {value}\nlink: o/r#3\n```", WORK))
+
+        def stop(sid8, dirs):
+            w.run_hook(f"{sid8}-0000-1111-2222", WORK, tp=TPO, PYTHONPATH=old, REDACTION_PYTHON_DIRS=dirs)
+            self.assertTrue(glob.glob(f"{w.GS}/metrics/sessions/*/{sid8}-*.json"), "the session's record is written")
+            self.assertTrue(w.ckpt(sid8), "and its checkpoint")
+
+        stop("0a11da11", newer)
+        ITEM, = w.items()
+        self.assertIn("password: [redacted]", brief_of(w.item(ITEM)), "a newer Python takes the secret out")
+        self.assertFalse((w.GS / "metrics/hook-errors").exists(), "and nothing is traced")
+        stop("0b22db22", w.S / "none")
+        self.assertEqual(w.items(), [ITEM], "with none, the text is not kept")
+        self.has("and the checkpoint says so", r"^failed: Unavailable: text left out: .*3\.11", w.ckpt("0b22db22"))
+        row = json.loads((w.GS / "metrics/hook-errors/0b/0b22db22-0000-1111-2222.jsonl").read_text())
+        self.assertEqual((row["hook"], row["stage"]), ("stop-continuity", "hand-off"), "and so does the next session's start")
+        for f in w.GS.rglob("*"):
+            if f.is_file():
+                self.assertNotIn(value, read(f), f"no secret in {f}")
+
     # The item a session holds may be the PR's own, and the fence link that PR.
     def fence_on_held_pr(self):
         w = self.world("heldpr")
@@ -2639,10 +2568,11 @@ exec {shutil.which("git")} "$@"
         ready(ALONE)
         self.has("7.13: no origin: refused", r"^refused: no origin remote$", stop(ALONE))
 
-    # ------------------------------- the claim stamp on the branch's card
-    def claim_stamps(self):
-        w = self.world("stamps")
+    # --------- the records the session's item replaced: the hook writes none
+    def retired_records(self):
+        w = self.world("retired")
         _, WORK = w.make_work()
+        S = "8a8a8a8a-0000-1111-2222"
         # claim-stamp's own fake gh: a comment store on disk.
         spec = importlib.util.spec_from_file_location("claim_stamp_suite", HOOKS / "claim-stamp.test.py")
         suite = importlib.util.module_from_spec(spec)
@@ -2650,27 +2580,45 @@ exec {shutil.which("git")} "$@"
         (w.BIN / "gh").write_text(suite.STUB)
         STORE = w.S / "store"
         (STORE / "comments").mkdir(parents=True)
-        S = "8a8a8a8a-0000-1111-2222"
         env = {"GH_PRS": PR7, "CLAIM_STORE": STORE, "CLAIM_REFRESH_SECS": "0", "CI": None, "GITHUB_ACTIONS": None}
-
-        def stamps():
-            return {f.name: json.loads(f.read_text())["body"] for f in (STORE / "comments").glob("*.json")}
         sh(sys.executable, str(HOOKS / "claim-stamp.py"), "claim", "-C", str(WORK), S, env=w.env(**env))
-        (name, body), = stamps().items()
-        aged = re.sub(r"epoch=[0-9]+", "epoch=1", body)
-        self.assertNotEqual(aged, body, "the stamp carries its time")
-        (STORE / "comments" / name).write_text(json.dumps({"id": int(name.split(".")[0]), "body": aged}))
+        stamp, = (STORE / "comments").glob("*.json")
+        stamp.write_text(re.sub(r"epoch=[0-9]+", "epoch=1", read(stamp)))
 
-        (WORK / "f").write_text("unsaved\n")
-        w.run_hook(S, WORK, **env)
-        self.assertEqual(verdict(w.ckpt(S)), "not archivable: worktree dirty")
-        self.assertEqual(list(stamps()), [name], "8.2: not archivable: the session's one stamp stays")
-        self.assertNotIn("epoch=1 ", stamps()[name], "8.2: and its time is brought up to now")
+        # Curiae the prompt names, one still on thread.md, and one with neither file.
+        text = "# Curia: a question\n\n## Where this stands\n\nModel text.\n"
+        for name in ("new-question/digest.md", "old-question/thread.md"):
+            f = w.GS / "curia" / name
+            f.parent.mkdir(parents=True)
+            f.write_text(text)
+        tp = w.transcript("curia-transcript.jsonl",
+                          '{"type":"queue-operation","operation":"enqueue","content":"confer new-question, then '
+                          'confer old-question, then confer no-such-question","timestamp":"2026-09-26T12:00:00.000Z"}')
+        item = w.hand_off(S, "Finish the fixtures.\nlink: https://github.com/o/r/pull/7\nmodel: sonnet\neffort: low", WORK)
+        before = read(stamp)
 
-        w.gitq(WORK, "checkout", "--", "f")
-        w.run_hook(S, WORK, **env)
-        self.assertEqual(verdict(w.ckpt(S)), "archivable")
-        self.assertEqual(stamps(), {}, "8.1: archivable: the session's stamp is released")
+        for case, want in (("dirty", "not archivable: worktree dirty"), ("clean", "archivable")):
+            if case == "dirty":
+                (WORK / "f").write_text("unsaved\n")
+            else:
+                w.gitq(WORK, "checkout", "--", "f")
+            w.run_hook(S, WORK, tp=tp, **env)
+            ckpt = w.ckpt(S)
+            self.assertEqual(verdict(ckpt), want, case)
+            self.assertEqual([read(f) for f in (STORE / "comments").glob("*.json")], [before],
+                             f"14.9: {case}: the claim stamp is neither refreshed nor released")
+            for name in ("new-question/digest.md", "old-question/thread.md"):
+                self.assertEqual(read(w.GS / "curia" / name), text, f"14.9: {case}: no floor block in {name}")
+            self.assertEqual(sorted(str(f.relative_to(w.GS / "curia")) for f in (w.GS / "curia").glob("*/*")),
+                             ["new-question/digest.md", "old-question/thread.md"], f"{case}: nor a file beside them")
+            self.hasnt(f"14.9: {case}: no Resume block is carried", r"^## Resume", ckpt)
+            self.assertEqual(len(re.findall(r"^\*\*Verdict:\*\* ", read(ckpt), re.M)), 1, "4.1: exactly one verdict line")
+            self.assertFalse(w.PICKD.exists(), f"14.9: {case}: no pickup file")
+            self.assertEqual(w.fold(item)["status"], "ready", f"{case}: the hand-off waits in the session's item")
+            with open(ckpt, "a") as fh:  # one an older hook's session left
+                fh.write("\n## Resume\n\n- next: Finish the fixtures\n- link: o/r#7\n")
+        self.assertIn(item, sh(str(HOOKS.parent / "bin" / "pickup-list"), env=w.env(HOOK_DIR=HOOKS, WORK_ITEM_DIR=w.ITEMS)),
+                      "and pickup-list, which /pickup reads, lists it")
 
     # ------------------------------------ a PR lookup that just missed
     def pr_lookup_miss(self):
@@ -2731,13 +2679,12 @@ exec {shutil.which("git")} "$@"
                       "12.4: the state stays staged")
         self.assertEqual(verdict(ck), "not archivable: state-repo commit failed", "12.4: and the verdict says so")
 
-    SECTIONS = ("verdict_basics", "verdict_branches", "resume_block", "hand_offs", "own_handoff", "own_fence", "session_item",
-                "curia_digests",
+    SECTIONS = ("verdict_basics", "verdict_branches", "hand_offs", "own_handoff", "own_fence", "session_item",
                 "salvage", "state_push", "state_two_machines", "state_card_being_written", "state_merge", "state_deadline", "state_signing",
                 "state_items",
-                "hand_off_fences", "fence_on_held_pr", "work_repo", "state_paths", "state_debounce",
+                "hand_off_fences", "older_python", "fence_on_held_pr", "work_repo", "state_paths", "state_debounce",
                 "live_lock", "incident", "critical_review",
-                "cut_short", "metrics_files", "session_live", "salvage_refusals", "claim_stamps", "pr_lookup_miss",
+                "cut_short", "metrics_files", "session_live", "salvage_refusals", "retired_records", "pr_lookup_miss",
                 "state_not_committed")
 
     def test_term_stops_the_child_before_the_lock_comes_off(self):

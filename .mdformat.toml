@@ -11,9 +11,11 @@ number = true
 # Read as source by a model or written by a tool, so never reformatted.
 exclude = [
   "docs/agent_decisions.md",
+  "lib/back_translate.md",
   "lib/friction_shadow.md",
   "lib/pr_attention.md",
   "lib/pr_judge.md",
+  "lib/priced_queue.md",
   "skills/curia/template.md",
 ]
 

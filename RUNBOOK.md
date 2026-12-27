@@ -362,9 +362,9 @@ after a session with two or more prompts.
 
 A decision is tagged `junk` in the session record when a non-retracted human
 friction record lands within 30 transcript entries after it
-(`session-metrics.jq`; self-reports do not count). `metrics-rollup.sh` reports
+(`session-metrics.jq`; self-reports do not count). `metrics-rollup.py` reports
 `totals.junk`, `totals.junk_rate` and `totals.junk_by_day` (by session start
-date). Test: `bash hooks/metrics-junk.test.sh`.
+date). Test: `python3 hooks/metrics-junk.test.py`.
 
 The row's fields are `env`, `cost`, `usd`, `dec`, `fric`, `blk`, `time`, `turns`
 and `work` (plus `split`, unused). The block's last line is the turn, the
@@ -893,10 +893,9 @@ truncated report that looks complete.
 ## Find out which session holds a branch
 
 Every session that opens on a branch with a PR or a pointer issue stamps that
-card with a claim — session id, branch, an opaque machine token and a UTC
-timestamp — and its Stop hook refreshes the timestamp while it is alive.
-`git worktree list` only sees this machine; the stamp is what a second machine
-can read.
+card with a claim — session id, branch, an opaque machine token and the UTC time
+of the claim. `git worktree list` only sees this machine; the stamp is what a
+second machine can read.
 
 From a checkout of the branch:
 
@@ -906,9 +905,9 @@ From a checkout of the branch:
 
 One line per claim: `live` or `stale`, the session, the machine, the age, the
 card. `live` means assume the other session is still working — don't push to the
-branch. `stale` means the session died without releasing it; the next `claim` on
-that card deletes it, so there is nothing to clean up by hand. `free` means the
-card carries no claim at all. `no card` means the branch has no PR and no
+branch. `stale` means the session let go without releasing it; the next `claim`
+on that card deletes it, so there is nothing to clean up by hand. `free` means
+the card carries no claim at all. `no card` means the branch has no PR and no
 pointer issue, so there is nowhere to stamp: `branch-home-gate.py` will say the
 same thing at the end of the session.
 
