@@ -37,17 +37,19 @@
 #        Refuto's refutations, findings and searches out of time in the kept
 #        record, the queue's runs and what each found, the loop's refusals and
 #        the seeds fed back. The table of counts is this script's. That, and
-#        the last page, go to one fresh session with no tools, which writes what
-#        repeats and what that says about the approach and about the loop, and
-#        proposes changes to a prompt or a check. Nothing here makes a change: a
-#        proposal waits for a person and a pull request. Nothing in red: the
-#        table alone, and no call. --again writes a new page over the last one's
-#        window.
+#        the page before (of an earlier window), go to one fresh session with no
+#        tools, which writes what repeats and what that says about the approach
+#        and about the loop, and proposes changes to a prompt or a check. Each
+#        section gets a fair share of limits.loop_back.chars; what is cut to fit
+#        is named on the page. Nothing here makes a change: a proposal waits for
+#        a person and a pull request. Nothing in red: the table alone, and no
+#        call. --again writes a new page over the last one's window.
 #
 # Prompts: lib/loop_back.md. A refusal (the API's safety classifier stopping a
 # response) is never reworded or retried. Its request id is printed and logged
 # (lib/refusals.py). A seeds call marks the readings it handed over as refused,
-# so they are never handed over again; a week writes its page with the refusal
+# so they are never handed over again, by seeds or by week, whose table counts
+# their flags and sends none of them; a week writes its page with the refusal
 # on it, --again does not send that window again, and the next page starts
 # where it ended.
 #
@@ -172,10 +174,10 @@ def readings(loop):
     return sorted(out, key=lambda r: r["ts"])
 
 
-def harvested(loop):
-    """The key of every reading a seeds call has handed over."""
+def harvested(loop, outcome=None):
+    """The key of every reading a seeds call has handed over; with outcome, only by calls that ended so."""
     f = loop.dir / "harvested.jsonl"
-    return {k for r in (jsonl.read(f) if f.exists() else ()) if isinstance(r, dict)
+    return {k for r in (jsonl.read(f) if f.exists() else ()) if isinstance(r, dict) and outcome in (None, r.get("outcome"))
             for k in (r.get("readings") if isinstance(r.get("readings"), list) else ()) if isinstance(k, str)}
 
 
@@ -387,11 +389,14 @@ def seeds(loop, a):
 
 # ------------------------------------------------------------------- the week
 def gathered(loop, since, now):
-    """Everything in red since the epoch since, by kind."""
+    """Everything in red since the epoch since, by kind. A flag of a reading the API refused to a seeds call is
+    held: counted, never sent again."""
     red = {"flags": [], "prose": [], "refuto": [], "runs": [], "refusals": [], "seeds": []}
+    held = harvested(loop, "refused")
     for r in readings(loop):
         if stamped_since(r["ts"], since):
-            red["flags"] += [{"statement": loop.statement(r["target"]), "ts": r["ts"], "kind": f.get("kind"), "why": f.get("why")}
+            red["flags"] += [{"statement": loop.statement(r["target"]), "ts": r["ts"], "kind": f.get("kind"), "why": f.get("why"),
+                              "held": r["key"] in held}
                              for f in r["flags"] if isinstance(f, dict)]
     for d in loop.prose:
         for p in sorted(d.iterdir()) if d.is_dir() else ():
@@ -443,11 +448,27 @@ def table(since_day, c):
     return "\n".join([f"| Since {since_day} | Count |", "| -- | -- |", *rows])
 
 
+def fitted(parts, chars):
+    """(each part cut to a fair share of chars, {title: characters cut}). The shortest are served first and
+    keep all of theirs; what they leave goes to the longer ones, so one large part cannot push the others out."""
+    room, left, out, cut = chars, len(parts), {}, {}
+    for title, body in sorted(parts, key=lambda p: len(p[1])):
+        share = room // left
+        out[title] = pq.clipped(body, share)
+        if len(body) > share:
+            cut[title] = len(body) - share
+        room, left = room - min(len(body), share), left - 1
+    return [out[t] for t, _ in parts], cut
+
+
 def week_text(red, last_page, chars):
+    """(what the session reads, {section: characters cut to fit})."""
     def lines(kind, fmt):
-        return "\n".join(fmt(x) for x in red[kind]) or "(none)"
-    text = "\n\n".join([
-        "# Read-back flags\n" + lines("flags", lambda x: f"- {x['statement']} ({x['ts'][:10]}), {x['kind']}: {x['why']}"),
+        return "\n".join(fmt(x) for x in red[kind] if not (isinstance(x, dict) and x.get("held"))) or "(none)"
+    held = sum(bool(x.get("held")) for x in red["flags"])
+    parts = [
+        "# Read-back flags\n" + lines("flags", lambda x: f"- {x['statement']} ({x['ts'][:10]}), {x['kind']}: {x['why']}")
+        + (f"\n({held} more, of read-backs the API refused, are counted and not sent)" if held else ""),
         "# Prose-check findings, medium or high risk\n" + lines("prose", lambda x: f"- {x['title']} ({x['text']}, {x['ts'][:10]}), risk {x['risk']}: "
                                                                 + "; ".join(f"{a['question']} {a['answer']}: {a['why']}" for a in x["answers"])),
         "# Refuto, the mechanical search\n" + lines("refuto", lambda x: f"- {x['statement']} ({x['ts'][:10]}): {x['result']}"
@@ -456,10 +477,9 @@ def week_text(red, last_page, chars):
                                                + (", done" if x["done"] else "") + f"): {x['found']}"),
         "# Refusals by the API's safety classifier\n" + lines("refusals", lambda x: f"- {x['ts']}: {x['title']}, category {x['category']}"),
         "# Seeds fed back\n" + lines("seeds", lambda x: f"- {x}"),
-    ])
-    if last_page:
-        text += "\n\n# The page before this one\n" + last_page
-    return pq.clipped(text, chars)
+    ] + (["# The page before this one\n" + last_page] if last_page else [])
+    fit, cut = fitted([(p.split("\n", 1)[0][2:], p) for p in parts], chars - 2 * len(parts))
+    return "\n\n".join(fit), cut
 
 
 def weeks(loop):
@@ -492,21 +512,28 @@ def week(loop, a):
     since = when.epoch(last["since"] if a.again else last["ts"]) if last else now - loop.days * 86400
     red, today = gathered(loop, since, now), time.strftime("%Y-%m-%d", time.gmtime(now))
     c = counts(red)
+    # --again rewrites the last page's window, so the page before it is the newest of another window.
+    before = next((r for r in reversed(rows) if r["since"] != last["since"]), None) if last and a.again else last
     try:
-        last_page = (loop.root / last["page"]).read_text(encoding="utf-8") if last else ""
+        last_page = (loop.root / before["page"]).read_text(encoding="utf-8") if before else ""
     except OSError:
         last_page = ""
-    text = week_text(red, last_page, config.get("limits.loop_back")["chars"])
+    text, cut = week_text(red, last_page, config.get("limits.loop_back")["chars"])
     head = [f"# In red: {when.stamp(since)[:10]} to {today}",
             f"Everything in the {loop.name} loop that went wrong since the last page, and what repeats. `{NAME} week` wrote it, "
             "and it changes nothing: a change it proposes to a prompt or a check waits for a person and a pull request.",
             table(when.stamp(since)[:10], c)]
+    if cut:
+        head.append("Cut to fit limits.loop_back.chars, so the reading below did not see all of it: "
+                    + "; ".join(f"{t}, {n} characters" for t, n in cut.items()) + ".")
     if a.dry_run:
         print("\n\n".join(head + ["Nothing sent or written. What would be sent:", text]))
         return 0
     usd, outcome, extra = 0.0, "written", {}
-    if not any(red.values()):
-        body, outcome = f"Nothing in red since {when.stamp(since)[:10]}.", "empty"
+    sendable = any(v for k, v in red.items() if k != "flags") or any(not f["held"] for f in red["flags"])
+    if not sendable:
+        body, outcome = f"Nothing in red since {when.stamp(since)[:10]}" + (
+            ", but flags of read-backs the API refused: counted above, not sent." if red["flags"] else "."), "empty"
     else:
         try:
             reply, usd = ask(prompts()["Week"], text, a, f"week {loop.name}")
@@ -523,7 +550,7 @@ def week(loop, a):
     atomic.write(path, page)
     jsonl.append(str(loop.dir / "weeks.jsonl"), {"ts": when.stamp(now), "since": when.stamp(since), "page": loop.shown(path),
                                                  "outcome": outcome, "by": f"{a.model} {a.effort}", "usd": round(usd, 4),
-                                                 "counts": c, **extra})
+                                                 "counts": c, "cut": cut, **extra})
     print(page, end="")
     return 3 if outcome == "refused" else 0
 

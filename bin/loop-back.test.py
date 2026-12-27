@@ -300,7 +300,59 @@ class WeekTest(Case):
         self.assertEqual(len(list((self.dir / "weeks").iterdir())), 2)
         first, second = self.rows("weeks.jsonl")
         self.assertEqual(first["since"], second["since"])
-        self.assertIn("# The page before this one", self.sent()[1]["in"])
+        # The page being rewritten is not the page before it: there is none.
+        self.assertNotIn("# The page before this one", self.sent()[1]["in"])
+
+    def test_again_reads_the_page_of_the_window_before(self):
+        self.red()
+        self.run_("week", "book")
+        rows = self.rows("weeks.jsonl")
+        rows[0]["ts"] = ago(8 * 86400)
+        (self.dir / "weeks.jsonl").write_text(json.dumps(rows[0]) + "\n")
+        self.run_("week", "book")
+        self.run_("week", "book", "--again")
+        told = self.sent()[2]["in"]
+        self.assertIn("# The page before this one", told)
+        self.assertIn(f"# In red: {rows[0]['since'][:10]}", told.partition("# The page before this one")[2])
+
+    def test_flags_of_readings_refused_to_seeds_are_counted_and_not_sent(self):
+        self.reading("legs_two", ago(3600), flags=[{"kind": "too_weak", "why": "a refused why"}])
+        os.environ["FAKE_STREAM"] = REFUSED
+        self.assertEqual(self.run_("seeds", "book")[0], 3)
+        del os.environ["FAKE_STREAM"]
+        self.reading("legs_pos", ago(60), flags=[{"kind": "false", "why": "a new flag"}])
+        code, out, _ = self.run_("week", "book")
+        self.assertEqual((code, len(self.sent())), (0, 2))
+        self.assertIn("| Read-back flags | 2 |", out)
+        told = self.sent()[1]["in"]
+        self.assertIn("a new flag", told)
+        self.assertIn("1 more, of read-backs the API refused", told)
+        self.assertIn("loop-back seeds book, category cyber", told)
+        self.assertNotIn("a refused why", told)
+
+    def test_a_week_of_held_flags_alone_makes_no_call(self):
+        self.reading("legs_two", ago(3600), flags=[{"kind": "too_weak", "why": "a refused why"}])
+        self.dir.mkdir(parents=True)
+        (self.dir / "harvested.jsonl").write_text(json.dumps(
+            {"ts": ago(60), "readings": [lb.readings(lb.Loop("book"))[0]["key"]], "seeds": [], "outcome": "refused"}) + "\n")
+        code, out, _ = self.run_("week", "book")
+        self.assertEqual((code, self.sent()), (0, []))
+        self.assertIn("counted above, not sent", out)
+
+    def test_a_week_cut_to_fit_says_so_and_keeps_every_section(self):
+        self.red()
+        for n in range(40):
+            self.reading(f"many_{n}", ago(120), flags=[{"kind": "too_weak", "why": "x" * 200}])
+        self.cfg["limits"]["loop_back"]["chars"] = 3000
+        code, out, _ = self.run_("week", "book")
+        self.assertEqual(code, 0)
+        self.assertIn("Cut to fit limits.loop_back.chars", out)
+        self.assertIn("Read-back flags,", out.partition("Cut to fit")[2])
+        self.assertNotIn("Runs and what each found,", out.partition("Cut to fit")[2])
+        told = self.sent()[0]["in"]
+        self.assertIn("Nothing to keep: a dead end.", told)
+        self.assertIn("back-translate Book:legs_two, category cyber", told)
+        self.assertTrue(self.rows("weeks.jsonl")[0]["cut"]["Read-back flags"] > 0)
 
     def test_the_next_page_reads_from_the_last(self):
         self.red()
