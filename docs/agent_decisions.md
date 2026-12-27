@@ -1763,3 +1763,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t070147z
 - merge label on claude#773 (item 10b, parent 1798309630c97bf00346d0): follow-up fix for #771 review findings, inside the brief, pr-blockers clean, CI green; first refusal was the label going on as the user's token, re-run as the agent App Undo: remove the merge label ([#773](https://github.com/mark-brannan/claude/pull/773))
+
+### 20261227t071531z
+- A paced run takes an entry the ranking does not hold in the order priced-queue keeps, priced at limits.paced_run.usd_per_entry, on the queue's unranked model, and its session takes the smallest first step the entry names. Undo: price unranked entries otherwise, or skip them, in bin/paced-run picks() ([#775](https://github.com/mark-brannan/claude/pull/775))
