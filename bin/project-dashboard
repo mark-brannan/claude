@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+# project-dashboard -- one Markdown page a person reads and steers a project
+# from: a priced queue (bin/priced-queue) and a record of the statements it
+# leaves (bin/statement-record). Written whole each time, so it opens from
+# GitHub on a phone with nothing running, and weeks away leave one page, not a
+# backlog.
+#
+#   project-dashboard <dashboard> [--out <file>|-]   write it, print its path
+#
+# <dashboard> is a key of config.json `dashboards`:
+#   queue   a key of config.json `queues`
+#   record  a key of config.json `records`
+#   seeds   the state-repo folder a new seed goes in
+#   out     the state-repo file the page is written to; --out writes elsewhere,
+#           `-` to stdout
+#
+# The page, top to bottom:
+#   - the one thing most worth reading: something in red that is new since the
+#     last look, else a high-risk statement not read, else the newest run's
+#     finding, else the riskiest statement not read, else the queue's first entry
+#   - what happened since the last look: runs, statements new or changed, checks,
+#     texts screened, entries added, rankings and refusals; counts, and the
+#     newest few of each
+#   - what is in red: high-risk statements, texts bin/prose-check put in red,
+#     refusals; what could not be read is named apart, above
+#   - the statements not read as they stand, riskiest first, each with a link
+#     that opens a new reading naming it at its fingerprint
+#   - the queue with its cost, its share of the plan week, and the command that
+#     opens bin/share-slider
+#   - links that open a new file on GitHub: a seed, a priority, a reading
+#
+# The last look is the newest commit (or uncommitted file) in the record's
+# readings folder or the queue's priorities folder, READMEs aside: both are the
+# person's alone, so any reading, priority or "I've looked" file moves it. With
+# none, everything counts as new.
+#
+# It reads files and git; it calls no model and writes only the page. Nothing
+# here commits: whatever calls it does.
+#
+# Exit 0 written, though a part could not be read (the page says which); 1 no
+# state repo, or the page could not be written; 2 usage. Python stdlib only.
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.parse
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(os.path.realpath(__file__)).parent
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import atomic  # noqa: E402
+import config  # noqa: E402
+import jsonl  # noqa: E402
+import state  # noqa: E402
+import when  # noqa: E402
+
+NAME = "project-dashboard"
+BRANCH = "main"
+FEW, MANY = 5, 10  # newest of a kind since the last look; rows of a long list
+NL = "\n"
+
+
+def tool(name):
+    """A sibling tool of bin/ as a module, so its own reading of its files is the one used here."""
+    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, str(HERE / name)))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+pq, pc = tool("priced-queue"), tool("prose-check")
+
+
+# ---------------------------------------------------------------- what is read
+def git(root, *args):
+    p = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def later(ts, since):
+    """True when ts is after since; everything is, with no since."""
+    try:
+        return since is None or when.epoch(ts) > when.epoch(since)
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
+def last_look(root, folders):
+    """The newest commit, or uncommitted file, in the person's own folders, READMEs aside; None for none."""
+    times = []
+    for f in (f for f in folders if f):
+        times.append(git(root, "log", "-1", "--format=%cI", "--", f, f":(exclude){f}/README.md"))
+        for line in git(root, "status", "--porcelain", "--untracked-files=all", "--", f).splitlines():
+            p = Path(root) / line[3:].strip().strip('"')
+            if p.is_file() and p.name != "README.md":
+                times.append(when.stamp(p.stat().st_mtime))
+    times = [t for t in times if t]
+    return when.stamp(max(when.epoch(t) for t in times)) if times else None
+
+
+def added(root, folders, since):
+    """{path: when it was first committed} for each file now in the folders that came after since."""
+    out, at = {}, ""
+    log = git(root, "log", "--diff-filter=A", "--format=@%cI", "--name-only", "--", *folders) if folders else ""
+    for line in log.splitlines():  # newest first, so the last time a path shows is when it was first added
+        if line.startswith("@"):
+            at = line[1:]
+        elif line.strip() and Path(line).name != "README.md" and (Path(root) / line).is_file():
+            out[line] = at
+    return {k: when.stamp(when.epoch(t)) for k, t in out.items() if t and later(t, since)}
+
+
+def read_record(root, cfg):
+    """(the record statement-record kept, its versions rows, why there is none)."""
+    d = Path(root) / cfg["dir"]
+    try:
+        record = json.loads((d / "record.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        return None, [], f"no record kept yet ({type(e).__name__}); run `statement-record update`"
+    v = d / "versions.jsonl"
+    return record, [r for r in jsonl.read(v) if isinstance(r, dict)] if v.exists() else [], ""
+
+
+def facts(name, now=None):
+    """Everything the page shows, read once."""
+    cfg = config.get(f"dashboards.{name}")
+    root = state.state_repo()
+    if not root:
+        raise config.ConfigError("no state repo on this machine")
+    qcfg, rcfg = config.get(f"queues.{cfg['queue']}"), config.get(f"records.{cfg['record']}")
+    out = {"name": name, "now": now or when.stamp(), "repo": config.state_repo_github(), "root": root, "cfg": cfg,
+           "read": rcfg.get("read"), "priorities": qcfg.get("priorities"), "record_dir": rcfg["dir"], "missing": []}
+    out["since"] = last_look(root, [out["read"], out["priorities"]])
+    try:
+        q = pq.Queue(cfg["queue"])
+        out["queue"], out["runs"] = pq.standing(q), [r for rows in q.runs().values() for r in rows]
+    except (pq.Unranked, config.ConfigError, OSError, ValueError, KeyError) as e:
+        out["queue"], out["runs"] = None, []
+        out["missing"].append(f"the queue: {e}")
+    out["record"], out["versions"], why = read_record(root, rcfg)
+    if why:
+        out["missing"].append(f"the record: {why}")
+    out["missing"] += [f"the record's package {p['package']}, so its statements are as an earlier update read them: {p['why']}"
+                       for p in (out["record"] or {}).get("packages", []) if not p.get("built")]
+    out["texts"] = []
+    for f in rcfg.get("prose", []):
+        try:
+            out["texts"] += pc.pile([Path(root) / f], None)
+        except pc.Unchecked as e:
+            out["missing"].append(f"the texts of {f}: {e}")
+    out["added"] = added(root, qcfg.get("entries", []), out["since"])
+    out["titles"] = {e["entry"]: e["title"] for s in [out["queue"] or {}] for e in [*s.get("entries", []), *s.get("unranked", [])]}
+    return out
+
+
+# --------------------------------------------------------------- what is shown
+def esc(text):
+    """Text that stays one line of Markdown: no HTML, no link of its own."""
+    return re.sub(r"([\[\]<>*_\\])", r"\\\1", " ".join(str(text).split()))
+
+
+def code(text):
+    """A code span it cannot leave."""
+    text = " ".join(str(text).split())
+    ticks = "`" * max([1, *(len(run) + 1 for run in re.findall(r"`+", text))])
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{ticks}{pad}{text}{pad}{ticks}"
+
+
+def fenced(text, lang=""):
+    ticks = "`" * max([3, *(len(run) + 1 for run in re.findall(r"`{3,}", text))])
+    return [f"{ticks}{lang}", text.strip("\n"), ticks]
+
+
+def day(ts):
+    return ts[:16].replace("T", " ") + "Z" if ts else "never"
+
+
+def blob(f, path, kind="blob"):
+    return f"https://github.com/{f['repo']}/{kind}/{BRANCH}/{urllib.parse.quote(str(path))}"
+
+
+def tree(f, folder):
+    return blob(f, folder, "tree")
+
+
+def new_file(f, folder, filename, value=""):
+    """The GitHub page that opens a new file in folder, its name and text filled in."""
+    q = urllib.parse.urlencode({"filename": filename, **({"value": value} if value else {})}, quote_via=urllib.parse.quote)
+    return f"https://github.com/{f['repo']}/new/{BRANCH}/{urllib.parse.quote(str(folder))}?{q}"
+
+
+def rel(f, path):
+    return os.path.relpath(path, f["root"]) if os.path.isabs(path) else str(path)
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:40] or "note"
+
+
+def reading(f, rows):
+    """A link that opens a new reading naming each statement at the fingerprint shown."""
+    if not f["read"]:
+        return ""
+    name = rows[0]["name"] if len(rows) == 1 else f"{len(rows)}-statements"
+    value = "".join(f"{r['id']}@{r['fp']}\n" for r in rows)
+    return new_file(f, f["read"], f"{f['now'][:10]}-{slug(name)}.md", value)
+
+
+def statements(f):
+    return (f["record"] or {}).get("statements", [])
+
+
+def moved(f):
+    """({statement: when}, {statement: when}): those first seen since the last look, and those changed since."""
+    first, new, changed = set(), {}, {}
+    for r in f["versions"]:
+        i, ts = r.get("id"), r.get("ts", "")
+        if later(ts, f["since"]):
+            (changed if i in first else new)[i] = ts
+        first.add(i)
+    return new, {i: ts for i, ts in changed.items() if i not in new}
+
+
+def flagged_since(f, r):
+    """True for a statement that is new, changed or flagged since the last look."""
+    return any(r["id"] in m for m in moved(f)) or any(later(c.get("ts", ""), f["since"]) for c in r.get("checks", []) if c.get("flags"))
+
+
+def unread(f):
+    return [r for r in statements(f) if r.get("read") != "yes"]
+
+
+def checks_line(r):
+    shown = []
+    for c in r.get("checks", []):
+        flag = f" · {esc(c['flags'][0]['kind'])}: {esc(c['flags'][0]['why'][:160])}" if c.get("flags") else ""
+        shown.append(f"{esc(c['check'])}: {esc(c['result'])}{flag}" + ("" if c.get("current") else ", on an earlier version")
+                     + f" ({c.get('ts', '')[:10]})")
+    return "; ".join(shown) or "no check has run"
+
+
+def statement_lines(f, r):
+    read = {"yes": f"read {r.get('read_at', '')[:10]}", "lapsed": "read, then changed"}.get(r.get("read"), "not read")
+    head = f"**{code(r['name'])}** · {esc(r['state'])} · risk {esc(r['risk'])} · {read}"
+    return [head + (f" · [I read this]({reading(f, [r])})" if f["read"] else ""),
+            f"  {code(r.get('signature', ''))}", f"  {checks_line(r)}"]
+
+
+def red(f):
+    """[(when, a line of Markdown)] for everything in red."""
+    out = []
+    new, changed = moved(f)
+    for r in statements(f):
+        if r.get("risk") == "high":
+            at = max([c.get("ts", "") for c in r.get("checks", []) if c.get("flags")] + [new.get(r["id"], ""), changed.get(r["id"], "")])
+            out.append((at, f"Statement {code(r['id'])}: {checks_line(r)}"))
+    for t in f["texts"]:
+        page = pc.kept(Path(t["file"]), None)[1]
+        if t["risk"] == "high":
+            why = "; ".join(f"{esc(b['answer'])}: {esc(b['question'])} {esc(b['why'])[:200]}" for b in t["bad"][:2])
+            out.append((t["checked"] or "", f"Text [{esc(t['title'])}]({blob(f, rel(f, t['file']))}) is in red: {why} "
+                        f"([the finding]({blob(f, rel(f, page))}))"))
+        elif t["refused"]:
+            out.append(("", f"The API refused the check of [{esc(t['title'])}]({blob(f, rel(f, t['file']))}); it is not sent again"))
+    q = f["queue"] or {}
+    if q.get("refused"):
+        out.append((q["refused"]["ts"], f"The API refused the last ranking of the queue, {day(q['refused']['ts'])}, "
+                    f"request {code(q['refused']['request_id'])}; it is not sent again"))
+    return out
+
+
+def pick(f):
+    """The one thing most worth reading, as lines of Markdown."""
+    reds = [(at, line) for at, line in red(f) if at and later(at, f["since"])]
+    high = [r for r in unread(f) if r["risk"] == "high"]
+    new_high = [r for r in high if flagged_since(f, r)]
+    if new_high or high:
+        r = (new_high or high)[0]
+        said = "is new in red since you looked" if new_high else "is in red and not read"
+        return [f"**Read this first:** {code(r['id'])} {said}.", *fenced(r.get("signature", ""), "lean"), checks_line(r)
+                + (f" · [I read this]({reading(f, [r])})" if f["read"] else "")]
+    if reds:
+        return [f"**Read this first:** {max(reds)[1]}"]
+    runs = sorted((r for r in f["runs"] if later(r.get("ts", ""), f["since"])), key=lambda r: r.get("ts", ""))
+    if runs:
+        r = runs[-1]
+        return [f"**Read this first:** the newest run, {day(r['ts'])}, on [{esc(title(f, r['entry']))}]({blob(f, r['entry'])}), "
+                f"found: {esc(r['found'])}"]
+    if unread(f):
+        r = unread(f)[0]
+        return [f"**Read this first:** {code(r['id'])}, the riskiest statement not read.", *fenced(r.get("signature", ""), "lean"),
+                checks_line(r) + (f" · [I read this]({reading(f, [r])})" if f["read"] else "")]
+    first = ((f["queue"] or {}).get("entries") or (f["queue"] or {}).get("unranked") or [None])[0]
+    if first:
+        return [f"**Read this first:** next in the queue, [{esc(first['title'])}]({blob(f, first['entry'])})"
+                + (f": {esc(first['run'])}" if first.get("run") else ".")]
+    return ["**Nothing new to read.**"]
+
+
+def title(f, entry):
+    return f["titles"].get(entry) or Path(entry).stem
+
+
+def more(n, shown, where=""):
+    return [f"- and {n - shown} more{where}"] if n > shown else []
+
+
+def since_lines(f):
+    s, out = f["since"], []
+    runs = sorted((r for r in f["runs"] if later(r.get("ts", ""), s)), key=lambda r: r.get("ts", ""), reverse=True)
+    if runs:
+        out.append(f"- **{len(runs)} run{'s' * (len(runs) != 1)}**, ${sum(r.get('usd', 0) for r in runs):.2f}"
+                   + (f", {sum(bool(r.get('done')) for r in runs)} finishing an entry" if any(r.get("done") for r in runs) else ""))
+        out += [f"  - {day(r['ts'])[:10]} [{esc(title(f, r['entry']))}]({blob(f, r['entry'])}): {esc(r['found'])[:240]}" for r in runs[:FEW]]
+        out += ["  " + x for x in more(len(runs), FEW)]
+    for word, ids in zip(("new", "changed"), moved(f)):
+        ids = sorted(ids, key=ids.get, reverse=True)
+        if ids:
+            out.append(f"- **{len(ids)} statement{'s' * (len(ids) != 1)} {word}**: " + ", ".join(code(i.rpartition(':')[2]) for i in ids[:MANY])
+                       + (f" and {len(ids) - MANY} more" if len(ids) > MANY else ""))
+    checks = [c for r in statements(f) for c in r.get("checks", []) if later(c.get("ts", ""), s)]
+    if checks:
+        out.append(f"- **{len(checks)} check{'s' * (len(checks) != 1)} on statements**, {sum(bool(c.get('flags')) for c in checks)} flagging something")
+    texts = [t for t in f["texts"] if t["checked"] and later(t["checked"], s)]
+    if texts:
+        out.append(f"- **{len(texts)} text{'s' * (len(texts) != 1)} screened**, {sum(t['risk'] == 'high' for t in texts)} in red, "
+                   f"{sum(t['risk'] == 'medium' for t in texts)} unsure")
+    if f["added"]:
+        keys = sorted(f["added"], key=f["added"].get, reverse=True)
+        out.append(f"- **{len(keys)} new in the queue**: " + ", ".join(f"[{esc(title(f, k))}]({blob(f, k)})" for k in keys[:FEW])
+                   + (f" and {len(keys) - FEW} more" if len(keys) > FEW else ""))
+    q = f["queue"] or {}
+    if q.get("ranked") and later(q["ranked"], s):
+        out.append(f"- **Ranked** {day(q['ranked'])} by {esc(q.get('by') or '')}" + (f": {esc(q['note'])}" if q.get("note") else ""))
+    if q.get("refused") and later(q["refused"]["ts"], s):
+        out.append(f"- **The API refused** the ranking, {day(q['refused']['ts'])}")
+    return out or ["Nothing has happened since."]
+
+
+def queue_lines(f):
+    q = f["queue"]
+    if not q:
+        return ["The queue could not be read."]
+    share, out, total, covered = q["share"], [], 0.0, 0
+    for e in q["entries"]:
+        total += e["usd"]
+        covered += total <= share["day_usd"]
+    said = pq.which(q)
+    if said:
+        out += [said, ""]
+    for n, e in enumerate(q["entries"][:MANY], 1):
+        ran = f" · {e['runs']} run{'s' * (e['runs'] != 1)} so far, ${e['spent_usd']:.2f}" if e.get("runs") else ""
+        out.append(f"{n}. **${e['usd']:.2f}** [{esc(e['title'])}]({blob(f, e['entry'])}){ran}  \n   {esc(e['run'])}")
+    out += more(len(q["entries"]), MANY, ", ranked")
+    rest = q["unranked"]
+    if rest:
+        out += ["", "Not ranked, no price:", ""] if q["entries"] else ["Not ranked, no price:", ""]
+        out += [f"{n}. [{esc(e['title'])}]({blob(f, e['entry'])})" for n, e in enumerate(rest[:MANY], len(q["entries"]) + 1)]
+        out += more(len(rest), MANY)
+    out.append("")
+    if q["entries"]:
+        out += [f"One run of each ranked entry: ${q['usd']:.2f}, ${q['guessed_usd']:.2f} of it on guessed prices, "
+                f"{q['minutes']:g} min of checks.", ""]
+    out.append(f"The share: {share['percent']:g}% of the plan week, ${share['week_usd']:.2f}; an even day is ${share['day_usd']:.2f}"
+               + (f", which covers the first {covered}." if q["entries"] else "."))
+    out += ["", f"The slider, on the machine that runs the queue: `~/.claude/bin/view-server url \"$(~/.claude/bin/share-slider page {f['cfg']['queue']})\"`"]
+    return out
+
+
+def steer_lines(f):
+    named, out = f["now"][:10] + "-.md", []
+    seeds = f["cfg"].get("seeds")
+    if seeds:
+        out.append(f"- [Add a seed]({new_file(f, seeds, named, '# ' + NL * 2)}): any idea, in any wording; it joins the queue.")
+    if f["priorities"]:
+        out.append(f"- [State a priority]({new_file(f, f['priorities'], named)}): it outranks the agent's order until you delete its file.")
+        for p in (f["queue"] or {}).get("priorities", []):
+            how = "" if p["state"] == "read" else f" ({esc(p['state'])})"
+            out.append(f"  - [{esc(p['title'])}]({blob(f, p['file'])}){how}" + (f": {esc(p['moved'])}" if p.get("moved") else ""))
+    if f["read"]:
+        looked = new_file(f, f["read"], f["now"][:10] + "-looked.md", f"Looked at the page written {f['now']}.{NL}")
+        out.append(f"- [I've looked]({looked}): the next page counts from now. Any reading or priority does the same.")
+    return out
+
+
+def page(f):
+    s = f["since"]
+    looked = (f"Your last look was {day(s)}, {when.age(max(0, when.epoch(f['now']) - when.epoch(s)))} ago: your newest reading or priority."
+              if s else "You have not looked yet: no reading or priority of yours is committed.")
+    out = [f"# {esc(f['name'])}: what to read, and how to steer", "",
+           f"Written {day(f['now'])}. {looked}", "",
+           f"[The record]({blob(f, f['record_dir'] + '/record.md')})"
+           + (f" · [Priorities]({tree(f, f['priorities'])})" if f["priorities"] else "")
+           + (f" · [Readings]({tree(f, f['read'])})" if f["read"] else ""), ""]
+    out += ["> [!IMPORTANT]"] + [f"> {x}".rstrip() for x in pick(f)] + [""]
+    if f["missing"]:
+        out += ["> [!WARNING]", "> Not shown, since it could not be read:"] + [f"> - {esc(m)}" for m in f["missing"]] + [""]
+    out += ["## Since your last look" if s else "## Since the start: you have not looked yet", ""] + since_lines(f) + [""]
+    reds = red(f)
+    out += ["## In red", ""]
+    if reds:
+        out += ["> [!CAUTION]"] + [f"> - {line}" for _, line in sorted(reds, key=lambda x: x[0], reverse=True)[:MANY]]
+        if len(reds) > MANY:
+            out.append(f"> - and {len(reds) - MANY} more")
+    else:
+        out.append("Nothing is in red.")
+    out.append("")
+    rows = unread(f)
+    out += [f"## Not read yet, riskiest first ({min(len(rows), MANY)} of {len(rows)})" if rows else "## Not read yet", ""]
+    for r in rows[:MANY]:
+        head, *rest = statement_lines(f, r)
+        out += ["- " + head, *rest]
+    if rows and f["read"]:
+        out += ["", f"[I read all {min(len(rows), MANY)} above]({reading(f, rows[:MANY])})"]
+    if not rows:
+        out.append("Every statement is read as it stands." if statements(f) else "The record holds no statement yet.")
+    out += ["", "## The queue", ""] + queue_lines(f) + ["", "## Steer", ""] + steer_lines(f)
+    return "\n".join(out).rstrip("\n") + "\n"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="One Markdown page to read a project and steer it from.")
+    ap.add_argument("dashboard", help="a key of config.json dashboards")
+    ap.add_argument("--out", help="a file to write instead, or - for stdout")
+    a = ap.parse_args(argv)
+    try:
+        f = facts(a.dashboard)
+        text = page(f)
+        if a.out == "-":
+            sys.stdout.write(text)
+            return 0
+        out = Path(a.out) if a.out else Path(f["root"]) / f["cfg"]["out"]
+        out.parent.mkdir(parents=True, exist_ok=True)
+        atomic.write(out, text)
+        print(out)
+    except (config.ConfigError, KeyError) as e:
+        print(f"{NAME}: {e}", file=sys.stderr)
+        return 1
+    except OSError as e:
+        print(f"{NAME}: the page could not be written: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

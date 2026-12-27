@@ -203,6 +203,10 @@
     "source": "what bin/statement-record keeps a record of, by name. repo is a git checkout of Lean packages and refuto_runs the folder its check script leaves Refuto's run records in, both on this machine; prose, read, dir and an optional back_translation are inside the state repo: the folders whose prose-check findings count, the folder of readings, the folder the record is kept in, and the folder bin/back-translate keeps its readings in when not each package's own",
     "complexity": {"repo": "~/complexity", "refuto_runs": "~/.cache/complexity-checks/runs", "prose": ["state/complexity/seeds", "state/complexity/queue/entries"], "read": "state/complexity/read", "dir": "state/complexity/record"}
   },
+  "dashboards": {
+    "source": "what bin/project-dashboard writes a page for, by name. queue is a key of queues and record a key of records; seeds and out are inside the state repo: the folder a new seed goes in, and the Markdown file the page is written to",
+    "complexity": {"queue": "complexity", "record": "complexity", "seeds": "state/complexity/seeds", "out": "state/complexity/README.md"}
+  },
   "plan": {
     "week_usd": 2000,
     "fable_week_usd": 510,
