@@ -165,7 +165,7 @@
       "poll_seconds": 1
     },
     "paced_run": {
-      "source": "bin/paced-run's hard caps on a queue's scheduled run, over the pace its share sets: dollars a run, in any 24 hours and a session; every_hours is how often the job runs, so a run whose next falls after the reset drains; minutes_per_run is when it stops starting entries; seconds a session, and for the repo's checks",
+      "source": "bin/paced-run's hard caps on a queue's scheduled run, over the pace its share sets: dollars a run, a day and a session, the day counted from the end of the previous scheduled run and never more than 24 hours back; every_hours is how often the job runs, so a run whose next falls after the reset drains; minutes_per_run is when it stops starting entries; seconds a session, and for the repo's checks",
       "usd_per_run": 50,
       "usd_per_day": 50,
       "usd_per_entry": 10,

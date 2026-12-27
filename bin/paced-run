@@ -472,7 +472,7 @@ def session(e, cap, wt, outdir, caps, sid, effort, env, t):
             + (f"{e.run}\n\nRead first: {', '.join(named) or 'nothing named'}" if e.run else
                "None: the ranking does not hold this entry. Take the smallest useful first step it names.")
             + f"\n\n# Your budget\n\n${cap:.2f}, then the session stops.\n\n# Where a page goes\n\n{outdir}\n")
-    dirs = dict.fromkeys(str(Path(x).parent) for x in named if x.startswith("/"))
+    dirs = dict.fromkeys(str(Path(x).parent) for x in named if x.startswith("/") and not x.endswith(" (not found)"))
     cmd = [tool("PACED_RUN_CLAUDE", "claude"), "-p", "--session-id", sid, "--model", e.model, "--effort", effort,
            "--max-budget-usd", f"{cap:.2f}", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
            "--permission-prompts", "none", "--strict-mcp-config", "--disallowedTools", *DENIED,
