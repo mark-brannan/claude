@@ -2597,7 +2597,7 @@ def decide(args):
             return 0
     # The card is found by the PR's own link: a line that links a picture or an issue gets it too.
     brief = (f"{q} ([{label}]({url}){'' if links(pr_url, f'{q} {url}') else beside}) default: {field['default']} undo: {field['undo']} "
-             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind}\n")
+             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind} est: 2 min (agent guess)\n")
     i = new_id()
     work_item("create", "--id", i, "--owner", "human-ruling", "--repo", f"{owner}/{name}",
               "--brief", "-", q[:70], stdin=brief)

@@ -795,10 +795,56 @@ class ChildLeaseTest(unittest.TestCase):
 
 
 
+class FieldsTest(unittest.TestCase):
+    """What a request lacks is named after the write, and never refuses it."""
+    ID = "1700000950077c62eb"
+    FULL = f"Which? {LINK} default: a undo: b until: 2027-01-01 risk: c judgment: risk est: 2 min"
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.T = Path(t.name)
+
+    def wi(self, *args):
+        p = subprocess.run([sys.executable, str(WI), *args], capture_output=True, text=True,
+                           env={**os.environ, "HOME": str(self.T), "CLAUDE_CODE_SESSION_ID": A,
+                                "WORK_ITEM_DIR": str(self.T / "items")})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p
+
+    def said(self, brief, owner="human-ruling"):
+        p = self.wi("create", "--id", self.ID, "--owner", owner, "--brief", brief, "Ask")
+        self.assertEqual(p.stdout, self.ID + "\n", "stdout is the id alone")
+        self.assertIn(brief, (self.T / f"items/{self.ID}.md").read_text(), "written whatever it lacks")
+        return p.stderr
+
+    def test_a_full_decision_card_is_quiet(self):
+        self.assertNotIn("lacks", self.said(self.FULL))
+
+    def test_a_bare_decision_card_lacks_all_but_the_link(self):
+        self.assertIn("lacks default:, undo:, until:, risk:, judgment:, est: <n> min|h (", self.said(f"Which? {LINK}"))
+
+    def test_a_click_card_needs_only_an_estimate_with_a_unit(self):
+        self.assertIn("lacks est: <n> min|h (", self.said(f"Click it {LINK} why you: learn est: 18", "human-click"))
+
+    def test_an_agent_card_is_not_read(self):
+        self.assertEqual(self.said(f"Do it {LINK}", "agent"), "")
+
+    def test_a_rewrite_that_drops_the_link_is_named(self):
+        self.said(self.FULL)
+        self.assertIn("lacks a link (", self.wi("brief", self.ID, self.FULL.replace(LINK, "x")).stderr)
+
+    def test_a_logged_until_counts(self):
+        self.said(self.FULL)
+        self.wi("log", self.ID, "until=2027-02-01")
+        self.assertNotIn("lacks", self.wi("brief", self.ID, self.FULL.replace("until: 2027-01-01 ", "")).stderr)
+
+
 class WordingTest(unittest.TestCase):
     """The report on a request's wording: printed after the item is written,
     and never a reason the item is not. Vale is a stub that matches one word."""
     ID = "1700000900077c62eb"
+    ASKED = f"{LINK} default: a undo: b until: c risk: d judgment: risk est: 1 min"
     STUB = """#!/usr/bin/env python3
 import json, sys
 text = sys.stdin.read()
@@ -843,45 +889,45 @@ print(json.dumps({"stdin.md": [hit] if at >= 0 else []}))
         return self.T / "layer"
 
     def test_a_match_is_printed_and_the_item_is_written(self):
-        p = self.request(f"It is likely off. {LINK}")
+        p = self.request(f"It is likely off. {self.ASKED}")
         self.assertEqual(p.stdout, self.ID + "\n", "stdout is the id alone")
         self.assertIn('"likely"', p.stderr)
-        self.assertIn(f"It is likely off. {LINK}", (self.T / f"items/{self.ID}.md").read_text())
+        self.assertIn(f"It is likely off. {self.ASKED}", (self.T / f"items/{self.ID}.md").read_text())
 
     def test_a_rewrite_logs_both_versions(self):
-        self.request(f"It is likely off.\n\nSecond part. {LINK}")
-        p = self.wi("brief", self.ID, "--points", "3", f"It is off. {LINK}")
+        self.request(f"It is likely off.\n\nSecond part. {self.ASKED}")
+        p = self.wi("brief", self.ID, "--points", "3", f"It is off. {self.ASKED}")
         self.assertEqual(p.stderr, "", "nothing matched, nothing said")
-        self.wi("brief", self.ID, f"It is on. {LINK}")
+        self.wi("brief", self.ID, f"It is on. {self.ASKED}")
         one, two, three = self.rows()
         self.assertEqual([m["text"] for m in one["matches"]], ["likely"])
         self.assertIsNone(one["before"])
-        self.assertEqual((two["before"], two["after"], two["matches"]), (one["after"], f"It is off. {LINK}", []))
+        self.assertEqual((two["before"], two["after"], two["matches"]), (one["after"], f"It is off. {self.ASKED}", []))
         self.assertEqual(three["before"], two["after"], "the points line is no part of the text")
         self.assertEqual({(r["ref"], r["session_id"]) for r in self.rows()}, {(self.ID, A)})
 
     def test_only_a_request_is_checked(self):
-        self.assertEqual(self.request(f"It is likely off. {LINK}", owner="agent").stderr, "")
-        self.wi("brief", self.ID, f"It is likely on. {LINK}")
+        self.assertEqual(self.request(f"It is likely off. {self.ASKED}", owner="agent").stderr, "")
+        self.wi("brief", self.ID, f"It is likely on. {self.ASKED}")
         self.wi("log", self.ID, "owner=human-ruling")
         self.assertEqual(self.rows(), [])
-        self.assertIn("likely", self.wi("brief", self.ID, f"It is likely on. {LINK}").stderr, "now it is one")
+        self.assertIn("likely", self.wi("brief", self.ID, f"It is likely on. {self.ASKED}").stderr, "now it is one")
 
     def test_a_replayed_create_is_logged_once(self):
-        self.request(f"It is likely off. {LINK}")
-        self.request(f"It is likely off. {LINK}")
+        self.request(f"It is likely off. {self.ASKED}")
+        self.request(f"It is likely off. {self.ASKED}")
         self.assertEqual(len(self.rows()), 1)
 
     def test_a_vale_that_fails_is_quiet_and_in_the_log(self):
         self.stub("#!/bin/sh\nexit 2\n")
-        p = self.request(f"It is likely off. {LINK}")
+        p = self.request(f"It is likely off. {self.ASKED}")
         self.assertEqual((p.stdout, p.stderr), (self.ID + "\n", ""))
         self.assertIn("exited 2", self.rows()[0]["error"])
         self.assertTrue((self.T / f"items/{self.ID}.md").is_file())
 
     def test_a_check_that_cannot_run_never_fails_the_write(self):
         (self.copy() / "lib/wording.py").write_text("raise RuntimeError('broken')\n")
-        self.assertIn("broken", self.request(f"It is likely off. {LINK}").stderr)
+        self.assertIn("broken", self.request(f"It is likely off. {self.ASKED}").stderr)
         self.assertTrue((self.T / f"items/{self.ID}.md").is_file())
 
     def test_config_turns_it_off(self):
@@ -889,7 +935,7 @@ print(json.dumps({"stdin.md": [hit] if at >= 0 else []}))
         cfg = json.loads(f.read_text())
         cfg["wording"]["requests"] = False
         f.write_text(json.dumps(cfg))
-        self.assertEqual(self.request(f"It is likely off. {LINK}").stderr, "")
+        self.assertEqual(self.request(f"It is likely off. {self.ASKED}").stderr, "")
         self.assertEqual(self.rows(), [])
 
 

@@ -82,6 +82,11 @@
 # `create`, `ensure` and `brief` run lib/wording.py on the brief of an item
 # owned human-ruling, after it is written: matches go to stderr, and nothing
 # the check does changes the item or the exit code.
+#
+# The same three name on stderr, and only name, what a request (owner
+# human-ruling or human-click) lacks: a link, its time estimate (`est: <n>
+# min|h`, as the Backlog page reads it) and, on a decision card, default,
+# undo, until (in the brief, or logged), risk and judgment (skills/card-write).
 # Python 3 stdlib only.
 import contextlib
 import os
@@ -819,6 +824,32 @@ def check_wording(it, before, after):
         sys.stderr.write(f"work-item: wording not checked ({type(e).__name__}: {e})\n")
 
 
+# The page's reading of an estimate (lib/backlog.py): a number and a unit.
+ESTIMATE = re.compile(r"(?<!\S)\*{0,2}est:\*{0,2}\s*~?\s*[0-9]+(\.[0-9]+)?\s*(min|h|hr|hours?)\b", re.I)
+RULING_FIELDS = ("default", "undo", "until", "risk", "judgment")
+TENTATIVE_FIELDS = ("until", "settle", "repos", "judgment")  # skills/card-write/tentative-adr.md
+
+
+def labelled(brief, name):
+    return re.search(rf"(?<!\S)\*{{0,2}}{name}:\*{{0,2}}\s+\S", brief, re.I)
+
+
+def check_fields(item_id, owner, brief, until=""):
+    """Name what a request's brief lacks. The write has landed: a report only."""
+    if owner not in ("human-ruling", "human-click"):
+        return
+    lacks = [] if LINK.search(brief) else ["a link"]
+    if owner == "human-ruling":
+        fields = TENTATIVE_FIELDS if re.search(r"kind:\s*tentative ADR", brief, re.I) else RULING_FIELDS
+        lacks += [f"{n}:" for n in fields if not labelled(brief, n) and not (n == "until" and until)]
+    if not ESTIMATE.search(brief):
+        lacks.append("est: <n> min|h")
+    if lacks:
+        sys.stdout.flush()
+        sys.stderr.write(f"work-item: {item_id} is written. Its brief lacks {', '.join(lacks)} (skills/card-write), "
+                         f"a report only; add with `work-item brief {item_id} -`.\n")
+
+
 def check_owner(o):
     if o not in OWNERS:
         die(f"owner is agent, human-ruling or human-click, got [{o}]")
@@ -948,6 +979,8 @@ def write_item(opt, brief, has_brief, title):
     except OSError:
         refuse(f"could not write {it.path}")
     print(it.id)
+    if new:
+        check_fields(it.id, opt["owner"], brief)
     if new and opt["owner"] == "human-ruling":
         check_wording(it, None, brief)
 
@@ -994,6 +1027,7 @@ def main(argv):
         it.write_brief(brief, points or f["points"])
         it.append(sid, "briefed")
         it.unlock()
+        check_fields(it.id, f["owner"], brief, f["until"])
         if f["owner"] == "human-ruling":
             check_wording(it, before, brief)
     elif cmd == "log":
