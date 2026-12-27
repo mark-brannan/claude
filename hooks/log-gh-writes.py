@@ -15,7 +15,7 @@ One line per write, in the state dir's metrics/gh-writes/<session>.jsonl:
     {"ts": "2026-01-01T00:00:00Z", "session_id": "...", "repo": "o/r",
      "verb": "pr merge", "target": "42", "as": "user"}
 as is who the write ran as, "user" or "app": "user" for `git push`, `gh pr
-merge`, a command with `AGENT_BOT_OFF=$$` on it, and any call where the `gh`
+merge`, a command that carries the AGENT_BOT_OFF switch, and any call where the `gh`
 run is not the shim that routes to the App (a cloud session, a path round it).
 
 target is the PR/issue number or URL as typed, the API path, or the pushed
@@ -182,8 +182,9 @@ def split_ops(cmd):
 
 def segments(cmd, asked=None):
     """Split on operators, then tokenise each part quote-aware. A list given as
-    `asked` gets one flag per segment returned: AGENT_BOT_OFF=$$ on it, or
-    exported before it. Any other value is inherited noise the shim ignores."""
+    `asked` gets one flag per segment returned: the AGENT_BOT_OFF switch is on
+    it or was exported before it. A value other than the shell's pid is
+    inherited noise the shim ignores."""
     cmd = strip_comments(HEREDOC.sub(r" \3", cmd))
     out = []
     for part in split_ops(cmd):
