@@ -43,7 +43,8 @@
 #      machine has no room (lib/memfloor.py). A session cannot publish: it
 #      works on a detached HEAD at main, so no Stop hook finds a branch to
 #      push or a branch to ask a pull request for; CLAUDE_STOP_COMMIT=off
-#      switches the Stop salvage off; push, gh and MCP servers are denied it.
+#      switches the Stop salvage off; it has no GitHub credential, the agent
+#      App's secret included; push, gh, gh-agent and MCP servers are denied it.
 #      The run's own push, below, is the only way out. A session or check is
 #      started in a process group of its own, killed whole at its time limit
 #      or when the job is.
@@ -52,12 +53,15 @@
 #      (Refuto among them where the repo's checks run it; the line says
 #      whether they did), bin/back-translate on the statements it names, and
 #      a pull request whose body holds both, a draft when the checks failed.
-#      The repo's own rules merge it. A page the session left goes beside the
-#      entry. Before the push, what would go public (title, body, branch, file
+#      The repo's own rules merge it. However a session ends (its report, no
+#      report, a refusal, an error, the job's end), each page it left goes
+#      beside the entry and its commits get their branch, and the run's summary
+#      names where. Before the push, what would go public (title, body, branch, file
 #      names, every commit's message and added lines) is searched for the
 #      entry's path, file stem with and without its date, and title, the
 #      queue's folder, and each line of private-names.txt in that folder: any
-#      case, a wrapped one too, and a short one (under SHORT letters and
+#      case, its words joined by any run of space, - and _ or by nothing (so
+#      a wrapped one too, and grey-heron as GreyHeron), and a short one (under SHORT letters and
 #      digits) only as a word, an identifier's words included. On a match nothing is pushed and
 #      the branch stays local. No such file, or an empty one, stops the run.
 #      The commit searched is the commit pushed.
@@ -73,6 +77,8 @@
 #
 # Every run ends on one line, printed and kept in the ledger:
 #   paced-run complexity pace: spent $4.12 of $28.57 on 2 entries (ranking $0.31); 1 pull request, Refuto ran on 1 change of 1
+# then a line for each thing that needs a hand, and a `kept:` line for each
+# entry whose session made something, naming where it is.
 # A session's cap is Claude Code's --max-budget-usd, which may pass it by one turn.
 #
 # --dry-run reads all of it, ranks nothing, starts nothing, writes nothing, and
@@ -130,7 +136,10 @@ COMMENT = re.compile(r"^\s*(?:<!--|/-[-!]?|--|//+!?|/\*+|\*+|#+|;+|%+)")
 SHORT = 6
 DATED = re.compile(r"^\d{4}-\d{2}-\d{2}-")
 # What a work session may not run: anything that publishes. The run's push is the only way out.
-DENIED = ("Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(gh)", "Bash(gh *)")
+DENIED = ("Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(gh)", "Bash(gh *)", "Bash(gh-agent)",
+          "Bash(gh-agent *)")
+# Where the session's gh shim and gh-agent look for the agent App's secret: a path that cannot exist.
+NO_APP_SECRET = "/dev/null/no-app-secret"
 # Its environment: no refusal fallback or retry, as priced-queue's calls; prompt caching
 # stays on, since a session of many turns rereads its context each one; and no Stop salvage.
 SESSION_ENV = {**{k: v for k, v in pq.ENV.items() if "REFUSAL" in k}, "CLAUDE_STOP_COMMIT": "off"}
@@ -138,13 +147,14 @@ SESSION_ENV = {**{k: v for k, v in pq.ENV.items() if "REFUSAL" in k}, "CLAUDE_ST
 
 def no_push_env(env, outdir):
     """The session's environment with no means to push: no tokens, an empty gh config,
+    no agent App secret (so the gh shim falls back to that bare gh, and gh-agent stops),
     no credential helper, an unusable push URL. The deny rules are the second layer."""
     out = {k: v for k, v in {**env, **SESSION_ENV}.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
                                                                         "GITHUB_ENTERPRISE_TOKEN")}
     empty = Path(outdir) / ".no-gh-config"
     empty.mkdir(parents=True, exist_ok=True)
     pairs = (("credential.helper", ""), ("remote.origin.pushurl", "no-push://disabled"), ("core.sshCommand", "false"))
-    out.update({"GH_CONFIG_DIR": str(empty), "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false", "SSH_ASKPASS": "false",
+    out.update({"GH_CONFIG_DIR": str(empty), "AGENT_BOT_SECRETS": NO_APP_SECRET, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false", "SSH_ASKPASS": "false",
                 "GIT_CONFIG_COUNT": str(len(pairs))})
     for i, (k, v) in enumerate(pairs):
         out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"] = k, v
@@ -468,15 +478,17 @@ def session(e, cap, wt, outdir, caps, sid, effort, env, t):
     """(cost, the session's report or None, the refusal or None, why it failed or "").
     t.started is set once claude is running: from then on it has cost something."""
     named = reads(e, t.root, wt)
+    pagedir = pages_of(outdir)
+    pagedir.mkdir(exist_ok=True)
     text = (f"# The entry\n\n{e.entry_text}\n\n# The proposed run\n\n"
             + (f"{e.run}\n\nRead first: {', '.join(named) or 'nothing named'}" if e.run else
                "None: the ranking does not hold this entry. Take the smallest useful first step it names.")
-            + f"\n\n# Your budget\n\n${cap:.2f}, then the session stops.\n\n# Where a page goes\n\n{outdir}\n")
+            + f"\n\n# Your budget\n\n${cap:.2f}, then the session stops.\n\n# Where a page goes\n\n{pagedir}\n")
     dirs = dict.fromkeys(str(Path(x).parent) for x in named if x.startswith("/") and not x.endswith(" (not found)"))
     cmd = [tool("PACED_RUN_CLAUDE", "claude"), "-p", "--session-id", sid, "--model", e.model, "--effort", effort,
            "--max-budget-usd", f"{cap:.2f}", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
            "--permission-prompts", "none", "--strict-mcp-config", "--disallowedTools", *DENIED,
-           "--add-dir", str(outdir), *dirs, "-n", f"{NAME} {e.kind}",
+           "--add-dir", str(pagedir), *dirs, "-n", f"{NAME} {e.kind}",
            "--append-system-prompt", PROMPT.read_text(encoding="utf-8")]
     try:
         t.started = True
@@ -586,12 +598,13 @@ EDGE = r"(?-i:(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))|(?<=\d)(?=[^\W\d_
 
 
 def pattern(name):
-    """A private name as a search: any case, any run of whitespace where it has
-    one (a wrapped name), and a short name only as a word, an identifier's
-    words included (ZetaCircuit, Zeta2), so that it is not found inside an
-    ordinary word."""
-    words = name.split()
-    core = r"\s+".join(map(re.escape, words))
+    """A private name as a search: any case; its words, split at whitespace, -
+    and _, joined by any run of those or by nothing (grey-heron is found as
+    GreyHeron, grey_heron, greyheron, and wrapped over lines); and a short name
+    only as a word, an identifier's words included (ZetaCircuit, Zeta2), so
+    that it is not found inside an ordinary word."""
+    words = [w for w in re.split(r"[\s_-]+", name) if w] or [name]
+    core = r"[\s_-]*".join(map(re.escape, words))
     if sum(c.isalnum() for c in name) < SHORT:
         core = rf"(?:(?<![^\W_])|{EDGE}){core}(?:(?![^\W_])|{EDGE})"
     return re.compile(core, re.IGNORECASE)
@@ -651,76 +664,107 @@ def pull_request(cfg, wt, outdir, branch, sha, got, checked, read_back, private,
     return p.stdout.strip().splitlines()[-1], []
 
 
-def page(outdir, entry_file, got):
-    """Copy the page the session left beside the entry, never over a file; its path or None."""
-    name = Path(str(got.get("page") or "")).name
-    src = outdir / name
-    if not name.endswith(".md") or not src.is_file():
-        return None
-    dest = entry_file.parent / f"{time.strftime('%Y-%m-%d')}-{name}"
-    n = 2
-    while dest.exists():
-        dest, n = entry_file.parent / f"{time.strftime('%Y-%m-%d')}-{Path(name).stem}-{n}.md", n + 1
-    shutil.copyfile(src, dest)
-    return dest
+def pages_of(outdir):
+    """The folder a session's page goes in. It holds nothing else, so all in it is the session's."""
+    return outdir / "page"
+
+
+def keep(t, wt, outdir, entry_file):
+    """Leave what a session made in place, once, however it ended: each page it
+    wrote beside its entry, never over a file, and its commits on t.branch. Sets
+    t.pages, t.sha and t.made (its commits not on main); where() names them."""
+    if t.kept:
+        return
+    t.kept = True
+    day = time.strftime("%Y-%m-%d")
+    for src in sorted(pages_of(outdir).glob("*.md")):
+        if src.is_file():
+            dest, n = entry_file.parent / f"{day}-{src.name}", 2
+            while dest.exists():
+                dest, n = entry_file.parent / f"{day}-{src.stem}-{n}.md", n + 1
+            shutil.copyfile(src, dest)
+            t.pages.append(dest)
+    t.sha = git(wt, "rev-parse", "HEAD")
+    t.made = int(git(wt, "rev-list", "--count", f"origin/main..{t.sha}") or 0)
+    if t.made:
+        git(wt, "branch", "-q", t.branch, t.sha)
+
+
+def where(t, clone):
+    """Where what a session made is now, "" when it made nothing."""
+    out = [f"its {t.made} commit{'s' * (t.made != 1)} on local branch {t.branch} in {clone}"
+           + (f", pull request {t.pr}" if t.pr else ", not pushed")] if t.made else []
+    return "; ".join(out + [f"its page {os.path.relpath(p, t.root)}" for p in t.pages])
 
 
 def one(e, q, cfg, caps, wt, room, n, env, t):
     """Run one entry with room dollars left in the run, usd_per_entry of them at most for
-    its session. (outcome, Refuto ran on its change: None for no change). What a caller
-    needs when this raises is on t: the cost so far (usd, None until the session
-    ends), whether the session started, whether its cost is on the entry's row
-    (recorded), and the needs-a-hand lines (hands)."""
+    its session. (outcome, Refuto ran on its change: None for no change). However it
+    ends once its session started, by a return or an exception (the job's end among
+    them), what the session made is kept (keep()) and t says where (where()). What
+    else a caller needs when this raises is on t: the cost so far (usd, None until
+    the session ends), whether the session started, whether its cost is on the
+    entry's row (recorded), and the needs-a-hand lines (hands)."""
     at(wt, "origin/main")
     sid = str(uuid.uuid4())
+    t.branch = f"paced/{time.strftime('%Y%m%d-%H%M')}-{n}"
     with tempfile.TemporaryDirectory(prefix=f"{NAME}-") as d:
         outdir = Path(d)
-        t.usd, got, no, failed = session(e, min(caps["usd_per_entry"], room), wt, outdir, caps, sid, cfg["effort"], env, t)
-        if no:
-            jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": t.run, "event": "refused", "entry": e.entry,
-                                               "text": pq.digest(e.entry_text), "request_id": no["request_id"], "session": sid})
-            t.hands.append(f"refused: {e.entry}, request {no['request_id']}; skipped, not sent again while its text is unchanged")
-            record(q, e, t, f"The API refused this run, request {no['request_id']}.", False)
-            return "refused", None
-        # The session worked on a detached HEAD; what it committed gets a branch here, and
-        # the worktree is put at that commit with nothing else, so the checks see what is pushed.
-        sha = git(wt, "rev-parse", "HEAD")
-        made = int(git(wt, "rev-list", "--count", f"origin/main..{sha}") or 0)
-        branch, kept_on = f"paced/{time.strftime('%Y%m%d-%H%M')}-{n}", ""
-        if made:
-            git(wt, "branch", "-q", branch, sha)
-            at(wt, sha)
-            kept_on = f"its {made} commit{'s' * (made != 1)} on local branch {branch} in {cfg['clone']}"
-        if failed:
-            t.hands.append(f"no report: {e.entry}, session {sid[:8]}: {failed}" + (f"; {kept_on}" if made else ""))
-            record(q, e, t, f"The run gave no report ({failed})." + (f" Not pushed: {kept_on}." if made else ""), False)
-            return "failed", None
-        outcome, ran, landed = "done", None, not made
-        if made:
-            checked = checks(wt, cfg, caps, env)
-            ran = checked[1]
-            read_back, bt_usd, problem = back_translate(wt, outdir, targets_of(got, wt), room - t.usd, env)
-            t.usd += bt_usd
-            if not checked[0]:
-                t.hands.append(f"checks failed: {e.entry}, on branch {branch}; its pull request is a draft")
-            if problem:
-                t.hands.append(f"read-back: {e.entry}: {problem}")
-            try:
-                outcome, named = pull_request(cfg, wt, outdir, branch, sha, got, checked, read_back, e.private, env)
-                if named:  # the line says where, never what
-                    outcome = f"none, {kept_on}"
-                    t.hands.append(f"not pushed: a private name in the {', '.join(named)}; session {sid[:8]}, {kept_on}")
-                else:
-                    landed = checked[0]
-            except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
-                t.hands.append(f"no pull request: {e.entry}, {kept_on}: {err}")
-                outcome = f"none, {kept_on}"
-        kept = page(outdir, q.root / e.entry, got)
-        found = " ".join(got["found"].split()) + (f" Pull request: {outcome}." if made else "") + (
-            f" Page: {kept.name}." if kept else "")
-        # Done only when the session says so and nothing it made is left behind.
-        record(q, e, t, found, got.get("done") is True and landed)
-        return outcome, ran
+        try:
+            return worked(e, q, cfg, caps, wt, room, env, t, outdir, sid)
+        finally:
+            if t.started and not t.kept:
+                try:
+                    keep(t, wt, outdir, q.root / e.entry)
+                except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
+                    t.hands.append(f"not kept: {e.entry}: {err}")
+
+
+def worked(e, q, cfg, caps, wt, room, env, t, outdir, sid):
+    """one(), inside its folder and its keep()."""
+    t.usd, got, no, failed = session(e, min(caps["usd_per_entry"], room), wt, outdir, caps, sid, cfg["effort"], env, t)
+    # The session worked on a detached HEAD; what it committed gets a branch here, and
+    # the worktree is put at that commit with nothing else, so the checks see what is pushed.
+    keep(t, wt, outdir, q.root / e.entry)
+
+    def kept():
+        w = where(t, cfg["clone"])
+        return f" Kept: {w}." if w else ""
+
+    if no:
+        jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": t.run, "event": "refused", "entry": e.entry,
+                                           "text": pq.digest(e.entry_text), "request_id": no["request_id"], "session": sid})
+        t.hands.append(f"refused: {e.entry}, request {no['request_id']}; skipped, not sent again while its text is unchanged")
+        record(q, e, t, f"The API refused this run, request {no['request_id']}.{kept()}", False)
+        return "refused", None
+    if failed:
+        t.hands.append(f"no report: {e.entry}, session {sid[:8]}: {failed}")
+        record(q, e, t, f"The run gave no report ({failed}).{kept()}", False)
+        return "failed", None
+    outcome, ran, landed = "done", None, not t.made
+    if t.made:
+        at(wt, t.sha)
+        checked = checks(wt, cfg, caps, env)
+        ran = checked[1]
+        read_back, bt_usd, problem = back_translate(wt, outdir, targets_of(got, wt), room - t.usd, env)
+        t.usd += bt_usd
+        if not checked[0]:
+            t.hands.append(f"checks failed: {e.entry}, on branch {t.branch}; its pull request is a draft")
+        if problem:
+            t.hands.append(f"read-back: {e.entry}: {problem}")
+        try:
+            outcome, named = pull_request(cfg, wt, outdir, t.branch, t.sha, got, checked, read_back, e.private, env)
+            if named:  # the line says where, never what
+                outcome = "none"
+                t.hands.append(f"not pushed: a private name in the {', '.join(named)}; session {sid[:8]}")
+            else:
+                t.pr, landed = outcome, checked[0]
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
+            t.hands.append(f"no pull request: {e.entry}: {err}")
+            outcome = "none"
+    # Done only when the session says so and nothing it made is left behind.
+    record(q, e, t, " ".join(got["found"].split()) + kept(), got.get("done") is True and landed)
+    return outcome, ran
 
 
 def record(q, e, t, found, done):
@@ -827,7 +871,7 @@ def locked(a, q, cfg, caps, share, resets, now):
         jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "end", "other_usd": 0, "spent_usd": 0, "line": line})
         return 0
     jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "start", "mode": mode, "budget": left})
-    r = SimpleNamespace(spent=0.0, other=0.0, rank_usd=0.0, hands=[], done=0, prs=0, refuto=0, changes=0)
+    r = SimpleNamespace(spent=0.0, other=0.0, rank_usd=0.0, hands=[], kept=[], done=0, prs=0, refuto=0, changes=0)
     before = signal.signal(signal.SIGTERM, ended)
     try:
         work(a, q, cfg, caps, left, run_id, names, env, r)
@@ -841,8 +885,10 @@ def locked(a, q, cfg, caps, share, resets, now):
     print(line)
     for h in r.hands:
         print(f"  {h}")
+    for k in r.kept:  # what each session made, wherever it ended: the run's summary names where it is
+        print(f"  kept: {k}")
     jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "end", "other_usd": round(r.other, 4),
-                                       "spent_usd": round(r.spent, 4), "line": line, "hands": r.hands})
+                                       "spent_usd": round(r.spent, 4), "line": line, "hands": r.hands, "kept": r.kept})
     return NEEDS_A_HAND if r.hands else 0
 
 
@@ -873,7 +919,8 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         e.entry_text = texts[e.entry]
         e.private = private_of(e, cfg, names)
         cap = min(caps["usd_per_entry"], left - r.spent)
-        t = SimpleNamespace(usd=None, started=False, recorded=False, hands=[], run=run_id, root=q.root)
+        t = SimpleNamespace(usd=None, started=False, recorded=False, hands=[], run=run_id, root=q.root,
+                            kept=False, pages=[], sha="", made=0, branch="", pr="")
         outcome, ran, err = "failed", None, None
         try:
             wt = wt or worktree(Path(os.path.expanduser(cfg["clone"])), a.queue)
@@ -886,6 +933,8 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         r.spent += usd
         r.other += 0 if t.recorded else usd
         r.hands += t.hands
+        w = where(t, cfg["clone"])
+        r.kept += [f"{e.entry}: {w}"] if w else []
         if t.started:
             jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "spent", "entry": e.entry,
                                                "usd": round(usd, 4), "recorded": t.recorded})

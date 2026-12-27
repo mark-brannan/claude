@@ -26,12 +26,14 @@ spec.loader.exec_module(pr)
 # Logs each call, with its environment's switches, where HEAD is and what the
 # real branch-home-gate says of the checkout; FAKE_PLAY says, per call in turn,
 # what to do: "refuse", "page", "lean" (a commit and a named statement),
-# "leanmute" (the commits, then no report), "mute" (no report), "crash" (no
-# output), "hang" (past the time limit, a child under it) or "unpriced" (a
-# refusal with no cost). FAKE_WORD goes into what a "lean" call leaves, at
+# "leanmute" (the commits, then no report), "pagemute" (a page, then no
+# report), "leanrefuse" (the commits, then a refusal), "leankill" (the commits
+# and a page, then the job ended), "mute" (no report), "crash" (no output),
+# "hang" (past the time limit, a child under it) or "unpriced" (a refusal with
+# no cost). FAKE_WORD goes into what a "lean" call leaves, at
 # FAKE_WHERE. FAKE_DONE has it report done; FAKE_MOVE renames the entry file.
 CLAUDE = r'''#!/usr/bin/env python3
-import json, os, subprocess, sys, time
+import json, os, signal, subprocess, sys, time
 d = os.environ["FAKE_DIR"]
 n = len([f for f in os.listdir(d) if f.startswith("claude")])
 head = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], capture_output=True, text=True).stdout.strip()
@@ -59,16 +61,12 @@ if act == "sneak":  # a push the deny rules' text would miss
 if act == "unpriced":
     print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
     sys.exit(0)
-if act == "refuse":
-    print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
-    print(json.dumps({"type": "result", "subtype": "success", "result": "", "total_cost_usd": 0.25}))
-    sys.exit(0)
 report = {"found": f"--run {n} found a thing, dashes first", "done": bool(os.environ.get("FAKE_DONE")), "page": None}
-if act == "page":
+if act in ("page", "pagemute", "leankill"):
     out = sys.argv[sys.argv.index("--add-dir") + 1]
     open(f"{out}/notes.md", "w").write("# Notes\n\nA page.\n")
     report["page"] = "notes.md"
-if act in ("lean", "leanmute"):
+if act in ("lean", "leanmute", "leanrefuse", "leankill"):
     word, where = os.environ.get("FAKE_WORD", ""), os.environ.get("FAKE_WHERE", "")
     at = lambda place: f" {word}" if where == place else ""
     name = f"{word}.lean" if where == "file name" else "Thing.lean"
@@ -86,7 +84,14 @@ if act in ("lean", "leanmute"):
         open("needed.txt", "w").write("left out\n")
     report.update(title="lean: add t" + at("title"), body="Adds t." + at("body"),
                   targets=[{"package": ".", "target": "Thing:t"}])
-result = "" if act in ("mute", "leanmute") else "Done.\n" + json.dumps(report)
+if act in ("refuse", "leanrefuse"):
+    print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
+    print(json.dumps({"type": "result", "subtype": "success", "result": "", "total_cost_usd": 0.25}))
+    sys.exit(0)
+if act == "leankill":  # the job is ended while the session runs
+    os.kill(os.getppid(), signal.SIGTERM)
+    time.sleep(30)
+result = "" if act in ("mute", "leanmute", "pagemute") else "Done.\n" + json.dumps(report)
 print(json.dumps({"type": "result", "subtype": "success", "result": result, "total_cost_usd": 1.25}))
 '''
 GH = r'''#!/bin/sh
@@ -395,6 +400,25 @@ class PacedRunTest(unittest.TestCase):
         for text in ("zetas", "bezeta", "ZETAS"):
             self.assertFalse(zeta.search(text), text)
 
+    def test_a_name_of_several_words_is_found_with_any_separator_or_none(self):
+        for name, found, missed in (
+                ("grey-heron", ("GreyHeron", "grey_heron", "grey heron", "greyheron", "GREY-HERON", "grey -_heron"),
+                 ("greyish heron",)),
+                ("The Grey Heron", ("TheGreyHeron", "the_grey_heron", "the-grey-heron", "The\n  grey heron"),
+                 ("the grey herring",)),
+                ("ab-cd", ("AbCd", "ab_cd", "ab cd", "abcd", "AB-CD", "x.abCd2"),
+                 ("grab-cd", "ab-cdrom", "slabcdx", "abcde")),
+                ("zeta", ("ZetaCircuit",), ("zetas",))):
+            for text in found:
+                self.assertTrue(pr.pattern(name).search(text), (name, text))
+            for text in missed:
+                self.assertFalse(pr.pattern(name).search(text), (name, text))
+
+    def test_an_entry_named_in_a_module_name_is_kept_local(self):
+        (self.root / "notes/heron.md").rename(self.root / "notes/2026-01-01-grey-heron.md")
+        self.ranked(("2026-01-01-grey-heron", "breadth"), ("owl", "depth"))
+        self.assert_kept_local("GreyHeron", "file name", "file names")
+
     def test_the_read_back_the_check_output_and_the_branch_name_are_looked_at(self):
         for name, word, said in (("read-back", "nothing at all", "body"), ("check output", "nothing refuted", "body"),
                                  ("branch name", "paced", "branch name")):
@@ -439,8 +463,28 @@ class PacedRunTest(unittest.TestCase):
             self.assertEqual(c["env"]["CLAUDE_STOP_COMMIT"], "off")  # the Stop salvage's own switch
             self.assertIn("--strict-mcp-config", argv)
             denied = argv[argv.index("--disallowedTools") + 1:]
-            for rule in ("Bash(git push *)", "Bash(git -C * push *)", "Bash(gh *)"):
+            for rule in ("Bash(git push *)", "Bash(git -C * push *)", "Bash(gh *)", "Bash(gh-agent *)"):
                 self.assertIn(rule, denied[:denied.index("--add-dir")])
+
+    def test_a_session_cannot_reach_the_agent_app(self):
+        # The real gh shim, in a Claude Code session, under the session's environment: it
+        # finds no App secret and runs a bare gh with no token; gh-agent, called itself, stops.
+        fake = self.calls.parent / "realgh"
+        fake.mkdir()
+        (fake / "gh").write_text('#!/bin/sh\necho "bare gh, token [${GH_TOKEN:-}${GITHUB_TOKEN:-}], config $GH_CONFIG_DIR"\n')
+        (fake / "gh").chmod(0o755)
+        os.environ.update(GH_TOKEN="ghp_human", GITHUB_TOKEN="ghp_human")
+        env = {**pr.no_push_env(os.environ, self.calls / "out"), "CLAUDECODE": "1",
+               "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
+        p = subprocess.run([str(ENGINE.parent / "gh"), "issue", "create", "--title", "x"], env=env,
+                           capture_output=True, text=True)
+        self.assertIn("no App secret", p.stderr)
+        self.assertEqual(p.stdout.strip(), f"bare gh, token [], config {self.calls / 'out' / '.no-gh-config'}")
+        self.assertEqual(list((self.calls / "out" / ".no-gh-config").iterdir()), [])
+        p = subprocess.run([str(ENGINE.parent / "gh-agent"), "issue", "create"], env=env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("gh-agent: missing", p.stderr)
+        self.assertEqual(p.stdout, "")
 
     def test_a_session_keeps_prompt_caching_and_drops_refusal_retries(self):
         self.run_()
@@ -510,6 +554,65 @@ class PacedRunTest(unittest.TestCase):
         self.assertIn("its 2 commits on local branch paced/", out)
         self.assertEqual(self.pushed(), "")
 
+    def kept(self, out):
+        """The run's summary lines that name where what a session made is."""
+        return [x.strip() for x in out.splitlines() if x.strip().startswith("kept: ")]
+
+    def local_branches(self):
+        return subprocess.run(["git", "branch", "--list", "paced/*", "--format=%(refname:short)"], cwd=self.clone,
+                              capture_output=True, text=True, check=True).stdout.split()
+
+    def test_the_page_of_a_session_with_no_report_is_kept_and_named(self):
+        os.environ["FAKE_PLAY"] = "pagemute,mute"
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        pages = list((self.root / "notes").glob("*-notes.md"))
+        self.assertEqual(len(pages), 1)
+        self.assertEqual(self.kept(out), [f"kept: notes/heron.md: its page notes/{pages[0].name}"])
+        self.assertIn(f"Kept: its page notes/{pages[0].name}.", self.runs()[0]["found"])
+
+    def test_commits_made_before_a_refusal_are_kept_and_named(self):
+        os.environ["FAKE_PLAY"] = "leanrefuse,mute"
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        self.assertIn("refused: notes/heron.md", out)
+        branch, = self.local_branches()
+        self.assertEqual(self.kept(out), [f"kept: notes/heron.md: its 2 commits on local branch {branch} in {self.clone}, not pushed"])
+        self.assertEqual(self.pushed(), "")
+
+    def test_what_a_session_made_is_kept_and_named_when_the_job_is_ended(self):
+        os.environ["FAKE_PLAY"] = "leankill"
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        self.assertIn("stopped: notes/heron.md: the job was ended", out)
+        self.assertEqual(len(self.claude_calls()), 1)
+        branch, = self.local_branches()
+        page, = (self.root / "notes").glob("*-notes.md")
+        self.assertEqual(self.kept(out), [f"kept: notes/heron.md: its 2 commits on local branch {branch} in {self.clone},"
+                                          f" not pushed; its page notes/{page.name}"])
+        self.assertEqual(self.ledger()[-1]["kept"], [x.removeprefix("kept: ") for x in self.kept(out)])
+
+    def test_commits_are_named_when_the_job_is_ended_during_the_checks(self):
+        os.environ["FAKE_PLAY"] = "lean"
+
+        def ended(*a):
+            raise pr.Killed("the job was ended")
+
+        with mock.patch.object(pr, "checks", ended):
+            code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        branch, = self.local_branches()
+        self.assertEqual(self.kept(out), [f"kept: notes/heron.md: its 2 commits on local branch {branch} in {self.clone}, not pushed"])
+
+    def test_a_pull_request_and_a_page_are_named_in_the_summary(self):
+        os.environ["FAKE_PLAY"] = "lean,page"
+        code, out = self.run_()
+        self.assertEqual(code, 0, out)
+        kept = self.kept(out)
+        self.assertRegex(kept[0], r"^kept: notes/heron.md: its 2 commits on local branch paced/\S+ in .*, "
+                                  r"pull request https://github.com/o/r/pull/7$")
+        self.assertRegex(kept[1], r"^kept: notes/owl.md: its page notes/\d{4}-\d\d-\d\d-notes.md$")
+
     def test_what_to_read_first_is_handed_over_as_paths_that_open(self):
         self.ranked(("heron", "breadth"), ("owl", "depth"),
                     reads=["notes/owl.md", "../queue/prices.json", "check.py", "https://example.org/a", "nowhere.md"])
@@ -540,7 +643,7 @@ class PacedRunTest(unittest.TestCase):
                 raise TypeError("odd")
 
         os.environ["FAKE_PLAY"] = "page"
-        with mock.patch.object(pr, "page", odd):
+        with mock.patch.object(pr, "where", odd):
             code, out = self.run_()
         self.assertEqual(code, pr.NEEDS_A_HAND)
         self.assertIn("failed: notes/heron.md: TypeError: odd", out)
