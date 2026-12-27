@@ -150,6 +150,20 @@ class PageTest(unittest.TestCase):
                       "seeds/prose-check/kite.md.md", "refused the check of [Hawks]", "request `req_A`"):
             self.assertIn(words, part)
 
+    def test_a_statement_red_for_an_axiom_names_it_everywhere_it_shows(self):
+        ax = stmt("count_ax", "high", checks=[CLEAN])
+        ax["axioms"] = ["Nests.magic", "sorryAx"]
+        f = facts(since="2026-03-09T00:00:00Z")
+        f["record"]["statements"] = [ax]
+        got = pd.page(f)
+        top = got.split("[!IMPORTANT]")[1].split("##")[0]
+        red = got.split("## In red")[1].split("##")[0]
+        unread = got.split("## Not read yet")[1].split("##")[0]
+        for part in (top, red, unread):
+            self.assertIn("assumes `Nests.magic`", part)
+            self.assertNotIn("sorryAx", part)
+        self.assertNotIn("assumes", pd.checks_line(stmt("count_zero", "low", checks=[CLEAN])))
+
     def test_a_text_edited_since_its_check_says_so_in_red(self):
         f = facts(texts=[{"file": "/r/seeds/kite.md", "title": "Kites", "risk": "high", "checked": "2026-03-08T00:00:00Z", "changed_since": True,
                           "refused": False, "bad": [{"question": "Is it already known?", "answer": "yes", "why": "a 1990 paper"}]}])

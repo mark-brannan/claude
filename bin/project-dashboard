@@ -251,6 +251,9 @@ def checks_line(r):
         flag = f" · {esc(c['flags'][0]['kind'])}: {esc(c['flags'][0]['why'][:160])}" if c.get("flags") else ""
         shown.append(f"{esc(c['check'])}: {esc(c['result'])}{flag}" + ("" if c.get("current") else ", on an earlier version")
                      + f" ({c.get('ts', '')[:10]})")
+    assumed = [x for x in r.get("axioms", []) if x != "sorryAx"]
+    if assumed:
+        shown.insert(0, "assumes " + ", ".join(code(x) for x in assumed))
     return "; ".join(shown) or "no check has run"
 
 
