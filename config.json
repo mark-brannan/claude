@@ -205,12 +205,12 @@
     "repos": {"signalk-noaa-space-weather": {"visual": "owner-yes", "visual_large": "owner-yes"}}
   },
   "queues": {
-    "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs, the prices and the private-names.txt paced-run keeps out of public, priorities is the folder of the owner's statements of what matters most, written is the document whose numbered list is the order when there is no ranking. A queue's budget is plan.shares under the same name, a percent of plan.week_usd. bin/paced-run reads the rest: repo is where the work lands and clone its checkout here, checks the repo's local checks, models a full model id for a ranked entry of each kind, for one not ranked and for the ranking, and effort the sessions'",
+    "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs, the prices and the private-names.txt paced-run keeps out of public, priorities is the folder of the owner's statements of what matters most, written is the document whose numbered list is the order when there is no ranking. A queue's budget is plan.shares under the same name, a percent of plan.week_usd. bin/paced-run reads the rest: repo is where the work lands and clone its checkout here, checks the repo's local checks, models a full model id for a ranked entry of each kind, for one not ranked and for the ranking, effort the sessions', path the directories put first on PATH for all it starts, and needs the programs that must be found there",
     "complexity": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue",
              "priorities": "state/complexity/priorities", "written": "state/complexity/2026-12-26-first-seeds-plan.md",
              "repo": "mark-brannan/complexity", "clone": "~/complexity", "checks": ["python3", "scripts/check.py"],
              "models": {"breadth": "claude-opus-5-5", "depth": "claude-fable-5-2", "unranked": "claude-opus-5-5", "rank": "claude-fable-5-2"},
-             "effort": "high"}
+             "effort": "high", "path": ["~/.elan/bin"], "needs": ["lake", "claude", "gh"]}
   },
   "plan": {
     "week_usd": 2000,

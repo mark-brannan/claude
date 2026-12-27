@@ -23,20 +23,31 @@ spec = importlib.util.spec_from_loader("paced_run", importlib.machinery.SourceFi
 pr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pr)
 
-# Logs each call; FAKE_PLAY says, per call in turn, what to do: "refuse", "page",
-# "lean" (a commit and a named statement), "mute" (no report), "crash" (no
-# output), "hang" (past the time limit) or "unpriced" (a refusal with no cost).
-# FAKE_WORD goes into what a "lean" call leaves, at FAKE_WHERE.
+# Logs each call, with its environment's switches, where HEAD is and what the
+# real branch-home-gate says of the checkout; FAKE_PLAY says, per call in turn,
+# what to do: "refuse", "page", "lean" (a commit and a named statement),
+# "leanmute" (the commits, then no report), "mute" (no report), "crash" (no
+# output), "hang" (past the time limit, a child under it) or "unpriced" (a
+# refusal with no cost). FAKE_WORD goes into what a "lean" call leaves, at
+# FAKE_WHERE. FAKE_DONE has it report done; FAKE_MOVE renames the entry file.
 CLAUDE = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys, time
 d = os.environ["FAKE_DIR"]
 n = len([f for f in os.listdir(d) if f.startswith("claude")])
-open(f"{d}/claude{n:02}", "w").write(json.dumps({"argv": sys.argv, "in": sys.stdin.read(), "cwd": os.getcwd()}))
+head = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], capture_output=True, text=True).stdout.strip()
+gate = subprocess.run([sys.executable, os.environ["FAKE_GATE"], "--check"], capture_output=True, text=True).stdout.strip()
+env = {k: os.environ.get(k) for k in ("CLAUDE_STOP_COMMIT", "DISABLE_PROMPT_CACHING", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY")}
+open(f"{d}/claude{n:02}", "w").write(json.dumps({"argv": sys.argv, "in": sys.stdin.read(), "cwd": os.getcwd(),
+                                                  "head": head, "gate": gate, "env": env}))
 play = (os.environ.get("FAKE_PLAY") or "page").split(",")
 act = play[n] if n < len(play) else play[-1]
+if os.environ.get("FAKE_MOVE") and n == 0:
+    os.rename(os.environ["FAKE_MOVE"], os.environ["FAKE_MOVE"] + ".moved")
 if act == "crash":
     sys.exit(1)
 if act == "hang":
+    child = subprocess.Popen(["sleep", "60"])
+    open(f"{d}/child{n:02}", "w").write(str(child.pid))
     time.sleep(30)
 if act == "unpriced":
     print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
@@ -45,12 +56,12 @@ if act == "refuse":
     print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
     print(json.dumps({"type": "result", "subtype": "success", "result": "", "total_cost_usd": 0.25}))
     sys.exit(0)
-report = {"found": f"--run {n} found a thing, dashes first", "done": False, "page": None}
+report = {"found": f"--run {n} found a thing, dashes first", "done": bool(os.environ.get("FAKE_DONE")), "page": None}
 if act == "page":
     out = sys.argv[sys.argv.index("--add-dir") + 1]
     open(f"{out}/notes.md", "w").write("# Notes\n\nA page.\n")
     report["page"] = "notes.md"
-if act == "lean":
+if act in ("lean", "leanmute"):
     word, where = os.environ.get("FAKE_WORD", ""), os.environ.get("FAKE_WHERE", "")
     at = lambda place: f" {word}" if where == place else ""
     name = f"{word}.lean" if where == "file name" else "Thing.lean"
@@ -61,24 +72,32 @@ if act == "lean":
         subprocess.run(["git", "commit", "-qm", message], check=True)
     commit(f"theorem t : True := trivial\n--{at('added line')}\n", "add t" + at("commit message"))
     commit("theorem t : True := trivial\n", "tidy")  # the first commit is still pushed
-    if where == "detached":
-        subprocess.run(["git", "checkout", "-q", "--detach"], check=True)
-        commit(f"-- {word}\n", "off the branch")
+    if where == "own branch":  # against its prompt: a branch of its own, and more on it
+        subprocess.run(["git", "switch", "-q", "-c", "mine"], check=True)
+        commit(f"-- {word}\n", "on a branch of its own")
+    if where == "uncommitted":
+        open("needed.txt", "w").write("left out\n")
     report.update(title="lean: add t" + at("title"), body="Adds t." + at("body"),
                   targets=[{"package": ".", "target": "Thing:t"}])
-result = "" if act == "mute" else "Done.\n" + json.dumps(report)
+result = "" if act in ("mute", "leanmute") else "Done.\n" + json.dumps(report)
 print(json.dumps({"type": "result", "subtype": "success", "result": result, "total_cost_usd": 1.25}))
 '''
-GH = '''#!/bin/sh
+GH = r'''#!/bin/sh
 echo "$@" > "$FAKE_DIR/gh"
-cp "$(echo "$@" | sed 's/.*--body-file //')" "$FAKE_DIR/body"
+cp "$(echo "$@" | sed 's/.*--body-file \([^ ]*\).*/\1/')" "$FAKE_DIR/body"
 echo https://github.com/o/r/pull/7
 '''
 BACK = '''#!/bin/sh
 echo "$@" > "$FAKE_DIR/back"
 echo "### Thing:t says nothing at all"
 '''
-CHECK = '''import sys
+# FAKE_NEED names a file the checks need, FAKE_LAKE that `lake` must be on PATH.
+CHECK = '''import os, shutil, sys
+for bad, why in ((os.environ.get("FAKE_NEED") and not os.path.exists(os.environ["FAKE_NEED"]), "no needed file"),
+                 (os.environ.get("FAKE_LAKE") and not shutil.which("lake"), "No such file or directory: 'lake'")):
+    if bad:
+        print(f"complexity\\n  build      0 s  FAILED\\n                  {why}")
+        sys.exit(1)
 print("complexity\\n  build      1 s  ok\\n  refuto     2 s  nothing refuted")
 '''
 CONFIG = {
@@ -127,6 +146,7 @@ class PacedRunTest(unittest.TestCase):
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
         os.environ.update(CLAUDE_STATE_REPO=str(self.root), HOME=str(base), XDG_STATE_HOME=str(base / "xdg"),
                           FAKE_DIR=str(self.calls), PACED_RUN_CLAUDE=str(base / "bin/claude"),
+                          FAKE_GATE=str(ENGINE.parent.parent / "hooks" / "branch-home-gate.py"),
                           PACED_RUN_GH=str(base / "bin/gh"), PACED_RUN_BACK_TRANSLATE=str(base / "bin/back"),
                           GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
         self.config = json.loads(json.dumps(CONFIG))
@@ -144,9 +164,9 @@ class PacedRunTest(unittest.TestCase):
     def fake_rank(self, q, a):
         self.ranks.append(a.model)
 
-    def ranked(self, *rows):
+    def ranked(self, *rows, reads=()):
         (self.root / "queue/queue.json").write_text(json.dumps({"ranked": "2026-12-26T00:00:00Z", "by": "claude-fable-5-2 high", "entries": [
-            {"entry": f"notes/{n}.md", "title": f"The {n}", "kind": k, "run": f"look at the {n}", "reads": [], "uses": {"look": 1},
+            {"entry": f"notes/{n}.md", "title": f"The {n}", "kind": k, "run": f"look at the {n}", "reads": list(reads), "uses": {"look": 1},
              "usd": 1.5, "guessed_usd": 1.5, "minutes": 0, "why": "new"} for n, k in rows]}))
 
     def run_(self, *args, now=NOW):
@@ -192,7 +212,7 @@ class PacedRunTest(unittest.TestCase):
         self.assertIn("Thing:t says nothing", body)
         self.assertIn("1 pull request, Refuto ran on 1 change of 1", out)
         self.assertEqual(len(list((self.root / "notes").glob("*-notes*.md"))), 2)  # two pages, neither over the other
-        self.assertEqual([r["event"] for r in self.ledger()], ["start", "end"])
+        self.assertEqual([r["event"] for r in self.ledger()], ["start", "spent", "spent", "spent", "end"])
 
     def test_a_refusal_is_kept_skipped_and_never_sent_again(self):
         os.environ["FAKE_PLAY"] = "refuse,page"
@@ -341,15 +361,35 @@ class PacedRunTest(unittest.TestCase):
                 self.setUp()
                 self.assert_kept_local(word, "body")
 
+    def test_a_private_name_is_found_in_any_case(self):
+        self.assert_kept_local("Moonshot", "body")
+
+    def test_an_entry_file_stem_is_found_without_its_date(self):
+        (self.root / "notes/heron.md").rename(self.root / "notes/2026-01-01-grey-heron.md")
+        self.ranked(("2026-01-01-grey-heron", "breadth"), ("owl", "depth"))
+        self.assert_kept_local("grey-heron", "body")
+
+    def test_a_short_name_is_found_only_as_a_word(self):
+        (self.root / "queue" / pr.NAMES).write_text("moonshot\nk-m\n")
+        self.assert_kept_local("K-M", "body")
+        for word in ("desk-mat", "k-m2", "zk-m"):
+            with self.subTest(word):
+                self.setUp()
+                (self.root / "queue" / pr.NAMES).write_text("moonshot\nk-m\n")
+                os.environ.update(FAKE_PLAY="lean,page", FAKE_WORD=word, FAKE_WHERE="body")
+                _, out = self.run_()
+                self.assertNotIn("not pushed", out)
+                self.assertIn("1 pull request", out)
+
     def test_the_read_back_the_check_output_and_the_branch_name_are_looked_at(self):
         for name, word, said in (("read-back", "nothing at all", "body"), ("check output", "nothing refuted", "body"),
-                                 ("branch name", "paced/", "branch name")):
+                                 ("branch name", "paced", "branch name")):
             with self.subTest(name):
                 self.setUp()
                 (self.root / "queue" / pr.NAMES).write_text(f"{word}\n")
                 os.environ.update(FAKE_PLAY="lean,page")
                 _, out = self.run_()
-                self.assertIn(f"not pushed: a private name in the {said}", out)
+                self.assertRegex(out, rf"not pushed: a private name in the [^;]*\b{said}\b")
                 self.assertEqual(self.pushed(), "")
 
     def test_a_name_wrapped_over_lines_is_found(self):
@@ -365,13 +405,193 @@ class PacedRunTest(unittest.TestCase):
                 self.setUp()
                 self.assert_kept_local(f"x{mark}moonshot", "added line", "added lines")
 
-    def test_a_head_off_the_branch_pushes_nothing(self):
-        os.environ.update(FAKE_PLAY="lean,page", FAKE_WORD="moonshot", FAKE_WHERE="detached")
+    def test_what_is_searched_is_what_is_pushed_wherever_head_went(self):
+        os.environ.update(FAKE_PLAY="lean,page", FAKE_WORD="moonshot", FAKE_WHERE="own branch")
         code, out = self.run_()
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
-        self.assertIn("HEAD is not the branch's commit", out)
+        self.assertIn("not pushed: a private name in the added lines", out)
+        self.assertIn("its 3 commits on local branch paced/", out)
         self.assertEqual(self.pushed(), "")
         self.assertFalse((self.calls / "gh").exists())
+
+    # ------------------------------------------------- a session cannot publish
+    def test_a_session_has_no_way_to_publish_but_the_runs_own_check(self):
+        os.environ["FAKE_PLAY"] = "page,lean,page"
+        self.run_()
+        for c in self.claude_calls():
+            argv = c["argv"]
+            self.assertEqual(c["head"], "")  # a detached HEAD: no branch for a Stop hook to push or ask a PR for
+            self.assertEqual(c["gate"], "home: on `HEAD`")  # the real branch-home-gate has nothing to block
+            self.assertEqual(c["env"]["CLAUDE_STOP_COMMIT"], "off")  # the Stop salvage's own switch
+            self.assertIn("--strict-mcp-config", argv)
+            denied = argv[argv.index("--disallowedTools") + 1:]
+            for rule in ("Bash(git push *)", "Bash(git -C * push *)", "Bash(gh *)"):
+                self.assertIn(rule, denied[:denied.index("--add-dir")])
+
+    def test_a_session_keeps_prompt_caching_and_drops_refusal_retries(self):
+        self.run_()
+        env = self.claude_calls()[0]["env"]
+        self.assertIsNone(env["DISABLE_PROMPT_CACHING"])
+        self.assertEqual(env["CLAUDE_CODE_DISABLE_REFUSAL_RETRY"], "1")
+
+    def test_a_report_followed_by_a_reply_to_a_hook_is_still_read(self):
+        report = json.dumps({"found": "it found a thing", "done": False})
+        events = [{"type": "assistant", "message": {"content": [{"type": "text", "text": f"Done.\n{report}"}]}},
+                  {"type": "assistant", "message": {"content": [{"type": "text", "text": "Noted; ending."}]}},
+                  {"type": "result", "subtype": "success", "result": "Noted; ending.", "total_cost_usd": 1}]
+        fake = self.calls / "talker"
+        fake.write_text("#!/bin/sh\ncat >/dev/null\n" + "".join(f"printf '%s\\n' '{json.dumps(e)}'\n" for e in events))
+        fake.chmod(0o755)
+        os.environ["PACED_RUN_CLAUDE"] = str(fake)
+        self.run_()
+        self.assertEqual(self.runs()[0]["found"], "it found a thing")
+
+    # ------------------------------------------------------------- its toolchain
+    def tools(self, *names):
+        d = self.calls.parent / "tools"
+        d.mkdir(exist_ok=True)
+        for n in names:
+            (d / n).write_text("#!/bin/sh\n")
+            (d / n).chmod(0o755)
+        return d
+
+    def test_the_checks_find_the_toolchain_the_queue_names(self):
+        self.config["queues"]["birds"].update(path=[str(self.tools("lake"))], needs=["lake"])
+        os.environ.update(FAKE_PLAY="lean,page", FAKE_LAKE="1")
+        os.environ["PATH"] = "/usr/bin:/bin"  # a scheduler's short PATH
+        code, out = self.run_()
+        self.assertIn("Local checks: ok, Refuto ran", (self.calls / "body").read_text().replace(pr.OK, "ok"))
+
+    def test_a_program_the_checks_need_missing_spends_nothing(self):
+        self.config["queues"]["birds"]["needs"] = ["no-such-tool-here"]
+        code, out = self.run_()
+        self.assertEqual((code, self.claude_calls(), self.ledger()), (1, [], []))
+        self.assertIn("not found on the PATH the run gives its checks: no-such-tool-here", out)
+
+    # ------------------------------------------------- what is checked and kept
+    def test_the_checks_see_only_what_is_committed_and_a_failed_change_is_a_draft(self):
+        os.environ.update(FAKE_PLAY="lean,page", FAKE_WHERE="uncommitted", FAKE_NEED="needed.txt")
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        self.assertIn(f"Local checks: {pr.FAIL}", (self.calls / "body").read_text())
+        self.assertIn("--draft", (self.calls / "gh").read_text())
+        self.assertIn("its pull request is a draft", out)
+
+    def test_done_only_when_what_it_made_landed(self):
+        os.environ.update(FAKE_PLAY="lean,page,page", FAKE_DONE="1", FAKE_WHERE="uncommitted", FAKE_NEED="needed.txt")
+        self.run_()
+        self.assertEqual([r["done"] for r in self.runs()], [False, True, True])  # the failed change is not done
+
+    def test_a_change_held_back_is_not_done(self):
+        os.environ.update(FAKE_PLAY="lean,page", FAKE_DONE="1", FAKE_WORD="moonshot", FAKE_WHERE="body")
+        self.run_()
+        self.assertFalse(self.runs()[0]["done"])
+
+    def test_a_session_cut_off_after_committing_names_its_branch(self):
+        os.environ["FAKE_PLAY"] = "leanmute,page"
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND)
+        self.assertIn("its 2 commits on local branch paced/", self.runs()[0]["found"])
+        self.assertIn("no report: notes/heron.md", out)
+        self.assertIn("its 2 commits on local branch paced/", out)
+        self.assertEqual(self.pushed(), "")
+
+    def test_what_to_read_first_is_handed_over_as_paths_that_open(self):
+        self.ranked(("heron", "breadth"), ("owl", "depth"),
+                    reads=["notes/owl.md", "../queue/prices.json", "check.py", "https://example.org/a", "nowhere.md"])
+        self.run_()
+        said = self.claude_calls()[0]["in"]
+        for path in (self.root / "notes/owl.md", self.root / "queue/prices.json"):
+            self.assertIn(str(path), said)
+        self.assertIn("/check.py", said)
+        self.assertIn("https://example.org/a", said)
+        self.assertIn("nowhere.md (not found)", said)
+
+    # ------------------------------------------------- one entry going wrong
+    def test_an_entry_renamed_during_its_session_is_kept_in_the_ledger(self):
+        os.environ.update(FAKE_PLAY="page", FAKE_MOVE=str(self.root / "notes/heron.md"))
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND)
+        self.assertIn("not recorded on notes/heron.md", out)
+        self.assertEqual(self.ledger()[-1]["other_usd"], 1.25)
+        self.assertEqual(len(self.runs()), 2)  # the owl and the wren still ran
+        self.assertEqual(pr.spend(self.root / "queue", NOW - pr.pace.DAY)[0], 3 * 1.25)
+
+    def test_an_odd_failure_in_one_entry_still_ends_the_run(self):
+        calls = []
+
+        def odd(*a):
+            calls.append(a)
+            if len(calls) == 1:
+                raise TypeError("odd")
+
+        os.environ["FAKE_PLAY"] = "page"
+        with mock.patch.object(pr, "page", odd):
+            code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND)
+        self.assertIn("failed: notes/heron.md: TypeError: odd", out)
+        self.assertEqual([r["event"] for r in self.ledger()][-1], "end")
+        self.assertEqual(self.ledger()[-1]["other_usd"], 1.25)  # its session's cost, on no entry's row
+        self.assertEqual(len(self.claude_calls()), 3)
+
+    def test_targets_that_are_not_a_list_name_nothing(self):
+        self.assertEqual(pr.targets_of({"targets": True}, self.clone), [])
+
+    def test_a_run_with_no_end_counts_its_budget_or_its_rows_not_both(self):
+        rows = [{"ts": "2026-12-26T10:00:00Z", "run": "a", "event": "start", "budget": 8},
+                {"ts": "2026-12-26T10:30:00Z", "run": "a", "event": "spent", "entry": "x", "usd": 3, "recorded": True}]
+        (self.root / "queue" / pr.LEDGER).write_text("".join(json.dumps(r) + "\n" for r in rows))
+        (self.root / "queue/runs.jsonl").write_text(json.dumps({"ts": "2026-12-26T10:30:00Z", "entry": "x", "usd": 3}) + "\n")
+        self.assertEqual(pr.spend(self.root / "queue", NOW - pr.pace.DAY)[0], 8)
+        with open(self.root / "queue" / pr.LEDGER, "a") as f:
+            f.write(json.dumps({"ts": "2026-12-26T11:00:00Z", "run": "a", "event": "spent", "entry": "y", "usd": 9,
+                                "recorded": False}) + "\n")
+        self.assertEqual(pr.spend(self.root / "queue", NOW - pr.pace.DAY)[0], 3 + 9)
+
+    def test_a_timeout_kills_what_the_session_started(self):
+        self.config["limits"]["paced_run"]["seconds_per_entry"] = 2
+        os.environ["FAKE_PLAY"] = "hang,page"
+        self.run_()
+        pid = int((self.calls / "child00").read_text())
+        for _ in range(40):
+            try:
+                state = Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0]
+            except FileNotFoundError:
+                break
+            if state == "Z":
+                break
+            time.sleep(0.05)
+        else:
+            self.fail(f"the session's child {pid} outlived its time limit")
+
+    # --------------------------------------------------------------- the pace
+    def test_a_week_of_runs_paces_evenly_and_drains_to_the_share(self):
+        caps = {**self.config["limits"]["paced_run"], "usd_per_run": 50, "usd_per_day": 50, "every_hours": 24}
+        qdir, first = self.root / "queue", calendar.timegm(time.strptime("2027-01-06T03:00", "%Y-%m-%dT%H:%M"))
+        got = []
+        for day in range(7):  # 19:00 America/Los_Angeles each evening, Wednesday 03:00 UTC on
+            now = first + day * pr.pace.DAY + 7  # a few seconds late, as a scheduler is
+            _, usd, _, _ = pr.allowance(qdir, 200, caps, "Tuesday 14:00 UTC", now)
+            got.append(usd)
+            stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+            with open(qdir / pr.LEDGER, "a") as f:
+                f.write(json.dumps({"ts": stamp(now), "run": str(day), "event": "start", "budget": usd}) + "\n")
+                f.write(json.dumps({"ts": stamp(now + 5400), "run": str(day), "event": "end", "other_usd": 0}) + "\n")
+            with open(qdir / "runs.jsonl", "a") as f:
+                f.write(json.dumps({"ts": stamp(now + 3600), "entry": "x", "usd": usd}) + "\n")
+        for usd, even in zip(got, [44.05, 28.57, 28.57, 28.57, 28.57, 28.57, 13.10]):  # to the cent, as budget() rounds
+            self.assertAlmostEqual(usd, even, delta=0.011)
+        self.assertAlmostEqual(sum(got), 200, delta=0.02)
+
+    def test_a_second_run_in_one_period_shares_the_day_cap(self):
+        caps = {**self.config["limits"]["paced_run"], "usd_per_run": 50, "usd_per_day": 50}
+        qdir, now = self.root / "queue", calendar.timegm(time.strptime("2027-01-08T03:00", "%Y-%m-%dT%H:%M"))
+        stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+        with open(qdir / pr.LEDGER, "a") as f:
+            f.write(json.dumps({"ts": stamp(now - 3600), "run": "a", "event": "start", "budget": 40}) + "\n")
+            f.write(json.dumps({"ts": stamp(now - 1800), "run": "a", "event": "end", "other_usd": 40}) + "\n")
+        _, usd, _, _ = pr.allowance(qdir, 2000, caps, "Tuesday 14:00 UTC", now)
+        self.assertEqual(usd, 10)
 
     def test_with_no_list_of_private_names_nothing_is_spent(self):
         for text in (None, "\n"):

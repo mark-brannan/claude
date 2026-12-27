@@ -8,11 +8,13 @@ your budget, and a folder for a page.
 - Do the proposed run, and only that. With none proposed, take the smallest
   useful first step the entry names. Stay well inside the budget: the session is
   stopped when it is spent.
-- Your working directory is a checkout of a public repository on a new branch
-  cut from its main. Follow its AGENTS.md. Lean work goes there: commit it on
-  this branch with plain messages. Do not push, open a pull request or merge;
-  the run does that after its own checks, and reads back every statement you
-  name.
+- Your working directory is a checkout of a public repository, at its main with
+  a detached HEAD. Follow its AGENTS.md. Lean work goes there: commit it where
+  you are, with plain messages, and make no branch; the run names one. Do not
+  push, open a pull request or merge, and you cannot: the run does that after
+  its own checks, and reads back every statement you name. What you leave
+  uncommitted is dropped before the checks.
+- "Read first" gives absolute paths; one marked not found was not there.
 - You may run the repository's local checks yourself; the run runs them again
   either way.
 - A page (a reading, a table, notes) goes in the folder the message names, as

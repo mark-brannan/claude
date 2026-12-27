@@ -9,18 +9,24 @@
 # `clone` are the GitHub repo its work lands in and the local clone of it,
 # `checks` the repo's local checks as a command, `models` the full model id for
 # a ranked entry of each kind, for one the ranking does not hold, and for the
-# ranking, and `effort` the sessions'. The share is plan.shares.<queue>
-# of plan.week_usd, the week ends at plan.resets, the caps are limits.paced_run.
+# ranking, and `effort` the sessions'. Optional: `path`, directories put
+# before PATH for everything the run starts (a scheduler's PATH is short), and
+# `needs`, programs that must be found there or the run spends nothing. The
+# share is plan.shares.<queue> of plan.week_usd, the week ends at plan.resets,
+# the caps are limits.paced_run.
 #
 # The budget is lib/pace.py's, the grind's pace and drain: an even spend of the
 # week's share up to the next run (every_hours from now) less what the queue has
 # spent since the reset; when the next run would fall after the reset, all that
 # is left (a drain). Then cut to usd_per_run, and to usd_per_day less what the
-# queue spent in the last 24 hours. The queue's spend is its runs.jsonl, every
-# run on an entry whoever ran it, plus what this tool's ledger, paced-runs.jsonl
-# beside it, holds outside that: its rankings, and an entry cut off mid-run at
-# its session's cap. A run that started and wrote no end counts at its whole
-# budget. A line of either file that is not a row stops the run.
+# queue spent in the last 24 hours since the previous scheduled run ended (the
+# last run that began at least half a period ago): the run before is never
+# charged to this one's day, a second run inside one period is. The queue's
+# spend is its runs.jsonl, every run on an entry whoever ran it, plus what this
+# tool's ledger, paced-runs.jsonl beside it, holds outside that: its rankings,
+# and a cost that could not be recorded on its entry. A run that started and
+# wrote no end counts at the larger of its whole budget and what it logged. A
+# line of either file that is not a row stops the run.
 # A cost nobody reported is never 0: a session that started counts at its cap,
 # and a ranking's or a read-back's call at usd_per_call; their log under the
 # state folder's metrics/headless-runs, when there and unreadable, stops the run.
@@ -32,21 +38,34 @@
 #      a ranked one at its price, one the ranking does not hold, which has no
 #      price and no proposed run, at usd_per_entry, the most a session may spend
 #   3. gives each one headless session with tools (prompt: lib/paced_run.md) in
-#      this tool's own worktree of the clone, on a new branch, capped at
-#      usd_per_entry and what is left, and stops starting them after
-#      minutes_per_run or when the machine has no room (lib/memfloor.py)
-#   4. a session that committed: the repo's local checks (Refuto among them
-#      where the repo's checks run it; the line says whether they did),
-#      bin/back-translate on the statements it names, and a pull request whose
-#      body holds both. The repo's own rules merge it. A page the session left
-#      goes beside the entry. Before the push, what would go public (title, body,
-#      branch, file names, every commit's message and added lines) is searched
-#      for the entry's path, file stem and title, the queue's folder, and each
-#      line of private-names.txt in that folder (exact strings, case and all;
-#      a wrapped one too). On a match nothing is pushed and the branch stays
-#      local. No such file, or an empty one, stops the run. The commit searched
-#      is the commit pushed; a HEAD off the branch pushes nothing.
-#   5. records what the entry cost and found (priced-queue ran)
+#      this tool's own worktree of the clone, capped at usd_per_entry and what
+#      is left, and stops starting them after minutes_per_run or when the
+#      machine has no room (lib/memfloor.py). A session cannot publish: it
+#      works on a detached HEAD at main, so no Stop hook finds a branch to
+#      push or a branch to ask a pull request for; CLAUDE_STOP_COMMIT=off
+#      switches the Stop salvage off; push, gh and MCP servers are denied it.
+#      The run's own push, below, is the only way out. A session or check is
+#      started in a process group of its own, killed whole at its time limit
+#      or when the job is.
+#   4. a session that committed: its commits get a branch, the worktree is put
+#      at that commit, nothing uncommitted, and on it the repo's local checks
+#      (Refuto among them where the repo's checks run it; the line says
+#      whether they did), bin/back-translate on the statements it names, and
+#      a pull request whose body holds both, a draft when the checks failed.
+#      The repo's own rules merge it. A page the session left goes beside the
+#      entry. Before the push, what would go public (title, body, branch, file
+#      names, every commit's message and added lines) is searched for the
+#      entry's path, file stem with and without its date, and title, the
+#      queue's folder, and each line of private-names.txt in that folder: any
+#      case, a wrapped one too, and a short one (under SHORT letters and
+#      digits) only where no letter or digit touches it. On a match nothing is pushed and
+#      the branch stays local. No such file, or an empty one, stops the run.
+#      The commit searched is the commit pushed.
+#   5. records what the entry cost and found (priced-queue ran), done only
+#      when the session says so and its change, if any, passed the checks and
+#      became a pull request. A cost that cannot be recorded there goes in
+#      the ledger; an entry that goes wrong after its session started is
+#      counted and the run goes on to the next.
 #
 # A refusal (the API's safety classifier) of a session is logged with its
 # request id, the entry skipped and the run goes on. It is never reworded or
@@ -70,6 +89,7 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -106,14 +126,79 @@ CAPS = ("usd_per_run", "usd_per_day", "usd_per_entry", "every_hours", "minutes_p
 NEEDS_A_HAND = 10
 # What opens a comment's line, dropped before a name wrapped over lines is searched for.
 COMMENT = re.compile(r"^\s*(?:<!--|/-[-!]?|--|//+!?|/\*+|\*+|#+|;+|%+)")
+# A private name of fewer letters and digits than this is found only where no letter or digit touches it.
+SHORT = 6
+DATED = re.compile(r"^\d{4}-\d{2}-\d{2}-")
+# What a work session may not run: anything that publishes. The run's push is the only way out.
+DENIED = ("Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(gh)", "Bash(gh *)")
+# Its environment: no refusal fallback or retry, as priced-queue's calls; prompt caching
+# stays on, since a session of many turns rereads its context each one; and no Stop salvage.
+SESSION_ENV = {**{k: v for k, v in pq.ENV.items() if "REFUSAL" in k}, "CLAUDE_STOP_COMMIT": "off"}
 
 
 class Stop(Exception):
     """Nothing is spent; the text says why."""
 
 
+class Killed(Exception):
+    """The job was ended (SIGTERM) mid-run."""
+
+
 def tool(env, name):
     return os.environ.get(env) or name
+
+
+CHILD = None  # the process group running now, which a SIGTERM ends too
+
+
+def ended(*_):
+    """SIGTERM: end the running group too, then unwind to the run's end row, once."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if CHILD is not None:
+        try:
+            os.killpg(CHILD.pid, signal.SIGTERM)
+        except OSError:
+            pass
+    raise Killed("the job was ended")
+
+
+def halt(p, grace=5):
+    """SIGTERM to p's whole group, SIGKILL after grace seconds."""
+    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, None)):
+        try:
+            os.killpg(p.pid, sig)
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=wait)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def group_run(cmd, timeout, input=None, **kw):
+    """subprocess.run, text out, in a process group of its own: at the time limit
+    the whole group is killed, so a build under the command dies with it."""
+    global CHILD
+    p = subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.PIPE if input is not None else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                         errors="replace", **kw)
+    CHILD = p
+    try:
+        out, err = p.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        halt(p)
+        try:
+            out, err = p.communicate(timeout=5)
+        except subprocess.TimeoutExpired:  # one of its own session holds the pipe
+            out, err = "", ""
+        raise subprocess.TimeoutExpired(cmd, timeout, out, err) from None
+    except BaseException:
+        halt(p, 2)
+        raise
+    finally:
+        CHILD = None
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
 # --------------------------------------------------------------- what it reads
@@ -142,6 +227,9 @@ def settings(name):
     checks_ = cfg.get("checks")
     if not cfg.get("repo") or not cfg.get("clone") or not (isinstance(checks_, list) and checks_ and all(isinstance(c, str) for c in checks_)):
         raise Stop(f"queues.{name} needs repo, clone and checks (a command, as a list)")
+    for k in ("path", "needs"):
+        if not (isinstance(cfg.get(k, []), list) and all(isinstance(x, str) and x for x in cfg.get(k, []))):
+            raise Stop(f"queues.{name}.{k} is {cfg.get(k)!r}, not a list of names")
     try:
         pace.week(resets, 0)
     except ValueError as e:
@@ -170,6 +258,17 @@ def lines(path):
     return out
 
 
+def child_env(cfg):
+    """The environment for what the run starts: PATH with the queue's `path` first.
+    Stop when a program in its `needs` is not found there."""
+    dirs = [os.path.expanduser(d) for d in cfg.get("path", [])]
+    env = {**os.environ, "PATH": os.pathsep.join([*dirs, os.environ.get("PATH", "")])}
+    missing = [x for x in cfg.get("needs", []) if not shutil.which(x, path=env["PATH"])]
+    if missing:
+        raise Stop(f"not found on the PATH the run gives its checks: {', '.join(missing)}")
+    return env
+
+
 def known(v):
     return type(v) in (int, float) and math.isfinite(v) and v >= 0
 
@@ -183,7 +282,8 @@ def dollars(row, key, where):
 
 def spend(qdir, since):
     """(dollars the queue spent since the epoch second, runs left unfinished): its
-    entries' runs, its rankings, and a run with no end at its whole budget."""
+    entries' runs, its rankings, and a run with no end at the larger of its whole
+    budget and what it logged, less what of that its entries' rows already hold."""
     usd = sum(dollars(r, "usd", "runs.jsonl") for r in lines(qdir / "runs.jsonl") if when.epoch(r["ts"]) >= since)
     ledger, ended = lines(qdir / LEDGER), set()
     for r in ledger:
@@ -192,8 +292,24 @@ def spend(qdir, since):
             if when.epoch(r["ts"]) >= since:
                 usd += dollars(r, "other_usd", LEDGER)
     open_ = [r for r in ledger if r.get("event") == "start" and r.get("run") not in ended]
-    usd += sum(dollars(r, "budget", LEDGER) for r in open_ if when.epoch(r["ts"]) >= since)
+    for r in open_:
+        if when.epoch(r["ts"]) >= since:
+            logged = [x for x in ledger if x.get("event") == "spent" and x.get("run") == r.get("run")]
+            in_runs = sum(dollars(x, "usd", LEDGER) for x in logged if x.get("recorded") is True)
+            elsewhere = sum(dollars(x, "usd", LEDGER) for x in logged if x.get("recorded") is not True)
+            usd += max(dollars(r, "budget", LEDGER) - in_runs, elsewhere)
     return usd, len(open_)
+
+
+def day_start(qdir, now, every_hours):
+    """Where the day cap's window opens: 24 hours ago, or later, just after the
+    previous scheduled run ended, the last run that began at least half a period
+    ago. A run is never charged the one before it; a second inside one period is."""
+    ledger = lines(qdir / LEDGER)
+    ends = {r.get("run"): when.epoch(r["ts"]) for r in ledger if r.get("event") == "end"}
+    before = [ends[r["run"]] + 1 for r in ledger if r.get("event") == "start" and r.get("run") in ends
+              and when.epoch(r["ts"]) <= now - every_hours * 3600 / 2]
+    return max([now - pace.DAY, *before])
 
 
 def private_names(qdir):
@@ -230,6 +346,14 @@ def budget(share, caps, resets, now, week_spent, day_spent):
            f"${week_spent:.2f} spent since the reset {stamp(start)}; caps ${caps['usd_per_run']:.2f} a run, "
            f"${max(day, 0):.2f} left of ${caps['usd_per_day']:.2f} a day")
     return mode, round(usd, 2), why
+
+
+def allowance(qdir, share, caps, resets, now):
+    """budget() with the spend read from the queue's files, and the runs left unfinished."""
+    start, _ = pace.week(resets, now)
+    week_spent, open_ = spend(qdir, start)
+    day_spent, _ = spend(qdir, day_start(qdir, now, caps["every_hours"]))
+    return *budget(share, caps, resets, now, week_spent, day_spent), open_
 
 
 def stamp(t):
@@ -279,10 +403,11 @@ def worktree(clone, name):
     return wt
 
 
-def fresh_branch(wt, branch):
-    git(wt, "checkout", "-q", "-f", "--detach", "origin/main")
-    git(wt, "clean", "-q", "-fd")  # without -x: the build under .lake stays
-    git(wt, "switch", "-q", "-c", branch)
+def at(wt, commit):
+    """The worktree at commit, detached, with nothing uncommitted; ignored files
+    (the build under .lake) stay."""
+    git(wt, "checkout", "-q", "-f", "--detach", commit)
+    git(wt, "clean", "-q", "-fd")
 
 
 def stream_end(out):
@@ -290,25 +415,46 @@ def stream_end(out):
     return events, next((e for e in reversed(events) if e.get("type") == "result"), {})
 
 
-def session(e, cap, wt, outdir, caps, sid, effort):
-    """(cost, the session's report or None, the refusal or None, why it failed or "")."""
+def reads(e, root, wt):
+    """What the ranking said to read first, each as a path the session can open:
+    a link as it is; a path from the state repo, the entry's folder or the
+    checkout, absolute; one found in none of them, said so."""
+    out = []
+    for r in e.reads:
+        r = str(r)
+        if re.match(r"[a-z]+://", r):
+            out.append(r)
+            continue
+        p = Path(os.path.expanduser(r))
+        hit = next((c for c in ([p] if p.is_absolute() else [root / p, (root / e.entry).parent / p, wt / p])
+                    if c.exists()), None)
+        out.append(str(hit.resolve()) if hit else f"{r} (not found)")
+    return out
+
+
+def session(e, cap, wt, outdir, caps, sid, effort, env, t):
+    """(cost, the session's report or None, the refusal or None, why it failed or "").
+    t.started is set once claude is running: from then on it has cost something."""
+    named = reads(e, t.root, wt)
     text = (f"# The entry\n\n{e.entry_text}\n\n# The proposed run\n\n"
-            + (f"{e.run}\n\nRead first: {', '.join(e.reads) or 'nothing named'}" if e.run else
+            + (f"{e.run}\n\nRead first: {', '.join(named) or 'nothing named'}" if e.run else
                "None: the ranking does not hold this entry. Take the smallest useful first step it names.")
             + f"\n\n# Your budget\n\n${cap:.2f}, then the session stops.\n\n# Where a page goes\n\n{outdir}\n")
+    dirs = dict.fromkeys(str(Path(x).parent) for x in named if x.startswith("/"))
     cmd = [tool("PACED_RUN_CLAUDE", "claude"), "-p", "--session-id", sid, "--model", e.model, "--effort", effort,
            "--max-budget-usd", f"{cap:.2f}", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
-           "--permission-prompts", "none", "--add-dir", str(outdir), "-n", f"{NAME} {e.kind}",
+           "--permission-prompts", "none", "--strict-mcp-config", "--disallowedTools", *DENIED,
+           "--add-dir", str(outdir), *dirs, "-n", f"{NAME} {e.kind}",
            "--append-system-prompt", PROMPT.read_text(encoding="utf-8")]
     try:
-        p = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=wt,
-                           timeout=caps["seconds_per_entry"], env={**os.environ, **{k: v for k, v in pq.ENV.items() if k.startswith("CLAUDE_CODE_DISABLE_REFUSAL_")}})
+        t.started = True
+        p = group_run(cmd, caps["seconds_per_entry"], input=text, cwd=wt, env={**env, **SESSION_ENV})
         out, how = p.stdout, f"exit {p.returncode}"
     except OSError as err:
+        t.started = False
         return 0.0, None, None, f"claude did not start: {err}"
     except subprocess.TimeoutExpired as err:
-        out = err.stdout or b""
-        out, how = out if isinstance(out, str) else out.decode("utf-8", "replace"), "timed out"
+        out, how = err.stdout or "", "timed out"
     events, end = stream_end(out)
     usd = end.get("total_cost_usd")
     usd = usd if known(usd) else cap  # it started, so what it spent and did not say is its cap
@@ -318,7 +464,12 @@ def session(e, cap, wt, outdir, caps, sid, effort):
             "ts": when.stamp(), **no, "model": no["model"] or e.model, "fallback_model": "", "cost_usd": usd,
             "cut_off": "reply", "agent_id": "", "mode": "headless", "title": NAME, "item": "", "branch": "", "cwd": str(wt)}])
         return usd, None, no, ""
-    got = report(str(end.get("result") or ""))
+    # The last word is the result's; a reply to a Stop hook can follow the report, so an earlier message may hold it.
+    said = [str(end.get("result") or "")] + [
+        "".join(b.get("text", "") for b in m["content"] if isinstance(b, dict) and b.get("type") == "text")
+        for m in (ev.get("message") for ev in reversed(events) if ev.get("type") == "assistant")
+        if isinstance(m, dict) and isinstance(m.get("content"), list)]
+    got = next(filter(None, map(report, said)), None)
     return usd, got, None, "" if got else f"no report from the session ({end.get('subtype') or how})"
 
 
@@ -335,11 +486,10 @@ def report(reply):
     return None
 
 
-def checks(wt, cfg, caps):
+def checks(wt, cfg, caps, env):
     """(passed, Refuto ran, the output's tail) of the repo's local checks."""
     try:
-        p = subprocess.run(cfg["checks"], cwd=wt, capture_output=True, text=True,
-                           timeout=caps["seconds_per_check"])
+        p = group_run(cfg["checks"], caps["seconds_per_check"], cwd=wt, env=env)
         out, ok = p.stdout + p.stderr, p.returncode == 0
     except (OSError, subprocess.TimeoutExpired) as err:
         out, ok = f"the checks did not finish: {err}", False
@@ -360,7 +510,7 @@ def headless_since(name, since):
     return sum(c if known(c) else cap for c in costs)
 
 
-def back_translate(wt, outdir, targets, left):
+def back_translate(wt, outdir, targets, left, env):
     """(markdown, dollars, a problem or ""): each named statement read back, as many as fit."""
     per = 2 * config.get("limits.back_translate.usd_per_call")
     fit = targets[:max(0, int(left // per))]
@@ -371,7 +521,7 @@ def back_translate(wt, outdir, targets, left):
         names = [t["target"] for t in fit if t["package"] == package]
         cmd = [tool("PACED_RUN_BACK_TRANSLATE", str(HERE / "back-translate")), "-C", str(wt / package),
                "--keep", str(outdir / "back-translation"), *names]
-        p = subprocess.run(cmd, capture_output=True, text=True)
+        p = group_run(cmd, None, env=env)
         parts.append(p.stdout.strip())
         if p.returncode:
             problem = f"back-translate exited {p.returncode}: {' '.join(p.stderr.split())[-200:]}"
@@ -389,7 +539,7 @@ def back_translate(wt, outdir, targets, left):
 
 def targets_of(got, wt):
     out = []
-    for t in got.get("targets") or []:
+    for t in got.get("targets") if isinstance(got.get("targets"), list) else []:
         if isinstance(t, dict) and isinstance(t.get("target"), str) and ":" in t["target"]:
             package = str(t.get("package") or ".")
             if (wt / package).resolve().is_relative_to(wt.resolve()):
@@ -397,15 +547,29 @@ def targets_of(got, wt):
     return out
 
 
-def squashed(text):
-    return " ".join(text.split())
+def pattern(name):
+    """A private name as a search: any case, any run of whitespace where it has
+    one (a wrapped name), and a short name only where no letter or digit
+    touches it, so that it is not found inside an ordinary word."""
+    words = name.split()
+    core = r"\s+".join(map(re.escape, words))
+    if sum(c.isalnum() for c in name) < SHORT:
+        core = rf"(?<![^\W_]){core}(?![^\W_])"
+    return re.compile(core, re.IGNORECASE)
+
+
+def private_of(e, cfg, names):
+    """Each string the entry's run keeps out of anything public."""
+    stem = Path(e.entry).stem
+    return [x for x in dict.fromkeys((e.entry, stem, DATED.sub("", stem), e.title, pq.title(e.entry, e.entry_text),
+                                      cfg["dir"].rstrip("/"), *names)) if x]
 
 
 def leaks(wt, sha, private, public):
     """The places a private string would go public from: those of public, and
     every commit of sha not on main, since a push carries each one. Each place is
-    searched as it is, and with each run of whitespace as one space, so that a
-    wrapped name is found; added lines lose their + and comment marker first."""
+    searched as it is and, for added lines, once more without their + and comment
+    marker, so that a name wrapped over comment lines is found."""
     def log(*args):
         p = subprocess.run(["git", "-C", str(wt), "-c", "core.quotePath=false", "log", *args, "--no-renames",
                             "--diff-merges=separate", "--no-color", f"origin/main..{sha}", "--"],
@@ -419,12 +583,14 @@ def leaks(wt, sha, private, public):
     public = {**public, "commit messages": log("--format=%B"), "file names": log("--format=", "--name-only"),
               "added lines": "\n".join(added)}
     joined = {**public, "added lines": "\n".join(COMMENT.sub("", x[1:]) for x in added)}
+    found = [pattern(x) for x in private]
     return [where for where, text in public.items()
-            if any(x in text or squashed(x) in squashed(joined[where]) for x in private)]
+            if any(p.search(text) or p.search(joined[where]) for p in found)]
 
 
-def pull_request(cfg, wt, outdir, branch, got, checked, read_back, private):
-    """(the pull request's address, []), or (None, where it would have named something private)."""
+def pull_request(cfg, wt, outdir, branch, sha, got, checked, read_back, private, env):
+    """(the pull request's address, []), or (None, where it would have named something private).
+    The commit searched and pushed is sha, the one the checks ran on; a failed check opens a draft."""
     ok, ran, tail = checked
     body = outdir / "pr-body.md"
     body.write_text("\n\n".join(x for x in [
@@ -434,16 +600,13 @@ def pull_request(cfg, wt, outdir, branch, got, checked, read_back, private):
         "## Read back" if read_back else "", read_back,
         f"Opened by an unattended paced run (`{NAME}`); no person has read it yet."] if x) + "\n", encoding="utf-8")
     title = " ".join(str(got.get("title") or f"work: {branch}").split())[:120]
-    # One commit is read, searched and pushed: the branch's, which the checks must have run on.
-    sha = git(wt, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
-    if git(wt, "rev-parse", "HEAD") != sha:
-        raise RuntimeError("HEAD is not the branch's commit; nothing pushed")
     found = leaks(wt, sha, private, {"title": title, "body": body.read_text(encoding="utf-8"), "branch name": branch})
     if found:
         return None, found
     git(wt, "push", "-q", "origin", f"{sha}:refs/heads/{branch}", timeout=600)
     p = subprocess.run([tool("PACED_RUN_GH", "gh"), "pr", "create", "--repo", cfg["repo"], "--head", branch,
-                        "--title", title, "--body-file", str(body)], capture_output=True, text=True, cwd=wt)
+                        "--title", title, "--body-file", str(body), *([] if ok else ["--draft"])],
+                       capture_output=True, text=True, cwd=wt, env=env)
     if p.returncode:
         raise RuntimeError(f"gh pr create: {' '.join(p.stderr.split())[-200:]}")
     return p.stdout.strip().splitlines()[-1], []
@@ -463,56 +626,74 @@ def page(outdir, entry_file, got):
     return dest
 
 
-def one(e, q, cfg, caps, wt, room, run_id, n):
+def one(e, q, cfg, caps, wt, room, n, env, t):
     """Run one entry with room dollars left in the run, usd_per_entry of them at most for
-    its session. (dollars, outcome, Refuto ran on its change: None for no change, needs-a-hand lines)."""
-    branch = f"paced/{time.strftime('%Y%m%d-%H%M')}-{n}"
-    fresh_branch(wt, branch)
-    hands, sid = [], str(uuid.uuid4())
+    its session. (outcome, Refuto ran on its change: None for no change). What a caller
+    needs when this raises is on t: the cost so far (usd, None until the session
+    ends), whether the session started, whether its cost is on the entry's row
+    (recorded), and the needs-a-hand lines (hands)."""
+    at(wt, "origin/main")
+    sid = str(uuid.uuid4())
     with tempfile.TemporaryDirectory(prefix=f"{NAME}-") as d:
         outdir = Path(d)
-        usd, got, no, failed = session(e, min(caps["usd_per_entry"], room), wt, outdir, caps, sid, cfg["effort"])
+        t.usd, got, no, failed = session(e, min(caps["usd_per_entry"], room), wt, outdir, caps, sid, cfg["effort"], env, t)
         if no:
-            jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "refused", "entry": e.entry,
+            jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": t.run, "event": "refused", "entry": e.entry,
                                                "text": pq.digest(e.entry_text), "request_id": no["request_id"], "session": sid})
-            hands.append(f"refused: {e.entry}, request {no['request_id']}; skipped, not sent again while its text is unchanged")
-            record(q, e, usd, f"The API refused this run, request {no['request_id']}.", False)
-            return usd, "refused", None, hands
-        if failed:
-            hands.append(f"no report: {e.entry}, session {sid[:8]}: {failed}")
-            record(q, e, usd, f"The run gave no report ({failed}).", False)
-            return usd, "failed", None, hands
-        made, outcome, ran = int(git(wt, "rev-list", "--count", "origin/main..HEAD") or 0), "done", None
+            t.hands.append(f"refused: {e.entry}, request {no['request_id']}; skipped, not sent again while its text is unchanged")
+            record(q, e, t, f"The API refused this run, request {no['request_id']}.", False)
+            return "refused", None
+        # The session worked on a detached HEAD; what it committed gets a branch here, and
+        # the worktree is put at that commit with nothing else, so the checks see what is pushed.
+        sha = git(wt, "rev-parse", "HEAD")
+        made = int(git(wt, "rev-list", "--count", f"origin/main..{sha}") or 0)
+        branch, kept_on = f"paced/{time.strftime('%Y%m%d-%H%M')}-{n}", ""
         if made:
-            checked = checks(wt, cfg, caps)
+            git(wt, "branch", "-q", branch, sha)
+            at(wt, sha)
+            kept_on = f"its {made} commit{'s' * (made != 1)} on local branch {branch} in {cfg['clone']}"
+        if failed:
+            t.hands.append(f"no report: {e.entry}, session {sid[:8]}: {failed}" + (f"; {kept_on}" if made else ""))
+            record(q, e, t, f"The run gave no report ({failed})." + (f" Not pushed: {kept_on}." if made else ""), False)
+            return "failed", None
+        outcome, ran, landed = "done", None, not made
+        if made:
+            checked = checks(wt, cfg, caps, env)
             ran = checked[1]
-            read_back, bt_usd, problem = back_translate(wt, outdir, targets_of(got, wt), room - usd)
-            usd += bt_usd
+            read_back, bt_usd, problem = back_translate(wt, outdir, targets_of(got, wt), room - t.usd, env)
+            t.usd += bt_usd
             if not checked[0]:
-                hands.append(f"checks failed: {e.entry}, on branch {branch}")
+                t.hands.append(f"checks failed: {e.entry}, on branch {branch}; its pull request is a draft")
             if problem:
-                hands.append(f"read-back: {e.entry}: {problem}")
+                t.hands.append(f"read-back: {e.entry}: {problem}")
             try:
-                outcome, named = pull_request(cfg, wt, outdir, branch, got, checked, read_back, e.private)
+                outcome, named = pull_request(cfg, wt, outdir, branch, sha, got, checked, read_back, e.private, env)
                 if named:  # the line says where, never what
-                    outcome = f"none, kept on local branch {branch}"
-                    hands.append(f"not pushed: a private name in the {', '.join(named)}; session {sid[:8]}, "
-                                 f"its branch is kept local in {cfg['clone']}")
+                    outcome = f"none, {kept_on}"
+                    t.hands.append(f"not pushed: a private name in the {', '.join(named)}; session {sid[:8]}, {kept_on}")
+                else:
+                    landed = checked[0]
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
-                hands.append(f"no pull request: {e.entry}, branch {branch}: {err}")
-                outcome = "no pull request"
-        else:
-            git(wt, "checkout", "-q", "--detach")
-            git(wt, "branch", "-q", "-D", branch)
+                t.hands.append(f"no pull request: {e.entry}, {kept_on}: {err}")
+                outcome = f"none, {kept_on}"
         kept = page(outdir, q.root / e.entry, got)
         found = " ".join(got["found"].split()) + (f" Pull request: {outcome}." if made else "") + (
             f" Page: {kept.name}." if kept else "")
-        record(q, e, usd, found, got.get("done") is True)
-        return usd, outcome, ran, hands
+        # Done only when the session says so and nothing it made is left behind.
+        record(q, e, t, found, got.get("done") is True and landed)
+        return outcome, ran
 
 
-def record(q, e, usd, found, done):
-    pq.main(["ran", q.name, e.entry, f"--usd={usd:.4f}", f"--found={found}", *(["--done"] if done else [])])
+def record(q, e, t, found, done):
+    """The entry's cost and finding on its row (priced-queue ran). When that fails
+    (the entry was renamed or closed meanwhile) the cost stays off it, for the ledger."""
+    try:
+        code = pq.main(["ran", q.name, e.entry, f"--usd={t.usd:.4f}", f"--found={found}", *(["--done"] if done else [])])
+    except SystemExit as x:  # argparse's error: no open entry by that name
+        code = x.code
+    t.recorded = code == 0
+    if not t.recorded:
+        t.hands.append(f"not recorded on {e.entry} (priced-queue ran exited {code}); its ${t.usd:.2f} is kept in the ledger")
 
 
 def rank(q, cfg, caps, left):
@@ -583,14 +764,13 @@ def run(a, now=None):
 def locked(a, q, cfg, caps, share, resets, now):
     run_id = uuid.uuid4().hex[:12]
     names = private_names(q.dir)
+    env = child_env(cfg)
     for log in (pq.NAME, "back-translate"):
         headless_since(log, when.stamp())  # Stop now, before anything is spent, when a cost log cannot be read
-    start, _ = pace.week(resets, now)
-    week_spent, open_ = spend(q.dir, start)
-    day_spent, _ = spend(q.dir, now - pace.DAY)
-    mode, left, why = budget(share, caps, resets, now, week_spent, day_spent)
+    mode, left, why, open_ = allowance(q.dir, share, caps, resets, now)
     head = f"{NAME} {a.queue} {mode}"
-    unfinished = f"; {open_} earlier run{'s' * (open_ != 1)} never ended, counted at {'their' if open_ != 1 else 'its'} whole budget" if open_ else ""
+    unfinished = (f"; {open_} earlier run{'s' * (open_ != 1)} never ended, counted at {'their' if open_ != 1 else 'its'}"
+                  f" whole budget or what {'they' if open_ != 1 else 'it'} logged, the larger") if open_ else ""
     s = pq.standing(q)
     texts = q.entries()
     take, leave = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), left)
@@ -608,54 +788,76 @@ def locked(a, q, cfg, caps, share, resets, now):
         jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "end", "other_usd": 0, "spent_usd": 0, "line": line})
         return 0
     jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "start", "mode": mode, "budget": left})
-    spent, hands, done, prs, refuto, changes = 0.0, [], [], 0, 0, 0
-    rank_usd, said = rank(q, cfg, caps, left)
-    spent, other = spent + rank_usd, rank_usd
-    hands += [said] if said else []
+    r = SimpleNamespace(spent=0.0, other=0.0, rank_usd=0.0, hands=[], done=0, prs=0, refuto=0, changes=0)
+    before = signal.signal(signal.SIGTERM, ended)
+    try:
+        work(a, q, cfg, caps, left, run_id, names, env, r)
+    except Killed as err:
+        r.hands.append(f"stopped: {err}")
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    line = (f"{head}: spent ${r.spent:.2f} of ${left:.2f} on {r.done} entr{'y' if r.done == 1 else 'ies'}"
+            f" (ranking ${r.rank_usd:.2f}); {r.prs} pull request{'s' * (r.prs != 1)}, Refuto ran on {r.refuto}"
+            f" change{'s' * (r.changes != 1)} of {r.changes}{unfinished}")
+    print(line)
+    for h in r.hands:
+        print(f"  {h}")
+    jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "end", "other_usd": round(r.other, 4),
+                                       "spent_usd": round(r.spent, 4), "line": line, "hands": r.hands})
+    return NEEDS_A_HAND if r.hands else 0
+
+
+def work(a, q, cfg, caps, left, run_id, names, env, r):
+    """The ranking, then the entries in order while the budget, the clock and the
+    machine hold. One entry going wrong is counted and the next is tried; a
+    checkout that cannot be made, or the job ended, stops the run."""
+    r.rank_usd, said = rank(q, cfg, caps, left)
+    r.spent = r.other = r.rank_usd
+    r.hands += [said] if said else []
     s = pq.standing(q)
     texts = q.entries()
     entries, _ = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), math.inf)
     clock = time.monotonic() + caps["minutes_per_run"] * 60
     wt = None
     for e in entries:
-        if pace.band(spent, left, 0) == "hard":
+        if pace.band(r.spent, left, 0) == "hard":
             break
-        if spent + e.usd > left + 1e-9:
+        if r.spent + e.usd > left + 1e-9:
             continue  # a cheaper one further down may fit
         if time.monotonic() > clock:
-            hands.append(f"stopped starting entries after {caps['minutes_per_run']:g} minutes")
+            r.hands.append(f"stopped starting entries after {caps['minutes_per_run']:g} minutes")
             break
         why_not = memfloor.refusal()
         if why_not:
-            hands.append(f"stopped starting entries: {why_not}")
+            r.hands.append(f"stopped starting entries: {why_not}")
             break
         e.entry_text = texts[e.entry]
-        e.private = [x for x in (e.entry, Path(e.entry).stem, e.title, pq.title(e.entry, e.entry_text),
-                                 cfg["dir"].rstrip("/"), *names) if x]
+        e.private = private_of(e, cfg, names)
+        cap = min(caps["usd_per_entry"], left - r.spent)
+        t = SimpleNamespace(usd=None, started=False, recorded=False, hands=[], run=run_id, root=q.root)
+        outcome, ran, err = "failed", None, None
         try:
             wt = wt or worktree(Path(os.path.expanduser(cfg["clone"])), a.queue)
-            usd, outcome, ran, more = one(e, q, cfg, caps, wt, left - spent, run_id, len(done) + 1)
-        except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
-            lost = min(caps["usd_per_entry"], left - spent)  # what it spent is unknown: counted at its cap
-            spent, other = spent + lost, other + lost
-            hands.append(f"stopped: {e.entry}: {err}")
+            outcome, ran = one(e, q, cfg, caps, wt, left - r.spent, r.done + 1, env, t)
+        except Exception as x:  # noqa: BLE001 -- whatever it was, the entry's cost is counted and the end row written
+            err = x
+            t.hands.append(f"stopped: {e.entry}: {x}" if isinstance(x, Killed) else
+                           f"failed: {e.entry}: {type(x).__name__}: {' '.join(str(x).split())[-200:]}")
+        usd = t.usd if t.usd is not None else cap if t.started else 0.0  # started and untold: its cap
+        r.spent += usd
+        r.other += 0 if t.recorded else usd
+        r.hands += t.hands
+        if t.started:
+            jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "spent", "entry": e.entry,
+                                               "usd": round(usd, 4), "recorded": t.recorded})
+        if t.started or err is None:
+            r.done += 1
+            r.prs += outcome.startswith("http")
+            if ran is not None:
+                r.changes += 1
+                r.refuto += ran
+        if isinstance(err, Killed) or (err and not t.started):
             break
-        spent += usd
-        hands += more
-        done.append(outcome)
-        prs += outcome.startswith("http")
-        if ran is not None:
-            changes += 1
-            refuto += ran
-    line = (f"{head}: spent ${spent:.2f} of ${left:.2f} on {len(done)} entr{'y' if len(done) == 1 else 'ies'}"
-            f" (ranking ${rank_usd:.2f}); {prs} pull request{'s' * (prs != 1)}, Refuto ran on {refuto} change{'s' * (changes != 1)} of {changes}"
-            f"{unfinished}")
-    print(line)
-    for h in hands:
-        print(f"  {h}")
-    jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "end", "other_usd": round(other, 4),
-                                       "spent_usd": round(spent, 4), "line": line, "hands": hands})
-    return NEEDS_A_HAND if hands else 0
 
 
 def main(argv=None):
