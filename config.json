@@ -88,7 +88,7 @@
   },
   "limits": {
     "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
-    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars"],
+    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns"],
     "orchestrate": {
       "budget_usd": 60,
       "pr_cap": 0,
@@ -164,6 +164,14 @@
       "mem_available_floor_gb": 2,
       "poll_seconds": 1
     },
+    "prose_check": {
+      "source": "bin/prose-check's caps on its one call a text; all pencil. text_chars is how much of a text is read before it is cut, and the cut is said. The web_ ones apply with --web, when the session may search and fetch: its money, and how many turns it gets to do so before it must answer",
+      "usd_per_call": 1,
+      "seconds_per_call": 600,
+      "text_chars": 20000,
+      "web_usd_per_call": 2,
+      "web_turns": 12
+    },
     "dispatch": {
       "source": "lib/memfloor.py dispatch_room() and bin/reap-idle-sessions read these. Pencil, set 2026-12-16 from ~/.local/state/mem-sample/samples.jsonl (3,531 one-minute samples, 12-14 to 12-16): 1-minute load tracked memory pressure (r 0.95 with PSI full avg60), so the gate reads the pressure itself; full avg60 at 15% would have shut 45 of 105 drain minutes on 12-15 where load1 at 0.75/core shut 74. load5 at 3.0/core is a CPU backstop only (estimated load5 over 3.0/core in 13 of those 105 minutes)",
       "mem_available_floor_gb": 2.0,
@@ -188,13 +196,13 @@
   },
   "queues": {
     "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs and the prices. A queue's budget is plan.shares under the same name, a percent of plan.week_usd",
-    "p-np": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue"}
+    "complexity": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue"}
   },
   "plan": {
     "week_usd": 2000,
     "fable_week_usd": 510,
     "resets": "Tuesday 14:00 UTC",
-    "shares": {"p-np": 10},
+    "shares": {"complexity": 10},
     "source": "estimated: /usage on 2026-11-05 showed $947 priced at 47% of the all-models week and Fable's $253 at 50% of its own"
   }
 }

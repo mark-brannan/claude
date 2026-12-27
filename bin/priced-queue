@@ -308,7 +308,8 @@ def main(argv=None):
         p.add_argument("queue")
     cmds["show"].add_argument("--json", action="store_true")
     cmds["rank"].add_argument("--again", action="store_true", help="rank though nothing changed")
-    cmds["rank"].add_argument("--model", default="opus")
+    # The full id: the bare name `opus` follows the newest Opus, and 5.6 refused work of this kind (bin/prose-check, MODEL).
+    cmds["rank"].add_argument("--model", default="claude-opus-5-5")
     cmds["rank"].add_argument("--effort", default="high")
     cmds["ran"].add_argument("entry")
     cmds["ran"].add_argument("--usd", type=dollars, required=True)
