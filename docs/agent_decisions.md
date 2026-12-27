@@ -1766,3 +1766,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t071531z
 - A paced run takes an entry the ranking does not hold in the order priced-queue keeps, priced at limits.paced_run.usd_per_entry, on the queue's unranked model, and its session takes the smallest first step the entry names. Undo: price unranked entries otherwise, or skip them, in bin/paced-run picks() ([#775](https://github.com/mark-brannan/claude/pull/775))
+
+### 20261227t071539z
+- The complexity queue's paced run caps at 50 dollars a run and a day and 10 a session, runs depth entries and the ranking on claude-fable-5-2 and the rest on claude-opus-5-5, and catches up the week's lag on a first run. Undo: edit limits.paced_run and queues.complexity.models in config.json ([#775](https://github.com/mark-brannan/claude/pull/775))
