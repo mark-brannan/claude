@@ -47,8 +47,8 @@
 # `log` reads each argument as facts or as text. An argument that is all
 # `k=v` words is facts, one or several; so are the store's own facts at the
 # start of any other (`'status=done evidence=<link> merged by hand'`). The
-# rest is text, as is all after a `note=`, `why=` or `reason=`: a status=,
-# owner=, parent= or driver= there is written `status:ready`, which no reader
+# rest is text, as is all after a `note=`, `why=` or `reason=`: a fact word
+# (status=, owner=, model=, ...) there is written `status:ready`, which no reader
 # of the log takes for a fact, and stderr says so.
 #
 # Refused at write: a create whose brief carries no link (kanban-lint's L6); a
@@ -116,7 +116,7 @@ FACTS = ("owner", "repo", "parent", "model", "effort", "home", "until", "driver"
 ALL_FACTS = re.compile(r"\s*(?:(?!(?:note|why|reason)=)[\w.-]+=\S*(?:\s+|$))*")
 LEADING = re.compile(rf"\s*(?:(?:status|evidence|handoff|{'|'.join(FACTS)})=\S*(?:\s+|$))*")
 # A fact word in text, behind any opening quote or bracket; not a URL's `?status=`.
-IN_TEXT = re.compile(r"(?<![^\s\"'`(\[{<,;:])(status|owner|parent|driver)=")
+IN_TEXT = re.compile(r"(?<![^\s\"'`(\[{<,;:])(status|evidence|handoff|owner|repo|parent|model|effort|home|until|driver)=")
 # The pen transitions; every self-transition is allowed too.
 ALLOWED = {
     ("open", "ready"), ("ready", "claimed"), ("claimed", "blocked"),
@@ -1025,7 +1025,7 @@ def main(argv):
             die("a log line is one line")
         line = " ".join(map(text_kept, args))
         if line != " ".join(args):
-            sys.stderr.write("work-item: a status=, owner=, parent= or driver= inside text is logged as text, "
+            sys.stderr.write("work-item: a fact word (status=, owner=, model=, ...) inside text is logged as text, "
                              "with a colon; to set one, pass it as its own argument\n")
         sid = me()
         to = ""

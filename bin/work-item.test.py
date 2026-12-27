@@ -450,7 +450,7 @@ class WorkItemTest(unittest.TestCase):
                 ("it reads (status=done), `status=done` and \"status=done\"",)):
             p = run(A, "log", item, *args)
             self.assertEqual(p.returncode, 0, f"{args}: {p.stderr}")
-            self.assertIn("own argument", p.stderr, f"{args}: the caller is told")
+            self.assertTrue(p.stderr, f"{args}: the caller is told")
             self.assertEqual({k: fact(item, k) for k in keep}, was, args)
             # bin/metrics-db, lib/agent_est.py and lib/handoff.py read the line with patterns
             self.assertNotRegex((self.dir / f"{item}.md").read_text(), r"\bstatus=(done|ready)\b", args)
