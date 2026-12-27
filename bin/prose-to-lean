@@ -1,0 +1,561 @@
+#!/usr/bin/env python3
+# prose-to-lean -- state one prose statement in Lean, then check that the Lean
+# says what the prose says.
+#
+#   prose-to-lean -C <dir> --module <Lib.Name> <prose file>
+#                 [--terms <glossary.md> --term <heading>...]
+#                 [--branch <name> [--pr]] [--body <file>]
+#                 [--model <m>] [--effort <e>]
+#
+# <dir> is a Lean 4 project that `lake build` has built. The prose is a
+# conjecture, a seed, or one theorem of a paper: mathematics only, since it is
+# quoted in the PR body and in nothing else. The new module goes in
+# <dir>/<Lib>/<Name>.lean and must not exist yet.
+#
+# The loop, a version at a time:
+#   write    a fresh session with no tools (lib/prose_to_lean.md, "Write")
+#            writes the module: one theorem, the proof `sorry` unless it is
+#            easy. It is handed the prose, the glossary entries --term names
+#            (only those, read by heading), and the project's toolchain and
+#            packages.
+#   build    the module is screened (one theorem, no axiom, nothing that runs
+#            code at build time), put in the project and `lake build` run. A
+#            failure goes back to the writer, at most limits.prose_to_lean
+#            .build_fixes times a version; then the run ends, nothing kept.
+#   refuto   Refuto's mechanical search on the theorem, run beside the next
+#            step. A refutation is a mismatch: an exit 1 whose report names a
+#            finding. A crash exits 1 too, and is said as "could not run".
+#   reread   bin/back-translate reads the Lean: its first reader never sees the
+#            prose or a comment, and writes what the Lean says.
+#   compare  a fresh session ("Compare") holds those words against the prose.
+#            "different" is a mismatch.
+# A mismatch goes back to the writer, at most limits.prose_to_lean.repairs
+# times; then the last version lands flagged. A statement resting on `sorry`
+# lands marked: a comment at the end of its file says so, and so does the
+# project's known-sorries.txt where there is one.
+#
+# Landing: the module, an import of it in <Lib>.lean, its theorem in
+# comparator.json's theorem_names where that file exists, a known-sorries.txt
+# line where it rests on sorry, and the readings back-translate keeps in
+# <dir>/back-translation/. Markdown for a PR body goes to stdout and to --body.
+# --branch makes that branch and commits exactly those files; --pr then pushes
+# it and opens the PR. A run that lands nothing puts every file back as it was.
+#
+# A refusal ends the run as back-translate's does: never reworded, never
+# retried, its request id printed and logged, every file put back.
+#
+# Caps: config.json limits.prose_to_lean, and limits.back_translate for the
+# readings. Cost: a row a call in the state folder's
+# metrics/headless-runs/prose-to-lean.jsonl (back-translate.jsonl for readings).
+#
+# Exit 0 landed, the same or flagged; 1 nothing landed; 2 usage; 3 a refusal.
+# BACK_TRANSLATE_CLAUDE names the claude binary, PROSE_TO_LEAN_REFUTO the
+# Refuto command as a JSON list and PROSE_TO_LEAN_GH the gh binary (tests).
+# Deps: claude, lake, uv (for Refuto), git and gh for --branch and --pr.
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+_spec = importlib.util.spec_from_loader("back_translate", importlib.machinery.SourceFileLoader("back_translate", str(HERE / "back-translate")))
+bt = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bt)
+config = bt.config
+
+NAME = "prose-to-lean"
+LIMITS = "limits.prose_to_lean"
+LIB = HERE.parent / "lib"
+STANDARD = {"propext", "Classical.choice", "Quot.sound"}
+REFUTO = ["uvx", "--python", "3.14", "refuto@0.1.0"]
+THEOREM = re.compile(r"^\W*THEOREM\W+([^\s`]+)\W*$", re.M)
+BLOCK = re.compile(r"^(`{3,})lean[ \t]*\n(.*?)^\1[ \t]*$", re.M | re.S)
+VERDICT = re.compile(r"^\W*VERDICT\W+(same|different)\W*$", re.M | re.I)
+DIFF = re.compile(r"^\W*DIFF\W*:\s*(.+)$", re.M)
+# Commands that run code or change the language while the file builds.
+RUNS = re.compile(r"^\s*#|\b(?:run_cmd|run_elab|run_meta|run_tac|elab|elab_rules|macro|macro_rules|syntax|declare_syntax_cat"
+                  r"|initialize|builtin_initialize|unsafe|implemented_by|extern|native_decide)\b", re.M)
+DECL = re.compile(r"^[ \t]*(?:@\[[^\]]*\][ \t]*)?(?:(?:private|protected|noncomputable)[ \t]+)*(theorem|lemma|axiom|example)\b", re.M)
+
+
+class Fault(Exception):
+    """A version the writer must fix before it counts: the text says what is wrong."""
+
+
+class Stop(Exception):
+    """The run ends with nothing landed; the text says why."""
+
+
+# ------------------------------------------------------------------ the project
+def lakefile_name(root):
+    f = root / "lakefile.toml"
+    m = re.search(r'^name\s*=\s*"([^"]+)"', f.read_text(encoding="utf-8"), re.M) if f.exists() else None
+    return m[1] if m else root.name
+
+
+def facts(root, module):
+    """What the writer is told of the project."""
+    toolchain = (root / "lean-toolchain").read_text(encoding="utf-8").strip() if (root / "lean-toolchain").exists() else "(unknown)"
+    try:
+        packages = [p["name"] for p in json.loads((root / "lake-manifest.json").read_text(encoding="utf-8"))["packages"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        packages = []
+    head = root / (bt.parts(module)[0] + ".lean")
+    opening = head.read_text(encoding="utf-8")[:3000] if head.exists() else "(none)"
+    return (f"# Where it goes\nThe module `{module}`, in the file `{relpath(module)}`. Put everything in `namespace {module}`.\n"
+            f"Lean toolchain: {toolchain}. Packages it may import: {', '.join(packages) or 'none, only Lean itself'}.\n\n"
+            f"# The library's opening file, for its style\n{opening}")
+
+
+def relpath(module):
+    return "/".join(bt.parts(module)) + ".lean"
+
+
+def entries(path, wanted):
+    """(the glossary entries whose `###` heading names one of wanted, the ones with none).
+    A heading names a term when the term is the heading or one of its comma-separated parts."""
+    text = path.read_text(encoding="utf-8")
+    found, left = [], list(wanted)
+    for m in re.finditer(r"^### ([^\n]+)\n(.*?)(?=^#{1,3} |\Z)", text, re.M | re.S):
+        names = {n.strip(" `").lower() for n in [m[1], *re.sub(r"\(.*?\)", "", m[1]).split(",")]}
+        hit = [w for w in left if w.strip(" `").lower() in names]
+        if hit:
+            found.append(f"### {m[1]}\n{m[2].strip()}")
+            left = [w for w in left if w not in hit]
+    return found, left
+
+
+# ------------------------------------------------------------- what is written
+def written(reply):
+    """(theorem name, the Lean file) from the writer's reply."""
+    name, blocks = THEOREM.search(reply), BLOCK.findall(reply)
+    if not name or not blocks:
+        raise Fault("Your reply had no THEOREM line or no ````lean block. Reply with exactly those two.")
+    return name[1], blocks[-1][1].rstrip() + "\n"
+
+
+def screened(code, theorem, module):
+    said, bare = [], bt.uncommented(code)
+    decls = DECL.findall(bare)
+    if decls.count("theorem") + decls.count("lemma") != 1:
+        said.append(f"The file has {decls.count('theorem') + decls.count('lemma')} theorems or lemmas; it must have exactly one.")
+    said += [f"The file declares an `{k}`; it may not." for k in sorted({"axiom", "example"} & set(decls))]
+    said += [f"The file has `{m}`, which runs code or changes the language while it builds; take it out."
+             for m in sorted({m.group().strip() for m in RUNS.finditer(bare)})]
+    if not theorem.startswith(module + "."):
+        said.append(f"THEOREM names `{theorem}`; it must be in `namespace {module}`.")
+    if said:
+        raise Fault("\n".join(said))
+
+
+class Change:
+    """Every file the run writes, with what it held before, so a run that lands
+    nothing can put each one back."""
+
+    def __init__(self, root):
+        self.root, self.before, self.dirs = root, {}, []
+
+    def write(self, path, text):
+        if path not in self.before:
+            self.before[path] = path.read_bytes() if path.exists() else None
+        missing = [d for d in [path.parent, *path.parent.parents] if not d.exists()]
+        self.dirs += [d for d in reversed(missing) if d not in self.dirs]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def note(self, path):
+        """A file another tool may write (back-translate's readings)."""
+        if path not in self.before:
+            self.before[path] = path.read_bytes() if path.exists() else None
+            self.dirs += [d for d in reversed([path.parent, *path.parent.parents]) if not d.exists() and d not in self.dirs]
+
+    def paths(self):
+        return [p for p in self.before if p.exists()]
+
+    def undo(self):
+        for path, was in self.before.items():
+            if was is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.write_bytes(was)
+        for d in reversed(self.dirs):
+            if d.exists() and not any(d.iterdir()):
+                d.rmdir()
+
+
+def place(change, root, module, code, theorem, sorry=False, mark=""):
+    """The module and every file that names it, as the project keeps them."""
+    change.write(root / relpath(module), code + (f"\n{mark}\n" if mark else ""))
+    head = root / (bt.parts(module)[0] + ".lean")
+    if head.exists():
+        text = change.before.get(head)
+        text = text.decode("utf-8") if text is not None else head.read_text(encoding="utf-8")
+        line = f"import {bt.quoted(module)}"
+        if line not in text.splitlines():
+            imports = [m.end() for m in re.finditer(r"^import .*$", text, re.M)]
+            at = imports[-1] + 1 if imports else 0
+            text = text[:at] + line + "\n" + text[at:]
+        change.write(head, text)
+    comparator = root / "comparator.json"
+    if comparator.exists():
+        was = change.before.get(comparator)
+        text = was.decode("utf-8") if was is not None else comparator.read_text(encoding="utf-8")
+        m = re.search(r'("theorem_names"\s*:\s*)(\[[^\]]*\])', text)
+        if m:
+            names = [n for n in json.loads(m[2]) if n != theorem] + [theorem]
+            change.write(comparator, text[:m.start(2)] + json.dumps(names) + text[m.end(2):])
+    known = next((d / "known-sorries.txt" for d in [root, *root.parents] if (d / "known-sorries.txt").exists()), None)
+    if known:
+        was = change.before.get(known)
+        text = was.decode("utf-8") if was is not None else known.read_text(encoding="utf-8")
+        if sorry:
+            text = text + ("" if text.endswith("\n") or not text else "\n") + f"{lakefile_name(root)} {theorem}\n"
+        change.write(known, text)
+
+
+def mark(theorem, sorry, flagged, repairs):
+    said = []
+    if sorry:
+        said.append(f"`{theorem}` is stated, not proved: its proof is `sorry`.")
+    if flagged:
+        said.append(f"FLAGGED: after {repairs} repairs, a reader who saw only this Lean still read a claim "
+                    "different from the prose it was written from. The pull request that added it says how.")
+    return "/- prose-to-lean: " + "\n   ".join(said) + " -/" if said else ""
+
+
+# ------------------------------------------------------------------ the checks
+def build(root):
+    p = bt.lake(root, "build", seconds=config.get(LIMITS)["build_seconds"])
+    out = p.stdout + p.stderr
+    return p.returncode == 0, out
+
+
+def errors(out):
+    """Lake's errors, for the writer: each error line and what follows it."""
+    keep, on = [], False
+    for ln in out.splitlines():
+        if ln.startswith("error:"):
+            on = True
+        elif re.match(r"^(warning|info|✔|⚠|✖|Build completed|Some required)", ln):
+            on = False
+        if on:
+            keep.append(ln)
+    return "\n".join(keep)[-6000:] or out[-3000:]
+
+
+def refuto_start(root, module, theorem):
+    cmd = json.loads(os.environ["PROSE_TO_LEAN_REFUTO"]) if os.environ.get("PROSE_TO_LEAN_REFUTO") else REFUTO
+    lim = config.get(LIMITS)
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / NAME
+    (cache / "runs").mkdir(parents=True, exist_ok=True)
+    # Refuto wants a run folder that does not exist yet: one inside a fresh one.
+    record = Path(tempfile.mkdtemp(prefix=f"{bt.parts(theorem)[-1]}-{time.strftime('%Y%m%dT%H%M%S')}-", dir=cache / "runs")) / "run"
+    out = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
+    try:
+        # A session of its own, so a stop reaches uv, Refuto and its sandboxes alike.
+        p = subprocess.Popen([*cmd, "test", str(root), "--target", f"{module}:{theorem}", "--run-dir", str(record),
+                              "--jobs", str(lim["refuto_jobs"]), "-t", f"{lim['refuto_search_seconds']}s"],
+                             stdout=out, stderr=subprocess.STDOUT, text=True, cwd=root, start_new_session=True,
+                             env={**os.environ, "REFUTO_STAGE0_RUNTIME": "bwrap", "REFUTO_STAGE0_WORK": str(cache / "refuto")})
+    except OSError as e:
+        out.close()
+        return {"code": None, "refuted": False, "said": "could not start", "text": str(e)}
+    return {"p": p, "out": out, "record": record, "started": time.monotonic()}
+
+
+def refuto_end(r, kill=False):
+    """{code, refuted, said, text}: Refuto's exit, whether it refuted the
+    statement, that in words, and the end of what it printed. Exit 1 is a
+    refutation only when its report names a finding: a crash exits 1 too."""
+    if "p" not in r:
+        return r
+    p, out = r["p"], r["out"]
+    try:
+        if kill:
+            os.killpg(p.pid, 9)
+        left = config.get(LIMITS)["refuto_wall_seconds"] - (time.monotonic() - r["started"])
+        p.wait(timeout=max(left, 1))
+        code = p.returncode
+    except subprocess.TimeoutExpired:
+        os.killpg(p.pid, 9)
+        p.wait()
+        code = None
+    except ProcessLookupError:
+        p.wait()
+        code = p.returncode
+    out.seek(0)
+    lines = [ln.rstrip() for ln in out.read().splitlines() if ln.strip()]
+    out.close()
+    try:
+        found = sum(json.loads((r["record"] / "report.json").read_text(encoding="utf-8"))["counts"]["findings"].values())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        found = 0
+    refuted = code == 1 and found > 0
+    said = ("stopped at its time cap" if code is None else "REFUTED" if refuted else "nothing refuted" if code == 0
+            else "incomplete" if code == 3 else "could not run")
+    return {"code": code, "refuted": refuted, "said": said, "text": "\n".join(lines[-15:])}
+
+
+def compare(prose, words, a):
+    reply, usd = bt.ask(prompt("Compare"), f"# The original\n{prose}\n\n# The reader's words\n{words}", a.asker,
+                        a.module, name=NAME, limits=LIMITS)
+    verdict = VERDICT.findall(reply)
+    diffs = DIFF.findall(reply)
+    body = DIFF.sub("", VERDICT.sub("", reply)).strip()
+    return {"same": bool(verdict) and verdict[-1].lower() == "same", "said": verdict[-1].lower() if verdict else "no verdict",
+            "diffs": diffs, "prose": body, "usd": usd}
+
+
+def prompt(part):
+    text = (LIB / "prose_to_lean.md").read_text(encoding="utf-8")
+    return re.split(r"^# (?:Write|Compare)\n", text, flags=re.M)[{"Write": 1, "Compare": 2}[part]].strip()
+
+
+# -------------------------------------------------------------------- the loop
+def attempt(told, change, a, log):
+    """One version that builds: (theorem, code, what Lean says), after at most
+    build_fixes fixes. Stop when none builds."""
+    fixes = config.get(LIMITS)["build_fixes"]
+    request = told
+    for n in range(fixes + 1):
+        reply, usd = bt.ask(prompt("Write"), request, a.asker, a.module, name=NAME, limits=LIMITS)
+        log["usd"] += usd
+        code = reply
+        try:
+            theorem, code = written(reply)
+            screened(code, theorem, a.module)
+            place(change, a.root, a.module, code, theorem)
+            ok, out = build(a.root)
+            if not ok:
+                raise Fault("Lean's errors:\n" + errors(out))
+            try:
+                got = bt.read_lean(str(a.root), a.module, theorem)
+            except bt.Unread as e:
+                raise Fault(str(e)) from e
+            odd = sorted(set(got["axioms"]) - STANDARD - {"sorryAx"})
+            if odd:
+                raise Fault(f"`{theorem}` rests on {', '.join(odd)}: no axiom beyond Lean's three standard ones.")
+            if got["hole_in_meaning"]:
+                raise Fault("A definition the theorem rests on contains `sorry`: its meaning is not written. Write it out.")
+            log["builds"].append({"fixes": n})
+            return theorem, code, got
+        except Fault as f:
+            log["faults"].append(str(f))
+            request = f"{told}\n\n# Your last version\n{bt.fence(code)}\n\n# What went wrong\n{f}"
+    raise Stop(f"no version built after {fixes} fixes. The last fault:\n\n{log['faults'][-1]}\n\nThe last version:\n\n{bt.fence(code)}")
+
+
+def run(a, prose, glossary, change):
+    """The loop; returns the record of what landed."""
+    told = f"# The prose to state\n{prose}\n\n{facts(a.root, a.module)}"
+    if glossary:
+        told += "\n\n# Glossary entries for terms it uses\n" + "\n\n".join(glossary)
+    log = {"usd": 0.0, "builds": [], "faults": [], "versions": []}
+    keep = a.root / "back-translation"
+    request, repairs = told, config.get(LIMITS)["repairs"]
+    while True:
+        theorem, code, got = attempt(request, change, a, log)
+        target = f"{a.module}:{theorem}"
+        change.note(bt.kept(keep, theorem))
+        refuto = refuto_start(a.root, a.module, theorem)
+        try:
+            got, rows, sha, stored = bt.translate(str(a.root), target, prose, keep, a.asker)
+            log["usd"] += 0 if stored else rows[-1]["usd"]
+            same = compare(prose, rows[-1]["words"], a)
+            log["usd"] += same["usd"]
+        except BaseException:
+            refuto_end(refuto, kill=True)
+            raise
+        found = refuto_end(refuto)
+        sorry = "sorryAx" in got["axioms"]
+        version = {"theorem": theorem, "code": code, "got": got, "rows": rows, "sha": sha, "stored": stored,
+                   "compare": same, "refuto": found, "sorry": sorry}
+        log["versions"].append(version)
+        wrong = []
+        if found["refuted"]:
+            wrong.append(f"Refuto refuted it mechanically:\n{found['text']}")
+        if not same["same"]:
+            wrong.append("A reader who saw only your Lean read it as:\n" + rows[-1]["words"]
+                         + "\n\nHeld against the prose, the differences:\n" + ("\n".join(f"- {d}" for d in same["diffs"]) or same["prose"]))
+        flags = [f"- {f['kind']}: {f['why']}" for f in rows[-1]["flags"]]
+        if wrong and flags:
+            wrong.append("A second reader, who saw the prose too, raised:\n" + "\n".join(flags))
+        if not wrong or len(log["versions"]) > repairs:
+            version["flagged"] = bool(wrong)
+            break
+        request = f"{told}\n\n# Your last version\n{bt.fence(code)}\n\n# What went wrong\n" + "\n\n".join(wrong)
+    used = len(log["versions"]) - 1
+    note = mark(theorem, sorry, version["flagged"], used)
+    place(change, a.root, a.module, code, theorem, sorry, note)
+    if note:
+        ok, out = build(a.root)
+        if not ok:
+            raise Stop("the landed version no longer built once marked:\n" + errors(out))
+    log.update(landed=version, repairs=used)
+    return log
+
+
+# --------------------------------------------------------------- what is printed
+def body(a, prose, glossary_named, missing, log):
+    v = log["landed"]
+    name = bt.code(v["theorem"])
+    proof = "not proved yet (`sorry`)" if v["sorry"] else "proved"
+    if v["flagged"]:
+        first = (f"🤖 Nothing needed: {name} lands flagged. It is stated in Lean from the prose below, {proof}, and after "
+                 f"{log['repairs']} repairs a reader who saw only the Lean still reads a different claim.")
+    else:
+        first = (f"🤖 Nothing needed: {name} is stated in Lean from the prose below, {proof}. A reader who saw only the Lean "
+                 "read it back as the same claim.")
+    rows = [("build", f"ok, {proof}"),
+            ("Refuto", f"{v['refuto']['said']}, {config.get(LIMITS)['refuto_search_seconds']} s a search"),
+            ("back-translation", "the same claim" if v["compare"]["same"] else f"{v['compare']['said']}: FLAGGED"),
+            ("repairs", f"{log['repairs']} of {config.get(LIMITS)['repairs']}")]
+    out = [first, "\n".join("> " + bt.plain(ln) for ln in prose.splitlines()), bt.fence(v["got"]["target"]["signature"]),
+           "| Check | Result |\n| -- | -- |\n" + "\n".join(f"| {k} | {bt.quote(r)} |" for k, r in rows)]
+    if v["compare"]["diffs"]:
+        out.append("**Where the readings differ.**\n\n" + "\n".join(f"- {bt.quote(d)}" for d in v["compare"]["diffs"]))
+    agents = ["<details><summary>For agents</summary>", "## The reading",
+              "#" + bt.section(v["got"], v["rows"], v["sha"], v["stored"]),
+              "## The comparison", bt.plain(v["compare"]["prose"]) or "(no words beside the verdict)",
+              "## Refuto", bt.fence(v["refuto"]["text"]).replace("lean", "text", 1) if v["refuto"]["text"] else "(nothing printed)"]
+    if log["versions"][:-1]:
+        agents.append("## Earlier versions")
+        for i, old in enumerate(log["versions"][:-1], 1):
+            agents += [f"### Version {i}: {'the same claim' if old['compare']['same'] else 'a different claim'}, "
+                       f"Refuto {old['refuto']['said']}", bt.fence(old["got"]["target"]["signature"]),
+                       "\n".join(f"- {bt.quote(d)}" for d in old["compare"]["diffs"]) or bt.plain(old["compare"]["prose"])]
+    if log["faults"]:
+        agents += ["## Build faults the writer fixed", "\n".join(f"- {bt.quote(f)}" for f in log["faults"])]
+    agents.append("## Glossary entries handed to the writer")
+    agents.append(", ".join(map(bt.code, glossary_named)) or "none")
+    if missing:
+        agents.append("No entry for: " + ", ".join(map(bt.code, missing)))
+    agents.append("</details>")
+    out.append("\n\n".join(agents))
+    out.append(f"🤖 {a.model} · {a.effort} · ${log['usd']:.2f}")
+    return "\n\n".join(out) + "\n"
+
+
+# --------------------------------------------------------------------- landing
+def git(top, *args):
+    p = subprocess.run(["git", "-C", str(top), *args], capture_output=True, text=True)
+    if p.returncode:
+        raise Stop(f"git {' '.join(args)}: {(p.stderr or p.stdout).strip()}")
+    return p.stdout.strip()
+
+
+def preflight_git(root, branch):
+    top = Path(git(root, "rev-parse", "--show-toplevel"))
+    if subprocess.run(["git", "-C", str(top), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
+                      capture_output=True).returncode == 0:
+        raise Stop(f"branch {branch} exists already")
+    return top
+
+
+def commit(top, branch, paths, title, message, text, pr):
+    git(top, "switch", "-c", branch)
+    git(top, "add", "--", *map(str, paths))
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt") as m:
+        m.write(f"{title}\n\n{message}\n")
+        m.flush()
+        git(top, "commit", "-q", "-F", m.name)
+        if not pr:
+            return ""
+        git(top, "push", "-q", "-u", "origin", branch)
+        m.seek(0)
+        m.truncate()
+        m.write(text)
+        m.flush()
+        p = subprocess.run([os.environ.get("PROSE_TO_LEAN_GH", "gh"), "pr", "create", "--head", branch, "--title", title,
+                            "--body-file", m.name], cwd=top, capture_output=True, text=True)
+    if p.returncode:
+        raise Stop(f"gh pr create: {(p.stderr or p.stdout).strip()} (the branch is pushed)")
+    return p.stdout.strip()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="State a prose statement in Lean and check that the Lean says it.")
+    ap.add_argument("prose", type=Path, help="a file with the statement in prose")
+    ap.add_argument("-C", dest="root", default=".", help="the folder with the lakefile")
+    ap.add_argument("--module", required=True, help="the new module, e.g. Complexity.Pigeonhole")
+    ap.add_argument("--terms", type=Path, help="a glossary: one `### heading` entry a term")
+    ap.add_argument("--term", action="append", default=[], help="a term whose entry the writer is handed; repeatable")
+    ap.add_argument("--branch", help="make this branch and commit what landed")
+    ap.add_argument("--pr", action="store_true", help="with --branch: push it and open the PR")
+    ap.add_argument("--body", type=Path, help="write the PR body here too")
+    # The full id: the bare name `opus` follows the newest Opus, and 5.6 refused work of this kind (bin/prose-check, MODEL).
+    ap.add_argument("--model", default="claude-opus-5-5")
+    ap.add_argument("--effort", default="high")
+    a = ap.parse_args(argv)
+    a.root = Path(os.path.realpath(a.root))
+    a.asker = argparse.Namespace(model=a.model, effort=a.effort, root=str(a.root), again=False)  # as back-translate's calls take it
+    if not any((a.root / f).is_file() for f in ("lakefile.toml", "lakefile.lean")):
+        ap.error(f"no lakefile in {a.root}")
+    if a.model in ("opus", "sonnet", "haiku", "fable", "best", "default"):
+        ap.error(f"--model {a.model} is an alias that moves; name the model by its full id")
+    if len(bt.parts(a.module)) < 2 or not all(re.fullmatch(r"[^\W\d][\w']*", p) for p in bt.parts(a.module)):
+        ap.error(f"--module is Lib.Name, plain identifiers, not {a.module}")
+    if (a.root / relpath(a.module)).exists():
+        ap.error(f"{relpath(a.module)} exists already")
+    if a.term and not a.terms:
+        ap.error("--term needs --terms")
+    if a.pr and not a.branch:
+        ap.error("--pr needs --branch")
+    try:
+        prose = a.prose.read_text(encoding="utf-8").strip()
+        glossary, missing = entries(a.terms, a.term) if a.terms else ([], [])
+    except OSError as e:
+        ap.error(str(e))
+    if not prose:
+        ap.error(f"{a.prose} is empty")
+    change = Change(a.root)
+    try:
+        top = preflight_git(a.root, a.branch) if a.branch else None
+        built = bt.lake(a.root, "build", "--no-build")
+        if built.returncode:
+            raise Stop("the project is not built as it stands; run `lake build` first")
+        log = run(a, prose, glossary, change)
+    except bt.Refused as e:
+        change.undo()
+        print(f"## Stopped: the API refused\n\nThe safety classifier stopped a call (category {e.row['category']}, "
+              f"request `{e.row['request_id']}`). It was not asked again, and every file is as it was.")
+        print(f"{NAME}: refused, {e.row['category']}, {e.row['request_id']}: the run ends here", file=sys.stderr)
+        return 3
+    except (Stop, bt.Unread) as e:
+        change.undo()
+        print(f"## Nothing landed\n\nEvery file is as it was. {e}")
+        print(f"{NAME}: nothing landed, every file is as it was", file=sys.stderr)
+        return 1
+    except BaseException:
+        change.undo()
+        raise
+    named = [h.splitlines()[0][4:] for h in glossary]
+    text = body(a, prose, named, missing, log)
+    print(text, end="")
+    if a.body:
+        a.body.write_text(text, encoding="utf-8")
+    if a.branch:
+        short = bt.parts(log["landed"]["theorem"])[-1]
+        title = f"statements: {short}, stated from prose" + (" (flagged)" if log["landed"]["flagged"] else "")
+        try:
+            url = commit(top, a.branch, change.paths(), title, text.split("\n\n")[0], text, a.pr)
+        except Stop as e:
+            print(f"{NAME}: landed in the working tree, but {e}", file=sys.stderr)
+            return 1
+        print(f"{NAME}: committed on {a.branch}" + (f", {url}" if url else ""), file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except config.ConfigError as e:
+        sys.exit(f"{NAME}: {e}")

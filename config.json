@@ -88,7 +88,7 @@
   },
   "limits": {
     "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
-    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns"],
+    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns", "prose_to_lean.usd_per_call", "prose_to_lean.seconds_per_call", "prose_to_lean.build_fixes", "prose_to_lean.repairs", "prose_to_lean.build_seconds", "prose_to_lean.refuto_search_seconds", "prose_to_lean.refuto_wall_seconds", "prose_to_lean.refuto_jobs"],
     "orchestrate": {
       "budget_usd": 60,
       "pr_cap": 0,
@@ -156,6 +156,17 @@
       "usd_per_call": 1,
       "seconds_per_call": 600,
       "file_chars": 40000
+    },
+    "prose_to_lean": {
+      "source": "bin/prose-to-lean's caps, all pencil: money and clock for each call it makes itself (the writer, the comparison; back-translate's readings keep their own), how many times the writer may fix a version that does not build, how many repairs a mismatch gets before the statement lands flagged, the clock for a lake build, and Refuto's time a search, its time in all, and its cores",
+      "usd_per_call": 1,
+      "seconds_per_call": 600,
+      "build_fixes": 3,
+      "repairs": 2,
+      "build_seconds": 1200,
+      "refuto_search_seconds": 60,
+      "refuto_wall_seconds": 1200,
+      "refuto_jobs": 4
     },
     "prose_check": {
       "source": "bin/prose-check's caps on its one call a text; all pencil. text_chars is how much of a text is read before it is cut, and the cut is said. The web_ ones apply with --web, when the session may search and fetch: its money, and how many turns it gets to do so before it must answer",

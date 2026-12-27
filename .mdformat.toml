@@ -17,6 +17,7 @@ exclude = [
   "lib/pr_judge.md",
   "lib/priced_queue.md",
   "lib/prose_check.md",
+  "lib/prose_to_lean.md",
   "skills/curia/template.md",
 ]
 

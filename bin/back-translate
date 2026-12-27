@@ -214,10 +214,11 @@ def refusal(e):
             "model": str(m.get("model") or e.get("original_model") or e.get("originalModel") or "")}
 
 
-def ask(system, text, a, target):
+def ask(system, text, a, target, name=NAME, limits="limits.back_translate"):
     """(the reply, its cost) from a fresh session with no tools. Refused at the
-    first sign of a refusal, with the session stopped; Unread for anything else."""
-    lim, session = config.get("limits.back_translate"), str(uuid.uuid4())
+    first sign of a refusal, with the session stopped; Unread for anything else.
+    name and limits let another tool (bin/prose-to-lean) log and cap its own calls."""
+    lim, session = config.get(limits), str(uuid.uuid4())
     cmd = [os.environ.get("BACK_TRANSLATE_CLAUDE", "claude"), "-p", "--session-id", session, "--setting-sources", "",
            "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1", "--model", a.model, "--effort", a.effort,
            "--max-budget-usd", str(lim["usd_per_call"]), "--output-format", "stream-json",
@@ -254,18 +255,18 @@ def ask(system, text, a, target):
             p.wait()
         err.seek(0)
         tail = " ".join(err.read().split())[-200:]
-    row = {"ts": when.stamp(), "what": NAME, "model": ",".join(end.get("modelUsage") or [a.model]),
+    row = {"ts": when.stamp(), "what": name, "model": ",".join(end.get("modelUsage") or [a.model]),
            "total_cost_usd": end.get("total_cost_usd"), "usage": end.get("usage"), "duration_ms": end.get("duration_ms"),
            "outcome": "refusal" if seen else end.get("subtype") or ("timeout" if timed_out else f"exit {p.returncode}"), "target": target}
     if seen:
         seen = {**seen, "request_id": request or "unknown", "model": seen["model"] or a.model}
         row.update(request_id=seen["request_id"], category=seen["category"])
-    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{NAME}.jsonl", row)
+    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{name}.jsonl", row)
     if seen:
         # These sessions run no hooks and leave no transcript, so hooks/refusal-log.py never sees them.
         refusals.record(state.state_dir(), session, [{
             "ts": row["ts"], **seen, "fallback_model": "", "branch": "", "cwd": a.root, "cut_off": "reply",
-            "cost_usd": row["total_cost_usd"], "agent_id": "", "mode": "headless", "title": f"{NAME} {target}", "item": ""}])
+            "cost_usd": row["total_cost_usd"], "agent_id": "", "mode": "headless", "title": f"{name} {target}", "item": ""}])
         raise Refused(seen)
     reply = str(end.get("result") or "").strip()
     if end.get("is_error") or not reply:
@@ -373,6 +374,26 @@ def section(got, rows, sha, stored):
     return "\n\n".join(out)
 
 
+def kept(keep, name):
+    """The file in keep that holds a declaration's readings."""
+    return keep / (re.sub(r"[^\w.'-]", "_", ".".join(parts(name))) + ".jsonl")
+
+
+def translate(root, target, claim, keep, a):
+    """One target's (what Lean says, its rows, the sha, whether the last row is
+    stored): a new reading, kept in keep, unless nothing changed and not a.again."""
+    module, _, name = target.partition(":")
+    file = kept(keep, name)
+    got = read_lean(root, module, name)
+    sha = hashlib.sha256("\n".join([handed(got, False), heading(got["target"]), claim]).encode()).hexdigest()[:16]
+    rows = [r for r in jsonl.read(file) if r["target"] == target] if file.exists() else []
+    stored = not (a.again or not rows or rows[-1]["sha"] != sha)
+    if not stored:
+        rows.append(reading(got, target, claim, rows, sha, a))
+        jsonl.append(str(file), rows[-1])
+    return got, rows, sha, stored
+
+
 def stopped(r, target, left):
     unread = ", ".join(map(code, [target, *left]))
     return (f"## Stopped: the API refused\n\nThe safety classifier stopped the reading of {code(target)} (category {r['category']}, "
@@ -404,17 +425,9 @@ def main(argv=None):
         ap.error(str(e))
     keep, missed = a.keep or Path(root) / "back-translation", 0
     for i, target in enumerate(a.targets):
-        module, _, name = target.partition(":")
-        file = keep / (re.sub(r"[^\w.'-]", "_", ".".join(parts(name))) + ".jsonl")
+        name = target.partition(":")[2]
         try:
-            got = read_lean(root, module, name)
-            sha = hashlib.sha256("\n".join([handed(got, False), heading(got["target"]), claim]).encode()).hexdigest()[:16]
-            rows = [r for r in jsonl.read(file) if r["target"] == target] if file.exists() else []
-            stored = not (a.again or not rows or rows[-1]["sha"] != sha)
-            if not stored:
-                rows.append(reading(got, target, claim, rows, sha, a))
-                jsonl.append(str(file), rows[-1])
-            print(section(got, rows, sha, stored) + "\n", flush=True)
+            print(section(*translate(root, target, claim, keep, a)) + "\n", flush=True)
         except Refused as e:
             print(stopped(e.row, target, a.targets[i + 1:]), flush=True)
             print(f"{NAME}: refused, {e.row['category']}, {e.row['request_id']}: the run ends here", file=sys.stderr)
