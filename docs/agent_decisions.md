@@ -1844,3 +1844,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t222155z
 - curia: a sitting's one home is the state clone's folder, never a worktree's copy of it Undo: revert the PR ([#795](https://github.com/mark-brannan/claude/pull/795))
+
+### 20261227t230346z
+- redaction takes the whole user:password, not the password alone Undo: keep the user part in a group ([#801](https://github.com/mark-brannan/claude/pull/801))
