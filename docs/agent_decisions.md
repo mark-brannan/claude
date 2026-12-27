@@ -1745,3 +1745,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t064855z
 - statement-record: the fingerprint leaves out comments and proofs, so neither lapses a reading Undo: fingerprint() ([#774](https://github.com/mark-brannan/claude/pull/774))
+
+### 20261227t064858z
+- statement-record: a reading is any file in the read folder naming the statement; without a fingerprint it counts from its last commit Undo: readings() ([#774](https://github.com/mark-brannan/claude/pull/774))
