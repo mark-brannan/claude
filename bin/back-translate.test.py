@@ -64,6 +64,14 @@ if os.environ.get("FAKE_STREAM") and n >= int(os.environ.get("FAKE_FROM", "0")):
     time.sleep(float(os.environ.get("FAKE_SLEEP", "0")))
     open(f"{d}/{n:02}-ran-on", "w").write("")
     sys.exit(0)
+if "REAL IF" in sys.argv[-1]:  # FAKE_CHECK: a verdict for each check in turn, or "garbled"
+    turn = sum(json.load(open(f"{d}/{f}"))["argv"][-1] == sys.argv[-1] for f in os.listdir(d) if f.isdigit()) - 1
+    turns = os.environ.get("FAKE_CHECK", "holds").split(",")
+    verdict = turns[min(turn, len(turns) - 1)]
+    said = "I worked it out." if verdict == "garbled" else \
+        f"Working.\n\nREAL IF: three is odd\nNOT IF: even means\nsmall\n**TEXT:** the first, 3 % 2 = 1\nVERDICT: `{verdict}`"
+    print(json.dumps({"type": "result", "subtype": "success", "result": said, "total_cost_usd": 0.01, "modelUsage": {"m": {}}}))
+    sys.exit(0)
 first = "In words" if "thinking" not in sys.argv[-1].lower() and "FLAG" not in sys.argv[-1] else ""
 said = "It says three is even." if first else os.environ.get("FAKE_ALOUD", "I tried 3.\n\nFLAG wrong_definition: 3 passes.\nFLAGS 1")
 print(json.dumps({"type": "result", "subtype": "success", "result": said, "total_cost_usd": 0.01, "modelUsage": {"m": {}}}))
@@ -104,7 +112,7 @@ class TextTest(unittest.TestCase):
         out = bt.section(got, [row], "x", False)
         self.assertIn(f"## {span}\n", out)
         self.assertIn(f"assumes {span}\n", out)
-        self.assertIn(f"reading of {span} ", bt.stopped({"category": "c", "request_id": "r"}, name, []))
+        self.assertIn(f"reading of {span} ", bt.stopped(bt.Refused({"category": "c", "request_id": "r"}), name, []))
         self.assertEqual(bt.code("`x`"), "`` `x` ``")
 
     def test_model_text_opens_no_fence_and_no_html(self):
@@ -173,14 +181,14 @@ class RunTest(unittest.TestCase):
     def test_first_reader_never_sees_the_intent(self):
         code, out, _ = self.run_main("Book:three")
         self.assertEqual(code, 0)
-        one, two = self.handed()
+        one, two, check = self.handed()
         self.assertIn("n % 2 ≤ 1", one["in"])
         for intent in ("SECRET", "Even numbers", "says the book", "made-up"):
             self.assertNotIn(intent, one["in"])
             self.assertIn(intent, two["in"])
         self.assertIn("It says three is even.", two["in"])
         self.assertIn("It says three is even.", out)
-        for call in (one, two):
+        for call in (one, two, check):
             self.assertEqual(call["argv"][call["argv"].index("--tools") + 1], "")
             self.assertEqual(call["argv"][call["argv"].index("--setting-sources") + 1], "")
 
@@ -193,7 +201,7 @@ class RunTest(unittest.TestCase):
         claim = self.root / "claim.txt"
         claim.write_text("THE CLAIM")
         self.run_main("Book:three", "--claim", str(claim))
-        self.assertEqual(["THE CLAIM" in c["in"] for c in self.handed()], [False, True])
+        self.assertEqual(["THE CLAIM" in c["in"] for c in self.handed()], [False, True, True])  # and the check of its flag
 
     def test_unchanged_is_printed_again_for_nothing(self):
         first = self.run_main("Book:three")[1]
@@ -201,9 +209,9 @@ class RunTest(unittest.TestCase):
         self.assertNotIn("Stored reading", first)
         self.assertIn("Stored reading, unverified", again)
         self.assertEqual([ln for ln in again.splitlines() if ln and "Stored reading" not in ln], [ln for ln in first.splitlines() if ln])
-        self.assertEqual(len(self.handed()), 2)
+        self.assertEqual(len(self.handed()), 3)
         self.run_main("Book:three", "--again")
-        self.assertEqual(len(self.handed()), 4)
+        self.assertEqual(len(self.handed()), 6)
 
     def test_a_flag_outlives_the_text_it_was_raised_on(self):
         self.run_main("Book:three")
@@ -213,7 +221,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("Fixed now.", out)
         self.assertRegex(out, r"wrong definition.*3 passes\..*earlier version")
-        self.assertIn("3 passes.", self.handed()[3]["in"])
+        self.assertIn("3 passes.", self.handed()[4]["in"])
         rows = [json.loads(ln) for ln in (self.root / "back-translation/three.jsonl").read_text().splitlines()]
         self.assertEqual([len(r["flags"]) for r in rows], [1, 0])
 
@@ -222,7 +230,93 @@ class RunTest(unittest.TestCase):
         out = self.run_main("Book:three")[1]
         self.assertNotIn("<!--", out)
         self.assertNotRegex(out, r"(?m)^```(?!`)")
-        self.assertIn("**false**: &lt;!-- at 0", out)
+        self.assertIn("**false**, holds: &lt;!-- at 0", out)
+
+    def rows(self):
+        return [json.loads(ln) for ln in (self.root / "back-translation/three.jsonl").read_text().splitlines()]
+
+    def test_a_flag_is_checked_on_the_lean_and_the_comments_without_the_readers_words(self):
+        os.environ["FAKE_ALOUD"] = "ONLY THE READER SAID THIS.\nFLAG false: at 3\nFLAGS 1"
+        out = self.run_main("Book:three")[1]
+        check = self.handed()[2]["in"]
+        for shown in ("false: at 3", "three : IsEven 3", "SECRET INTENT", "says the book", "made-up"):
+            self.assertIn(shown, check)
+        for hidden in ("ONLY THE READER", "It says three is even."):
+            self.assertNotIn(hidden, check)
+        (flag,) = self.rows()[0]["flags"]
+        self.assertEqual(flag, {"kind": "false", "why": "at 3", "check": "holds", "real_if": "three is odd",
+                                "not_if": "even means small", "text": "the first, 3 % 2 = 1"})
+        for part in ("holds: at 3", "three is odd", "even means small", "3 % 2 = 1"):
+            self.assertIn(part, out)
+        self.assertEqual(self.rows()[0]["usd"], 0.03)
+
+    def test_a_dropped_flag_is_a_count_and_its_reason_is_kept(self):
+        os.environ.update(FAKE_ALOUD="So.\nFLAG false: at 3\nFLAG too_weak: at 5\nFLAG trivial: at 7\nFLAGS 3", FAKE_CHECK="holds,two readings,dropped")
+        out = self.run_main("Book:three")[1]
+        self.assertIn("**false**, holds: at 3", out)
+        self.assertIn("**too weak**, two readings: at 5", out)
+        self.assertNotIn("at 7", out)
+        self.assertIn("1 dropped", out)
+        row = self.rows()[0]
+        self.assertEqual([f["why"] for f in row["flags"]], ["at 3", "at 5"])
+        self.assertEqual([(f["why"], f["text"]) for f in row["dropped"]], [("at 7", "the first, 3 % 2 = 1")])
+        self.assertIn("1 dropped", self.run_main("Book:three")[1])  # stored: still counted
+
+    def test_every_flag_dropped_leaves_no_box(self):
+        os.environ["FAKE_CHECK"] = "dropped"
+        out = self.run_main("Book:three")[1]
+        self.assertNotIn("CAUTION", out)
+        self.assertNotIn("No flags.", out)
+        self.assertIn("1 dropped", out)
+
+    def test_a_dropped_flag_is_not_told_to_the_next_version(self):
+        os.environ["FAKE_CHECK"] = "dropped"
+        self.run_main("Book:three")
+        (self.root / "Book.lean").write_text(LEAN.replace("≤ 1", "= 0"))
+        self.run_main("Book:three")
+        self.assertNotIn("3 passes.", self.handed()[4]["in"])
+
+    def test_a_check_with_no_answer_leaves_the_flag_unchecked(self):
+        for said in ("garbled", "dropped, or not"):
+            with self.subTest(said=said):
+                os.environ.update(FAKE_ALOUD="So.\nFLAG false: at 3\nFLAG too_weak: at 5\nFLAGS 2", FAKE_CHECK=f"{said.replace(',', '')},holds")
+                code, out, _ = self.run_main("Book:three", "--again", "--keep", str(self.root / said[:4]))
+                self.assertEqual(code, 0)
+                self.assertRegex(out, r"\*\*false\*\*, unchecked \(.*form\): at 3")
+                self.assertIn("**too weak**, holds: at 5", out)
+                for f in self.calls.iterdir():
+                    f.unlink()
+
+    def test_flags_past_the_cap_are_unchecked(self):
+        most = bt.config.get("limits.back_translate_check")["flags"]
+        os.environ["FAKE_ALOUD"] = "So.\n" + "".join(f"FLAG false: at {n}\n" for n in range(most + 2)) + f"FLAGS {most + 2}"
+        out = self.run_main("Book:three")[1]
+        self.assertEqual(len(self.handed()), 2 + most)
+        self.assertEqual((out.count(", holds:"), out.count(", unchecked (")), (most, 2))
+
+    def test_a_flag_from_before_there_was_a_check_is_unchecked(self):
+        self.run_main("Book:three")
+        row = self.rows()[0]
+        row.pop("dropped")
+        row["flags"] = [{"kind": "false", "why": "at 3"}]
+        (self.root / "back-translation/three.jsonl").write_text(json.dumps(row) + "\n")
+        self.assertRegex(self.run_main("Book:three")[1], r"\*\*false\*\*, unchecked \(.*\): at 3")
+
+    def test_a_refused_check_keeps_the_flag_and_ends_the_run(self):
+        os.environ.update(FAKE_ALOUD="So.\nFLAG false: at 3\nFLAG too_weak: at 5\nFLAGS 2", FAKE_FROM="2", FAKE_STREAM="\n".join([
+            DELTA, event(type="assistant", request_id="req_A", message={"model": "m", "stop_reason": None})]))
+        code, out, err = self.run_main("Book:three", "Book:four")
+        self.assertEqual(code, 3)
+        self.assertEqual(len(self.handed()), 3)  # neither the second flag nor the next target is sent
+        self.assertRegex(out, r"\*\*false\*\*, unchecked \(.*req_A\): at 3")
+        self.assertRegex(out, r"\*\*too weak\*\*, unchecked \(.*\): at 5")
+        self.assertIn("It says three is even.", out)
+        self.assertRegex(out, r"Not read: `Book:four`")
+        self.assertIn("req_A", err)
+        self.assertEqual([f["check"] for f in self.rows()[0]["flags"]], ["unchecked"] * 2)
+        os.environ.pop("FAKE_STREAM")
+        self.assertIn("req_A", self.run_main("Book:three")[1])  # stored: printed again, not asked again
+        self.assertEqual(len(self.handed()), 3)
 
     def test_no_source_folder_is_no_reading(self):
         os.environ["FAKE_SRC"] = "/elsewhere"
@@ -235,12 +329,12 @@ class RunTest(unittest.TestCase):
         self.assertIn("No flags.", self.run_main("Book:three")[1])
 
     def test_a_refusal_ends_the_run_and_is_logged_with_its_request(self):
-        os.environ.update(FAKE_SLEEP="30", FAKE_FROM="2", FAKE_STREAM="\n".join([
+        os.environ.update(FAKE_SLEEP="30", FAKE_FROM="3", FAKE_STREAM="\n".join([
             event(type="stream_event", event={"type": "message_start"}), DELTA,
             event(type="assistant", request_id="req_A", message={"model": "m", "stop_reason": None})]))
         code, out, err = self.run_main("Book:IsEven", "Book:three", "Book:four")
         self.assertEqual(code, 3)
-        self.assertEqual(len(self.handed()), 3)  # the first target's two, then the one refused
+        self.assertEqual(len(self.handed()), 4)  # the first target's three, then the one refused
         self.assertFalse(list(self.calls.glob("*-ran-on")))
         self.assertIn("## `IsEven`", out)
         self.assertIn("req_A", out)
@@ -249,7 +343,7 @@ class RunTest(unittest.TestCase):
         self.assertFalse((self.root / "back-translation/three.jsonl").exists())
         (row,) = self.logged("refusals")
         self.assertEqual((row["request_id"], row["category"], row["mode"], row["form"]), ("req_A", "cryptanalysis", "headless", "stopped"))
-        self.assertEqual([r["outcome"] for r in self.logged("headless-runs")], ["success", "success", "refusal"])
+        self.assertEqual([r["outcome"] for r in self.logged("headless-runs")], ["success", "success", "success", "refusal"])
         self.assertEqual(self.logged("headless-runs")[-1]["request_id"], "req_A")
 
     def test_every_shape_of_refusal_is_one(self):

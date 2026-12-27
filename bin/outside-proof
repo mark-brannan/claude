@@ -492,7 +492,7 @@ def main(argv=None):
     try:
         print(bt.told(got, a.target, a.claim, work / "back-translation", a))
     except bt.Refused as e:
-        print(bt.stopped(e.row, a.target, []))
+        print(bt.stopped(e, a.target, []))
         return 3
     except bt.Unread as e:
         print(f"Not put in words: {bt.plain(str(e))}")
