@@ -1751,3 +1751,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t064902z
 - statement-record: a prose-check finding counts for a statement when its text names the statement in full Undo: prose() ([#774](https://github.com/mark-brannan/claude/pull/774))
+
+### 20261227t064905z
+- statement-record: a check of an earlier version drives no risk; unknown risk sorts above medium Undo: risk() and RISKS ([#774](https://github.com/mark-brannan/claude/pull/774))
