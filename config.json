@@ -157,6 +157,13 @@
       "seconds_per_call": 600,
       "file_chars": 40000
     },
+    "outside_proof": {
+      "source": "bin/outside-proof's caps on building and checking a proof someone else published: one clock over all of it, the cores it may use, the available memory under which it stops itself, and how often it looks",
+      "seconds": 1800,
+      "cores": 4,
+      "mem_available_floor_gb": 2,
+      "poll_seconds": 1
+    },
     "dispatch": {
       "source": "lib/memfloor.py dispatch_room() and bin/reap-idle-sessions read these. Pencil, set 2026-12-16 from ~/.local/state/mem-sample/samples.jsonl (3,531 one-minute samples, 12-14 to 12-16): 1-minute load tracked memory pressure (r 0.95 with PSI full avg60), so the gate reads the pressure itself; full avg60 at 15% would have shut 45 of 105 drain minutes on 12-15 where load1 at 0.75/core shut 74. load5 at 3.0/core is a CPU backstop only (estimated load5 over 3.0/core in 13 of those 105 minutes)",
       "mem_available_floor_gb": 2.0,
