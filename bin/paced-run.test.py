@@ -28,7 +28,8 @@ spec.loader.exec_module(pr)
 # what to do: "refuse", "page", "lean" (a commit and a named statement),
 # "leanmute" (the commits, then no report), "pagemute" (a page, then no
 # report), "leanrefuse" (the commits, then a refusal), "leankill" (the commits
-# and a page, then the job ended), "mute" (no report), "crash" (no output),
+# and a page, then the job ended), "mute" (no report), "dirtymute" (files
+# changed and not committed, then no report), "crash" (no output, a reason on stderr),
 # "hang" (past the time limit, a child under it) or "unpriced" (a refusal with
 # no cost). FAKE_WORD goes into what a "lean" call leaves, at
 # FAKE_WHERE. FAKE_DONE has it report done; FAKE_MOVE renames the entry file.
@@ -46,7 +47,14 @@ act = play[n] if n < len(play) else play[-1]
 if os.environ.get("FAKE_MOVE") and n == 0:
     os.rename(os.environ["FAKE_MOVE"], os.environ["FAKE_MOVE"] + ".moved")
 if act == "crash":
+    sys.stderr.write("Error: the login has expired; run claude /login\n")
     sys.exit(1)
+if act == "dirtymute":  # cut off mid-work: a tracked file changed, a new one, an ignored one, nothing committed
+    open("check.py", "a").write("# more\n")
+    open("Draft.lean", "w").write("theorem d : True := trivial\n")
+    open(".gitignore", "a").write("build/\n")
+    os.makedirs("build", exist_ok=True)
+    open("build/out.olean", "w").write("x\n")
 if act in ("hang", "orphan"):  # orphan: exits at once, its child left behind
     child = subprocess.Popen(["sleep", "60"])
     open(f"{d}/child{n:02}", "w").write(str(child.pid))
@@ -91,7 +99,7 @@ if act in ("refuse", "leanrefuse"):
 if act == "leankill":  # the job is ended while the session runs
     os.kill(os.getppid(), signal.SIGTERM)
     time.sleep(30)
-result = "" if act in ("mute", "leanmute", "pagemute") else "Done.\n" + json.dumps(report)
+result = "" if act in ("mute", "leanmute", "pagemute", "dirtymute") else "Done.\n" + json.dumps(report)
 print(json.dumps({"type": "result", "subtype": "success", "result": result, "total_cost_usd": 1.25}))
 '''
 GH = r'''#!/bin/sh
@@ -310,11 +318,31 @@ class PacedRunTest(unittest.TestCase):
 
     def test_a_session_that_started_and_told_no_cost_counts_at_its_cap(self):
         self.config["limits"]["paced_run"]["seconds_per_entry"] = 2
-        os.environ["FAKE_PLAY"] = "hang,crash,unpriced"
+        os.environ["FAKE_PLAY"] = "hang,unpriced,crash"
         code, out = self.run_()
         self.assertEqual(code, pr.NEEDS_A_HAND, out)
         self.assertEqual([r["usd"] for r in self.runs()], [2.0, 2.0, 2.0])
         self.assertIn("spent $6.00 of $6.00", out)
+
+    def test_a_session_that_dies_at_once_says_why_and_no_more_are_started(self):
+        os.environ["FAKE_PLAY"] = "crash"
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        self.assertEqual(len(self.claude_calls()), 1)
+        self.assertIn("(exit 1): Error: the login has expired; run claude /login", out)
+        self.assertIn("stopped starting entries: the session for notes/heron.md exited before its first event", out)
+        self.assertEqual([r["usd"] for r in self.runs()], [2.0])
+
+    def test_an_error_result_is_quoted(self):
+        fake = self.calls / "erring"
+        event = {"type": "result", "subtype": "success", "is_error": True, "result": "API Error: 400 bad flag",
+                 "total_cost_usd": 0}
+        fake.write_text(f"#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{json.dumps(event)}'\n")
+        fake.chmod(0o755)
+        os.environ["PACED_RUN_CLAUDE"] = str(fake)
+        _, out = self.run_()
+        self.assertIn("no report from the session (success): API Error: 400 bad flag", out)
+        self.assertNotIn("stopped starting entries", out)  # it printed an event: the next entry is tried
 
     def test_a_session_that_never_started_costs_nothing(self):
         os.environ["PACED_RUN_CLAUDE"] = str(self.calls / "no-such-program")
@@ -402,12 +430,14 @@ class PacedRunTest(unittest.TestCase):
 
     def test_a_name_of_several_words_is_found_with_any_separator_or_none(self):
         for name, found, missed in (
-                ("grey-heron", ("GreyHeron", "grey_heron", "grey heron", "greyheron", "GREY-HERON", "grey -_heron"),
+                ("grey-heron", ("GreyHeron", "grey_heron", "grey heron", "greyheron", "GREY-HERON", "grey -_heron",
+                                "Grey/Heron.lean", "namespace Grey.Heron", "import Birds.Grey.Heron", "grey:heron"),
                  ("greyish heron",)),
-                ("The Grey Heron", ("TheGreyHeron", "the_grey_heron", "the-grey-heron", "The\n  grey heron"),
+                ("The Grey Heron", ("TheGreyHeron", "the_grey_heron", "the-grey-heron", "The\n  grey heron",
+                                    "The/Grey/Heron.lean", "The.Grey.Heron"),
                  ("the grey herring",)),
-                ("ab-cd", ("AbCd", "ab_cd", "ab cd", "abcd", "AB-CD", "x.abCd2"),
-                 ("grab-cd", "ab-cdrom", "slabcdx", "abcde")),
+                ("ab-cd", ("AbCd", "ab_cd", "ab cd", "abcd", "AB-CD", "x.abCd2", "Ab/Cd.lean", "ab.cd", "ab::cd"),
+                 ("grab-cd", "ab-cdrom", "slabcdx", "abcde", "grab.cd", "ab/cdrom")),
                 ("zeta", ("ZetaCircuit",), ("zetas",))):
             for text in found:
                 self.assertTrue(pr.pattern(name).search(text), (name, text))
@@ -556,6 +586,19 @@ class PacedRunTest(unittest.TestCase):
         self.assertIn("its 2 commits on local branch paced/", self.runs()[0]["found"])
         self.assertIn("no report: notes/heron.md", out)
         self.assertIn("its 2 commits on local branch paced/", out)
+        self.assertEqual(self.pushed(), "")
+
+    def test_what_a_session_cut_off_left_uncommitted_is_kept_and_named(self):
+        os.environ["FAKE_PLAY"] = "dirtymute,page"
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        branch, = self.local_branches()
+        self.assertTrue(branch.endswith("-uncommitted"), branch)
+        self.assertEqual(self.kept(out)[0], f"kept: notes/heron.md: what it left uncommitted on local branch {branch}"
+                                            f" in {self.clone}, not pushed")
+        files = subprocess.run(["git", "diff", "--name-only", "origin/main", branch], cwd=self.clone,
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(files, [".gitignore", "Draft.lean", "check.py"])  # the ignored build is not in it
         self.assertEqual(self.pushed(), "")
 
     def kept(self, out):

@@ -39,8 +39,11 @@
 #      price and no proposed run, at usd_per_entry, the most a session may spend
 #   3. gives each one headless session with tools (prompt: lib/paced_run.md) in
 #      this tool's own worktree of the clone, capped at usd_per_entry and what
-#      is left, and stops starting them after minutes_per_run or when the
-#      machine has no room (lib/memfloor.py). A session cannot publish: it
+#      is left, and stops starting them after minutes_per_run, when the
+#      machine has no room (lib/memfloor.py), or after a session that exited
+#      by itself before its first event, whose stderr the summary quotes, since
+#      what stopped it (a login, a flag, a limit) would stop the next one too.
+#      A session cannot publish: it
 #      works on a detached HEAD at main, so no Stop hook finds a branch to
 #      push or a branch to ask a pull request for; CLAUDE_STOP_COMMIT=off
 #      switches the Stop salvage off; it has no GitHub credential, the agent
@@ -55,12 +58,13 @@
 #      a pull request whose body holds both, a draft when the checks failed.
 #      The repo's own rules merge it. However a session ends (its report, no
 #      report, a refusal, an error, the job's end), each page it left goes
-#      beside the entry and its commits get their branch, and the run's summary
-#      names where. Before the push, what would go public (title, body, branch, file
+#      beside the entry, its commits get their branch, what it left uncommitted
+#      goes in a commit on a second local branch, never pushed, and the run's
+#      summary names where. Before the push, what would go public (title, body, branch, file
 #      names, every commit's message and added lines) is searched for the
 #      entry's path, file stem with and without its date, and title, the
 #      queue's folder, and each line of private-names.txt in that folder: any
-#      case, its words joined by any run of space, - and _ or by nothing (so
+#      case, its words joined by any run of space, -, _, /, . and : or by nothing (so
 #      a wrapped one too, and grey-heron as GreyHeron), and a short one (under SHORT letters and
 #      digits) only as a word, an identifier's words included. On a match nothing is pushed and
 #      the branch stays local. No such file, or an empty one, stops the run.
@@ -493,13 +497,15 @@ def session(e, cap, wt, outdir, caps, sid, effort, env, t):
     try:
         t.started = True
         p = group_run(cmd, caps["seconds_per_entry"], input=text, cwd=wt, env=no_push_env(env, outdir))
-        out, how = p.stdout, f"exit {p.returncode}"
+        out, errs, how = p.stdout, p.stderr, f"exit {p.returncode}"
     except OSError as err:
         t.started = False
         return 0.0, None, None, f"claude did not start: {err}"
     except subprocess.TimeoutExpired as err:
-        out, how = err.stdout or "", "timed out"
+        out, errs, how = err.stdout or "", err.stderr or "", "timed out"
     events, end = stream_end(out)
+    # Exited by itself before its first event: a cause (a login, a flag, a limit) that every entry would meet.
+    t.died = not events and how != "timed out"
     usd = end.get("total_cost_usd")
     usd = usd if known(usd) else cap  # it started, so what it spent and did not say is its cap
     no = pq.refusal(events)
@@ -514,7 +520,10 @@ def session(e, cap, wt, outdir, caps, sid, effort, env, t):
         for m in (ev.get("message") for ev in reversed(events) if ev.get("type") == "assistant")
         if isinstance(m, dict) and isinstance(m.get("content"), list)]
     got = next(filter(None, map(report, said)), None)
-    return usd, got, None, "" if got else f"no report from the session ({end.get('subtype') or how})"
+    if got:
+        return usd, got, None, ""
+    why = [" ".join(x.split())[-200:] for x in (str(end.get("result") or "") if end.get("is_error") else "", errs)]
+    return usd, None, None, f"no report from the session ({end.get('subtype') or how})" + "".join(f": {x}" for x in why if x)
 
 
 def report(reply):
@@ -595,16 +604,18 @@ def targets_of(got, wt):
 # at a CamelCase hump (lower or digit, then upper), after an acronym (upper, then a
 # capitalised word), or where letters and digits meet.
 EDGE = r"(?-i:(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))|(?<=\d)(?=[^\W\d_])|(?<=[^\W\d_])(?=\d)"
+# What may stand between a name's words: space, -, _, and a path's or a module's / . and :.
+SEPARATORS = r"[\s_./:-]"
 
 
 def pattern(name):
-    """A private name as a search: any case; its words, split at whitespace, -
-    and _, joined by any run of those or by nothing (grey-heron is found as
-    GreyHeron, grey_heron, greyheron, and wrapped over lines); and a short name
-    only as a word, an identifier's words included (ZetaCircuit, Zeta2), so
-    that it is not found inside an ordinary word."""
-    words = [w for w in re.split(r"[\s_-]+", name) if w] or [name]
-    core = r"[\s_-]*".join(map(re.escape, words))
+    """A private name as a search: any case; its words, split at SEPARATORS,
+    joined by any run of those or by nothing (grey-heron is found as GreyHeron,
+    grey_heron, greyheron, Grey/Heron, Grey.Heron, grey:heron, and wrapped over
+    lines); and a short name only as a word, an identifier's words included
+    (ZetaCircuit, Zeta2), so that it is not found inside an ordinary word."""
+    words = [w for w in re.split(rf"{SEPARATORS}+", name) if w] or [name]
+    core = rf"{SEPARATORS}*".join(map(re.escape, words))
     if sum(c.isalnum() for c in name) < SHORT:
         core = rf"(?:(?<![^\W_])|{EDGE}){core}(?:(?![^\W_])|{EDGE})"
     return re.compile(core, re.IGNORECASE)
@@ -671,8 +682,11 @@ def pages_of(outdir):
 
 def keep(t, wt, outdir, entry_file):
     """Leave what a session made in place, once, however it ended: each page it
-    wrote beside its entry, never over a file, and its commits on t.branch. Sets
-    t.pages, t.sha and t.made (its commits not on main); where() names them."""
+    wrote beside its entry, never over a file, its commits on t.branch, and what
+    it left uncommitted (untracked files too, ignored ones not), which a session
+    cut off never chose to leave, in one commit on top of them on t.loose. Sets
+    t.pages, t.sha (its own last commit), t.made (its commits not on main) and
+    t.loose; where() names them. Only t.sha is ever checked or pushed."""
     if t.kept:
         return
     t.kept = True
@@ -692,12 +706,18 @@ def keep(t, wt, outdir, entry_file):
     t.made = int(git(wt, "rev-list", "--count", f"origin/main..{t.sha}") or 0)
     if t.made:
         git(wt, "branch", "-q", t.branch, t.sha)
+    if git(wt, "status", "--porcelain"):
+        git(wt, "add", "-A")  # then write-tree and commit-tree: no hook runs and HEAD stays at t.sha
+        loose = git(wt, "commit-tree", git(wt, "write-tree"), "-p", t.sha, "-m", f"{NAME}: what the session left uncommitted")
+        git(wt, "branch", "-q", f"{t.branch}-uncommitted", loose)
+        t.loose = f"{t.branch}-uncommitted"
 
 
 def where(t, clone):
     """Where what a session made is now, "" when it made nothing."""
     out = [f"its {t.made} commit{'s' * (t.made != 1)} on local branch {t.branch} in {clone}"
            + (f", pull request {t.pr}" if t.pr else ", not pushed")] if t.made else []
+    out += [f"what it left uncommitted on local branch {t.loose} in {clone}, not pushed"] if t.loose else []
     return "; ".join(out + [f"its page {os.path.relpath(p, t.root)}" for p in t.pages])
 
 
@@ -926,7 +946,7 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         e.private = private_of(e, cfg, names)
         cap = min(caps["usd_per_entry"], left - r.spent)
         t = SimpleNamespace(usd=None, started=False, recorded=False, hands=[], run=run_id, root=q.root,
-                            kept=False, pages=[], sha="", made=0, branch="", pr="")
+                            kept=False, pages=[], sha="", made=0, loose="", branch="", pr="", died=False)
         outcome, ran, err = "failed", None, None
         try:
             wt = wt or worktree(Path(os.path.expanduser(cfg["clone"])), a.queue)
@@ -950,7 +970,9 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
             if ran is not None:
                 r.changes += 1
                 r.refuto += ran
-        if isinstance(err, Killed) or (err and not t.started):
+        if t.died:
+            r.hands.append(f"stopped starting entries: the session for {e.entry} exited before its first event")
+        if isinstance(err, Killed) or (err and not t.started) or t.died:
             break
 
 
