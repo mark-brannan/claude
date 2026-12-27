@@ -88,7 +88,7 @@
   },
   "limits": {
     "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
-    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns"],
+    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns", "paced_run.usd_per_run", "paced_run.usd_per_day", "paced_run.usd_per_entry", "paced_run.minutes_per_run", "paced_run.seconds_per_entry", "paced_run.seconds_per_check"],
     "orchestrate": {
       "budget_usd": 60,
       "pr_cap": 0,
@@ -164,6 +164,16 @@
       "mem_available_floor_gb": 2,
       "poll_seconds": 1
     },
+    "paced_run": {
+      "source": "bin/paced-run's hard caps on a queue's scheduled run, over the pace its share sets: dollars a run, in any 24 hours and a session; every_hours is how often the job runs, so a run whose next falls after the reset drains; minutes_per_run is when it stops starting entries; seconds a session, and for the repo's checks",
+      "usd_per_run": 50,
+      "usd_per_day": 50,
+      "usd_per_entry": 10,
+      "every_hours": 24,
+      "minutes_per_run": 120,
+      "seconds_per_entry": 1800,
+      "seconds_per_check": 1200
+    },
     "prose_check": {
       "source": "bin/prose-check's caps on its one call a text; all pencil. text_chars is how much of a text is read before it is cut, and the cut is said. The web_ ones apply with --web, when the session may search and fetch: its money, and how many turns it gets to do so before it must answer",
       "usd_per_call": 1,
@@ -195,9 +205,12 @@
     "repos": {"signalk-noaa-space-weather": {"visual": "owner-yes", "visual_large": "owner-yes"}}
   },
   "queues": {
-    "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs and the prices, priorities is the folder of the owner's statements of what matters most, written is the document whose numbered list is the order when there is no ranking. A queue's budget is plan.shares under the same name, a percent of plan.week_usd",
+    "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs and the prices, priorities is the folder of the owner's statements of what matters most, written is the document whose numbered list is the order when there is no ranking. A queue's budget is plan.shares under the same name, a percent of plan.week_usd. bin/paced-run reads the rest: repo is where the work lands and clone its checkout here, checks the repo's local checks, models a full model id for a ranked entry of each kind, for one not ranked and for the ranking, and effort the sessions'",
     "complexity": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue",
-             "priorities": "state/complexity/priorities", "written": "state/complexity/2026-12-26-first-seeds-plan.md"}
+             "priorities": "state/complexity/priorities", "written": "state/complexity/2026-12-26-first-seeds-plan.md",
+             "repo": "mark-brannan/complexity", "clone": "~/complexity", "checks": ["python3", "scripts/check.py"],
+             "models": {"breadth": "claude-opus-5-5", "depth": "claude-fable-5-2", "unranked": "claude-opus-5-5", "rank": "claude-fable-5-2"},
+             "effort": "high"}
   },
   "plan": {
     "week_usd": 2000,

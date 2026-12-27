@@ -1,0 +1,589 @@
+#!/usr/bin/env python3
+# paced-run -- a priced queue's scheduled run: spend the day's part of the
+# queue's share of the plan week on the top of the queue, and on the last run
+# before the reset all that is left of it. Nobody watches it.
+#
+#   paced-run <queue> [--dry-run]
+#
+# <queue> is a key of config.json `queues` (bin/priced-queue); its `repo` and
+# `clone` are the GitHub repo its work lands in and the local clone of it,
+# `checks` the repo's local checks as a command, `models` the full model id for
+# a ranked entry of each kind, for one the ranking does not hold, and for the
+# ranking, and `effort` the sessions'. The share is plan.shares.<queue>
+# of plan.week_usd, the week ends at plan.resets, the caps are limits.paced_run.
+#
+# The budget is lib/pace.py's, the grind's pace and drain: an even spend of the
+# week's share up to the next run (every_hours from now) less what the queue has
+# spent since the reset; when the next run would fall after the reset, all that
+# is left (a drain). Then cut to usd_per_run, and to usd_per_day less what the
+# queue spent in the last 24 hours. The queue's spend is its runs.jsonl, every
+# run on an entry whoever ran it, plus what this tool's ledger, paced-runs.jsonl
+# beside it, holds outside that: its rankings, and an entry cut off mid-run at
+# its session's cap. A run that started and wrote no end counts at its whole
+# budget. A line of either file that is not a row stops the run.
+#
+# A run, inside one lock:
+#   1. ranks the queue (priced-queue rank) when its cap fits the budget; a
+#      ranking that fails or is refused leaves the order priced-queue keeps
+#   2. takes entries in that order while the budget holds (lib/pace.py's band):
+#      a ranked one at its price, one the ranking does not hold, which has no
+#      price and no proposed run, at usd_per_entry, the most a session may spend
+#   3. gives each one headless session with tools (prompt: lib/paced_run.md) in
+#      this tool's own worktree of the clone, on a new branch, capped at
+#      usd_per_entry and what is left, and stops starting them after
+#      minutes_per_run or when the machine has no room (lib/memfloor.py)
+#   4. a session that committed: the repo's local checks (Refuto among them
+#      where the repo's checks run it; the line says whether they did),
+#      bin/back-translate on the statements it names, and a pull request whose
+#      body holds both. The repo's own rules merge it. A page the session left
+#      goes beside the entry.
+#   5. records what the entry cost and found (priced-queue ran)
+#
+# A refusal (the API's safety classifier) of a session is logged with its
+# request id, the entry skipped and the run goes on. It is never reworded or
+# retried: a refused entry is not sent again while its text is unchanged.
+#
+# Every run ends on one line, printed and kept in the ledger:
+#   paced-run complexity pace: spent $4.12 of $28.57 on 2 entries (ranking $0.31); 1 pull request, Refuto ran on 1 change of 1
+# A session's cap is Claude Code's --max-budget-usd, which may pass it by one turn.
+#
+# --dry-run reads all of it, ranks nothing, starts nothing, writes nothing, and
+# prints what it would take and spend.
+#
+# Exit 0 ran, or nothing to do; 1 nothing spent, and the line says why (a share,
+# a cap, a model or the spend that cannot be read); 10 ran, and each line after
+# the run's names something that needs a hand: a refusal, a failed session or
+# check (cron-jobs reads 10 so); 2 usage. PACED_RUN_CLAUDE, PACED_RUN_GH and
+# PACED_RUN_BACK_TRANSLATE name the programs it calls (tests). Python stdlib.
+import argparse
+import json
+import math
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import config  # noqa: E402
+import jsonl  # noqa: E402
+import lock  # noqa: E402
+import memfloor  # noqa: E402
+import pace  # noqa: E402
+import refusals  # noqa: E402
+import state  # noqa: E402
+import when  # noqa: E402
+from status import FAIL, OK  # noqa: E402
+
+NAME = "paced-run"
+HERE = Path(__file__).resolve().parent
+PROMPT = HERE.parent / "lib" / "paced_run.md"
+pq = SourceFileLoader("priced_queue", str(HERE / "priced-queue")).load_module()
+LEDGER = "paced-runs.jsonl"
+# A full id: a bare alias follows the newest model, and work of this kind was refused on one.
+FULL_ID = re.compile(r"claude-[a-z]+-\d+-\d+")
+KINDS = ("breadth", "depth", "unranked", "rank")
+CAPS = ("usd_per_run", "usd_per_day", "usd_per_entry", "every_hours", "minutes_per_run", "seconds_per_entry",
+        "seconds_per_check")
+NEEDS_A_HAND = 10
+
+
+class Stop(Exception):
+    """Nothing is spent; the text says why."""
+
+
+def tool(env, name):
+    return os.environ.get(env) or name
+
+
+# --------------------------------------------------------------- what it reads
+def settings(name):
+    """(queue config, caps, share in dollars a week); Stop for any that cannot be read."""
+    try:
+        cfg, caps = config.get(f"queues.{name}"), config.get("limits.paced_run")
+        percent, week, resets = config.get(f"plan.shares.{name}"), config.get("plan.week_usd"), config.get("plan.resets")
+        calls = [config.get(f"limits.{k}.usd_per_call") for k in ("priced_queue", "back_translate")]
+    except config.ConfigError as e:
+        raise Stop(str(e)) from e
+    if not all(type(c) in (int, float) and c > 0 for c in calls):
+        raise Stop("limits.priced_queue.usd_per_call and limits.back_translate.usd_per_call must be numbers over 0")
+    if not isinstance(cfg, dict):
+        raise Stop(f"config.json has no queue {name}")
+    for k, v in (("plan.week_usd", week), (f"plan.shares.{name}", percent)):
+        if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+            raise Stop(f"no share to spend: {k} is {v!r}, not a number of dollars or percent")
+    if not isinstance(caps, dict) or any(type(caps.get(k)) not in (int, float) or caps[k] <= 0 for k in CAPS):
+        raise Stop(f"limits.paced_run needs {', '.join(CAPS)}, each a number over 0")
+    models = cfg.get("models")
+    if not isinstance(models, dict) or not all(isinstance(models.get(k), str) and FULL_ID.fullmatch(models[k]) for k in KINDS):
+        raise Stop(f"queues.{name}.models needs a full model id for each of {', '.join(KINDS)}")
+    if cfg.get("effort") not in ("low", "medium", "high", "xhigh", "max"):
+        raise Stop(f"queues.{name}.effort is {cfg.get('effort')!r}, not an effort level")
+    checks_ = cfg.get("checks")
+    if not cfg.get("repo") or not cfg.get("clone") or not (isinstance(checks_, list) and checks_ and all(isinstance(c, str) for c in checks_)):
+        raise Stop(f"queues.{name} needs repo, clone and checks (a command, as a list)")
+    try:
+        pace.week(resets, 0)
+    except ValueError as e:
+        raise Stop(f"plan.resets: {e}") from e
+    return cfg, caps, week * percent / 100, resets
+
+
+def lines(path):
+    """The rows of a JSON lines file, [] when there is none; Stop for a line that is not an object."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return []
+    except OSError as e:
+        raise Stop(f"the spend cannot be read: {path.name}: {e}") from e
+    out = []
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.strip():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                row = None
+            if not isinstance(row, dict) or not isinstance(row.get("ts"), str):
+                raise Stop(f"the spend cannot be read: {path.name} line {n} is not a row")
+            out.append(row)
+    return out
+
+
+def dollars(row, key, where):
+    v = row.get(key)
+    if type(v) not in (int, float) or not math.isfinite(v) or v < 0:
+        raise Stop(f"the spend cannot be read: a row of {where} has {key} {v!r}")
+    return v
+
+
+def spend(qdir, since):
+    """(dollars the queue spent since the epoch second, runs left unfinished): its
+    entries' runs, its rankings, and a run with no end at its whole budget."""
+    usd = sum(dollars(r, "usd", "runs.jsonl") for r in lines(qdir / "runs.jsonl") if when.epoch(r["ts"]) >= since)
+    ledger, ended = lines(qdir / LEDGER), set()
+    for r in ledger:
+        if r.get("event") == "end":
+            ended.add(r.get("run"))
+            if when.epoch(r["ts"]) >= since:
+                usd += dollars(r, "other_usd", LEDGER)
+    open_ = [r for r in ledger if r.get("event") == "start" and r.get("run") not in ended]
+    usd += sum(dollars(r, "budget", LEDGER) for r in open_ if when.epoch(r["ts"]) >= since)
+    return usd, len(open_)
+
+
+def refused(qdir):
+    """{entry: the digests of its texts the API refused}"""
+    out = {}
+    for r in lines(qdir / LEDGER):
+        if r.get("event") == "refused":
+            out.setdefault(r.get("entry"), set()).add(r.get("text"))
+    return out
+
+
+# ------------------------------------------------------------------- the budget
+def budget(share, caps, resets, now, week_spent, day_spent):
+    """(mode, dollars this run may spend, how it was reached)."""
+    start, end = pace.week(resets, now)
+    nxt = now + caps["every_hours"] * 3600
+    mode = "drain" if nxt >= end else "pace"
+    spare = pace.spare(share, start, end, min(nxt, end), week_spent)
+    day = caps["usd_per_day"] - day_spent
+    usd = max(0.0, min(spare, caps["usd_per_run"], day))
+    why = (f"{mode}: ${max(spare, 0):.2f} spare of the week's ${share:.2f} by {stamp(min(nxt, end))}, "
+           f"${week_spent:.2f} spent since the reset {stamp(start)}; caps ${caps['usd_per_run']:.2f} a run, "
+           f"${max(day, 0):.2f} left of ${caps['usd_per_day']:.2f} a day")
+    return mode, round(usd, 2), why
+
+
+def stamp(t):
+    return time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(t))
+
+
+# ------------------------------------------------------------------ the entries
+def picks(s, models, cap):
+    """Each open entry in the queue's order: (entry, title, estimate, model, proposed run, reads, kind)."""
+    out = [SimpleNamespace(entry=e["entry"], title=e["title"], usd=e["usd"], model=models[e["kind"]], run=e["run"],
+                           reads=e["reads"], kind=e["kind"]) for e in s["entries"]]
+    out += [SimpleNamespace(entry=e["entry"], title=e["title"], usd=cap, model=models["unranked"], run="", reads=[],
+                            kind="unranked") for e in s["unranked"]]
+    return out
+
+
+def plan(entries, texts, no, left):
+    """(what it takes, what it leaves and why), the estimates summed against left."""
+    take, leave, total = [], [], 0.0
+    for e in entries:
+        if pq.digest(texts.get(e.entry, "")) in no.get(e.entry, ()):
+            leave.append((e, "refused before, text unchanged"))
+        elif total + e.usd > left + 1e-9:
+            leave.append((e, "no budget left"))
+        else:
+            take.append(e)
+            total += e.usd
+    return take, leave
+
+
+# --------------------------------------------------------------- the run itself
+def git(where, *args, check=True, timeout=300):
+    p = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True, timeout=timeout)
+    if check and p.returncode:
+        raise RuntimeError(f"git {' '.join(args[:2])}: {(p.stderr or p.stdout).strip()[-200:]}")
+    return p.stdout.strip()
+
+
+def worktree(clone, name):
+    """This tool's own worktree of the clone, kept between runs so a Lean build
+    stays built, and locked so prune-worktrees leaves it."""
+    wt = clone / ".claude" / "worktrees" / f"{NAME}-{name}"
+    git(clone, "fetch", "-q", "origin")
+    if not (wt / ".git").exists():
+        git(clone, "worktree", "add", "-q", "--lock", "--detach", str(wt), "origin/main")
+    return wt
+
+
+def fresh_branch(wt, branch):
+    git(wt, "checkout", "-q", "-f", "--detach", "origin/main")
+    git(wt, "clean", "-q", "-fd")  # without -x: the build under .lake stays
+    git(wt, "switch", "-q", "-c", branch)
+
+
+def stream_end(out):
+    events = [e for e in jsonl.rows(out.splitlines()) if isinstance(e, dict)]
+    return events, next((e for e in reversed(events) if e.get("type") == "result"), {})
+
+
+def session(e, cap, wt, outdir, caps, sid, effort):
+    """(cost, the session's report or None, the refusal or None, why it failed or "")."""
+    text = (f"# The entry\n\n{e.entry_text}\n\n# The proposed run\n\n"
+            + (f"{e.run}\n\nRead first: {', '.join(e.reads) or 'nothing named'}" if e.run else
+               "None: the ranking does not hold this entry. Take the smallest useful first step it names.")
+            + f"\n\n# Your budget\n\n${cap:.2f}, then the session stops.\n\n# Where a page goes\n\n{outdir}\n")
+    cmd = [tool("PACED_RUN_CLAUDE", "claude"), "-p", "--session-id", sid, "--model", e.model, "--effort", effort,
+           "--max-budget-usd", f"{cap:.2f}", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
+           "--permission-prompts", "none", "--add-dir", str(outdir), "-n", f"{NAME} {e.kind}",
+           "--append-system-prompt", PROMPT.read_text(encoding="utf-8")]
+    try:
+        p = subprocess.run(cmd, input=text, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=wt,
+                           timeout=caps["seconds_per_entry"], env={**os.environ, **pq.ENV})
+        out, how = p.stdout, f"exit {p.returncode}"
+    except OSError as err:
+        return 0.0, None, None, f"claude did not start: {err}"
+    except subprocess.TimeoutExpired as err:
+        out = err.stdout or b""
+        out, how = out if isinstance(out, str) else out.decode("utf-8", "replace"), "timed out"
+    events, end = stream_end(out)
+    usd = end.get("total_cost_usd") or 0.0
+    no = pq.refusal(events)
+    if no:
+        refusals.record(state.state_dir(), sid, [{
+            "ts": when.stamp(), **no, "model": no["model"] or e.model, "fallback_model": "", "cost_usd": usd,
+            "cut_off": "reply", "agent_id": "", "mode": "headless", "title": NAME, "item": "", "branch": "", "cwd": str(wt)}])
+        return usd, None, no, ""
+    got = report(str(end.get("result") or ""))
+    return usd, got, None, "" if got else f"no report from the session ({end.get('subtype') or how})"
+
+
+def report(reply):
+    """The JSON object the reply ends on, when it has a `found`; None otherwise."""
+    reply = reply.rstrip().removesuffix("```").rstrip()
+    for i in (i for i, c in enumerate(reply) if c == "{"):
+        try:
+            got, end = json.JSONDecoder().raw_decode(reply, i)
+        except ValueError:
+            continue
+        if end == len(reply):
+            return got if isinstance(got, dict) and isinstance(got.get("found"), str) and got["found"].strip() else None
+    return None
+
+
+def checks(wt, cfg, caps):
+    """(passed, Refuto ran, the output's tail) of the repo's local checks."""
+    try:
+        p = subprocess.run(cfg["checks"], cwd=wt, capture_output=True, text=True,
+                           timeout=caps["seconds_per_check"])
+        out, ok = p.stdout + p.stderr, p.returncode == 0
+    except (OSError, subprocess.TimeoutExpired) as err:
+        out, ok = f"the checks did not finish: {err}", False
+    ran = bool(re.search(r"^\s+refuto\s", out, re.M))
+    return ok, ran, "\n".join(out.strip().splitlines()[-40:])
+
+
+def headless_since(name, since):
+    rows = jsonl.read(f"{state.state_dir()}/metrics/headless-runs/{name}.jsonl")
+    try:
+        return sum(r.get("total_cost_usd") or 0 for r in rows if isinstance(r, dict) and str(r.get("ts", "")) >= since)
+    except OSError:
+        return 0.0
+
+
+def back_translate(wt, outdir, targets, left):
+    """(markdown, dollars, a problem or ""): each named statement read back, as many as fit."""
+    per = 2 * config.get("limits.back_translate.usd_per_call")
+    fit = targets[:max(0, int(left // per))]
+    if not fit:
+        return "", 0.0, ("no budget left to read back " + ", ".join(t["target"] for t in targets)) if targets else ""
+    since, parts, problem = when.stamp(), [], ""
+    for package in dict.fromkeys(t["package"] for t in fit):
+        names = [t["target"] for t in fit if t["package"] == package]
+        cmd = [tool("PACED_RUN_BACK_TRANSLATE", str(HERE / "back-translate")), "-C", str(wt / package),
+               "--keep", str(outdir / "back-translation"), *names]
+        p = subprocess.run(cmd, capture_output=True, text=True)
+        parts.append(p.stdout.strip())
+        if p.returncode:
+            problem = f"back-translate exited {p.returncode}: {' '.join(p.stderr.split())[-200:]}"
+            if p.returncode == 3:
+                break
+    left_out = [t["target"] for t in targets[len(fit):]]
+    if left_out:
+        parts.append(f"Not read back, no budget left: {', '.join(left_out)}")
+    return "\n\n".join(x for x in parts if x), headless_since("back-translate", since), problem
+
+
+def targets_of(got, wt):
+    out = []
+    for t in got.get("targets") or []:
+        if isinstance(t, dict) and isinstance(t.get("target"), str) and ":" in t["target"]:
+            package = str(t.get("package") or ".")
+            if (wt / package).resolve().is_relative_to(wt.resolve()):
+                out.append({"package": package, "target": t["target"]})
+    return out
+
+
+def pull_request(cfg, wt, outdir, branch, got, checked, read_back):
+    ok, ran, tail = checked
+    body = outdir / "pr-body.md"
+    body.write_text("\n\n".join(x for x in [
+        str(got.get("body") or "").strip(),
+        f"## Local checks: {OK if ok else FAIL}, Refuto {'ran' if ran else 'did not run'}",
+        f"```\n{tail}\n```",
+        "## Read back" if read_back else "", read_back,
+        f"Opened by an unattended paced run (`{NAME}`); no person has read it yet."] if x) + "\n", encoding="utf-8")
+    git(wt, "push", "-q", "-u", "origin", branch, timeout=600)
+    title = " ".join(str(got.get("title") or f"work: {branch}").split())[:120]
+    p = subprocess.run([tool("PACED_RUN_GH", "gh"), "pr", "create", "--repo", cfg["repo"], "--head", branch,
+                        "--title", title, "--body-file", str(body)], capture_output=True, text=True, cwd=wt)
+    if p.returncode:
+        raise RuntimeError(f"gh pr create: {' '.join(p.stderr.split())[-200:]}")
+    return p.stdout.strip().splitlines()[-1]
+
+
+def page(outdir, entry_file, got):
+    """Copy the page the session left beside the entry, never over a file; its path or None."""
+    name = Path(str(got.get("page") or "")).name
+    src = outdir / name
+    if not name.endswith(".md") or not src.is_file():
+        return None
+    dest = entry_file.parent / f"{time.strftime('%Y-%m-%d')}-{name}"
+    n = 2
+    while dest.exists():
+        dest, n = entry_file.parent / f"{time.strftime('%Y-%m-%d')}-{Path(name).stem}-{n}.md", n + 1
+    shutil.copyfile(src, dest)
+    return dest
+
+
+def one(e, q, cfg, caps, wt, room, run_id, n):
+    """Run one entry with room dollars left in the run, usd_per_entry of them at most for
+    its session. (dollars, outcome, Refuto ran on its change: None for no change, needs-a-hand lines)."""
+    branch = f"paced/{time.strftime('%Y%m%d-%H%M')}-{n}"
+    fresh_branch(wt, branch)
+    hands, sid = [], str(uuid.uuid4())
+    with tempfile.TemporaryDirectory(prefix=f"{NAME}-") as d:
+        outdir = Path(d)
+        usd, got, no, failed = session(e, min(caps["usd_per_entry"], room), wt, outdir, caps, sid, cfg["effort"])
+        if no:
+            jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "refused", "entry": e.entry,
+                                               "text": pq.digest(e.entry_text), "request_id": no["request_id"], "session": sid})
+            hands.append(f"refused: {e.entry}, request {no['request_id']}; skipped, not sent again while its text is unchanged")
+            record(q, e, usd, f"The API refused this run, request {no['request_id']}.", False)
+            return usd, "refused", None, hands
+        if failed:
+            hands.append(f"no report: {e.entry}, session {sid[:8]}: {failed}")
+            record(q, e, usd, f"The run gave no report ({failed}).", False)
+            return usd, "failed", None, hands
+        made, outcome, ran = int(git(wt, "rev-list", "--count", "origin/main..HEAD") or 0), "done", None
+        if made:
+            checked = checks(wt, cfg, caps)
+            ran = checked[1]
+            read_back, bt_usd, problem = back_translate(wt, outdir, targets_of(got, wt), room - usd)
+            usd += bt_usd
+            if not checked[0]:
+                hands.append(f"checks failed: {e.entry}, on branch {branch}")
+            if problem:
+                hands.append(f"read-back: {e.entry}: {problem}")
+            try:
+                outcome = pull_request(cfg, wt, outdir, branch, got, checked, read_back)
+            except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
+                hands.append(f"no pull request: {e.entry}, branch {branch}: {err}")
+                outcome = "no pull request"
+        else:
+            git(wt, "checkout", "-q", "--detach")
+            git(wt, "branch", "-q", "-D", branch)
+        kept = page(outdir, q.root / e.entry, got)
+        found = " ".join(got["found"].split()) + (f" Pull request: {outcome}." if made else "") + (
+            f" Page: {kept.name}." if kept else "")
+        record(q, e, usd, found, got.get("done") is True)
+        return usd, outcome, ran, hands
+
+
+def record(q, e, usd, found, done):
+    pq.main(["ran", q.name, e.entry, "--usd", f"{usd:.4f}", "--found", found, *(["--done"] if done else [])])
+
+
+def rank(q, cfg, caps, left):
+    """(dollars, a needs-a-hand line or "") of one ranking, when its cap fits."""
+    cap = config.get("limits.priced_queue.usd_per_call")
+    if left < cap:
+        return 0.0, ""
+    since = when.stamp()
+    try:
+        pq.rank(q, SimpleNamespace(model=cfg["models"]["rank"], effort=cfg["effort"], again=False))
+        said = ""
+    except pq.Refused as e:
+        said = f"ranking refused, request {e.request}; the last order stands"
+    except pq.Failed as e:
+        said = f"not ranked: {e}; the last order stands"
+    except pq.Unranked:
+        said = ""
+    return headless_since(pq.NAME, since), said
+
+
+def would_rank(q, cfg, left):
+    """What a run's ranking would do, by priced-queue's own tests of a ranking that is free or refused."""
+    model, cap = cfg["models"]["rank"], config.get("limits.priced_queue.usd_per_call")
+    if left < cap:
+        return f"would not rank: the ranking's cap ${cap:.2f} is over the budget"
+    entries, stated = q.entries(), q.priorities()
+    text = pq.handed(q, entries, q.prices(), stated, config.get("limits.priced_queue.entry_chars"))
+    last, no = q.read("queue.json"), q.read("refused.json")
+    if no.get("text") == pq.digest(text):
+        return f"would not rank: the API refused this same text, request {no['request_id']}"
+    if last.get("sha") == pq.digest(pq.PROMPT.read_text(encoding="utf-8") + text) and last.get("by") == f"{model} {cfg['effort']}":
+        return f"would rank for nothing: unchanged since the last ranking by {last['by']}"
+    return f"would rank on {model} {cfg['effort']}, up to ${cap:.2f}"
+
+
+# ---------------------------------------------------------------------- output
+def shown_plan(take, leave, left):
+    out = []
+    for n, e in enumerate(take, 1):
+        price = f"${e.usd:>5.2f}" + ("" if e.kind != "unranked" else " cap")
+        out.append(f" {n:>2}  {price}  {e.model}  {e.kind:<8} {e.title}")
+    for e, why in leave:
+        out.append(f"  -  {'':>6}  {e.model}  {e.kind:<8} {e.title}: {why}")
+    est = sum(e.usd for e in take)
+    out.append(f"would take {len(take)} of {len(take) + len(leave)}, estimated ${est:.2f}, at most ${left:.2f}")
+    return out
+
+
+def run(a, now=None):
+    now = time.time() if now is None else now
+    try:
+        cfg, caps, share, resets = settings(a.queue)
+        q = pq.Queue(a.queue)
+    except (Stop, config.ConfigError, pq.Unranked) as e:
+        raise Stop(str(e)) from e
+    holder = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / NAME / f"{a.queue}.lock"
+    holder.parent.mkdir(parents=True, exist_ok=True)
+    with open(holder, "w") as fd:
+        if not lock.acquire(fd, wait=0):
+            print(f"{NAME} {a.queue}: another run holds the lock; nothing done")
+            return 0
+        return locked(a, q, cfg, caps, share, resets, now)
+
+
+def locked(a, q, cfg, caps, share, resets, now):
+    run_id = uuid.uuid4().hex[:12]
+    start, _ = pace.week(resets, now)
+    week_spent, open_ = spend(q.dir, start)
+    day_spent, _ = spend(q.dir, now - pace.DAY)
+    mode, left, why = budget(share, caps, resets, now, week_spent, day_spent)
+    head = f"{NAME} {a.queue} {mode}"
+    unfinished = f"; {open_} earlier run{'s' * (open_ != 1)} never ended, counted at {'their' if open_ != 1 else 'its'} whole budget" if open_ else ""
+    s = pq.standing(q)
+    texts = q.entries()
+    take, leave = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), left)
+    if a.dry_run:
+        print(f"{head} · dry run · {stamp(now)}")
+        print(why + unfinished)
+        print(f"budget ${left:.2f}; order: {s['order'] or 'none'}"
+              + (f", ranked {s['ranked'][:16].replace('T', ' ')}Z by {s['by']}" if s["ranked"] else ""))
+        print(would_rank(q, cfg, left))
+        print("\n".join(shown_plan(take, leave, left)))
+        return 0
+    if left <= 0:
+        line = f"{head}: nothing to spend; {why}{unfinished}"
+        print(line)
+        jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "end", "other_usd": 0, "spent_usd": 0, "line": line})
+        return 0
+    jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "start", "mode": mode, "budget": left})
+    spent, hands, done, prs, refuto, changes = 0.0, [], [], 0, 0, 0
+    rank_usd, said = rank(q, cfg, caps, left)
+    spent, other = spent + rank_usd, rank_usd
+    hands += [said] if said else []
+    s = pq.standing(q)
+    texts = q.entries()
+    entries, _ = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), math.inf)
+    clock = time.monotonic() + caps["minutes_per_run"] * 60
+    wt = None
+    for e in entries:
+        if pace.band(spent, left, 0) == "hard":
+            break
+        if spent + e.usd > left + 1e-9:
+            continue  # a cheaper one further down may fit
+        if time.monotonic() > clock:
+            hands.append(f"stopped starting entries after {caps['minutes_per_run']:g} minutes")
+            break
+        why_not = memfloor.refusal()
+        if why_not:
+            hands.append(f"stopped starting entries: {why_not}")
+            break
+        e.entry_text = texts[e.entry]
+        try:
+            wt = wt or worktree(Path(os.path.expanduser(cfg["clone"])), a.queue)
+            usd, outcome, ran, more = one(e, q, cfg, caps, wt, left - spent, run_id, len(done) + 1)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
+            lost = min(caps["usd_per_entry"], left - spent)  # what it spent is unknown: counted at its cap
+            spent, other = spent + lost, other + lost
+            hands.append(f"stopped: {e.entry}: {err}")
+            break
+        spent += usd
+        hands += more
+        done.append(outcome)
+        prs += outcome.startswith("http")
+        if ran is not None:
+            changes += 1
+            refuto += ran
+    line = (f"{head}: spent ${spent:.2f} of ${left:.2f} on {len(done)} entr{'y' if len(done) == 1 else 'ies'}"
+            f" (ranking ${rank_usd:.2f}); {prs} pull request{'s' * (prs != 1)}, Refuto ran on {refuto} change{'s' * (changes != 1)} of {changes}"
+            f"{unfinished}")
+    print(line)
+    for h in hands:
+        print(f"  {h}")
+    jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "end", "other_usd": round(other, 4),
+                                       "spent_usd": round(spent, 4), "line": line, "hands": hands})
+    return NEEDS_A_HAND if hands else 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="Spend a priced queue's share of the week, paced to the reset.")
+    ap.add_argument("queue")
+    ap.add_argument("--dry-run", action="store_true", help="say what it would take and spend; do nothing")
+    a = ap.parse_args(argv)
+    try:
+        return run(a)
+    except (Stop, pq.Unranked) as e:
+        print(f"{NAME} {a.queue}: nothing spent: {e}")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
