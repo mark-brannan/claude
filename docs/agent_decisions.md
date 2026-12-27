@@ -1826,3 +1826,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t212606z
 - back-translate reads a published proof from source text, not what Lean elaborated Undo: build the proof in outside-proof's sandbox ([#790](https://github.com/mark-brannan/claude/pull/790))
+
+### 20261227t212613z
+- next-statement: files out for review with under two approvals, definitions first, fewest beneath first, approvals as of the pinned commit Undo: change the sort in Proof.queue ([#790](https://github.com/mark-brannan/claude/pull/790))
