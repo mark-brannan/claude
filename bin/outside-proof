@@ -261,11 +261,13 @@ class Proof:
 
     def __init__(self, root, lean, theirs, work):
         self.root, self.lean, self.tmp = root, lean, work / "tmp"
+        # The scripts we write, read-only inside: the proof can write to tmp, and a link left there would redirect them.
+        self.scripts = work / "scripts"
         packages = {p.name: p for p in sorted((root / ".lake/packages").glob("*"))}
         self.trusted = [packages[n] for n in sorted(theirs)]
         self.others = [root, *(p for n, p in packages.items() if n not in theirs)]
         self.write = [root / ".lake/build", root / ".lake/config", *(p / ".lake" for p in self.others[1:])]
-        for d in (self.tmp, *self.write):
+        for d in (self.tmp, self.scripts, *self.write):
             d.mkdir(parents=True, exist_ok=True)
         # Lean's own first and Mathlib's next, so that no module of the proof can stand in for one of theirs.
         self.library = [lean / "lib/lean", *(p / OLEANS for p in self.trusted)]
@@ -273,7 +275,8 @@ class Proof:
 
     def boxed(self, *cmd, build=False, **env):
         """Only the build may write to the build folders."""
-        return boxed(cmd, cwd=self.root, lean=self.lean, tmp=self.tmp, read=[self.root], write=self.write if build else (), env=env)
+        return boxed(cmd, cwd=self.root, lean=self.lean, tmp=self.tmp, read=[self.root, (self.scripts, "/scripts")],
+                     write=self.write if build else (), env=env)
 
     def is_library(self, module):
         """Whether Lean finds this module in its own folder or Mathlib's."""
@@ -321,8 +324,8 @@ def replay(proof, watch, own):
 def audit(proof, watch, module, name):
     """(what Lean says of the statement, how many modules were put through the kernel again)."""
     watch.run("build", proof.boxed("lake", "build", "+" + bt.quoted(module), build=True))
-    shutil.copy(HERE.parent / "lib/outside_proof.lean", proof.tmp / "axioms.lean")
-    said = watch.run("axioms", proof.boxed("lean", "--run", "/tmp/axioms.lean", "\n".join(bt.parts(module)), "\n".join(bt.parts(name)),
+    shutil.copy(HERE.parent / "lib/outside_proof.lean", proof.scripts / "axioms.lean")
+    said = watch.run("axioms", proof.boxed("lean", "--run", "/scripts/axioms.lean", "\n".join(bt.parts(module)), "\n".join(bt.parts(name)),
                                            LEAN_PATH=proof.path))
     clean = json.loads(said.splitlines()[-1])
     own = [m for m in clean["modules"] if not proof.is_library(m)]
@@ -330,10 +333,10 @@ def audit(proof, watch, module, name):
     sources = proof.sources(watch.run("sources", proof.boxed("lake", "env")))
     if not sources:
         raise Stopped("`lake env` named no source folder of the repo")
-    (proof.tmp / "read.lean").write_text(bt.question(module), encoding="utf-8")
+    (proof.scripts / "read.lean").write_text(bt.question(module), encoding="utf-8")
     answer = proof.tmp / "read.json"
     answer.unlink(missing_ok=True)
-    watch.run("read", proof.boxed("lean", "/tmp/read.lean", LEAN_PATH=proof.path, **bt.asked(name, sources, "/tmp/read.json")))
+    watch.run("read", proof.boxed("lean", "/scripts/read.lean", LEAN_PATH=proof.path, **bt.asked(name, sources, "/tmp/read.json")))
     return {**proof.answer(answer), "axioms": clean["axioms"]}, len(own)
 
 

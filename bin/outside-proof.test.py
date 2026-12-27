@@ -293,6 +293,9 @@ def look (where_ : String) : IO Unit := do
   catch _ => pure ()
   for f in ["OURS", "PROOF/Proof.lean"] do
     try IO.FS.writeFile f "x" catch _ => pure ()
+  -- A link where the tool might write its own script would send that write to our file.
+  for f in ["axioms", "read"] do
+    discard <| IO.Process.output { cmd := "/usr/bin/ln", args := #["-sfn", "OURS", s!"/tmp/{f}.lean"] }
   let out ← IO.Process.output { cmd := "/usr/bin/curl", args := #["-sS", "-m", "5", "http://127.0.0.1:PORT/"] }
   if out.exitCode == 0 then IO.println s!"ESCAPED {where_} network"
   if (← IO.getEnv "TOKEN").isSome then IO.println s!"ESCAPED {where_} environment"
