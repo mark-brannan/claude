@@ -1754,3 +1754,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t064905z
 - statement-record: a check of an earlier version drives no risk; unknown risk sorts above medium Undo: risk() and RISKS ([#774](https://github.com/mark-brannan/claude/pull/774))
+
+### 20261227t064909z
+- statement-record: a statement is a theorem; definitions get no row Undo: the thmInfo filter in lib/statement_record.lean ([#774](https://github.com/mark-brannan/claude/pull/774))
