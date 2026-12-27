@@ -355,7 +355,7 @@ class RunTest(unittest.TestCase):
         self.assertEqual((row["request_id"], row["category"], row["mode"], row["form"]), ("req_A", "cryptanalysis", "headless", "stopped"))
         self.assertEqual([(r["outcome"], r.get("request_id")) for r in self.logged("headless-runs")], [("refusal", "req_A")])
         del os.environ["FAKE_STREAM"], os.environ["FAKE_SLEEP"]
-        for again in ((), ("--again",), ("--model", "sonnet")):
+        for again in ((), ("--again",), ("--model", "sonnet"), ("--web",)):
             code, out, err = self.run_main("check", self.heron, self.seeds / "b-owl.md", *again)
             self.assertEqual(code, 3)
             self.assertIn("refused this same text", out)
@@ -365,7 +365,50 @@ class RunTest(unittest.TestCase):
         self.assertIn("the API refused its check", self.run_main("pile", self.seeds)[1])
         self.heron.write_text("# Where the heron sleeps\n\nReworded by its author.\n")
         self.assertEqual(self.run_main("check", self.heron)[0], 0)
-        self.assertFalse((self.kept / "a-heron.md.refused.json").exists())
+        self.assertNotIn("the API refused", self.run_main("pile", self.seeds)[1])
+
+    def test_web_does_not_send_a_refused_text_again(self):
+        os.environ["FAKE_STREAM"] = DELTA + "\n" + event(type="result", subtype="success", request_id="req_A")
+        self.assertEqual(self.run_main("check", self.heron)[0], 3)
+        del os.environ["FAKE_STREAM"]
+        code, out, _ = self.run_main("check", self.heron, "--web")
+        self.assertEqual((code, len(self.handed())), (3, 1))
+        self.assertIn("refused this same text", out)
+
+    def test_a_refused_text_is_not_sent_again_from_another_folder_under_keep(self):
+        other, keep = self.seeds.parent / "other", self.seeds.parent / "kept"
+        other.mkdir()
+        copy = other / "renamed.md"
+        copy.write_text(self.heron.read_text())
+        os.environ["FAKE_STREAM"] = DELTA + "\n" + event(type="result", subtype="success", request_id="req_A")
+        self.assertEqual(self.run_main("check", self.heron, "--keep", keep)[0], 3)
+        del os.environ["FAKE_STREAM"]
+        code, out, _ = self.run_main("check", copy, "--keep", keep)
+        self.assertEqual((code, len(self.handed())), (3, 1))
+        self.assertIn("refused this same text", out)
+        self.assertIn("the API refused its check", self.run_main("pile", other, "--keep", keep)[1])
+
+    def test_two_texts_of_one_name_share_no_file_under_keep(self):
+        other, keep = self.seeds.parent / "other", self.seeds.parent / "kept"
+        other.mkdir()
+        (other / "a-heron.md").write_text("# Another heron\n\nNobody has looked.\n")
+        os.environ["FAKE_REPLY"] = reply(known=("yes", "Krom, 1967"))
+        self.run_main("check", self.heron, "--keep", keep)
+        self.assertIn("not checked yet", self.run_main("pile", other, "--keep", keep)[1])
+        self.assertNotIn("Krom", self.run_main("pile", other, "--keep", keep)[1])
+        os.environ["FAKE_REPLY"] = reply()
+        self.assertNotIn("Krom", self.run_main("check", other / "a-heron.md", "--keep", keep)[1])
+        self.assertIn("Krom", self.run_main("check", self.heron, "--keep", keep)[1])  # its own is still found
+        self.assertEqual(len(list(keep.glob("a-heron.md.*.jsonl"))), 2)
+
+    def test_the_default_folder_named_by_keep_is_the_same_files(self):
+        self.run_main("check", self.heron)
+        self.assertIn("Stored finding", self.run_main("check", self.heron, "--keep", self.kept)[1])
+
+    def test_an_address_with_parentheses_is_kept_and_counts_as_opened(self):
+        url = "https://en.wikipedia.org/wiki/P_(complexity)"
+        self.assertEqual(pc.source({"what": "W", "url": url}, {"summary": {url}, "search": set()}),
+                         {"what": "W", "url": url, "read": "summary"})
 
     def test_every_shape_of_refusal_is_one(self):
         shapes = {

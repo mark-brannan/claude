@@ -117,6 +117,16 @@ def own_sources(root):
     return own
 
 
+def question(module):
+    """The Lean file that asks lib/back_translate.lean's question of one module."""
+    return f"import Lean\nimport {quoted(module)}\n" + (LIB / "back_translate.lean").read_text(encoding="utf-8")
+
+
+def asked(name, sources, out):
+    """The environment that file reads: which declaration, whose sources count as the project's, where the answer goes."""
+    return {"BACK_TRANSLATE_DECL": "\n".join(parts(name)), "BACK_TRANSLATE_SRC": "\n".join(sources), "BACK_TRANSLATE_OUT": str(out)}
+
+
 def read_lean(root, module, name):
     """lib/back_translate.lean's answer for one declaration."""
     built = lake(root, "build", "--no-build", f"+{quoted(module)}")
@@ -125,10 +135,8 @@ def read_lean(root, module, name):
         raise Unread(f"{module} is not built as it stands ({why[7:]}); run `lake build` first")
     with tempfile.TemporaryDirectory() as d:
         script, out = Path(d) / "read.lean", Path(d) / "out.json"
-        script.write_text(f"import Lean\nimport {quoted(module)}\n" + (LIB / "back_translate.lean").read_text(encoding="utf-8"), encoding="utf-8")
-        p = lake(root, "env", "lean", str(script), env={
-            "BACK_TRANSLATE_DECL": "\n".join(parts(name)), "BACK_TRANSLATE_SRC": "\n".join(own_sources(root)),
-            "BACK_TRANSLATE_OUT": str(out)})
+        script.write_text(question(module), encoding="utf-8")
+        p = lake(root, "env", "lean", str(script), env=asked(name, own_sources(root), out))
         if not out.exists():
             raise Unread("Lean could not read it: " + " ".join((p.stdout + p.stderr).split())[:300])
         got = json.loads(out.read_text(encoding="utf-8"))
@@ -379,15 +387,14 @@ def section(got, rows, sha, stored):
 
 def kept(keep, name):
     """The file in keep that holds a declaration's readings."""
-    return keep / (re.sub(r"[^\w.'-]", "_", ".".join(parts(name))) + ".jsonl")
+    return Path(keep) / (re.sub(r"[^\w.'-]", "_", ".".join(parts(name))) + ".jsonl")
 
 
-def translate(root, target, claim, keep, a):
+def translate(got, target, claim, keep, a):
     """One target's (what Lean says, its rows, the sha, whether the last row is
-    stored): a new reading, kept in keep, unless nothing changed and not a.again."""
-    module, _, name = target.partition(":")
-    file = kept(keep, name)
-    got = read_lean(root, module, name)
+    stored) from what Lean said of it: a new reading, kept in keep, unless
+    nothing changed and not a.again. bin/prose-to-lean reads the rows."""
+    file = kept(keep, target.partition(":")[2])
     sha = hashlib.sha256("\n".join([handed(got, False), heading(got["target"]), claim]).encode()).hexdigest()[:16]
     rows = [r for r in jsonl.read(file) if r["target"] == target] if file.exists() else []
     stored = not (a.again or not rows or rows[-1]["sha"] != sha)
@@ -395,6 +402,11 @@ def translate(root, target, claim, keep, a):
         rows.append(reading(got, target, claim, rows, sha, a))
         jsonl.append(str(file), rows[-1])
     return got, rows, sha, stored
+
+
+def told(got, target, claim, keep, a):
+    """One target's Markdown from what Lean said of it: a new reading, or the stored one if nothing changed."""
+    return section(*translate(got, target, claim, keep, a))
 
 
 def stopped(r, target, left):
@@ -428,9 +440,9 @@ def main(argv=None):
         ap.error(str(e))
     keep, missed = a.keep or Path(root) / "back-translation", 0
     for i, target in enumerate(a.targets):
-        name = target.partition(":")[2]
+        module, _, name = target.partition(":")
         try:
-            print(section(*translate(root, target, claim, keep, a)) + "\n", flush=True)
+            print(told(read_lean(root, module, name), target, claim, keep, a) + "\n", flush=True)
         except Refused as e:
             print(stopped(e.row, target, a.targets[i + 1:]), flush=True)
             print(f"{NAME}: refused, {e.row['category']}, {e.row['request_id']}: the run ends here", file=sys.stderr)

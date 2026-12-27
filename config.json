@@ -157,6 +157,13 @@
       "seconds_per_call": 600,
       "file_chars": 40000
     },
+    "outside_proof": {
+      "source": "bin/outside-proof's caps on building and checking a proof someone else published: one clock over all of it, the cores it may use, the available memory under which it stops itself, and how often it looks",
+      "seconds": 1800,
+      "cores": 4,
+      "mem_available_floor_gb": 2,
+      "poll_seconds": 1
+    },
     "prose_to_lean": {
       "source": "bin/prose-to-lean's caps, all pencil: money and clock for each call it makes itself (the writer, the comparison; back-translate's readings keep their own), how many times the writer may fix a version that does not build, how many repairs a mismatch gets before the statement lands flagged, the clock for a lake build, and Refuto's time a search, its time in all, and its cores",
       "usd_per_call": 1,
@@ -199,8 +206,9 @@
     "repos": {"signalk-noaa-space-weather": {"visual": "owner-yes", "visual_large": "owner-yes"}}
   },
   "queues": {
-    "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs and the prices. A queue's budget is plan.shares under the same name, a percent of plan.week_usd",
-    "complexity": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue"}
+    "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs and the prices, priorities is the folder of the owner's statements of what matters most, written is the document whose numbered list is the order when there is no ranking. A queue's budget is plan.shares under the same name, a percent of plan.week_usd",
+    "complexity": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue",
+             "priorities": "state/complexity/priorities", "written": "state/complexity/2026-12-26-first-seeds-plan.md"}
   },
   "plan": {
     "week_usd": 2000,

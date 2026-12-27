@@ -389,7 +389,7 @@ def run(a, prose, glossary, change):
         change.note(bt.kept(keep, theorem))
         refuto = refuto_start(a.root, a.module, theorem)
         try:
-            got, rows, sha, stored = bt.translate(str(a.root), target, prose, keep, a.asker)
+            got, rows, sha, stored = bt.translate(got, target, prose, keep, a.asker)
             log["usd"] += 0 if stored else rows[-1]["usd"]
             same = compare(prose, rows[-1]["words"], a)
             log["usd"] += same["usd"]
