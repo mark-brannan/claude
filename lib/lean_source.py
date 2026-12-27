@@ -169,7 +169,7 @@ class File:
         for first, text in _commands(_bare(Path(path).read_text(encoding="utf-8", errors="replace"), True)):
             head, body = HEAD.match(unmarked(text)), text
             while (cut := IN_THEN.search(body)) and re.match(rf"(?:{CONTEXT}|set_option)\s", unmarked(body)):
-                prefix.append((head[1], body[:cut.end()].strip()))  # `open X in theorem ...`, on one line
+                prefix.append((head[1] if head else "", body[:cut.end()].strip()))  # `open X in theorem ...`, on one line
                 body = body[cut.end():]
                 head = HEAD.match(unmarked(body))
             if IN.search(body) and (not head or not re.fullmatch(DECL, head[1])):
