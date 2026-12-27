@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+# docs/agent-identity-spec.md, requirements 1 to 5: whatever a session inherited,
+# an agent's gh call runs as the agent App. Run: python3 -I bin/gh.identity.test.py
+#
+# Every combination of the settings below is run through the real bin/gh, with a
+# stand-in for gh-agent and for the real gh. A failure here is a call that would
+# post as the user: fix the shim. An exception is the user's to add, on that page.
+import concurrent.futures
+import itertools
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+BIN = Path(__file__).resolve().parent
+ROOT = BIN.parent
+
+CALLS = ("pr create", "pr edit 1", "pr comment 1", "pr review 1", "-R o/r issue create",
+         "api -X POST repos/o/r/issues", "api graphql")
+SETTINGS = {
+    "GH_TOKEN": (None, "", "github_pat_x", "ghp_x", "gho_x"),
+    "GITHUB_TOKEN": (None, "ghp_x"),
+    "AGENT_BOT_OFF": (None, "0", "1"),
+    "AGENT_BOT_SECRETS": ("there", "missing"),
+}
+# Read by bin/gh, and no choice of identity within a session.
+OTHER = {"PATH", "CLAUDECODE"}
+# The page's "Open" list. A gap that closes fails the test until it leaves both.
+OPEN = {"AGENT_BOT_OFF": "1", "AGENT_BOT_SECRETS": "missing"}
+# The tools that ask to run as the user, for the page's Mergify exception.
+AS_USER = {"pr-label-audit"}
+
+
+def script(path, body):
+    path.write_text("#!/bin/sh\n" + body)
+    path.chmod(0o755)
+
+
+class Identity(unittest.TestCase):
+    def setUp(self):
+        self.T = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.T)
+        self.layer, sysbin = self.T / "layer", self.T / "sys"
+        self.layer.mkdir()
+        sysbin.mkdir()
+        shutil.copy(BIN / "gh", self.layer / "gh")
+        script(self.layer / "gh-agent", "echo app\n")
+        script(sysbin / "gh", "echo user\n")
+        (self.T / "there").write_text("")
+        self.env = {"PATH": f"{self.layer}:{sysbin}:/usr/bin:/bin", "HOME": str(self.T), "CLAUDECODE": "1"}
+
+    def gh(self, call, given):
+        env = {**self.env, **{k: v for k, v in given.items() if v is not None}}
+        env["AGENT_BOT_SECRETS"] = str(self.T / given.get("AGENT_BOT_SECRETS", "there"))
+        p = subprocess.run([str(self.layer / "gh"), *call.split()], env=env, capture_output=True, text=True, timeout=30)
+        return p.returncode, p.stdout.strip()
+
+    def test_1_2_every_environment_runs_as_the_app_but_the_open_gaps(self):
+        cases = [(call, dict(zip(SETTINGS, values)))
+                 for call in CALLS for values in itertools.product(*SETTINGS.values())]
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            ran = list(pool.map(lambda c: self.gh(*c), cases))
+        for (call, given), (code, who) in zip(cases, ran):
+            gap = any(given[k] == v for k, v in OPEN.items())
+            self.assertEqual((code, who), (0, "user" if gap else "app"), f"gh {call} with {given}")
+
+    def test_3_no_app_token_fails_the_call(self):
+        script(self.layer / "gh-agent", "exit 1\n")
+        for token in SETTINGS["GH_TOKEN"]:
+            code, who = self.gh("pr create", {"GH_TOKEN": token})
+            self.assertEqual((code != 0, who), (True, ""), token)
+
+    def test_4_every_variable_the_shim_reads_is_tried(self):
+        read = set(re.findall(r"environ(?:\.get\(|\[)\s*[\"'](\w+)", (BIN / "gh").read_text()))
+        self.assertIn("GH_TOKEN", read, "the pattern no longer finds the shim's variables")
+        self.assertEqual(read - set(SETTINGS) - OTHER, set(), "add it to SETTINGS")
+
+    def test_5_only_listed_tools_ask_to_run_as_the_user(self):
+        asks = re.compile(r"^(?!\s*#).*AGENT_BOT_OFF[\"']?\s*[=:,\]]+\s*[\"']?1\b.*\bgh\b", re.M)
+        found = {p.name for d in ("bin", "hooks", "lib") for p in (ROOT / d).rglob("*")
+                 if p.is_file() and ".test." not in p.name and p.name != "gh-agent"
+                 and asks.search(p.read_text(encoding="utf-8", errors="ignore"))}
+        self.assertEqual(found, AS_USER)
+
+
+if __name__ == "__main__":
+    unittest.main()

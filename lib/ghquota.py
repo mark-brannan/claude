@@ -150,3 +150,17 @@ def warning(now):
     when_out = f"at this rate empty by {clock(o['out_at'])}, " if o["out_at"] else ""
     return (f"GitHub API: {who} {resource} {o['used']:,} of {o['limit']:,} ({o['share']:.0%}), {o['status']}; "
             f"{when_out}resets {clock(o['reset'])}{top}")
+
+
+def ran_as_user(now):
+    """One line when gh typed in a session ran as the user in the last day, else None
+    (docs/agent-identity-spec.md, requirement 6). A merge is the user's; a REST call is
+    left out because `gh api user`, also the user's, is logged the same way."""
+    since = dt.datetime.fromtimestamp(now - 86400, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    rows = [r for r in read("calls", since) if (r.get("who"), r.get("caller")) == ("user", "session")
+            and r.get("call") not in ("pr merge", "api rest")]
+    if not rows:
+        return None
+    top = ", ".join(f"{call} {n:,}" for call, n in collections.Counter(str(r.get("call")) for r in rows).most_common(3))
+    return (f"GitHub identity: agents ran gh as the user, not the agent App, {len(rows):,} times in the last 24 h "
+            f"({top}), last at {rows[-1]['at'][:16]}Z; if that is recent, run `self-check`")
