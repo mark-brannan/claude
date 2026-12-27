@@ -157,6 +157,13 @@
       "seconds_per_call": 600,
       "file_chars": 40000
     },
+    "outside_proof": {
+      "source": "bin/outside-proof's caps on building and checking a proof someone else published: one clock over all of it, the cores it may use, the available memory under which it stops itself, and how often it looks",
+      "seconds": 1800,
+      "cores": 4,
+      "mem_available_floor_gb": 2,
+      "poll_seconds": 1
+    },
     "prose_check": {
       "source": "bin/prose-check's caps on its one call a text; all pencil. text_chars is how much of a text is read before it is cut, and the cut is said. The web_ ones apply with --web, when the session may search and fetch: its money, and how many turns it gets to do so before it must answer",
       "usd_per_call": 1,
@@ -188,8 +195,9 @@
     "repos": {"signalk-noaa-space-weather": {"visual": "owner-yes", "visual_large": "owner-yes"}}
   },
   "queues": {
-    "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs and the prices. A queue's budget is plan.shares under the same name, a percent of plan.week_usd",
-    "complexity": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue"}
+    "source": "what bin/priced-queue orders, by name. Paths are inside the state repo: entries are the folders whose files are the open work, dir holds the ranking, the runs and the prices, priorities is the folder of the owner's statements of what matters most, written is the document whose numbered list is the order when there is no ranking. A queue's budget is plan.shares under the same name, a percent of plan.week_usd",
+    "complexity": {"entries": ["state/complexity/seeds", "state/complexity/queue/entries"], "dir": "state/complexity/queue",
+             "priorities": "state/complexity/priorities", "written": "state/complexity/2026-12-26-first-seeds-plan.md"}
   },
   "records": {
     "source": "what bin/statement-record keeps a record of, by name. repo is a git checkout of Lean packages and refuto_runs the folder its check script leaves Refuto's run records in, both on this machine; prose, read, dir and an optional back_translation are inside the state repo: the folders whose prose-check findings count, the folder of readings, the folder the record is kept in, and the folder bin/back-translate keeps its readings in when not each package's own",

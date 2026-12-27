@@ -4,7 +4,7 @@
 #
 #   priced-queue show <queue> [--json]     the queue as it stands; no model
 #   priced-queue rank <queue> [--again]    order and price it, then show it
-#                [--model <m>] [--effort <e>]
+#                [--model <m>] [--effort <e>] [--json]
 #   priced-queue ran <queue> <entry> --usd <dollars> --found <text> [--done]
 #                                          record a run; --done takes the entry out
 #
@@ -15,24 +15,38 @@
 #            runs.jsonl   a row a run, only added
 #            prices.json  what one unit of work costs: {unit: {what, usd, guess, from, minutes?}}
 #            refused.json the last ranking the API refused, until one succeeds
+#   priorities  optional, a folder. Every text file in it is a statement by the
+#            queue's owner about what matters most, in any wording. It outranks the
+#            model's own order until the file is removed.
+#   written  optional, a document whose numbered list names entries by file name,
+#            with or without its date and suffix: the order when there is no ranking
 # The share is config.json `plan.shares.<queue>`, a percent of `plan.week_usd`.
 #
 # rank hands every entry and its past runs to one fresh headless session with no
 # tools, no settings and no repo, so nothing an entry says can act. The model
-# picks the order, the next run and how many units of which price it uses; the
-# dollars are this script's sum. Prompt: lib/priced_queue.md. Nothing changed
-# since the last ranking: it is shown again, for nothing, unless --again.
+# picks the order, the next run and how many units of which price it uses, and
+# says how each stated priority moved the order; the dollars are this script's
+# sum. Prompt: lib/priced_queue.md. Nothing changed since the last ranking: it is
+# shown again, for nothing, unless --again.
+#
+# There is an order to work from even when the ranking fails: the last good one,
+# then every entry it does not hold, fewest runs first, as the written order has
+# them and then by path. What is printed says which. Neither the written order nor
+# the paths know the stated priorities, and that is said too.
 #
 # A refusal (the API's safety classifier stopping a response) is never retried or
 # reworded: its request id is printed, shown with the queue and logged where
 # bin/refusal-digest reads, the old ranking stands, and the same text is not sent
-# again, --again or not. Sending it again is a person's choice: delete
-# refused.json. The old ranking also stands when the reply cannot be used.
+# again, --again or not, nor under a changed prompt. Sending it again is a
+# person's choice: delete refused.json. The old ranking also stands when the reply
+# cannot be used.
 #
 # Caps: config.json limits.priced_queue. Cost: a row a call in the state folder's
 # metrics/headless-runs/priced-queue.jsonl.
 #
-# Exit 0 shown, ranked or recorded; 1 not ranked, with why; 2 usage; 3 refused.
+# Exit 0 shown, ranked or recorded, and when the model refused or failed, since an
+# order stands (stderr and `failed` say why); 1 the queue itself is unusable (no
+# entries, a missing folder, bad prices); 2 usage.
 # PRICED_QUEUE_CLAUDE names the claude binary (tests). Python stdlib only.
 import argparse
 import hashlib
@@ -67,7 +81,11 @@ class Unranked(Exception):
     """No new ranking; the text says why."""
 
 
-class Refused(Unranked):
+class Failed(Unranked):
+    """The model gave no usable ranking. The queue still has an order."""
+
+
+class Refused(Failed):
     def __init__(self, request, at=""):
         super().__init__(f"the API refused{f' this same text on {at[:10]}' if at else ''}, request {request}; not asked again")
         self.request = request
@@ -84,6 +102,7 @@ class Queue:
             raise config.ConfigError("no state repo on this machine")
         self.root, self.dir = Path(root), Path(root) / cfg["dir"]
         self.folders = [self.root / d for d in cfg["entries"]]
+        self.stated, self.plan = cfg.get("priorities"), cfg.get("written")
         percent = config.get(f"plan.shares.{name}")
         week = config.get("plan.week_usd") * percent / 100
         self.share = {"percent": percent, "week_usd": round(week, 2), "day_usd": round(week / 7, 2)}
@@ -102,15 +121,40 @@ class Queue:
         for d in self.folders:
             if not d.is_dir():
                 raise Unranked(f"no folder {d}")
-            for p in sorted(d.iterdir()):
-                key = str(p.relative_to(self.root))
-                if p.is_file() and p.name != "README.md" and not p.name.startswith(".") \
-                        and not any(r.get("done") for r in runs.get(key, ())):
-                    try:
-                        out[key] = p.read_text(encoding="utf-8")
-                    except UnicodeDecodeError:
-                        out[key] = f"(not text: a {p.suffix or 'nameless'} file, not read)"
+            out.update({k: t for k, t in self.texts(d).items() if not any(r.get("done") for r in runs.get(k, ()))})
         return out
+
+    def texts(self, folder):
+        """{path: its text} for every file in a folder but its README, by path."""
+        out = {}
+        for p in sorted(folder.iterdir()):
+            if p.is_file() and p.name != "README.md" and not p.name.startswith("."):
+                try:
+                    text = p.read_text(encoding="utf-8")
+                except UnicodeDecodeError:
+                    text = f"(not text: a {p.suffix or 'nameless'} file, not read)"
+                out[str(p.relative_to(self.root))] = text
+        return out
+
+    def priorities(self):
+        """{path: its text} for every stated priority. No folder is none: git keeps no empty one."""
+        folder = self.root / self.stated if self.stated else None
+        return self.texts(folder) if folder and folder.is_dir() else {}
+
+    def written(self, keys):
+        """{entry: its place} for each one the written order's numbered list names."""
+        file = self.root / self.plan if self.plan else None
+        if not file or not file.is_file():
+            return {}
+        listed = "\n".join(re.findall(r"^\d+[.)][ \t].*(?:\n[ \t]+\S.*)*", file.read_text(encoding="utf-8"), re.M))
+        found = {}
+        for key in keys:
+            stem = Path(key).stem
+            names = "|".join(re.escape(n) for n in (stem, re.sub(r"^\d{4}-\d\d-\d\d-", "", stem)))
+            m = re.search(rf"(?<![\w-])(?:{names})(?![\w-])", listed)
+            if m:
+                found[key] = m.start()
+        return found
 
     def prices(self):
         """{unit: {what, usd, guess, from[, minutes]}}; Unranked for a file that is not that."""
@@ -136,16 +180,24 @@ def title(key, text):
 
 
 # ----------------------------------------------------------------- the ranking
-def handed(q, entries, prices, chars):
-    """What the session reads: the prices, then each entry under a number."""
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def clipped(text, chars):
+    return text[:chars] + (f"\n(cut here: {len(text) - chars} more characters)" if len(text) > chars else "")
+
+
+def handed(q, entries, prices, stated, chars):
+    """What the session reads: the stated priorities if any, the prices, then each entry under a number."""
     runs = q.runs()
-    out = ["# What a unit of work costs"] + [
+    out = [f"# Stated priority {n}: {key}\n\n{clipped(text, chars)}\n" for n, (key, text) in enumerate(stated.items(), 1)]
+    out += ["# What a unit of work costs"] + [
         f"- `{k}`: {p['what']}. ${p['usd']:.2f}{', ' + str(p['minutes']) + ' min of checks' if p.get('minutes') else ''}. "
         f"{'A guess' if p['guess'] else 'Measured'}: {p['from']}" for k, p in prices.items()]
     for n, (key, text) in enumerate(entries.items(), 1):
-        cut = f"\n(cut here: {len(text) - chars} more characters)" if len(text) > chars else ""
         past = [f"- {r['ts'][:10]}, ${r['usd']:.2f}: {r['found']}" for r in runs.get(key, ())]
-        out.append(f"\n# Entry {n}: {key}\n\n{text[:chars]}{cut}\n\n## Runs so far on entry {n}\n" + ("\n".join(past) or "(none)"))
+        out.append(f"\n# Entry {n}: {key}\n\n{clipped(text, chars)}\n\n## Runs so far on entry {n}\n" + ("\n".join(past) or "(none)"))
     return "\n".join(out)
 
 
@@ -178,7 +230,7 @@ def ask(text, model, effort):
             out, how = p.stdout, f"exit {p.returncode}"
             said = " ".join(p.stderr.split())[-200:]
         except OSError as e:
-            raise Unranked(f"claude did not start: {e}") from e
+            raise Failed(f"claude did not start: {e}") from e
         except subprocess.TimeoutExpired as e:
             out = e.stdout or b""  # bytes even under text=True
             out, how, said = out if isinstance(out, str) else out.decode("utf-8", "replace"), "timeout", ""
@@ -198,13 +250,22 @@ def ask(text, model, effort):
         raise Refused(no["request_id"])
     reply = str(end.get("result") or "").strip()
     if end.get("is_error") or not reply:
-        raise Unranked(f"no answer from the model: {reply or said or row['outcome']}"[:300])
+        raise Failed(f"no answer from the model: {reply or said or row['outcome']}"[:300])
     return reply, end.get("total_cost_usd") or 0.0
 
 
-def read_reply(reply, keys, prices):
-    """(the model's order as [(entry, item)], its note); Unranked for a reply
-    that leaves an entry out, repeats one or uses a price that is not there."""
+def read_moves(got, count):
+    """How each of `count` stated priorities moved the order, in their order."""
+    moves = sorted((int(x["n"]), str(x["moved"] or "").strip()) for x in got["priorities"]) if count else []
+    if [n for n, _ in moves] != list(range(1, count + 1)) or not all(m for _, m in moves):
+        raise ValueError(f"it answers stated priorities {[n for n, m in moves if m]} of 1 to {count}")
+    return [m for _, m in moves]
+
+
+def read_reply(reply, keys, prices, stated):
+    """(the model's order as [(entry, item)], its note, how each stated priority
+    moved it); Failed for a reply that leaves an entry or a stated priority out,
+    repeats an entry or uses a price that is not there."""
     try:
         got = json.loads(reply[reply.index("{"):reply.rindex("}") + 1])
         order = [(int(x["n"]), x) for x in got["order"]]
@@ -217,9 +278,10 @@ def read_reply(reply, keys, prices):
                 raise ValueError(f"entry {n} uses {x['uses']}")
             if not isinstance(x["reads"], list):
                 raise ValueError(f"entry {n} has no list of what to read")
+        moves = read_moves(got, stated)
     except (ValueError, KeyError, TypeError, AttributeError) as e:
-        raise Unranked(f"the reply cannot be used: {type(e).__name__}: {e}") from e
-    return [(keys[n - 1], x) for n, x in order], str(got.get("note") or "")
+        raise Failed(f"the reply cannot be used: {type(e).__name__}: {e}") from e
+    return [(keys[n - 1], x) for n, x in order], str(got.get("note") or ""), moves
 
 
 def priced(uses, prices):
@@ -231,13 +293,13 @@ def priced(uses, prices):
 
 
 def rank(q, a):
-    entries, prices = q.entries(), q.prices()
+    entries, prices, stated = q.entries(), q.prices(), q.priorities()
     if not entries:
         raise Unranked("nothing is open")
-    text = handed(q, entries, prices, config.get("limits.priced_queue.entry_chars"))
-    sha = hashlib.sha256((PROMPT.read_text(encoding="utf-8") + text).encode()).hexdigest()[:16]
+    text = handed(q, entries, prices, stated, config.get("limits.priced_queue.entry_chars"))
+    sha, sent = digest(PROMPT.read_text(encoding="utf-8") + text), digest(text)
     no = q.read("refused.json")
-    if no.get("sha") == sha:
+    if no.get("text") == sent:  # without the prompt, so that editing it never sends a refused text again
         raise Refused(no["request_id"], no["ts"])
     last = q.read("queue.json")
     if last.get("sha") == sha and last.get("by") == f"{a.model} {a.effort}" and not a.again:
@@ -245,29 +307,81 @@ def rank(q, a):
     try:
         reply, usd = ask(text, a.model, a.effort)
     except Refused as e:
-        atomic.write(q.dir / "refused.json", json.dumps({"ts": when.stamp(), "request_id": e.request, "sha": sha}) + "\n")
+        atomic.write(q.dir / "refused.json", json.dumps({"ts": when.stamp(), "request_id": e.request, "text": sent}) + "\n")
         raise
-    order, note = read_reply(reply, list(entries), prices)
+    order, note, moves = read_reply(reply, list(entries), prices, len(stated))
     rows = [{"entry": key, "title": title(key, entries[key]), "kind": x["kind"], "run": x["run"].strip(),
              "reads": [str(r) for r in x["reads"]], "uses": x["uses"], **priced(x["uses"], prices), "why": x["why"].strip()}
             for key, x in order]
+    said = [{"file": k, "title": title(k, t), "text": digest(t), "moved": m} for (k, t), m in zip(stated.items(), moves)]
     atomic.write(q.dir / "queue.json", json.dumps(
-        {"ranked": when.stamp(), "by": f"{a.model} {a.effort}", "usd": round(usd, 4), "sha": sha, "note": note, "entries": rows},
+        {"ranked": when.stamp(), "by": f"{a.model} {a.effort}", "usd": round(usd, 4), "sha": sha, "note": note, "priorities": said, "entries": rows},
         indent=1, ensure_ascii=False) + "\n")
     (q.dir / "refused.json").unlink(missing_ok=True)
 
 
 # ------------------------------------------------------------------- the queue
-def standing(q):
-    """The queue now: the last ranking less what is done, what came since, the share."""
+def unranked(q, open_, ranked, past):
+    """The open entries the ranking does not hold, in the order that stands in for one."""
+    keys = [k for k in open_ if k not in ranked]
+    place = q.written(keys)
+    keys.sort(key=lambda k: (past(k)["runs"], place.get(k, math.inf)))
+    return [{"entry": k, "title": title(k, open_[k]), "placed": "written" if k in place else "path", **past(k)} for k in keys]
+
+
+def heard(q, last):
+    """Each stated priority: how it moved the ranking, and whether the ranking read it as it now stands."""
+    now, read = q.priorities(), {p["file"]: p for p in last.get("priorities", [])}
+    out = []
+    for k in [*now, *(k for k in read if k not in now)]:
+        was = read.get(k)
+        state_ = "removed since" if k not in now else "not read yet" if not was else "read" if was["text"] == digest(now[k]) else "changed since"
+        out.append({"file": k, "title": title(k, now[k]) if k in now else was["title"], "state": state_, "moved": was["moved"] if was else None})
+    return out
+
+
+def standing(q, failed=None):
+    """The queue now: the last ranking less what is done, what it does not hold, the share."""
     last, no, open_, runs = q.read("queue.json"), q.read("refused.json"), q.entries(), q.runs()
-    rows = [{**e, "runs": len(runs.get(e["entry"], ())), "spent_usd": round(sum(r["usd"] for r in runs.get(e["entry"], ())), 2)}
-            for e in last.get("entries", []) if e["entry"] in open_]
-    ranked = {e["entry"] for e in rows}
-    return {"queue": q.name, "share": q.share, "ranked": last.get("ranked"), "by": last.get("by"), "note": last.get("note", ""),
+
+    def past(k):
+        return {"runs": len(runs.get(k, ())), "spent_usd": round(sum(r["usd"] for r in runs.get(k, ())), 2)}
+
+    rows = [{**e, **past(e["entry"])} for e in last.get("entries", []) if e["entry"] in open_]
+    rest = unranked(q, open_, {e["entry"] for e in rows}, past)
+    order = "ranked" if rows else "written" if any(e["placed"] == "written" for e in rest) else "path" if rest else None
+    return {"queue": q.name, "share": q.share, "ranked": last.get("ranked"), "by": last.get("by"), "note": last.get("note", "") if rows else "",
             "refused": {k: no[k] for k in ("ts", "request_id")} if no else None,
+            "failed": failed, "order": order, "written": q.plan, "priorities": heard(q, last),
             **{k: round(sum(e[k] for e in rows), 2) for k in ("usd", "guessed_usd", "minutes")}, "entries": rows,
-            "unranked": [{"entry": k, "title": title(k, t)} for k, t in open_.items() if k not in ranked]}
+            "unranked": rest}
+
+
+def which(s):
+    """The sentence that says what order this is, when it is not simply the last ranking."""
+    if s["order"] == "ranked":
+        return "The order below is the last good ranking's." if s["failed"] or s["refused"] else ""
+    said = " It does not follow the stated priorities." if s["priorities"] else ""
+    text = {"written": f"The order below is the written one, from {s['written']}, fewest runs first.",
+            "path": "The order below is by path, fewest runs first: no ranking and no written order names these."}.get(s["order"], "")
+    return text + said if text else ""
+
+
+def shown_priorities(s):
+    if not s["priorities"]:
+        return []
+    out = ["Stated priorities:"]
+    for p in s["priorities"]:
+        out.append(f" -  {p['title']}" + ("" if p["state"] == "read" else f" ({p['state']})") + (f": {p['moved']}" if p["moved"] else ""))
+    return [*out, ""]
+
+
+def shown_unranked(s):
+    out = []
+    for n, e in enumerate(s["unranked"], len(s["entries"]) + 1):
+        ran = f" · {e['runs']} run{'s' * (e['runs'] != 1)} so far, ${e['spent_usd']:.2f}" if e["runs"] else ""
+        out.append(f"{n:>2}  not ranked, not priced: {e['title']} ({e['entry']}){ran}")
+    return [*out, ""] if out else []
 
 
 def shown(s):
@@ -275,8 +389,9 @@ def shown(s):
     out = [f"{s['queue']} · " + (f"ranked {s['ranked'][:16].replace('T', ' ')}Z by {s['by']}" if s["ranked"] else "not ranked yet"), ""]
     if s["refused"]:
         out += [f"The API refused the last ranking, {s['refused']['ts'][:16].replace('T', ' ')}Z, request {s['refused']['request_id']}.", ""]
-    if s["note"]:
-        out += [s["note"], ""]
+    if s["failed"] and not (s["refused"] and s["refused"]["request_id"] in s["failed"]):
+        out += [f"Not ranked now: {s['failed']}", ""]
+    out += [x for line in (which(s), s["note"]) if line for x in (line, "")] + shown_priorities(s)
     for n, e in enumerate(s["entries"], 1):
         total += e["usd"]
         day += total <= share["day_usd"]
@@ -284,7 +399,7 @@ def shown(s):
         out += [f"{n:>2}  ${e['usd']:>6.2f}  {e['title']}",
                 f"             {e['kind']}{past} · {', '.join(f'{c} {k}' for k, c in e['uses'].items())}",
                 f"             {e['run']}", f"             Why here: {e['why']}", ""]
-    out += [f" -  not ranked yet: {e['title']} ({e['entry']})" for e in s["unranked"]] + [""] * bool(s["unranked"])
+    out += shown_unranked(s)
     if s["entries"]:
         out.append(f"One run of each: ${s['usd']:.2f}, ${s['guessed_usd']:.2f} of it resting on guessed prices, and {s['minutes']:g} min of checks")
     out.append(f"The share: {share['percent']:g}% of the week, ${share['week_usd']:.2f}; an even day is ${share['day_usd']:.2f}"
@@ -306,7 +421,8 @@ def main(argv=None):
         ("show", "the queue as it stands"), ("rank", "order and price it"), ("ran", "record a run"))}
     for p in cmds.values():
         p.add_argument("queue")
-    cmds["show"].add_argument("--json", action="store_true")
+    for n in ("show", "rank"):
+        cmds[n].add_argument("--json", action="store_true")
     cmds["rank"].add_argument("--again", action="store_true", help="rank though nothing changed")
     # The full id: the bare name `opus` follows the newest Opus, and 5.6 refused work of this kind (bin/prose-check, MODEL).
     cmds["rank"].add_argument("--model", default="claude-opus-5-5")
@@ -320,7 +436,7 @@ def main(argv=None):
         q = Queue(a.queue)
     except config.ConfigError as e:
         ap.error(str(e))
-    code = 0
+    code, failed = 0, None
     try:
         if a.do == "ran":
             if a.entry not in q.entries():
@@ -333,12 +449,12 @@ def main(argv=None):
                 rank(q, a)
             except Unranked as e:
                 print(f"{NAME}: not ranked: {e}", file=sys.stderr)
-                code = 3 if isinstance(e, Refused) else 1
-        s = standing(q)
+                code, failed = 0 if isinstance(e, Failed) else 1, str(e)
+        s = standing(q, failed)
     except Unranked as e:
         print(f"{NAME}: {e}", file=sys.stderr)
         return 1
-    print(json.dumps(s, indent=1, ensure_ascii=False) if a.do == "show" and a.json else shown(s))
+    print(json.dumps(s, indent=1, ensure_ascii=False) if a.json else shown(s))
     return code
 
 
