@@ -1865,3 +1865,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t233518z
 - grind survey: a question may offer choices, not only yes and no; an answered item is not AMBER; no length limit backlog: questions from both saved surveys rewritten, overtaken ones re-graded ready or done Undo: strike the words, or revert the state-repo commits to state/global/backlog ([#807](https://github.com/mark-brannan/claude/pull/807))
+
+### 20261227t233853z
+- With the radar silent the 15-minute prompt gap stays A radar outage over five minutes inside a sitting splits it, as the tab does A prompt sent with nobody at the desk starts the clock from that prompt Undo: METRICS_SIT_GAP_MIN=5; count unknown minutes as present in stretches(); sat_down() returns None with nobody at the desk ([#806](https://github.com/mark-brannan/claude/pull/806))
