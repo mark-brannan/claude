@@ -1709,3 +1709,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261226t203259z
 - session-metrics: curia_refs stays in the session record though no hook reads it now Undo: drop the field and its test ([#765](https://github.com/mark-brannan/claude/pull/765))
+
+### 20261227t044105z
+- driver-start: a release counts only as the logged driver's own status=ready after the newest driver_session= line, card still ready ([#767](https://github.com/mark-brannan/claude/pull/767))
