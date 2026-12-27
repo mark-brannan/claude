@@ -775,11 +775,12 @@ type in are untouched.
 | `gh api user`, `gh auth ...`, `gh pr merge` | you: who you are, your credentials and a merge by hand; an agent merges through `prt queue`, as the App |
 | GitHub MCP server | the App, through `bin/github-mcp-headers` |
 | `git push` | you |
-| anything with `AGENT_BOT_OFF=1`, `GH_TOKEN` set, outside a session, or with no `~/.config/secrets/agent-bot.env` | you |
+| anything with `AGENT_BOT_OFF=1`, outside a session, or with no `~/.config/secrets/agent-bot.env` | you |
 
 `bin/gh` is the router. When the secret is there, a failed mint fails the call
-with a `gh-agent:` message; it never falls back to you. Mergify refuses the
-App's commands (it lacks write access), so `prt` and `pr-label-audit` post
+with a `gh-agent:` message; it never falls back to you. A `GH_TOKEN` of yours
+that a session inherited is replaced by the App's. Mergify refuses the App's
+commands (it lacks write access), so `prt` and `pr-label-audit` post
 `@mergifyio` comments with `AGENT_BOT_OFF=1`.
 
 Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
