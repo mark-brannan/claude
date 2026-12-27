@@ -301,8 +301,8 @@ STALL_SECS = 24 * 3600
 CLICK = re.compile(r"(?P<do>\S.*?) (?P<proofs>why you: \S.* why this: .*https://\S+.* est: \d+ ?(?:min|h)\b.*)")
 AWAITS = re.compile(r"(\d{4}-\d\d-\d\d): \S.*")
 # A word the store's fold reads as a fact. PR text in a log line never sets one.
-# Quotes and brackets as in work-item's IN_TEXT, so a line it stores is the line compared here.
-FACT = re.compile(r"(^|[\s\"'`(\[{<,;:])(status|owner|repo|parent|model|effort|home|until|driver|evidence)=")
+# Words, quotes and brackets as in work-item's IN_TEXT, so a line it stores is the line compared here.
+FACT = re.compile(r"(^|[\s\"'`(\[{<,;:])(status|owner|repo|parent|model|effort|home|until|driver|evidence|handoff)=")
 
 
 def plain(text):

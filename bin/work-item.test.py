@@ -435,7 +435,7 @@ class WorkItemTest(unittest.TestCase):
     def test_10e_text_never_sets_a_fact(self):
         item = ok(A, "create", "--id", "1700000211077c62eb", "--brief", LINK, "Text")
         ok(A, "claim", item)
-        keep = ("status", "holder", "owner", "parent", "driver")
+        keep = ("status", "holder", "owner", "repo", "parent", "model", "effort", "home", "until", "driver")
         was = {k: fact(item, k) for k in keep}
         for args in (
                 ("child=4", "outcome=left", "pr=o/r#1", "still status=ready for the driver to close"),
@@ -447,6 +447,7 @@ class WorkItemTest(unittest.TestCase):
                 ("the sweep writes status=closed",),
                 ("its card is owner=human-ruling, or owner=nobody",),
                 ("to release: log x parent=1700000000077c62eb driver=workflow",),
+                ("left; it runs model=opus effort=high repo=o/r home=o/r#9 until=2027-01-01",),
                 ("it reads (status=done), `status=done` and \"status=done\"",)):
             p = run(A, "log", item, *args)
             self.assertEqual(p.returncode, 0, f"{args}: {p.stderr}")
@@ -454,6 +455,8 @@ class WorkItemTest(unittest.TestCase):
             self.assertEqual({k: fact(item, k) for k in keep}, was, args)
             # bin/metrics-db, lib/agent_est.py and lib/handoff.py read the line with patterns
             self.assertNotRegex((self.dir / f"{item}.md").read_text(), r"\bstatus=(done|ready)\b", args)
+        self.assertEqual(run(A, "log", item, "status=done", "no evidence=link yet").returncode, 1,
+                         "evidence= in text is no evidence")
         url = "see https://example.com/?a=1&status=open and /x?status=open"
         self.assertEqual(run(A, "log", item, url).stderr, "", "a URL's query is no fact word")
         self.assertIn(url, (self.dir / f"{item}.md").read_text())
