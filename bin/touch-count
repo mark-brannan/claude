@@ -20,13 +20,15 @@
 #   --json       print the counts and every event as JSON
 #
 # How: list the PRs merged in the window, read each one's timeline, keep the
-# events in the window that the human's login is the actor of (and the PR's
-# opening, when the human's login authored it). Pushes are not touches, and a
-# comment or review signed as an agent's is not the human's. From the rest,
-# take away the writes the log (metrics/gh-writes, written by
+# events that the human's login is the actor of (and the PR's opening, when
+# the human's login authored it). Pushes are not touches, and a comment or
+# review signed as an agent's is not the human's. From the rest, take away
+# the writes the log (metrics/gh-writes, written by
 # hooks/log-gh-writes.py) says ran as the human: same repo, a verb that can
 # make that event, a target naming the PR. No time window; each logged write
-# matches one event at most. What is left is the human's own.
+# matches one event at most, signed posts first. Matching covers the PR's
+# whole timeline, so an event before --since uses up its own write; what is
+# counted is what is left inside the window, the human's own.
 #
 # Check by hand the writes logged as the human's that matched no event: they
 # are printed. A row logged before the `as` field counts only if it is `pr
@@ -169,8 +171,8 @@ def event_note(e):
 
 
 def pr_events(pr, events, since, until):
-    """Every event on the PR inside the window, active ones only, as
-    {pr, event, actor, ts, note}. The PR's opening is one, by its author. A
+    """Every event on the PR, active ones only, as
+    {pr, event, actor, ts, note, signed, inside}: inside the window or not. The PR's opening is one, by its author. A
     `closed` that comes with the merge, same actor and second, is the merge."""
     out = []
     author = (pr.get("author") or {}).get("login", "")
@@ -187,8 +189,8 @@ def pr_events(pr, events, since, until):
         signed = kind in ("commented", "reviewed") and bool(SIGNED.search(e.get("body") or ""))
         rows.append({"event": kind, "actor": actor(e), "ts": event_time(e), "note": event_note(e), "signed": signed})
     for r in rows:
-        if r["ts"] and since <= epoch(r["ts"]) <= until:
-            out.append({"pr": pr["number"], **r})
+        if r["ts"]:
+            out.append({"pr": pr["number"], **r, "inside": since <= epoch(r["ts"]) <= until})
     return out
 
 
@@ -240,11 +242,12 @@ def same_repo(w, repo):
 
 def match(events, writes, repo, heads):
     """Pair each event with an unused write, logged as the human's, that names
-    its PR and can make it; of several, the nearest in time.
+    its PR and can make it; of several, the nearest in time. Events signed as
+    an agent's choose first, so none leaves its write for a human's event.
     -> list of (event, write or None)."""
     mine = [w for w in writes if ran_as_user(w) and same_repo(w, repo)]
     used, out = set(), []
-    for ev in sorted(events, key=lambda e: e["ts"]):
+    for ev in sorted(events, key=lambda e: (not e.get("signed"), e["ts"])):
         t = epoch(ev["ts"])
         verbs = EVENT_VERBS.get(ev["event"])
         fits = [(abs(w["t"] - t), i) for i, w in enumerate(mine)
@@ -308,7 +311,7 @@ def report(a, prs, capped, pairs, other, c, sids, found, prompts, decisions, log
         f"merged PRs     {merged:>4}  ({' '.join('#%d' % p['number'] for p in prs)})",
         *([f"  capped at {a.max_prs} (--max-prs): more merged in the window; every count covers these only"]
           if capped else []),
-        f"agent writes   {c['writes']:>4}  (logged, this repo, in the window; {len(c['check']) + c['used']} as the human)",
+        f"agent writes   {c['writes']:>4}  (logged, this repo, in the window; {c['as_user']} as the human)",
         f"  matched      {len(matched):>4}  (events on the human's login the log accounts for)",
         f"signed posts   {c['signed']:>4}  (comments and reviews on the human's login, signed as an agent's)",
         f"human GitHub   {len(human):>4}" + (f"  ({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))})" if kinds else ""),
@@ -372,17 +375,22 @@ def main(argv=None, gh=gh_json):
         die(f"could not read GitHub: {e}", 1)
     writes = read_writes(state)
     mine = [e for e in events if e["actor"].lower() == login.lower()]
-    signed = sum(1 for e in mine if e.get("signed"))
-    mine = [e for e in mine if not e.get("signed")]
-    other = Counter(e["actor"] for e in events if e["actor"].lower() != login.lower())
+    signed = sum(1 for e in mine if e.get("signed") and e["inside"])
+    other = Counter(e["actor"] for e in events if e["inside"] and e["actor"].lower() != login.lower())
     heads = {pr["number"]: pr.get("headRefName", "") for pr in prs}
-    pairs = match(mine, writes, a.repo, heads)
+    every = match(mine, writes, a.repo, heads)
+    pairs = sorted(((ev, w) for ev, w in every if ev["inside"] and (w or not ev.get("signed"))),
+                   key=lambda p: p[0]["ts"])
     in_window = [w for w in writes if same_repo(w, a.repo) and since <= w["t"] <= until]
-    used = [w for _, w in pairs if w]
+    used = {id(w) for _, w in every if w}
+
+    def readable(w):  # its event could be on a timeline read here, or it names nothing
+        return verb_class(w).endswith("graphql") or any(
+            names_pr(w, p["number"], p.get("headRefName", "")) for p in prs)
     counts = {
         "writes": len(in_window), "signed": signed,
-        "check": [w for w in in_window if ran_as_user(w) and w not in used],
-        "used": sum(1 for w in in_window if w in used),
+        "as_user": sum(1 for w in in_window if ran_as_user(w)),
+        "check": [w for w in in_window if ran_as_user(w) and id(w) not in used and readable(w)],
         "unknown": sum(1 for w in in_window if "as" not in w and w.get("verb") not in ("git push", "pr merge")),
     }
     sids = session_ids(writes, a.repo, since, until, a.session)

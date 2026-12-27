@@ -57,7 +57,7 @@ class PrEventsTest(unittest.TestCase):
     PR = {"number": 7, "title": "t", "author": {"login": "app/agent"}, "createdAt": "2026-01-01T00:01:00Z",
           "headRefName": "claude/x"}
 
-    def test_passive_merge_close_and_window(self):
+    def test_passive_merge_close_and_window_flag(self):
         events = [
             {"event": "mentioned", "actor": {"login": "human"}, "created_at": "2026-01-01T00:02:00Z"},
             {"event": "committed", "author": {"name": "H"}},
@@ -68,8 +68,9 @@ class PrEventsTest(unittest.TestCase):
              "label": {"name": "late"}},
         ]
         out = tc.pr_events(self.PR, events, T0, T0 + 3600)
-        self.assertEqual([(e["event"], e["actor"]) for e in out],
-                         [("opened", "agent[bot]"), ("merged", "human"), ("reviewed", "bot")])
+        self.assertEqual([(e["event"], e["actor"], e["inside"]) for e in out],
+                         [("opened", "agent[bot]", True), ("merged", "human", True),
+                          ("reviewed", "bot", True), ("labeled", "human", False)])
 
     def test_pushes_are_dropped_and_signed_posts_marked(self):
         def e(kind, body=""):
@@ -177,6 +178,27 @@ class MainTest(unittest.TestCase):
         self.assertEqual([e["event"] for e in data["human_github"]], ["labeled"])
         self.assertEqual(data["prompts"], 0)
         self.assertTrue(data["not_seen"])
+
+    def test_earlier_and_signed_posts_use_up_their_own_writes(self):
+        def post(at, body):
+            return {"event": "commented", "actor": {"login": "human"}, "created_at": at, "body": body}
+        base = self.gh
+
+        def gh(args):
+            if args[0] == "api" and args[1] != "user":
+                return [[post("2025-12-31T23:00:00Z", "@mergifyio refresh"),
+                         post("2026-01-01T00:40:00Z", "mine"),
+                         post("2026-01-01T00:41:00Z", "\U0001F916 an agent's")]]
+            return base(args)
+        self.gh = gh
+        with open(f"{self.tmp.name}/metrics/gh-writes/s1/s1-abc.jsonl", "w") as fh:
+            for at, target in (("2025-12-31T23:00:00Z", "7"), ("2026-01-01T00:41:00Z", "7"),
+                               ("2026-01-01T00:42:00Z", "99")):
+                row = w(at, "pr comment", target)
+                fh.write(json.dumps({k: v for k, v in row.items() if k != "t"}) + "\n")
+        data = json.loads(self.run_main("--json")[1])
+        self.assertEqual([e["note"] for e in data["human_github"] if e["event"] == "commented"], ["mine"])
+        self.assertEqual(data["to_check"], [], "a write on a PR not merged here has no event to match")
 
     def test_cap_is_said(self):
         two = [{"number": 8, "title": "u", "author": {"login": "x"}, "createdAt": "2026-01-01T00:40:00Z",
