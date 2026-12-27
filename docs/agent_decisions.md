@@ -1715,3 +1715,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t051253z
 - prose-check keeps findings in <the text's folder>/prose-check/ as <file name>.jsonl, .md and .refused.json, so a seed x.md has a page x.md.md. Undo: kept() in bin/prose-check ([#771](https://github.com/mark-brannan/claude/pull/771))
+
+### 20261227t051302z
+- In prose-check's pile an unsure answer moves a text down too, below the clean ones and above a yes, in yellow. Undo: the sort key in pile() ([#771](https://github.com/mark-brannan/claude/pull/771))
