@@ -1712,3 +1712,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t044105z
 - driver-start: a release counts only as the logged driver's own status=ready after the newest driver_session= line, card still ready ([#767](https://github.com/mark-brannan/claude/pull/767))
+
+### 20261227t051253z
+- prose-check keeps findings in <the text's folder>/prose-check/ as <file name>.jsonl, .md and .refused.json, so a seed x.md has a page x.md.md. Undo: kept() in bin/prose-check ([#771](https://github.com/mark-brannan/claude/pull/771))
