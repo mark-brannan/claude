@@ -473,7 +473,11 @@ class PacedRunTest(unittest.TestCase):
         fake.mkdir()
         (fake / "gh").write_text('#!/bin/sh\necho "bare gh, token [${GH_TOKEN:-}${GITHUB_TOKEN:-}], config $GH_CONFIG_DIR"\n')
         (fake / "gh").chmod(0o755)
-        os.environ.update(GH_TOKEN="ghp_human", GITHUB_TOKEN="ghp_human")
+        secret = self.calls.parent / ".config/secrets/agent-bot.env"  # the App's secret, where the shim looks by default
+        secret.parent.mkdir(parents=True)
+        secret.write_text("AGENT_BOT_APP_ID=1\nAGENT_BOT_PRIVATE_KEY_B64=eA==\n")
+        os.environ.update(GH_TOKEN="ghp_human", GITHUB_TOKEN="ghp_human", AGENT_BOT_SECRETS=str(secret),
+                          AGENT_BOT_CACHE=str(self.calls.parent / "agent-bot-token"))
         env = {**pr.no_push_env(os.environ, self.calls / "out"), "CLAUDECODE": "1",
                "PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"}
         p = subprocess.run([str(ENGINE.parent / "gh"), "issue", "create", "--title", "x"], env=env,
