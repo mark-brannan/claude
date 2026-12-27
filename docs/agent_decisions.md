@@ -1718,3 +1718,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t051302z
 - In prose-check's pile an unsure answer moves a text down too, below the clean ones and above a yes, in yellow. Undo: the sort key in pile() ([#771](https://github.com/mark-brannan/claude/pull/771))
+
+### 20261227t051311z
+- prose-check's --web, which lets the session search and fetch on any site, is off by default. Undo: the --web flag in main() ([#771](https://github.com/mark-brannan/claude/pull/771))
