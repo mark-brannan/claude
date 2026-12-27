@@ -23,6 +23,7 @@ Where each subsystem's design lives:
   `hooks/metrics-live-requirements.md`.
 - Stop hook, checkpoints and hand-offs: `hooks/stop-continuity-requirements.md`.
 - Config sync across machines: `docs/config-sync-strategy.md`.
+- Who agents are on GitHub: `docs/agent-identity-spec.md`.
 - Work items: `docs/work-item-lifecycle.md`.
 - Review depth: `docs/review-depth.md`.
 - Headless run costs: `docs/headless-run-costs.md`.
