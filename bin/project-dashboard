@@ -441,7 +441,7 @@ def page(f):
     out += [f"## Not read yet, riskiest first ({min(len(rows), MANY)} of {len(rows)})" if rows else "## Not read yet", ""]
     for r in rows[:MANY]:
         head, *rest = statement_lines(f, r)
-        out += ["- " + head, *rest]
+        out += ["- " + head + "  ", rest[0] + "  ", rest[1]]
     if rows and f["read"]:
         out += ["", f"[I read all {min(len(rows), MANY)} above]({reading(f, rows[:MANY])})"]
     if not rows:
