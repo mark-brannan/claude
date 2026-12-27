@@ -184,6 +184,11 @@ class RunTest(unittest.TestCase):
             self.assertEqual(call["argv"][call["argv"].index("--tools") + 1], "")
             self.assertEqual(call["argv"][call["argv"].index("--setting-sources") + 1], "")
 
+    def test_the_default_model_is_named_in_full(self):
+        self.run_main("Book:three")
+        for call in self.handed():
+            self.assertEqual(call["argv"][call["argv"].index("--model") + 1], "claude-opus-5-5")  # `opus` alone is the newest
+
     def test_the_claim_reaches_the_second_reader_only(self):
         claim = self.root / "claim.txt"
         claim.write_text("THE CLAIM")

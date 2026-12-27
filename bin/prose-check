@@ -30,9 +30,11 @@
 # The model lists what it relies on; how each source was read is this script's
 # to say. Without --web the session has no tool, a setting or the repo, so
 # nothing in a text can act, nothing was opened and every source is `memory`.
-# With --web it has WebSearch and WebFetch and nothing else, and a source is
-#   summary  the stream shows its page fetched in this run; the fetch tool
-#            hands back a summary of a page, not its text, so never "opened"
+# With --web it has WebSearch and WebFetch and nothing else, on any site, so
+# words of the text can leave the machine as a search or inside an address it
+# fetches: leave --web off for a text that must not. A source is then
+#   summary  the fetch tool reported its page fetched in this run, status 2xx;
+#            it hands back a summary of a page, not its text, so never "opened"
 #   search   a search in this run listed its address; the page was not fetched
 #   memory   anything else, whatever the reply says of it
 #
@@ -75,7 +77,10 @@ import state  # noqa: E402
 import when  # noqa: E402
 
 NAME = "prose-check"
-PROMPT = Path(__file__).resolve().parent.parent / "lib" / "prose_check.md"
+# The full id, on the owner's word: the bare name `opus` follows the newest Opus, and 5.6's
+# safety classifier refused a text of this kind that 5.5 then read. Fable is the step up.
+MODEL = "claude-opus-5-5"
+PROMPT =Path(__file__).resolve().parent.parent / "lib" / "prose_check.md"
 QUESTION = re.compile(r"^## (\w+): (.+?)\s*$", re.M)
 RISK = {"no": "low", "unsure": "medium", "yes": "high"}  # an answer, and the risk it alone makes
 LEVELS = tuple(RISK.values())
@@ -145,23 +150,27 @@ def bare(url):
 
 
 def opened(e, calls, seen):
-    """Adds to seen what one event of the stream shows the session opening:
-    a page a fetch brought back, the addresses a search listed."""
+    """Adds to seen what one event of the stream shows the session opening: a page a
+    fetch brought back, the addresses a search listed. Both are read off what the tool
+    itself reported beside its result (a status, a list of links), never off the result's
+    text, which repeats the query and whatever a page said. An event that reports nothing
+    in that form adds nothing: a fetch with no 2xx status was not read."""
     m = e.get("message") if isinstance(e.get("message"), dict) else {}
     parts = [x for x in m["content"] if isinstance(x, dict)] if isinstance(m.get("content"), list) else []
     for x in parts:
         if x.get("type") == "tool_use":
             calls[x.get("id")] = (x.get("name"), x.get("input") if isinstance(x.get("input"), dict) else {})
-    results = [x for x in parts if x.get("type") == "tool_result" and not x.get("is_error")]
-    for x in results:
-        name, given = calls.get(x.get("tool_use_id"), ("", {}))
-        # The fetch's own status rides on the event, so it is read only where the event holds one result.
-        said = e.get("tool_use_result") if len(results) == 1 and isinstance(e.get("tool_use_result"), dict) else {}
-        if name == "WebFetch" and str(said.get("code", 200)).startswith("2"):
-            seen["summary"].add(bare(str(given.get("url") or "")))
-        elif name == "WebSearch":
-            listing = x.get("content") if isinstance(x.get("content"), str) else json.dumps(x.get("content"))
-            seen["search"].update(bare(u) for u in URL.findall(listing))
+    results, said = [x for x in parts if x.get("type") == "tool_result"], e.get("tool_use_result")
+    if len(results) != 1 or results[0].get("is_error") or not isinstance(said, dict):
+        return  # what the tool reported rides on the event, so it is one result's only when the event holds one
+    name, given = calls.get(results[0].get("tool_use_id"), ("", {}))
+    if name == "WebFetch" and re.fullmatch(r"2\d\d", str(said.get("code"))):
+        seen["summary"].add(bare(str(given.get("url") or "")))
+    elif name == "WebSearch":
+        for hit in said["results"] if isinstance(said.get("results"), list) else []:
+            for link in hit["content"] if isinstance(hit, dict) and isinstance(hit.get("content"), list) else []:
+                if isinstance(link, dict) and isinstance(link.get("url"), str):
+                    seen["search"].add(bare(link["url"]))
 
 
 def ask(system, text, a, target):
@@ -348,9 +357,10 @@ def plain(text):
 
 
 def quote(text):
-    """The same on one line, so nothing in it can start a heading, a list or a box
-    of its own or close the one it is in; and no link or picture, whose words could hide where it leads."""
-    return re.sub(r"([\[\]])", r"\\\1", plain(" ".join(text.split())))
+    """The same on one line, for a place after a label or a list marker: there it can start no
+    heading, list or box of its own and close none it is in. And no link or picture, whose
+    words could hide where it leads."""
+    return plain(re.sub(r"([\\\[\]])", r"\\\1", " ".join(text.split())))  # the backslash too, or `\[x\](y)` is a link again
 
 
 def flat(text):
@@ -385,7 +395,7 @@ def section(rows, stored):
     if clear := answer_lines(now, ("no",)):
         out.append("\n".join(["Looked for and not found:", "", *clear]))
     if now["note"]:
-        out.append(quote(now["note"]))
+        out.append("**Its note.** " + quote(now["note"]))  # after a label, so it starts no block of its own
     if now["cut"]:
         out.append(f"The last {now['cut']} characters of the text were not read.")
     old = [f"- {quote(r['ts'][:10])}: {ln[2:]}" for r in reversed(rows[:-1]) if r["seed_sha"] != now["seed_sha"]
@@ -491,7 +501,7 @@ def main(argv=None):
         cmds[n].add_argument("--keep", type=Path, help="the folder findings are kept in (default <the text's folder>/prose-check)")
     for n in ("check", "trial"):
         cmds[n].add_argument("--web", action="store_true", help="let the session search and fetch pages")
-        cmds[n].add_argument("--model", default="opus")
+        cmds[n].add_argument("--model", default=MODEL)
         cmds[n].add_argument("--effort", default="high")
     a = ap.parse_args(argv)
     try:

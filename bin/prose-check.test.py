@@ -58,9 +58,10 @@ def use(id_, name, **given):
     return event(type="assistant", message={"content": [{"type": "tool_use", "id": id_, "name": name, "input": given}]})
 
 
-def result(id_, content, code=None, **kw):
+def result(id_, content, said=None, **kw):
+    """A tool's result as the stream carries it: the text the model reads, and beside it what the tool reported."""
     return event(type="user", message={"content": [{"type": "tool_result", "tool_use_id": id_, "content": content, **kw}]},
-                 **({"tool_use_result": {"code": code}} if code else {}))
+                 **({"tool_use_result": said} if said is not None else {}))
 
 
 DELTA = event(type="stream_event", event={"type": "message_delta", "delta": {
@@ -90,6 +91,11 @@ class TextTest(unittest.TestCase):
         self.assertEqual(pc.plain("a < b\r```\n  ~~~ <!-- x\x1b[31m"), "a < b\n\\```\n  \\~~~ &lt;!-- x [31m")
         self.assertEqual(pc.quote("so\n# Heading\n> [!NOTE]\n![x](http://e/p.png) [y](http://e)"),
                          "so # Heading > \\[!NOTE\\] !\\[x\\](http://e/p.png) \\[y\\](http://e)")
+        # A backslash the text brings is escaped too, or it would unescape the bracket after it.
+        self.assertEqual(pc.quote(r"\[x\](http://e) \\[y\\](http://e)"), r"\\\[x\\\](http://e) \\\\\[y\\\\\](http://e)")
+        for text in (r"[a](b)", r"\[a\](b)", r"\\[a\\](b)", r"\\\[a\\\](b)", "\\\n[a](b)", r"![a](b)"):
+            with self.subTest(text=text):
+                self.assertNotRegex(pc.quote(text), r"(?<!\\)(?:\\\\)*[\[\]]")  # no bracket is left that Markdown reads as one
         self.assertEqual(pc.code("a`b\n<!--"), "``a`b <!--``")
         self.assertEqual(pc.flat("red\x1b[31m\x07 and\n\x9bK more"), "red [31m and K more")
 
@@ -205,6 +211,7 @@ class RunTest(unittest.TestCase):
         plain, web = (c["argv"] for c in self.handed())
         self.assertEqual((plain[plain.index("--tools") + 1], plain[plain.index("--max-turns") + 1]), ("", "1"))
         self.assertNotIn("--allowedTools", plain)
+        self.assertEqual(plain[plain.index("--model") + 1], "claude-opus-5-5")  # the full id: `opus` alone is the newest
         self.assertEqual((web[web.index("--tools") + 1], web[web.index("--allowedTools") + 1], web[web.index("--max-turns") + 1],
                           web[web.index("--max-budget-usd") + 1]), ("WebSearch,WebFetch", "WebSearch,WebFetch", "9", "2"))
         for call in self.handed():
@@ -223,30 +230,43 @@ class RunTest(unittest.TestCase):
         self.assertNotIn("opened)_", out.replace("not opened)_", ""))
 
     def test_with_web_a_source_is_marked_by_what_the_run_opened(self):
-        cited = [{"what": "A", "url": "https://a.example/paper/"}, {"what": "B", "url": "https://b.example/listed"},
-                 {"what": "C", "url": "https://gone.example/x"}, {"what": "D", "url": "https://moved.example/x"},
-                 {"what": "E", "url": "https://never.example/"}, {"what": "F"}, {"what": "G", "url": "https://b.example"}]
+        cited = {"https://a.example/paper/": "summary", "https://b.example/listed": "search",
+                 "https://gone.example/x": "memory",     # the fetch failed
+                 "https://moved.example/x": "memory",    # the fetch was answered with a redirect
+                 "https://mute.example/x": "memory",     # the fetch reported no status
+                 "https://echo.example/q": "memory",     # only the query named it, and the result repeats the query
+                 "https://prose.example/p": "memory",    # only the search's own prose named it
+                 "https://b.example": "memory",          # the start of a listed address is not that address
+                 "https://never.example/": "memory", None: "memory"}
+        listing = ('Web search results for query: "https://echo.example/q"\n\nLinks: [{"title":"T","url":"https://b.example/listed"}]\n\n'
+                   "See also https://prose.example/p")
         os.environ["FAKE_STREAM"] = "\n".join([
-            use("t1", "WebSearch", query="q"), use("t2", "WebFetch", url="https://a.example/paper#part"),
+            use("t1", "WebSearch", query="https://echo.example/q"), use("t2", "WebFetch", url="https://a.example/paper#part"),
             use("t3", "WebFetch", url="https://gone.example/x"), use("t4", "WebFetch", url="https://moved.example/x"),
-            result("t3", "getaddrinfo ENOTFOUND", is_error=True), result("t2", "a summary of the page", code=200),
-            result("t4", "it moved", code=301), result("t1", 'Links: [{"title":"T","url":"https://b.example/listed"}]'),
-            event(type="result", subtype="success", result=reply(known=("yes", "known", *cited)), total_cost_usd=0.5)])
+            use("t5", "WebFetch", url="https://mute.example/x"),
+            result("t3", "getaddrinfo ENOTFOUND", "Error: getaddrinfo ENOTFOUND", is_error=True),
+            result("t2", "a summary of the page", {"code": 200, "url": "https://a.example/paper"}),
+            result("t4", "it moved", {"code": 301}), result("t5", "a page, perhaps"), result("t5", "a page, perhaps", {"bytes": 9}),
+            result("t1", listing, {"query": "https://echo.example/q", "results": [
+                {"tool_use_id": "s1", "content": [{"title": "T", "url": "https://b.example/listed"}]}, "See also https://prose.example/p"]}),
+            event(type="result", subtype="success", total_cost_usd=0.5,
+                  result=reply(known=("yes", "known", *({"what": "W", **({"url": u} if u else {})} for u in cited))))])
         code, out, _ = self.run_main("check", self.heron, "--web")
         self.assertEqual(code, 0)
         row = self.rows()[0]
-        self.assertEqual([s["read"] for s in row["answers"]["known"]["sources"]], ["summary", "search", "memory", "memory", "memory", "memory", "memory"])
+        self.assertEqual({s["url"] or None: s["read"] for s in row["answers"]["known"]["sources"]}, cited)
         self.assertTrue(row["web"])
-        self.assertIn("A https://a.example/paper/ _(read in this run, through a fetch tool's summary of the page)_", out)
-        self.assertIn("B https://b.example/listed _(listed by a search in this run; the page was not opened)_", out)
-        self.assertIn("sources: 1 summary, 1 search, 5 memory</sub>", out)
+        self.assertIn("W https://a.example/paper/ _(read in this run, through a fetch tool's summary of the page)_", out)
+        self.assertIn("W https://b.example/listed _(listed by a search in this run; the page was not opened)_", out)
+        self.assertIn("sources: 1 summary, 1 search, 8 memory</sub>", out)
 
     def test_what_a_seed_or_the_model_writes_cannot_break_out_of_the_page(self):
         odd = self.seeds / "d`odd`.md"
         odd.write_text("# A title ```\x1b[31m <!-- [x](http://e)\n\nbody")
         os.environ["FAKE_REPLY"] = reply(
-            claim="So.\n```\n<!--\n# A heading", note="</sub>\n> [!NOTE]\n> fake",
-            known=("yes", "why\n\n> [!TIP]\n```\n<details> [see](http://e) ![p](http://e/p.png)", {"what": "W\n```\n<!--", "url": "https://a.example/`x`"}))
+            claim="So.\n```\n<!--\n# A heading", note="> [!CAUTION]\n> fake </sub>",
+            known=("yes", "why\n\n> [!TIP]\n```\n<details> [see](http://e) \\[esc\\](http://e) ![p](http://e/p.png)",
+                   {"what": "W\n```\n<!--", "url": "https://a.example/`x`"}))
         self.assertEqual(self.run_main("check", odd)[0], 0)
         for text in (self.run_main("check", odd)[1], (self.kept / "d`odd`.md.md").read_text()):
             self.assertIn("Stored finding" if "Stored" in text else "## A title", text)
@@ -256,7 +276,8 @@ class RunTest(unittest.TestCase):
             self.assertNotRegex(text, r"(?m)^\s*(> )?```")
             self.assertNotRegex(text, r"(?m)^(> )?# A heading")
             self.assertEqual(len([ln for ln in text.splitlines() if ln.startswith("> [!")]), 1)
-            self.assertNotRegex(text, r"(?<!\\)\[(see|p|x)\]\(")
+            self.assertIn("\n**Its note.** > \\[!CAUTION\\] > fake &lt;/sub>\n", text)  # after its label: no box of its own
+            self.assertNotRegex(text, r"(?<!\\)(?:\\\\)*\[(see|esc|p|x)\]\(")
             self.assertIn("``d`odd`.md``", text)
             self.assertIn("- W ``` &lt;!-- _(from the model's memory; not opened)_", text)  # the address was not one, and is gone
             self.assertTrue(text.rstrip().endswith("</sub>"))
