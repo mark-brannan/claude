@@ -22,7 +22,8 @@ spec.loader.exec_module(ss)
 CONFIG = '{\n  "queues": {"birds": {"dir": "q"}},\n  "plan": {\n    "week_usd": 700,\n    "shares": {"bird": 3, "birds": 10}\n  }\n}\n'
 ENTRIES = [{"title": "Heron <b>", "run": "look", "usd": 4.0}, {"title": "Owl", "run": "listen", "usd": 8.5}]
 RANKED = {"ranked": "2026-01-02T03:04:05Z", "refused": None, "usd": 12.5, "guessed_usd": 4, "entries": ENTRIES, "unranked": []}
-UNRANKED = {"ranked": None, "refused": None, "usd": 0, "guessed_usd": 0, "entries": [], "unranked": [{"title": "Wren"}]}
+UNRANKED = {"ranked": None, "refused": None, "usd": 0, "guessed_usd": 0, "entries": [], "unranked": [{"title": "Wren"}],
+            "order": "written", "written": "plan.md"}
 NO = {"ts": "2026-02-03T04:05:06Z", "request_id": "req_A"}
 
 
@@ -42,9 +43,12 @@ class PageTest(unittest.TestCase):
 
     def test_what_cannot_be_said_is_said_and_the_slider_stays(self):
         for name, s, why, words in (
-            ("refused", {**UNRANKED, "refused": NO}, "", ["refused the last ranking", "req_A", "no order and no total", "Wren"]),
+            ("refused", {**UNRANKED, "refused": NO}, "", ["refused the last ranking", "req_A", "no price and no total",
+                                                                  "the written order, from plan.md, fewest runs first", '<span class="n">1</span> <b>Wren</b>']),
             ("refused, an old order stands", {**RANKED, "refused": NO}, "", ["req_A", "the one from 2026-01-02 03:04Z", "Owl"]),
             ("never ranked", UNRANKED, "", ["not ranked", "Wren"]),
+            ("no written order", {**UNRANKED, "order": "path"}, "", ["The list below is by path, fewest runs first"]),
+            ("added since the ranking", {**RANKED, "refused": NO, "unranked": [{"title": "Wren"}]}, "", ['<span class="n">3</span> <b>Wren</b>']),
             ("nothing open", {**UNRANKED, "unranked": []}, "", ["Nothing is open"]),
             ("unreadable", {}, "no folder <x>", ["could not be read", "no folder &lt;x&gt;"]),
         ):
