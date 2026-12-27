@@ -569,7 +569,7 @@ def build(db, out, ndays):
         n = 0
         for it, h in hist.items():
             seen = [e for e in h if e[0] <= day]
-            # the status and the owner are each the latest logged by that day; a line naming only one keeps the other
+            # the status and the owner are each the latest one logged by that day; an owner-only line keeps the status
             st = next((s for _, s, _ in reversed(seen) if s), None)
             if seen and st not in ("done", "closed") and (only is None or st == only) and next((o for _, _, o in reversed(seen) if o), None) == owner: n += 1
         return n
