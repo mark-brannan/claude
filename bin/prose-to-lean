@@ -21,8 +21,9 @@
 #   build    the module is screened (one theorem, no axiom, nothing that runs
 #            code at build time), put in the project and `lake build` run,
 #            like every lake call here, in bin/outside-proof's bubblewrap
-#            box: no network, the project read-only but its .lake/build and
-#            .lake/config, and a clear environment (sandbox()). A
+#            box: no network, the project read-only, its .lake/build and
+#            .lake/config throwaway copies, and a clear environment
+#            (sandbox()). The project's own build folder is never written. A
 #            failure goes back to the writer, at most limits.prose_to_lean
 #            .build_fixes times a version; then the run ends, nothing kept.
 #   refuto   Refuto's mechanical search on the theorem, run beside the next
@@ -262,14 +263,31 @@ def sandbox(root, exchange):
     if not lake:
         raise Stop("no lake found")
     lean = Path(os.path.realpath(lake)).parent.parent
-    write = [root / ".lake/build", root / ".lake/config", exchange / "io"]
-    for d in [*write, exchange / "tmp"]:
+    # The build writes to copies of .lake/build and .lake/config, bound over the
+    # project's own, so nothing it leaves there outlives the run. Refuto
+    # compiles the new module for itself (--compile-stale).
+    write = [exchange / "io"]
+    for name in ("build", "config"):
+        own, copy = root / ".lake" / name, exchange / name
+        own.mkdir(parents=True, exist_ok=True)  # where the copy is seen
+        shutil.copytree(own, copy, symlinks=True)
+        write.append((copy, own))
+    for d in (exchange / "io", exchange / "tmp"):
         d.mkdir(parents=True, exist_ok=True)
     bt.TMP = str(exchange / "io")
 
     def wrap(cmd, env):
         return [bwrap, *op.boxed(cmd, cwd=root, lean=lean, tmp=exchange / "tmp", read=[root], write=write, env=env)[1:]]
     return wrap
+
+
+def contained(got, root):
+    """Lean's answer was written in the sandbox and is read outside it: every
+    file it names must be the project's own source, as bin/outside-proof checks."""
+    for d in [got["target"], *got["rests_on"]]:
+        f = os.path.realpath(d["file"]) if d["file"] else ""
+        if f and not (f.startswith(str(root) + os.sep) and not f.startswith(str(root / ".lake") + os.sep)):
+            raise Stop(f"Lean's answer names {d['file']} for {d['name']}, outside the project's own sources")
 
 
 def build(root):
@@ -302,7 +320,7 @@ def refuto_start(root, module, theorem):
     try:
         # A session of its own, so a stop reaches uv, Refuto and its sandboxes alike.
         p = subprocess.Popen([*cmd, "test", str(root), "--target", f"{module}:{theorem}", "--run-dir", str(record),
-                              "--jobs", str(lim["refuto_jobs"]), "-t", f"{lim['refuto_search_seconds']}s"],
+                              "--jobs", str(lim["refuto_jobs"]), "-t", f"{lim['refuto_search_seconds']}s", "--compile-stale"],
                              stdout=out, stderr=subprocess.STDOUT, text=True, cwd=root, start_new_session=True,
                              env={**os.environ, "REFUTO_STAGE0_RUNTIME": "bwrap", "REFUTO_STAGE0_WORK": str(cache / "refuto")})
     except OSError as e:
@@ -380,6 +398,7 @@ def attempt(told, change, a, log):
                 got = bt.read_lean(str(a.root), a.module, theorem)
             except bt.Unread as e:
                 raise Fault(str(e)) from e
+            contained(got, a.root)
             odd = sorted(set(got["axioms"]) - STANDARD - {"sorryAx"})
             if odd:
                 raise Fault(f"`{theorem}` rests on {', '.join(odd)}: no axiom beyond Lean's three standard ones.")

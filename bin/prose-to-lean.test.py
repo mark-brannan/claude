@@ -66,7 +66,12 @@ else:
            "plain": sig, "rests_on": [], "library": ["Fin"],
            "axioms": (["sorryAx"] if "sorry" in lines[at + 2] else []) + (["Lib.cheat"] if "CHEAT" in text else []),
            "hole_in_meaning": "HOLE" in text}
-open(os.environ["BACK_TRANSLATE_OUT"], "w").write(json.dumps(got))
+if os.environ.get("FAKE_ELSEWHERE") and "target" in got:
+    got["target"]["file"] = os.environ["FAKE_ELSEWHERE"]
+out = os.environ["BACK_TRANSLATE_OUT"]
+open(out + (".real" if os.environ.get("FAKE_LINK") else ""), "w").write(json.dumps(got))
+if os.environ.get("FAKE_LINK"):
+    os.symlink(out + ".real", out)
 '''
 
 # Keeps what it was handed. The writer's replies come from $FAKE_WRITES, the
@@ -172,6 +177,10 @@ class ScreenTest(unittest.TestCase):
         # Lean reads x' as a name and then a string; a lexer that took '"' for a character would see run_cmd inside a string.
         self.assertIn("runs code", self.fault(module(extra='def s := x\'"\' foo " run_cmd bar "\n')))
 
+    def test_a_lambda_is_no_letter(self):
+        # Lean reads λ as a symbol and '"' as a character; a lexer that took λ' for a name would see run_cmd in a string.
+        self.assertIn("runs code", self.fault(module(extra='def s := λ\'"\' run_cmd "x"\n')))
+
     def test_a_quoted_theorem_name_is_refused(self):
         self.assertIn("plain identifier", self.fault(module(), "Lib.Pigeon.«a -/ #eval»"))
 
@@ -245,6 +254,7 @@ class RunTest(unittest.TestCase):
         self.assertIn("> " + PROSE, out)
         self.assertIn("| Refuto | nothing refuted, 60 s a search |", out)
         self.assertIn("--target Lib.Pigeon:Lib.Pigeon.pigeon", self.log("refuto.log"))
+        self.assertIn("--compile-stale", self.log("refuto.log"))
 
     def test_every_lake_call_runs_sandboxed(self):
         self.run_main()
@@ -253,9 +263,10 @@ class RunTest(unittest.TestCase):
         for c in calls:
             opts = c.split(" | ")[0]
             for want in ("--unshare-all", "--clearenv", f"--ro-bind {self.root} {self.root}",
-                         f"--bind {self.root}/.lake/build {self.root}/.lake/build", "/tmp --ro-bind"):
+                         f"/build {self.root}/.lake/build", "/tmp --ro-bind"):
                 self.assertIn(want, opts)
-            for unwanted in ("--ro-bind / /", "--bind /tmp /tmp", "--share-net", "/run", f"--bind {self.root} "):
+            for unwanted in ("--ro-bind / /", "--bind /tmp /tmp", "--share-net", "/run", f"--bind {self.root} ",
+                             f"--bind {self.root}/.lake/build "):
                 self.assertNotIn(unwanted, opts)
 
     def test_no_bwrap_no_run(self):
@@ -304,6 +315,20 @@ class RunTest(unittest.TestCase):
         _, second, third = self.handed("You state")
         self.assertIn("Lib.cheat", second["in"])
         self.assertIn("contains `sorry`", third["in"])
+
+    def test_an_answer_naming_a_host_file_stops_the_run(self):
+        os.environ["FAKE_ELSEWHERE"] = "/etc/hostname"
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("outside the project's own sources", out)
+        self.assertEqual(self.files(), self.before)
+
+    def test_an_answer_that_is_a_link_is_not_read(self):
+        os.environ["FAKE_LINK"] = "1"
+        os.environ["FAKE_WRITES"] = json.dumps([reply(module())] * 4)
+        code, out, _ = self.run_main()
+        self.assertEqual(code, 1)
+        self.assertIn("not a plain file", out)
 
     def test_nothing_builds_and_every_file_is_put_back(self):
         os.environ["FAKE_WRITES"] = json.dumps([reply(module(body="exact BROKEN"))] * 4)
