@@ -1736,3 +1736,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t061019z
 - outside-proof puts every module through the kernel again on every audit, 19 of its 23 minutes Undo: drop the replay() call in audit() ([#772](https://github.com/mark-brannan/claude/pull/772))
+
+### 20261227t061023z
+- outside-proof refuses a proof whose Lean or packages differ from its Mathlib's Undo: the check at the end of fetch() ([#772](https://github.com/mark-brannan/claude/pull/772))
