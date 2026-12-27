@@ -10,6 +10,7 @@
 # <queue> is a key of config.json `plan.shares` and `queues`. The page is a
 # snapshot of `priced-queue show <queue> --json` and calls no model. With no
 # ranking, or a queue that cannot be read, it says so and the dollars still work.
+# What a ranking does not hold is listed in the order that stands in for one.
 # Moving the slider changes nothing: it writes the `set` command to run.
 # The page holds queue text, so it goes in the state folder's
 # metrics/dashboard/, which git ignores.
@@ -67,8 +68,9 @@ def notices(s, why):
         out.append(f"The API refused the last ranking, {stamp(no['ts'])}, request {no['request_id']}."
                    + (f" The order below is the one from {stamp(s['ranked'])}." if ranked else ""))
     if not why and not ranked:
-        out.append("The queue is not ranked: there is no order and no total, so this page cannot say what the share buys."
-                   if s.get("unranked") else "Nothing is open in the queue.")
+        order = (f"the written order, from {s['written']}" if s.get("order") == "written" else "by path")
+        out.append("The queue is not ranked: there is no price and no total, so this page cannot say what the share buys. "
+                   f"The list below is {order}, fewest runs first." if s.get("unranked") else "Nothing is open in the queue.")
     return out
 
 
@@ -81,7 +83,9 @@ def listing(s):
                     f'<div><b>{esc(e["title"])}</b><p>{esc(e["run"])}</p></div><span class="when"></span></li>')
     out = f"<ol>{''.join(rows)}</ol>" if rows else ""
     if s.get("unranked"):
-        out += "<h2>Not ranked, no price</h2><ul>" + "".join(f"<li><b>{esc(e['title'])}</b></li>" for e in s["unranked"]) + "</ul>"
+        out += "<h2>Not ranked, no price</h2><ul>" + "".join(
+            f'<li><span class="n">{n}</span> <b>{esc(e["title"])}</b></li>'
+            for n, e in enumerate(s["unranked"], len(s.get("entries", ())) + 1)) + "</ul>"
     return out
 
 
