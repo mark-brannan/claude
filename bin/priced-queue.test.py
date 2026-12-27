@@ -29,7 +29,7 @@ print(os.environ.get("FAKE_STREAM") or json.dumps({"type": "result", "subtype": 
 '''
 CONFIG = {
     "plan": {"week_usd": 700, "shares": {"birds": 10}},
-    "queues": {"birds": {"entries": ["notes", "queue/entries"], "dir": "queue"}, "unpaid": {"entries": [], "dir": "queue"}},
+    "queues": {"birds": {"entries": ["notes", "queue/entries"], "dir": "queue", "priorities": "says", "written": "plan.md"}, "unpaid": {"entries": [], "dir": "queue"}},
     "limits": {"priced_queue": {"usd_per_call": 1, "seconds_per_call": 60, "entry_chars": 60}},
 }
 PRICES = {"count": {"what": "one count", "usd": 0, "minutes": 2, "guess": False, "from": "timed"},
@@ -41,8 +41,21 @@ def item(n, uses=None, **kw):
     return {"n": n, "kind": "breadth", "run": f"look at {n}", "uses": uses or {"letter": 1}, "reads": [], "why": "new", **kw}
 
 
-def order(*items):
-    return "Here it is:\n" + json.dumps({"order": items, "note": "a bet"})
+def order(*items, **kw):
+    return "Here it is:\n" + json.dumps({"order": items, "note": "a bet", **kw})
+
+
+PLAN = """# A plan
+
+| heron | named in a table, which is not the order |
+
+1. **owl.** The owl first,
+   then photo while it is light.
+2. Not herons, not a-heron, but the [heron](notes/2026-01-02-heron.md).
+
+The wren is only in prose.
+"""
+REFUSED = json.dumps({"type": "assistant", "request_id": "req_A", "message": {"model": "m", "stop_reason": "refusal"}})
 
 
 class QueueTest(unittest.TestCase):
@@ -143,8 +156,10 @@ class QueueTest(unittest.TestCase):
             with self.subTest(name):
                 os.environ["FAKE_REPLY"] = reply
                 code, out, err = self.run_main("rank", "birds", "--again")
-                self.assertEqual(code, 1)
+                self.assertEqual(code, 0)
                 self.assertIn("not ranked", err)
+                self.assertIn("the reply cannot be used", out)
+                self.assertIn("the last good ranking's", out)
                 self.assertIn("owl", out)
                 self.assertEqual((self.root / "queue/queue.json").read_text(), before)
 
@@ -162,7 +177,8 @@ class QueueTest(unittest.TestCase):
                 os.environ["FAKE_STREAM"] = json.dumps(event)
                 for again in ((), (), ("--again",)):
                     code, out, err = self.run_main("rank", "birds", *again)
-                    self.assertEqual(code, 3)
+                    self.assertEqual(code, 0)
+                    self.assertIn("the last good ranking's", out)
                     self.assertIn("req_A", err)
                     self.assertIn("req_A", out)
                 self.assertEqual(len(self.handed()), n)
@@ -179,9 +195,74 @@ class QueueTest(unittest.TestCase):
 
     def test_an_error_from_the_model_is_no_ranking(self):
         os.environ["FAKE_STREAM"] = json.dumps({"type": "result", "is_error": True, "result": "usage limit"})
-        code, _, err = self.run_main("rank", "birds")
-        self.assertEqual(code, 1)
+        code, out, err = self.run_main("rank", "birds", "--json")
+        self.assertEqual(code, 0)
         self.assertIn("usage limit", err)
+        self.assertIn("usage limit", json.loads(out)["failed"])
+
+    def test_with_no_ranking_the_written_order_stands_and_is_named(self):
+        (self.root / "notes/heron.md").rename(self.root / "notes/2026-01-02-heron.md")
+        (self.root / "notes/wren.md").write_text("# A wren")
+        (self.root / "plan.md").write_text(PLAN)
+        os.environ["FAKE_STREAM"] = REFUSED
+        code, out, _ = self.run_main("rank", "birds")
+        self.assertEqual(code, 0)
+        self.assertIn("req_A", out)
+        self.assertIn("the written one, from plan.md", out)
+        got = self.now()
+        self.assertEqual((got["order"], [(e["entry"], e["placed"]) for e in got["unranked"]]), ("written", [
+            ("queue/entries/owl", "written"), ("notes/photo.jpg", "written"), ("notes/2026-01-02-heron.md", "written"), ("notes/wren.md", "path")]))
+        self.run_main("ran", "birds", "queue/entries/owl", "--usd", "1", "--found", "seen")
+        last = self.now()["unranked"][-1]  # one run on each before a second on any
+        self.assertEqual((last["entry"], last["runs"], last["spent_usd"]), ("queue/entries/owl", 1, 1))
+
+    def test_with_nothing_written_either_the_order_is_by_path(self):
+        os.environ["FAKE_REPLY"] = "no"
+        code, out, _ = self.run_main("rank", "birds")
+        self.assertEqual((code, self.now()["order"]), (0, "path"))
+        self.assertIn("by path", out)
+
+    def test_an_unusable_queue_is_an_error(self):
+        (self.root / "queue/prices.json").write_text("{")
+        self.assertEqual(self.run_main("rank", "birds")[0], 1)
+        self.assertEqual(self.handed(), [])
+
+    def test_a_refused_text_is_not_sent_again_under_a_new_prompt(self):
+        os.environ["FAKE_STREAM"] = REFUSED
+        self.run_main("rank", "birds")
+        prompt = self.root.parent / "prompt.md"
+        prompt.write_text("Another prompt.")
+        with mock.patch.object(pq, "PROMPT", prompt):
+            _, out, _ = self.run_main("rank", "birds", "--model", "other")
+        self.assertIn("req_A", out)
+        self.assertEqual(len(self.handed()), 1)
+
+    def test_a_stated_priority_is_read_first_and_answered(self):
+        self.run_main("rank", "birds")
+        self.assertNotIn("Stated priority", self.handed()[0]["in"])
+        says = self.root / "says"
+        says.mkdir()
+        (says / "README.md").write_text("how to add one")
+        (says / "a.txt").write_text("herons before anything")
+        (says / "b.md").write_text("# No photos")
+        self.assertEqual([(p["title"], p["state"]) for p in self.now()["priorities"]], [("a.txt", "not read yet"), ("No photos", "not read yet")])
+        items = item(1), item(3), item(2)
+        for bad in ({}, {"priorities": [{"n": 1, "moved": "x"}]}, {"priorities": [{"n": 1, "moved": "x"}, {"n": 2, "moved": " "}]},
+                    {"priorities": [{"n": n, "moved": "x"} for n in (1, 2, 2)]}):
+            with self.subTest(bad):
+                os.environ["FAKE_REPLY"] = order(*items, **bad)
+                self.assertIn("cannot be used", self.run_main("rank", "birds")[2])
+        os.environ["FAKE_REPLY"] = order(*items, priorities=[{"n": 2, "moved": "photo fell"}, {"n": 1, "moved": "heron rose"}])
+        _, out, err = self.run_main("rank", "birds")
+        self.assertEqual(err, "")
+        self.assertIn("a.txt: heron rose", out)
+        sent = self.handed()[-1]["in"]
+        self.assertTrue(sent.startswith("# Stated priority 1: says/a.txt\n\nherons before anything"))
+        self.assertNotIn("how to add one", sent)
+        (says / "a.txt").write_text("owls before anything")
+        (says / "b.md").unlink()
+        self.assertEqual([(p["file"], p["state"], p["moved"]) for p in self.now()["priorities"]], [
+            ("says/a.txt", "changed since", "heron rose"), ("says/b.md", "removed since", "photo fell")])
 
     def test_usage(self):
         for args in (["show", "fish"], ["show", "unpaid"], ["ran", "birds", "notes/none.md", "--usd", "1", "--found", "x"],
