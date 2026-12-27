@@ -1772,3 +1772,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t071739z
 - prose-to-lean: a Refuto refutation uses a repair; incomplete and could-not-run are shown only; back-translate flags alone start no repair; no verdict counts as different Undo: edit run() in bin/prose-to-lean ([#776](https://github.com/mark-brannan/claude/pull/776))
+
+### 20261227t071742z
+- prose-to-lean caps: 3 build fixes, 2 repairs, $1 and 600 s a call, 1200 s a build, Refuto 60 s a search, 1200 s in all, 4 jobs; one theorem a module; sorry marked by an end comment and known-sorries.txt Undo: edit config.json limits.prose_to_lean ([#776](https://github.com/mark-brannan/claude/pull/776))
