@@ -15,9 +15,10 @@
 #           `-` to stdout
 #
 # The page, top to bottom:
-#   - the one thing most worth reading: something in red that is new since the
-#     last look, else a high-risk statement not read, else the newest run's
-#     finding, else the riskiest statement not read, else the queue's first entry
+#   - the one thing most worth reading: a high-risk statement not read (one new,
+#     changed or flagged since the last look first), else other red news since
+#     the last look, else the newest run's finding, else the riskiest statement
+#     not read, else the queue's first entry
 #   - what happened since the last look: runs, statements new or changed, checks,
 #     texts screened, entries added, rankings and refusals; counts, and the
 #     newest few of each
@@ -80,7 +81,7 @@ pq, pc = tool("priced-queue"), tool("prose-check")
 # ---------------------------------------------------------------- what is read
 def git(root, *args):
     p = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
-    return p.stdout.strip() if p.returncode == 0 else ""
+    return p.stdout.rstrip("\n") if p.returncode == 0 else ""
 
 
 def later(ts, since):
@@ -283,7 +284,7 @@ def red(f):
             then = ", and the text has changed since" if t.get("changed_since") else ""
             out.append((t["checked"] or "", f"Text [{esc(t['title'])}]({blob(f, rel(f, t['file']))}) is in red{then}: {why} "
                         f"([the finding]({blob(f, rel(f, page))}))"))
-        elif t["refused"]:
+        if t["refused"]:
             out.append((refused_at(t), f"The API refused the check of [{esc(t['title'])}]({blob(f, rel(f, t['file']))}); it is not sent again"))
     q = f["queue"] or {}
     if q.get("refused"):
@@ -348,7 +349,7 @@ def since_lines(f):
     if texts:
         out.append(f"- **{len(texts)} text{'s' * (len(texts) != 1)} screened**, {sum(t['risk'] == 'high' for t in texts)} in red, "
                    f"{sum(t['risk'] == 'medium' for t in texts)} unsure")
-    refusals = [t for t in f["texts"] if t["refused"] and t["risk"] != "high" and later(refused_at(t), s)]
+    refusals = [t for t in f["texts"] if t["refused"] and later(refused_at(t), s)]
     if refusals:
         out.append(f"- **The API refused** the check of {len(refusals)} text{'s' * (len(refusals) != 1)}: "
                    + ", ".join(f"[{esc(t['title'])}]({blob(f, rel(f, t['file']))})" for t in refusals[:FEW])
@@ -416,7 +417,7 @@ def page(f):
     looked = (f"Your last look was {day(s)}, {when.age(max(0, when.epoch(f['now']) - when.epoch(s)))} ago: your newest reading or priority."
               if s else "You have not looked yet: no reading or priority of yours is committed.")
     out = [f"# {esc(f['name'])}: what to read, and how to steer", "",
-           f"Written {day(f['now'])}. {looked}", "",
+           f"Written {day(f['now'])}; statements as of {day((f['record'] or {}).get('ts', ''))}. {looked}", "",
            f"[The record]({blob(f, f['record_dir'] + '/record.md')})"
            + (f" · [Priorities]({tree(f, f['priorities'])})" if f["priorities"] else "")
            + (f" · [Readings]({tree(f, f['read'])})" if f["read"] else ""), ""]
