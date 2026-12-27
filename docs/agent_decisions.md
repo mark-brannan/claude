@@ -1805,3 +1805,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t103517z
 - the count speaks at one call or more over the last 24 hours Undo: raise the threshold in ran_as_user ([#783](https://github.com/mark-brannan/claude/pull/783))
+
+### 20261227t111220z
+- loop-back week: a Refuto run a page could not read is tried on the next page only, then named a second time and let go, so a run that stopped for good does not mark every later week as not clean Undo: in bin/loop-back week(), write every name in red['unread'] to the weeks.jsonl row, not only those not carried ([#780](https://github.com/mark-brannan/claude/pull/780))
