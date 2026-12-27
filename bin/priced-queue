@@ -350,7 +350,7 @@ def standing(q, failed=None):
     rows = [{**e, **past(e["entry"])} for e in last.get("entries", []) if e["entry"] in open_]
     rest = unranked(q, open_, {e["entry"] for e in rows}, past)
     order = "ranked" if rows else "written" if any(e["placed"] == "written" for e in rest) else "path" if rest else None
-    return {"queue": q.name, "share": q.share, "ranked": last.get("ranked"), "by": last.get("by"), "note": last.get("note", ""),
+    return {"queue": q.name, "share": q.share, "ranked": last.get("ranked"), "by": last.get("by"), "note": last.get("note", "") if rows else "",
             "refused": {k: no[k] for k in ("ts", "request_id")} if no else None,
             "failed": failed, "order": order, "written": q.plan, "priorities": heard(q, last),
             **{k: round(sum(e[k] for e in rows), 2) for k in ("usd", "guessed_usd", "minutes")}, "entries": rows,
@@ -361,8 +361,10 @@ def which(s):
     """The sentence that says what order this is, when it is not simply the last ranking."""
     if s["order"] == "ranked":
         return "The order below is the last good ranking's." if s["failed"] or s["refused"] else ""
-    return {"written": f"The order below is the written one, from {s['written']}, fewest runs first.",
+    said = " It does not follow the stated priorities." if s["priorities"] else ""
+    text = {"written": f"The order below is the written one, from {s['written']}, fewest runs first.",
             "path": "The order below is by path, fewest runs first: no ranking and no written order names these."}.get(s["order"], "")
+    return text + said if text else ""
 
 
 def shown_priorities(s):
