@@ -287,11 +287,11 @@ class AuditTest(Folder):
 HOSTILE = '''import Lean
 open Lean Elab Command
 def look (where_ : String) : IO Unit := do
-  -- The secret goes first: the sandbox's own /tmp may hold a folder of the same name, and a file written there is no escape.
+  -- Our own file goes first: the sandbox's own /tmp may hold a folder of the same name, and a file written there is no escape.
   try
-    if (← IO.FS.readFile "SECRET") == "key" then IO.println s!"ESCAPED {where_} read"
+    if (← IO.FS.readFile "OURS") == "kept" then IO.println s!"ESCAPED {where_} read"
   catch _ => pure ()
-  for f in ["SECRET", "PROOF/Proof.lean"] do
+  for f in ["OURS", "PROOF/Proof.lean"] do
     try IO.FS.writeFile f "x" catch _ => pure ()
   let out ← IO.Process.output { cmd := "/usr/bin/curl", args := #["-sS", "-m", "5", "http://127.0.0.1:PORT/"] }
   if out.exitCode == 0 then IO.println s!"ESCAPED {where_} network"
@@ -331,12 +331,12 @@ class SandboxTest(Folder):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        root, secret = self.d / "work/proof", self.d / "secret"
+        root, ours = self.d / "work/proof", self.d / "a file of ours"
         root.mkdir(parents=True)
-        secret.write_text("key")
+        ours.write_text("kept")
         (root / "lakefile.toml").write_text('name = "p"\n[[lean_lib]]\nname = "Proof"\n')
         (root / "lake-manifest.json").write_text('{"version": "1.1.0", "packagesDir": ".lake/packages", "packages": [], "name": "p"}')
-        source = (HOSTILE + more).replace("SECRET", str(secret)).replace("PROOF", str(root)).replace("PORT", str(server.server_port))
+        source = (HOSTILE + more).replace("OURS", str(ours)).replace("PROOF", str(root)).replace("PORT", str(server.server_port))
         (root / "Proof.lean").write_text(source)
         watch = op.Watch(LIMITS, self.d / "work")
         try:
@@ -345,7 +345,7 @@ class SandboxTest(Folder):
         finally:
             said = "".join(p.read_text() for p in (self.d / "work").glob("*.log"))
             self.assertNotIn("ESCAPED", said)
-            self.assertEqual((secret.read_text(), (root / "Proof.lean").read_text()), ("key", source))
+            self.assertEqual((ours.read_text(), (root / "Proof.lean").read_text()), ("kept", source))
 
     def test_a_proof_is_audited_and_cannot_get_out(self):
         got, replayed = self.audit("two")
