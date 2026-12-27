@@ -1769,3 +1769,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t071539z
 - The complexity queue's paced run caps at 50 dollars a run and a day and 10 a session, runs depth entries and the ranking on claude-fable-5-2 and the rest on claude-opus-5-5, and catches up the week's lag on a first run. Undo: edit limits.paced_run and queues.complexity.models in config.json ([#775](https://github.com/mark-brannan/claude/pull/775))
+
+### 20261227t071739z
+- prose-to-lean: a Refuto refutation uses a repair; incomplete and could-not-run are shown only; back-translate flags alone start no repair; no verdict counts as different Undo: edit run() in bin/prose-to-lean ([#776](https://github.com/mark-brannan/claude/pull/776))
