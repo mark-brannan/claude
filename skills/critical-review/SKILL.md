@@ -193,6 +193,12 @@ without the reversal, it is a Decide line and the thread is its home. Technical
 terms as the field uses them, no shorthand: I read this cold to see whether we
 undid a decision on a bot's say-so.
 
+A rule the PR itself proposes is the exception (rules/code.md, the bullet after
+"A bot thread has three exits"). A thread that would change what it requires is
+the author's to dismiss: a reply opening `Dismissed:` with the reason, resolved,
+with no Reversed and no Decide line. It stays open, as a Decide line, only where
+the author thinks the rule may have an error.
+
 **Pencil** — the defaults you took that were judgment-shaped, mirrored from the
 PR body's `## Pencil:` list, kind first — values, risk, direction, legal, people
 — so I can scan:

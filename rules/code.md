@@ -242,9 +242,11 @@ open ruling card I have already answered.
   holds the shape; a repo's caller picks it with the `conventional:` input.
 
 - **Every pencil call is logged,** in the body's `## Pencil:` list and with
-  `~/.claude/bin/agent-decision`; none taken says `## Pencil: none`. A default
-  that contradicts the linked issue, a design doc, a decisions line or a thread
-  I wrote is a reversal, never a pencil call (claude#127).
+  `~/.claude/bin/agent-decision`, which pushes the entry to the repo's
+  `decisions` branch: it is never a commit in the PR, and that branch never
+  merges into main. None taken says `## Pencil: none`. A default that
+  contradicts the linked issue, a design doc, a decisions line or a thread I
+  wrote is a reversal, never a pencil call (claude#127).
 
 - **What can't be made green is named in the body,** with why it isn't yours to
   fix. A red check is never handed over as a status report.
@@ -252,10 +254,23 @@ open ruling card I have already answered.
 - **A bot thread has three exits.** One that asks to undo an instruction (a
   governing document, the issue's words, a thread I wrote) is a reversal: it
   stays open and goes under the critical-review summary's Reversed heading
-  (languette#110, languette#116). One only I can answer stays open, under
+  (languette#110, languette#116), unless the instruction is a rule the PR itself
+  proposes, which takes the next bullet. One only I can answer stays open, under
   Decide. Anything else is verified against the code, fixed or answered with the
   evidence, and resolved with `gh-resolve-thread <id>`; one answered with a
   default goes under Pencil with its thread link.
+
+- **A bot reviewer's comment that would change what a proposed rule requires
+  SHOULD be dismissed by the PR's author.** A proposed rule is governing text
+  the PR adds or changes; the substantive-check skill's
+  `checks/what-a-rule-requires.md` says what changing its requirement is. Such a
+  comment contradicts what I asked for: the author replies opening `Dismissed:`
+  with the reason and resolves the thread, and it is neither a reversal nor a
+  Decide line. SHOULD is BCP 14's: dismissal is the default, weighed each time,
+  and the author may leave one open for good reason. Where the author thinks the
+  rule may have an error, the thread stays open and comes to me. A comment on
+  the wording that leaves the requirement alone gets a real review, by the
+  convergence below: due diligence, not short shrift.
 
 - **A nit never reaches me.** Nits are toil, and my reading one is the dear
   part. Every `[nit]` thread is ended by an agent before a PR is put in front of
@@ -289,8 +304,11 @@ open ruling card I have already answered.
   to me: the problem, the alternatives they weighed and their pick, or, where it
   is bigger than their options, the question of direction. Those come together,
   once, with the finished draft, when a round raises no more of that kind. After
-  my answer the wording is checked against that answer only. A finding that asks
-  to undo an instruction of mine is still a reversal, as above.
+  my answer the wording is checked against that answer only. A bot reviewer's
+  finding that would change what the rule requires is the exception: the author
+  dismisses it, as above, and it comes to me only where the author thinks the
+  rule may have an error. A finding that asks to undo any other instruction of
+  mine is still a reversal, as above.
 
 - **Threads are read and resolved one at a time,** never in a loop over "all
   unresolved": a bot can post between the listing and the resolve (dotfiles#60).
@@ -416,6 +434,17 @@ session, so this is a prompt-injection surface, not inert data.
   env var names, and reads no other workflow's state. Who holds a branch,
   whether they live and who cleans up belong to what takes or releases a branch,
   never to a gate. Guard: languette's purity test. Scar: languette#107.
+- **An id's kind is chosen in the design, before the code that mints it.** A
+  design that introduces a thing others will store brings me a pick of its id's
+  kind, in the order `~/.claude/skills/iada/SKILL.md` gives (a logical
+  composite, then a probabilistically unique id, slugs and sequences last), and
+  a sketch of the code that mints it, before any PR. A minter that needs a lock
+  or a duplicate check is a sign of the wrong kind. An id of the first two kinds
+  is idempotency for free: the session that mints it holds it, and the store
+  refuses a second write of it.
+- **A new Claude-layer script never hardcodes a private repo's name or path.**
+  It takes the repo as a parameter, or reads the state repo from `config.json`
+  and `CLAUDE_STATE_REPO`, as `state_repo()` in `lib/state.py` does.
 - **No message without a reader.** A script, hook or job that finds something
   needing a hand says so where it is already read: a non-zero exit under the job
   runner, the hook trace, a hook's additionalContext or systemMessage. A line a
