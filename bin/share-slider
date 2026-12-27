@@ -30,14 +30,15 @@ import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-HERE = Path(os.path.realpath(__file__)).parent
-sys.path[:0] = [str(HERE.parent / "lib"), os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import atomic  # noqa: E402
 import config  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
 
 NAME = "share-slider"
+HERE = Path(os.path.realpath(__file__)).parent
 REPO = "mark-brannan/claude"
 TOP = 25  # where the slider ends, unless the share is already past it
 
