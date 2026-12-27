@@ -22,10 +22,11 @@ open Lean Elab Command Meta in
       let p : System.FilePath := d ++ "/" ++ rel
       if ← p.pathExists then return some p.toString
     return none
+  -- The step cap is lib/statement_record.lean's: bin/statement-record compares the two signatures.
   let pp (n : Name) (notation' : Bool) : CommandElabM String := liftTermElabM do
     withOptions (fun o => o.setBool `pp.numericTypes true |>.setBool `pp.coercions.types true
         |>.setBool `pp.deepTerms true |>.setBool `pp.notation notation'
-        |> (Lean.pp.maxSteps.set · 200000)) do
+        |> (Lean.pp.maxSteps.set · 1000000000000)) do
       return (← PrettyPrinter.ppSignature n).fmt.pretty 100
   let said (n : Name) : Name := (privateToUserName? n).getD n
   let kindOf (c : ConstantInfo) : String := match c with
