@@ -390,7 +390,7 @@ class PacedRunTest(unittest.TestCase):
 
     def test_a_short_name_is_found_as_a_word_of_an_identifier(self):
         zeta = pr.pattern("zeta")
-        for text in ("ZetaCircuit", "Zeta2", "myZeta", "x2zeta", "zeta_x", "theZETA"):
+        for text in ("ZetaCircuit", "Zeta2", "myZeta", "x2zeta", "zeta_x", "theZETA", "ZETACircuit", "HTTPZeta"):
             self.assertTrue(zeta.search(text), text)
         for text in ("zetas", "bezeta", "ZETAS"):
             self.assertFalse(zeta.search(text), text)

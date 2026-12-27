@@ -580,8 +580,9 @@ def targets_of(got, wt):
 
 
 # Where a word starts or ends, an identifier's words too: beside no letter or digit,
-# at a CamelCase hump (lower or digit, then upper), or where letters and digits meet.
-EDGE = r"(?-i:(?<=[a-z0-9])(?=[A-Z]))|(?<=\d)(?=[^\W\d_])|(?<=[^\W\d_])(?=\d)"
+# at a CamelCase hump (lower or digit, then upper), after an acronym (upper, then a
+# capitalised word), or where letters and digits meet.
+EDGE = r"(?-i:(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]))|(?<=\d)(?=[^\W\d_])|(?<=[^\W\d_])(?=\d)"
 
 
 def pattern(name):
