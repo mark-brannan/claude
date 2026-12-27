@@ -1790,3 +1790,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t084700z
 - loop-back hands a reading over once, seeded or not; threads past the cap are left out Undo: the ledger row in seeds() ([#780](https://github.com/mark-brannan/claude/pull/780))
+
+### 20261227t084704z
+- the weekly page's red: read-back flags, prose-check medium or high, Refuto results, all runs, the loop's refusals, seeds fed back Undo: gathered() in bin/loop-back ([#780](https://github.com/mark-brannan/claude/pull/780))
