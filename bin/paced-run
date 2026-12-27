@@ -337,13 +337,12 @@ def spend(qdir, since):
             ended.add(r.get("run"))
             if when.epoch(r["ts"]) >= since:
                 usd += dollars(r, "other_usd", LEDGER)
-    open_ = [r for r in ledger if r.get("event") == "start" and r.get("run") not in ended]
+    open_ = [r for r in ledger if r.get("event") == "start" and r.get("run") not in ended and when.epoch(r["ts"]) >= since]
     for r in open_:
-        if when.epoch(r["ts"]) >= since:
-            logged = [x for x in ledger if x.get("event") == "spent" and x.get("run") == r.get("run")]
-            in_runs = sum(dollars(x, "usd", LEDGER) for x in logged if x.get("recorded") is True)
-            elsewhere = sum(dollars(x, "usd", LEDGER) for x in logged if x.get("recorded") is not True)
-            usd += max(dollars(r, "budget", LEDGER) - in_runs, elsewhere)
+        logged = [x for x in ledger if x.get("event") == "spent" and x.get("run") == r.get("run")]
+        in_runs = sum(dollars(x, "usd", LEDGER) for x in logged if x.get("recorded") is True)
+        elsewhere = sum(dollars(x, "usd", LEDGER) for x in logged if x.get("recorded") is not True)
+        usd += max(dollars(r, "budget", LEDGER) - in_runs, elsewhere)
     return usd, len(open_)
 
 

@@ -13,7 +13,7 @@ your budget, and a folder for a page.
   you are, with plain messages, and make no branch; the run names one. Do not
   push, open a pull request or merge, and you cannot: the run does that after
   its own checks, and reads back every statement you name. What you leave
-  uncommitted is dropped before the checks.
+  uncommitted is kept on a local branch, never checked or pushed.
 - "Read first" gives absolute paths; one marked not found was not there.
 - You may run the repository's local checks yourself; the run runs them again
   either way.
