@@ -329,8 +329,10 @@ def statement(t, repo, pkg, listed, found, bts, prosed, read, since, fp):
     if bts:
         r = bts[-1]
         same = r.get("lean") == t["signature"]
+        dropped = len(r.get("dropped") or ())
+        none = f"no flag stands, {dropped} dropped by the second check" if dropped else "no flags"
         checks.append({"check": "back-translate", "ts": r["ts"], "ran": [str(r.get("by") or "reading")], "current": same and after(r["ts"], since),
-                       "result": f"{len(r['flags'])} flagged" if r["flags"] else "no flags", "flags": r["flags"]})
+                       "result": f"{len(r['flags'])} flagged" if r["flags"] else none, "flags": r["flags"]})
     for f in prosed:
         checks.append({"check": "prose-check", "ts": f["ts"], "ran": [Path(f["text"]).name], "current": f["unchanged"],
                        "result": f["risk"], "risk": f["risk"], "flags": f["flags"]})

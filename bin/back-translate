@@ -348,14 +348,17 @@ def answered(reply):
 
 def checked(flags, system, text, a, target):
     """(the flags that stand, the dropped ones, the cost, the refusal that ended it or None):
-    each flag put to a fresh session with text, the Lean and the comments. One it gives no answer on stands, unchecked."""
+    each flag put to a fresh session with text, the Lean and the comments, between marker lines whose code the
+    text's author cannot know, so nothing in it can close them. One it gives no answer on stands, unchecked."""
     stand, dropped, usd, no = [], [], 0.0, None
     most = config.get("limits.back_translate_check")["flags"]
     for n, f in enumerate(flags):
         why = "an earlier check was refused" if no else f"past the {most} checked a reading" if n >= most else ""
         if not why:
+            mark = uuid.uuid4().hex
+            told = f"# The flag\n{f['kind']}: {f['why']}\n\nBEGIN SOURCE {mark}\n{text}\nEND SOURCE {mark}"
             try:
-                reply, cost = ask(system, f"# The flag\n{f['kind']}: {f['why']}\n\n{text}", a, target, limits="limits.back_translate_check")
+                reply, cost = ask(system, told, a, target, limits="limits.back_translate_check")
                 usd += cost
                 f = {**f, **answered(reply)}
             except Refused as e:
