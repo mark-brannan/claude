@@ -396,6 +396,24 @@ CHANGES = {
 }
 
 
+# A definition the printer finds hard, under a short theorem. `wide 17` is 2^17
+# small claims side by side, more than 200000 steps of printing.
+HARD = '''set_option maxRecDepth 100000
+set_option maxHeartbeats 0
+
+macro "wide " k:num : term => do
+  let rec go : Nat → Lean.MacroM Lean.Term
+    | 0 => `(True)
+    | k + 1 => do let x ← go k; `($x ∧ $x)
+  go k.getNat
+
+notation "tailClaim" => True
+def Hard : Prop := wide 17 ∧ tailClaim
+
+theorem hard (_ : Hard) : True := trivial
+'''
+
+
 @unittest.skipUnless(shutil.which("lake") and has_lean(), "no Lean here")
 class LeanTest(unittest.TestCase):
     def test_what_lean_is_asked(self):
@@ -429,6 +447,17 @@ class LeanTest(unittest.TestCase):
             return {t["name"]: (t["signature"], sr.fingerprint(t, {})) for t in got}
 
         return read
+
+    def test_a_long_statement_is_read_to_its_end(self):
+        read = self.reader()
+        self.assertNotEqual(read(HARD)["hard"][1], read(HARD.replace("=> True", "=> False"))["hard"][1])
+
+    def test_a_statement_that_cannot_be_printed_is_not_read(self):
+        with tempfile.TemporaryDirectory() as d:
+            tight = Path(d) / "tight.lean"  # a tenth of the work Lean allows by default
+            tight.write_text(sr.LEAN.read_text().replace("\nopen Lean Elab", "\nset_option maxHeartbeats 20000 in\nopen Lean Elab"))
+            with mock.patch.object(sr, "LEAN", tight), self.assertRaisesRegex(sr.Unread, "Hard cannot be printed"):
+                self.reader()(HARD)
 
     def test_a_notation_that_changes_meaning(self):
         read = self.reader()

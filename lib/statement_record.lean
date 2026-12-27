@@ -27,24 +27,27 @@ open Lean Elab Command Meta in
       let p : System.FilePath := d ++ "/" ++ rel
       if ← p.pathExists then return some p.toString
     return none
+  -- No step cap in reach: text past one prints as `⋯`, just as a proof left out does, and two meanings would pass for one.
   let printing {α} (opts : Options → Options) (act : MetaM α) : CommandElabM α := liftTermElabM do
-    withOptions (fun o => opts o |>.setBool `pp.deepTerms true |> (Lean.pp.maxSteps.set · 200000)) act
+    withOptions (fun o => opts o |>.setBool `pp.deepTerms true |> (Lean.pp.maxSteps.set · 1000000000000)) act
   let pp (n : Name) : CommandElabM String :=
     printing (·.setBool `pp.numericTypes true |>.setBool `pp.coercions.types true) do
       return (← PrettyPrinter.ppSignature n).fmt.pretty 100
   let said (n : Name) : Name := (privateToUserName? n).getD n
   -- Matchers and recursion helpers are put in place: their names move with unrelated code,
   -- and `pp.all` prints a match as its matcher's name, without the patterns.
+  -- PrettyPrinter.ppExpr throws where Meta.ppExpr would print one same sentence for every term it could not.
   let full (e : Expr) : CommandElabM String :=
     printing (·.setBool `pp.all true |>.setBool `pp.proofs false) do
-      return (← Meta.ppExpr (← Meta.deltaExpand e (·.isInternalDetail))).pretty 100
+      return (← PrettyPrinter.ppExpr (← Meta.deltaExpand e (·.isInternalDetail))).pretty 100
   -- A constant in full: its type, then its body, or its constructors' types.
-  let plain (c : ConstantInfo) : CommandElabM String := do
+  let plain (c : ConstantInfo) : CommandElabM String := try
     let more ← match c with
       | .defnInfo v => pure [← full v.value]
       | .inductInfo v => v.ctors.mapM fun n => do return s!"{said n} : {← full (← getConstInfo n).type}"
       | _ => pure []
     return "\n".intercalate (s!"{said c.name} : {← full c.type}" :: more)
+  catch e => throwError "{said c.name} cannot be printed: {e.toMessageData}"
   let range (n : Name) : CommandElabM (Nat × Nat) := do
     let r := (← findDeclarationRanges? n).map (·.range)
     return ((r.map (·.pos.line)).getD 0, (r.map (·.endPos.line)).getD 0)

@@ -70,6 +70,7 @@ HERE = Path(__file__).resolve().parent
 MATHLIB = "https://github.com/leanprover-community/mathlib4"
 STANDARD = {"propext", "Classical.choice", "Quot.sound"}
 OLEANS = ".lake/build/lib/lean"
+MATHLIB_FILES = "mathlib-files"  # in a work folder: Mathlib's prebuilt files are unpacked there
 PROTOCOLS = "https"
 FETCH_SECONDS = 1800  # a network that hangs, not a budget
 URL = re.compile(r"https://[\w.-]+(/[\w.-]+)+")
@@ -112,14 +113,16 @@ def git(d, *args):
     return fetched(["git", "-C", str(d), "-c", "core.hooksPath=/dev/null", *args], f"git {args[0]} in {Path(d).name}", env=env)
 
 
-def checkout(url, rev, d):
-    """url at rev in d, unless it is there already: the mark, and git agreeing on both."""
+def checkout(url, rev, d, built):
+    """url at rev in d, unless it is there already: the mark, and git agreeing on both.
+    Fetched again, d loses its compiled files, so `built`, the mark that says they are there, goes first."""
     if (d / ".git/audited").exists():
         try:
             if git(d, "rev-parse", "HEAD") == rev and git(d, "remote", "get-url", "origin") == url:
                 return
         except Stopped:
             pass
+    built.unlink(missing_ok=True)
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)
     git(d, "init", "-q")
@@ -181,11 +184,11 @@ def toolchain(root, base):
 
 def fetch(url, commit, base, work):
     """(the checkout, its Lean, the names of the packages that are Mathlib's). Runs nothing that was fetched."""
-    root = work / "proof"
-    checkout(url, commit, root)
+    root, built = work / "proof", work / MATHLIB_FILES
+    checkout(url, commit, root, built)
     lean, pins, packages = toolchain(root, base), manifest(root), root / ".lake/packages"
     for name, (where, rev) in pins.items():
-        checkout(where, rev, packages / name)
+        checkout(where, rev, packages / name, built)
     if bare(pins.get("mathlib", ("",))[0]) != MATHLIB:
         return root, lean, set()
     if not is_mathlibs_own(pins["mathlib"][1], base / "mathlib-history"):
@@ -218,7 +221,7 @@ def boxed(cmd, *, cwd, lean, tmp, read=(), write=(), env=None, network=False):
 
 def mathlib_files(root, lean, theirs, base, work, watch):
     """Mathlib's prebuilt files, unpacked into it and its own packages."""
-    done, mathlib = work / "mathlib-files", root / ".lake/packages/mathlib"
+    done, mathlib = work / MATHLIB_FILES, root / ".lake/packages/mathlib"
     if done.exists() or not theirs:
         return
     cache, tmp = base / "mathlib-files", work / "tmp-mathlib"
@@ -345,7 +348,8 @@ def replay(proof, watch, own):
     if not own:
         return 0
     if odd := next((m for m in own if not all(PLAIN.fullmatch(c) for c in m)), None):
-        raise Stopped(f"leanchecker cannot be given the module {'.'.join(map(bt.quoted, odd))}, so it cannot be put through the kernel again")
+        said = ".".join(c if PLAIN.fullmatch(c) else f"«{c}»" for c in odd)
+        raise Stopped(f"leanchecker cannot be given the module {said}, so it cannot be put through the kernel again")
     names = sorted({".".join(m) if proof.shared(m[0]) else m[0] for m in own})
     said = watch.run("replay", proof.boxed("leanchecker", "-v", *names, LEAN_PATH=proof.path, LEAN_NUM_THREADS=str(watch.lim["cores"])))
     checked = {tuple(bt.parts(ln.removeprefix("replaying "))) for ln in said.splitlines() if ln.startswith("replaying ")}
@@ -438,10 +442,12 @@ def arguments(argv):
     ap.add_argument("--effort", default="high")
     a = ap.parse_args(argv)
     a.url = a.url.removesuffix("/").removesuffix(".git")
-    if not URL.fullmatch(a.url) or len(work_folder(Path(), a.url, a.commit).name.encode()) > 255:
+    if not URL.fullmatch(a.url):
         ap.error(f"not an https address of a repo: {a.url}")
     if not SHA.fullmatch(a.commit):
         ap.error("the commit is its full 40-character hash, so that what was audited is one thing")
+    if len(work_folder(Path(), a.url, a.commit).name.encode()) > 255:
+        ap.error(f"too long an address to name a work folder by: {a.url}")
     if not all(bt.parts(x) for x in a.target.partition(":")[::2]):
         ap.error(f"a target is Module:Name, not {a.target}")
     try:
