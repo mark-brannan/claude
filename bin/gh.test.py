@@ -3,8 +3,8 @@
 #
 # What matters: inside a Claude Code session with the agent App's secret,
 # gh runs as the App; asking who the user is and merging stay the user's;
-# outside a session, with GH_TOKEN set, with AGENT_BOT_OFF=1 or with no
-# secret, it is the real gh, found past any Claude layer's bin/, and a
+# a user's GH_TOKEN the session inherited changes none of that; outside a
+# session, with AGENT_BOT_OFF=1 or with no secret, it is the real gh, found past any Claude layer's bin/, and a
 # session's fallback to the human says so in one stderr line. AGENT_BOT_OFF=0
 # is the escape unset. A failed mint fails the call; it never falls back to
 # the user.
@@ -58,8 +58,8 @@ class Shim(unittest.TestCase):
         tool = self.T / "prt"
         tool.write_text("import subprocess\nsubprocess.run(['gh', 'api', 'graphql', '-f', 'query=SECRET'])\n")
         subprocess.run(["python3", str(tool)], env={**self.env, "GH_TOKEN": "ghs_x"}, check=True, capture_output=True)
-        self.gh("pr", "list", GH_TOKEN="t")
-        self.gh("api", "rate_limit", GH_TOKEN="t")
+        self.gh("pr", "list", AGENT_BOT_OFF="1")
+        self.gh("api", "rate_limit", AGENT_BOT_OFF="1")
         got = [(n["who"], n["caller"], n["call"]) for n in self.notes()]
         self.assertEqual(got[0], ("app", "prt", "api graphql"))
         self.assertEqual([(g[0], g[2]) for g in got[1:]], [("user", "pr list")], "reading the limit spends nothing")
@@ -71,7 +71,7 @@ class Shim(unittest.TestCase):
 
     def test_gh_runs_when_the_note_cannot_be_written(self):
         (self.T / ".local").write_text("a file in the way")
-        self.assertEqual(self.gh("pr", "list", GH_TOKEN="t")[1], "user pr list")
+        self.assertEqual(self.gh("pr", "list", AGENT_BOT_OFF="1")[1], "user pr list")
 
     def test_who_the_user_is_and_merging_stay_the_users(self):
         self.assertEqual(self.gh("api", "user", "--jq", ".login")[1], "user api user --jq .login")
@@ -82,13 +82,13 @@ class Shim(unittest.TestCase):
 
     def test_the_real_gh_otherwise(self):
         self.assertEqual(self.gh("pr", "list", CLAUDECODE="")[1], "user pr list", "outside a session")
-        self.assertEqual(self.gh("pr", "list", GH_TOKEN="t")[1], "user pr list", "GH_TOKEN already set")
         self.assertEqual(self.gh("pr", "list", AGENT_BOT_OFF="1")[1], "user pr list", "the escape")
         self.secret.unlink()
         self.assertEqual(self.gh("pr", "list")[1], "user pr list", "no App secret")
 
     def test_a_sessions_fallback_to_the_human_says_why_in_one_line(self):
-        for env, why in (({"GH_TOKEN": "gho_t"}, "GH_TOKEN"), ({"AGENT_BOT_OFF": "1"}, "AGENT_BOT_OFF"),
+        for env, why in (({"AGENT_BOT_OFF": "1"}, "AGENT_BOT_OFF"),
+                         ({"AGENT_BOT_OFF": "1", "GH_TOKEN": "gho_t"}, "AGENT_BOT_OFF"),
                          ({"AGENT_BOT_SECRETS": str(self.T / "absent")}, str(self.T / "absent"))):
             err = self.gh("pr", "list", **env)[2]
             self.assertEqual(len(err.splitlines()), 1, f"{env}: {err!r}")
@@ -99,6 +99,16 @@ class Shim(unittest.TestCase):
         self.assertEqual(self.gh("pr", "merge", "3", AGENT_BOT_OFF="1")[2], "", "merging is the user's")
         self.assertEqual(self.gh("api", "user", GH_TOKEN="gho_t")[2], "", "asking who the user is")
         self.assertEqual(self.gh("pr", "list")[2], "", "as the App")
+
+    def test_an_inherited_user_token_does_not_make_an_agent_the_user(self):
+        for token in ("github_pat_t", "ghp_t", "gho_t"):
+            code, out, err = self.gh("pr", "create", GH_TOKEN=token)
+            self.assertEqual((code, out), (0, "agent pr create"), token)
+            self.assertEqual(len(err.splitlines()), 1, f"the replaced token is said once: {err!r}")
+            self.assertIn("AGENT_BOT_OFF=1", err, "the way to use it")
+            self.assertNotIn(token, err)
+        self.assertEqual(self.gh("pr", "merge", "3", GH_TOKEN="gho_t")[1], "user pr merge 3", "merging is the user's")
+        self.assertEqual(self.gh("pr", "list", GH_TOKEN="gho_t", CLAUDECODE="")[1], "user pr list", "outside a session")
 
     def test_an_app_token_run_back_through_the_shim_is_not_a_fallback(self):
         self.assertEqual(self.gh("pr", "list", GH_TOKEN="ghs_app")[1:], ("user pr list", ""))
