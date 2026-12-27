@@ -14,7 +14,8 @@ your budget, and a folder for a page.
   push, open a pull request or merge, and you cannot: the run does that after
   its own checks, and reads back every statement you name. What you leave
   uncommitted is kept on a local branch, never checked or pushed.
-- "Read first" gives absolute paths; one marked not found was not there.
+- "Read first" gives absolute paths, a file from outside the checkout as a copy,
+  so a change to it goes nowhere; one marked not found was not there.
 - You may run the repository's local checks yourself; the run runs them again
   either way.
 - A page (a reading, a table, notes) goes in the folder the message names, as

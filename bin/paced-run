@@ -48,13 +48,16 @@
 #      push or a branch to ask a pull request for; CLAUDE_STOP_COMMIT=off
 #      switches the Stop salvage off; it has no GitHub credential, the agent
 #      App's secret included; push, gh, gh-agent and MCP servers are denied it.
-#      The run's own push, below, is the only way out. A session or check is
-#      started in a process group of its own, killed whole at its time limit
-#      or when the job is.
+#      What it is told to read from outside the checkout comes as a copy, so
+#      the folders it may write beyond the checkout are its page's and the
+#      copies', never the queue's. The run's own push, below, is the only way
+#      out. A session or check is started in a process group of its own,
+#      killed whole at its time limit or when the job is.
 #   4. a session that committed: its commits get a branch, the worktree is put
 #      at that commit, nothing uncommitted, and on it the repo's local checks
 #      (Refuto among them where the repo's checks run it; the line says
-#      whether they did), bin/back-translate on the statements it names, and
+#      whether they did), bin/back-translate on the statements it names (its
+#      calls cut off at seconds_per_check, as the checks are), and
 #      a pull request whose body holds both, a draft when the checks failed.
 #      The repo's own rules merge it. However a session ends (its report, no
 #      report, a refusal, an error, the job's end), each page it left goes
@@ -171,6 +174,14 @@ class Stop(Exception):
 
 class Killed(Exception):
     """The job was ended (SIGTERM) mid-run."""
+
+
+class Pushed(RuntimeError):
+    """The branch is on origin, at url, and what came after the push failed."""
+
+    def __init__(self, url, why):
+        super().__init__(why)
+        self.url = url
 
 
 def tool(env, name):
@@ -460,10 +471,12 @@ def stream_end(out):
     return events, next((e for e in reversed(events) if e.get("type") == "result"), {})
 
 
-def reads(e, root, wt):
+def reads(e, root, wt, into):
     """What the ranking said to read first, each as a path the session can open:
     a link as it is; a path from the state repo, the entry's folder or the
-    checkout, absolute; one found in none of them, said so."""
+    checkout, absolute; one found in none of them, said so. One outside the
+    checkout is handed over as a copy in into, so that the session, which may
+    write wherever it reads, cannot change the queue or the entry in place."""
     out = []
     for r in e.reads:
         r = str(r)
@@ -473,21 +486,35 @@ def reads(e, root, wt):
         p = Path(os.path.expanduser(r))
         hit = next((c for c in ([p] if p.is_absolute() else [root / p, (root / e.entry).parent / p, wt / p])
                     if c.exists()), None)
-        out.append(str(hit.resolve()) if hit else f"{r} (not found)")
+        if hit is None:
+            out.append(f"{r} (not found)")
+            continue
+        hit = hit.resolve()
+        if not hit.is_relative_to(wt.resolve()):
+            copy = into / str(len(out)) / hit.name
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                (shutil.copytree if hit.is_dir() else shutil.copyfile)(hit, copy)
+            except OSError as err:
+                out.append(f"{r} (not readable: {err.strerror or err})")
+                continue
+            hit = copy
+        out.append(str(hit))
     return out
 
 
 def session(e, cap, wt, outdir, caps, sid, effort, env, t):
     """(cost, the session's report or None, the refusal or None, why it failed or "").
     t.started is set once claude is running: from then on it has cost something."""
-    named = reads(e, t.root, wt)
+    copies = outdir / "reads"
+    named = reads(e, t.root, wt, copies)
     pagedir = pages_of(outdir)
     pagedir.mkdir(exist_ok=True)
     text = (f"# The entry\n\n{e.entry_text}\n\n# The proposed run\n\n"
             + (f"{e.run}\n\nRead first: {', '.join(named) or 'nothing named'}" if e.run else
                "None: the ranking does not hold this entry. Take the smallest useful first step it names.")
             + f"\n\n# Your budget\n\n${cap:.2f}, then the session stops.\n\n# Where a page goes\n\n{pagedir}\n")
-    dirs = dict.fromkeys(str(Path(x).parent) for x in named if x.startswith("/") and not x.endswith(" (not found)"))
+    dirs = [str(copies)] if copies.exists() else []  # the checkout is its cwd already
     cmd = [tool("PACED_RUN_CLAUDE", "claude"), "-p", "--session-id", sid, "--model", e.model, "--effort", effort,
            "--max-budget-usd", f"{cap:.2f}", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
            "--permission-prompts", "none", "--strict-mcp-config", "--disallowedTools", *DENIED,
@@ -562,8 +589,10 @@ def headless_since(name, since):
     return sum(c if known(c) else cap for c in costs)
 
 
-def back_translate(wt, outdir, targets, left, env):
-    """(markdown, dollars, a problem or ""): each named statement read back, as many as fit."""
+def back_translate(wt, outdir, targets, left, env, seconds):
+    """(markdown, dollars, a problem or ""): each named statement read back, as many as fit,
+    each package's call killed after seconds. One that cannot start or is cut off ends the
+    read-back, and the pull request opens with what was read."""
     per = 2 * config.get("limits.back_translate.usd_per_call")
     fit = targets[:max(0, int(left // per))]
     if not fit:
@@ -573,7 +602,11 @@ def back_translate(wt, outdir, targets, left, env):
         names = [t["target"] for t in fit if t["package"] == package]
         cmd = [tool("PACED_RUN_BACK_TRANSLATE", str(HERE / "back-translate")), "-C", str(wt / package),
                "--keep", str(outdir / "back-translation"), *names]
-        p = group_run(cmd, None, env=env)
+        try:
+            p = group_run(cmd, seconds, env=env)
+        except (OSError, subprocess.TimeoutExpired) as err:
+            problem = f"read-back did not finish: {err if isinstance(err, OSError) else f'timed out after {seconds:g} s'}"
+            break
         parts.append(p.stdout.strip())
         if p.returncode:
             problem = f"back-translate exited {p.returncode}: {' '.join(p.stderr.split())[-200:]}"
@@ -666,11 +699,15 @@ def pull_request(cfg, wt, outdir, branch, sha, got, checked, read_back, private,
     if found:
         return None, found
     git(wt, "push", "-q", "origin", f"{sha}:refs/heads/{branch}", timeout=600)
-    p = subprocess.run([tool("PACED_RUN_GH", "gh"), "pr", "create", "--repo", cfg["repo"], "--head", branch,
-                        "--title", title, "--body-file", str(body), *([] if ok else ["--draft"])],
-                       capture_output=True, text=True, cwd=wt, env=env)
+    url = f"https://github.com/{cfg['repo']}/tree/{branch}"
+    try:
+        p = subprocess.run([tool("PACED_RUN_GH", "gh"), "pr", "create", "--repo", cfg["repo"], "--head", branch,
+                            "--title", title, "--body-file", str(body), *([] if ok else ["--draft"])],
+                           capture_output=True, text=True, cwd=wt, env=env)
+    except OSError as err:
+        raise Pushed(url, f"gh pr create: {err}") from err
     if p.returncode:
-        raise RuntimeError(f"gh pr create: {' '.join(p.stderr.split())[-200:]}")
+        raise Pushed(url, f"gh pr create: {' '.join(p.stderr.split())[-200:]}")
     return p.stdout.strip().splitlines()[-1], []
 
 
@@ -715,7 +752,8 @@ def keep(t, wt, outdir, entry_file):
 def where(t, clone):
     """Where what a session made is now, "" when it made nothing."""
     out = [f"its {t.made} commit{'s' * (t.made != 1)} on local branch {t.branch} in {clone}"
-           + (f", pull request {t.pr}" if t.pr else ", not pushed")] if t.made else []
+           + (f", pull request {t.pr}" if t.pr else f", pushed to {t.pushed}, no pull request" if t.pushed
+              else ", not pushed")] if t.made else []
     out += [f"what it left uncommitted on local branch {t.loose} in {clone}, not pushed"] if t.loose else []
     return "; ".join(out + [f"its page {os.path.relpath(p, t.root)}" for p in t.pages])
 
@@ -771,7 +809,8 @@ def worked(e, q, cfg, caps, wt, room, env, t, outdir, sid):
         at(wt, t.sha)
         checked = checks(wt, cfg, caps, env)
         ran = checked[1]
-        read_back, bt_usd, problem = back_translate(wt, outdir, targets_of(got, wt), room - t.usd, env)
+        read_back, bt_usd, problem = back_translate(wt, outdir, targets_of(got, wt), room - t.usd, env,
+                                                   caps["seconds_per_check"])
         t.usd += bt_usd
         if not checked[0]:
             t.hands.append(f"checks failed: {e.entry}, on branch {t.branch}; its pull request is a draft")
@@ -786,6 +825,7 @@ def worked(e, q, cfg, caps, wt, room, env, t, outdir, sid):
                 t.pr, landed = outcome, checked[0]
         except (RuntimeError, OSError, subprocess.TimeoutExpired) as err:
             t.hands.append(f"no pull request: {e.entry}: {err}")
+            t.pushed = getattr(err, "url", "")
             outcome = "none"
     # Done only when the session says so and nothing it made is left behind.
     record(q, e, t, " ".join(got["found"].split()) + kept(), got.get("done") is True and landed)
@@ -945,7 +985,7 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         e.private = private_of(e, cfg, names)
         cap = min(caps["usd_per_entry"], left - r.spent)
         t = SimpleNamespace(usd=None, started=False, recorded=False, hands=[], run=run_id, root=q.root,
-                            kept=False, pages=[], sha="", made=0, loose="", branch="", pr="", died=False)
+                            kept=False, pages=[], sha="", made=0, loose="", branch="", pr="", pushed="", died=False)
         outcome, ran, err = "failed", None, None
         try:
             wt = wt or worktree(Path(os.path.expanduser(cfg["clone"])), a.queue)

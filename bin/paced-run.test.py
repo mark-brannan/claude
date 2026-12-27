@@ -102,13 +102,16 @@ if act == "leankill":  # the job is ended while the session runs
 result = "" if act in ("mute", "leanmute", "pagemute", "dirtymute") else "Done.\n" + json.dumps(report)
 print(json.dumps({"type": "result", "subtype": "success", "result": result, "total_cost_usd": 1.25}))
 '''
+# FAKE_GH_FAIL has gh fail as a rate limit would; FAKE_BACK_HANG has the read-back hang.
 GH = r'''#!/bin/sh
 echo "$@" > "$FAKE_DIR/gh"
 cp "$(echo "$@" | sed 's/.*--body-file \([^ ]*\).*/\1/')" "$FAKE_DIR/body"
+if [ -n "$FAKE_GH_FAIL" ]; then echo "HTTP 403: API rate limit exceeded" >&2; exit 1; fi
 echo https://github.com/o/r/pull/7
 '''
 BACK = '''#!/bin/sh
 echo "$@" > "$FAKE_DIR/back"
+if [ -n "$FAKE_BACK_HANG" ]; then sleep 30; fi
 echo "### Thing:t says nothing at all"
 '''
 # FAKE_NEED names a file the checks need, FAKE_LAKE that `lake` must be on PATH.
@@ -660,16 +663,55 @@ class PacedRunTest(unittest.TestCase):
                                   r"pull request https://github.com/o/r/pull/7$")
         self.assertRegex(kept[1], r"^kept: notes/owl.md: its page notes/\d{4}-\d\d-\d\d-notes.md$")
 
+    def test_a_branch_pushed_with_no_pull_request_is_named_on_origin(self):
+        os.environ.update(FAKE_PLAY="lean,page", FAKE_GH_FAIL="1")
+        code, out = self.run_()
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        branch, = self.local_branches()
+        self.assertIn(f"refs/heads/{branch}", self.pushed())
+        self.assertIn("no pull request: notes/heron.md: gh pr create: HTTP 403", out)
+        self.assertIn("; 0 pull requests,", out)
+        where = (f"its 2 commits on local branch {branch} in {self.clone},"
+                 f" pushed to https://github.com/o/r/tree/{branch}, no pull request")
+        self.assertEqual(self.kept(out)[0], f"kept: notes/heron.md: {where}")
+        self.assertIn(where, self.runs()[0]["found"])
+
+    def read_back_fails(self, **env):
+        """The run, with the read-back made to fail as env says: the pull request still opens."""
+        self.config["limits"]["paced_run"]["seconds_per_check"] = 2
+        os.environ.update(FAKE_PLAY="lean,page", **env)
+        started = time.monotonic()
+        code, out = self.run_()
+        self.assertLess(time.monotonic() - started, 20)
+        self.assertEqual(code, pr.NEEDS_A_HAND, out)
+        self.assertRegex(self.kept(out)[0], r"^kept: notes/heron.md: .*, pull request https://github.com/o/r/pull/7$")
+        self.assertIn("https://github.com/o/r/pull/7", self.runs()[0]["found"])
+        return out
+
+    def test_a_read_back_that_cannot_start_still_opens_the_pull_request(self):
+        out = self.read_back_fails(PACED_RUN_BACK_TRANSLATE=str(self.calls.parent / "bin/no-such-back"))
+        self.assertIn("read-back: notes/heron.md: read-back did not finish: [Errno 2]", out)
+
+    def test_a_read_back_that_hangs_is_cut_off_and_the_pull_request_opens(self):
+        out = self.read_back_fails(FAKE_BACK_HANG="1")
+        self.assertIn("read-back: notes/heron.md: read-back did not finish: timed out after 2 s", out)
+
     def test_what_to_read_first_is_handed_over_as_paths_that_open(self):
         self.ranked(("heron", "breadth"), ("owl", "depth"),
                     reads=["notes/owl.md", "../queue/prices.json", "check.py", "https://example.org/a", "nowhere.md"])
         self.run_()
-        said = self.claude_calls()[0]["in"]
-        for path in (self.root / "notes/owl.md", self.root / "queue/prices.json"):
-            self.assertIn(str(path), said)
-        self.assertIn("/check.py", said)
-        self.assertIn("https://example.org/a", said)
-        self.assertIn("nowhere.md (not found)", said)
+        call = self.claude_calls()[0]
+        said = call["in"].split("Read first: ", 1)[1].split("\n", 1)[0].split(", ")
+        self.assertEqual([Path(x).name for x in said[:3]], ["owl.md", "prices.json", "check.py"])
+        self.assertEqual(Path(said[2]).parent, self.clone / ".claude/worktrees/paced-run-birds")
+        self.assertEqual(said[3:], ["https://example.org/a", "nowhere.md (not found)"])
+        # The session may write wherever it may read: the state repo's files come as copies in a folder of
+        # the run's own, and only that folder and the page's are added, never the queue's or the entry's.
+        copies = Path(said[0]).parent.parent
+        self.assertEqual(Path(said[1]).parent.parent, copies)
+        argv = call["argv"]
+        self.assertEqual(argv[argv.index("--add-dir") + 1:argv.index("-n")], [str(copies.parent / "page"), str(copies)])
+        self.assertFalse([x for x in argv + said if x.startswith(str(self.root))], argv)
 
     # ------------------------------------------------- one entry going wrong
     def test_an_entry_renamed_during_its_session_is_kept_in_the_ledger(self):
