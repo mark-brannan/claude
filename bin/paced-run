@@ -682,7 +682,11 @@ def keep(t, wt, outdir, entry_file):
             dest, n = entry_file.parent / f"{day}-{src.name}", 2
             while dest.exists():
                 dest, n = entry_file.parent / f"{day}-{src.stem}-{n}.md", n + 1
-            shutil.copyfile(src, dest)
+            try:
+                shutil.copyfile(src, dest)
+            except OSError as err:
+                t.hands.append(f"page not kept: {src.name} beside {entry_file.name}: {err}")
+                continue
             t.pages.append(dest)
     t.sha = git(wt, "rev-parse", "HEAD")
     t.made = int(git(wt, "rev-list", "--count", f"origin/main..{t.sha}") or 0)
@@ -725,6 +729,10 @@ def worked(e, q, cfg, caps, wt, room, env, t, outdir, sid):
     t.usd, got, no, failed = session(e, min(caps["usd_per_entry"], room), wt, outdir, caps, sid, cfg["effort"], env, t)
     # The session worked on a detached HEAD; what it committed gets a branch here, and
     # the worktree is put at that commit with nothing else, so the checks see what is pushed.
+    if no:
+        # Recorded before keep(), so a keep() that raises cannot leave the refusal unrecorded.
+        jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": t.run, "event": "refused", "entry": e.entry,
+                                           "text": pq.digest(e.entry_text), "request_id": no["request_id"], "session": sid})
     keep(t, wt, outdir, q.root / e.entry)
 
     def kept():
@@ -732,8 +740,6 @@ def worked(e, q, cfg, caps, wt, room, env, t, outdir, sid):
         return f" Kept: {w}." if w else ""
 
     if no:
-        jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": t.run, "event": "refused", "entry": e.entry,
-                                           "text": pq.digest(e.entry_text), "request_id": no["request_id"], "session": sid})
         t.hands.append(f"refused: {e.entry}, request {no['request_id']}; skipped, not sent again while its text is unchanged")
         record(q, e, t, f"The API refused this run, request {no['request_id']}.{kept()}", False)
         return "refused", None
