@@ -4,10 +4,10 @@
 # What matters: inside a Claude Code session with the agent App's secret,
 # gh runs as the App; asking who the user is and merging stay the user's;
 # a user's GH_TOKEN the session inherited changes none of that; outside a
-# session, with AGENT_BOT_OFF=1 or with no secret, it is the real gh, found past any Claude layer's bin/, and a
-# session's fallback to the human says so in one stderr line. AGENT_BOT_OFF=0
-# is the escape unset. A failed mint fails the call; it never falls back to
-# the user.
+# session, with AGENT_BOT_OFF=1 or with no secret, it is the real gh, found
+# past any Claude layer's bin/, and a session's fallback to the human says so
+# in one stderr line. AGENT_BOT_OFF=0 is the escape unset. A failed mint fails
+# the call; it never falls back to the user.
 import json
 import os
 import shutil

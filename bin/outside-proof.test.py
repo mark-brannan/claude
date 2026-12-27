@@ -103,14 +103,18 @@ class FetchTest(Folder):
     def test_a_folder_already_fetched_is_used_only_at_that_commit_and_address(self):
         self.patch(op, "PROTOCOLS", "file")
         up, got = self.d / "up", self.d / "got"
-        old = commit(up, a="1")
+        old, built = commit(up, a="1"), self.d / "built"
         subprocess.run(["git", "-C", str(up), "branch", "old"], check=True)
         new = commit(up, a="2")
-        op.checkout(f"file://{up}", old, got)
-        op.checkout(f"file://{up}", new, got)  # the mark is there, the commit is not
+        op.checkout(f"file://{up}", old, got, built)
+        built.touch()
+        op.checkout(f"file://{up}", old, got, built)
+        self.assertTrue(built.exists())
+        op.checkout(f"file://{up}", new, got, built)  # the mark is there, the commit is not
+        self.assertFalse(built.exists(), "what was compiled went with the folder")
         self.assertEqual((got / "a").read_text(), "2")
         shutil.move(up, self.d / "elsewhere")
-        op.checkout(f"file://{self.d}/elsewhere", new, got)  # nor is the address
+        op.checkout(f"file://{self.d}/elsewhere", new, got, built)  # nor is the address
         self.assertEqual(op.git(got, "remote", "get-url", "origin"), f"file://{self.d}/elsewhere")
 
     def test_a_commit_is_fetched_once_and_a_link_is_no_link(self):
@@ -119,15 +123,15 @@ class FetchTest(Folder):
         up.mkdir()
         (up / "link").symlink_to("/etc/passwd")
         sha, got = commit(up, a="1"), self.d / "got"
-        op.checkout(f"file://{up}", sha, got)
+        op.checkout(f"file://{up}", sha, got, self.d / "built")
         self.assertEqual((got / "a").read_text(), "1")
         self.assertFalse((got / "link").is_symlink())
         shutil.rmtree(up)
-        op.checkout(f"file://{up}", sha, got)
+        op.checkout(f"file://{up}", sha, got, self.d / "built")
 
     def test_only_https_is_fetched(self):
         with self.stopped("not allowed"):
-            op.checkout(f"file://{self.d}", SHA, self.d / "got")
+            op.checkout(f"file://{self.d}", SHA, self.d / "got", self.d / "built")
 
     def test_a_commit_only_a_fork_has_is_not_mathlibs(self):
         self.patch(op, "PROTOCOLS", "file")
@@ -169,7 +173,8 @@ class FetchTest(Folder):
         files = {"proof": ("v4.1.0", pins(("mathlib", op.MATHLIB + ".git", SHA), ("aesop", URL, SHA), ("mine", URL, SHA))),
                  "mathlib": (theirs, pins(("aesop", aesop, SHA)))}
 
-        def checkout(_url, _rev, d):
+        def checkout(_url, _rev, d, built):
+            self.assertEqual(built, self.d / "work/mathlib-files")
             d.mkdir(parents=True)
             lean, packages = files.get(d.name, ("v4.1.0", pins()))
             (d / "lean-toolchain").write_text(f"leanprover/lean4:{lean}")
@@ -342,8 +347,9 @@ class ReplayTest(Folder):
 
     def test_a_module_counts_as_put_through_only_by_its_own_name(self):
         self.watch.run.return_value = "replaying Proof.A.B\nleanchecker found a problem in «Proof.A».B\n"
-        for own in ([["Proof", "A", "B"], ["Proof", "A.B"]], [["Proof"], ["Proof", "A", "B"]]):
-            with self.subTest(own=own), self.stopped("leanchecker"):
+        for own, why in (([["Proof", "A", "B"], ["Proof", "A.B"]], "the module Proof.«A.B»"),
+                         ([["Proof"], ["Proof", "A", "B"]], "passed over 1 modules, Proof ")):
+            with self.subTest(own=own), self.stopped(why):
                 op.replay(self.proof, self.watch, own)
 
     def test_nothing_of_the_proofs_is_said_as_nothing(self):
