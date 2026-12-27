@@ -170,7 +170,7 @@ def screened(code, theorem, module):
     # character for the screen and not for Lean, so the screen refuses the doubt.
     said += [f"The file has `{m[0]}`: write a `'` after a plain letter only." for m in
              sorted(set(re.findall(rf"[^\x00-\x7f{bt.REST}]'", bare)))]
-    if not all(PLAIN.fullmatch(p) for p in bt.parts(theorem)):
+    if theorem != ".".join(bt.parts(theorem)) or not all(PLAIN.fullmatch(p) for p in bt.parts(theorem)):
         said.append(f"THEOREM names `{theorem}`; each part of the name must be a plain identifier, unquoted.")
     elif not theorem.startswith(module + "."):
         said.append(f"THEOREM names `{theorem}`; it must be in `namespace {module}`.")
@@ -249,8 +249,13 @@ def mark(theorem, sorry, flagged, repairs):
     if sorry:
         said.append(f"`{theorem}` is stated, not proved: its proof is `sorry`.")
     if flagged:
-        said.append(f"FLAGGED: after {repairs} repairs, a reader who saw only this Lean still read a claim "
-                    "different from the prose it was written from. The pull request that added it says how.")
+        why = flagged if isinstance(flagged, (list, tuple)) else ["read"]
+        parts = []
+        if "refuted" in why:
+            parts.append("Refuto still refuted it")
+        if "read" in why:
+            parts.append("a reader who saw only this Lean still read a claim different from the prose it was written from")
+        said.append(f"FLAGGED: after {repairs} repairs, " + " and ".join(parts) + ". The pull request that added it says how.")
     return "/- prose-to-lean: " + "\n   ".join(said) + " -/" if said else ""
 
 
@@ -373,7 +378,9 @@ def refuto_end(r, kill=False):
     lines = [ln.rstrip() for ln in out.read().splitlines() if ln.strip()]
     out.close()
     try:
-        found = sum(json.loads((r["record"] / "report.json").read_text(encoding="utf-8"))["counts"]["findings"].values())
+        report = json.loads((r["record"] / "report.json").read_text(encoding="utf-8"))
+        found = sum(report["counts"]["findings"].values()) + sum(
+            1 for o in report.get("open_statements") or [] if o.get("refute") == "refuted")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         found = 0
     refuted = code == 1 and found > 0
@@ -462,6 +469,10 @@ def run(a, prose, glossary, change):
         wrong = []
         if found["refuted"]:
             wrong.append(f"Refuto refuted it mechanically:\n{found['text']}")
+            if same["same"]:
+                wrong.append("The reader who saw only your Lean agreed with the prose, so the refutation may mean the prose "
+                             "itself is false. Fix only a mis-statement; never change what the claim says (no weakened or "
+                             "added hypothesis to dodge the counterexample).")
         if not same["same"]:
             wrong.append("A reader who saw only your Lean read it as:\n" + rows[-1]["words"]
                          + "\n\nHeld against the prose, the differences:\n" + ("\n".join(f"- {d}" for d in same["diffs"]) or same["prose"]))
@@ -469,7 +480,7 @@ def run(a, prose, glossary, change):
         if wrong and flags:
             wrong.append("A second reader, who saw the prose too, raised:\n" + "\n".join(flags))
         if not wrong or len(log["versions"]) > repairs:
-            version["flagged"] = bool(wrong)
+            version["flagged"] = (["refuted"] if found["refuted"] else []) + ([] if same["same"] else ["read"])
             break
         request = f"{told}\n\n# Your last version\n{bt.fence(code)}\n\n# What went wrong\n" + "\n\n".join(wrong)
     used = len(log["versions"]) - 1
@@ -489,8 +500,13 @@ def body(a, prose, glossary_named, missing, log):
     name = bt.code(v["theorem"])
     proof = "not proved yet (`sorry`)" if v["sorry"] else "proved"
     if v["flagged"]:
+        parts = []
+        if "refuted" in v["flagged"]:
+            parts.append("Refuto still refutes it")
+        if "read" in v["flagged"]:
+            parts.append("a reader who saw only the Lean still reads a different claim")
         first = (f"🤖 Nothing needed: {name} lands flagged. It is stated in Lean from the prose below, {proof}, and after "
-                 f"{log['repairs']} repairs a reader who saw only the Lean still reads a different claim.")
+                 f"{log['repairs']} repairs " + " and ".join(parts) + ".")
     else:
         first = (f"🤖 Nothing needed: {name} is stated in Lean from the prose below, {proof}. A reader who saw only the Lean "
                  "read it back as the same claim.")
