@@ -166,7 +166,8 @@ taken; never overwrite an earlier one. Commit it. Shape:
    shares, and write to it. It adds: target and why; what was read, a `read_at`
    stamp and its links; what the user decides, the yes below; "Nothing edited,
    nothing filed. Nothing here is claimable until the user says yes"; the homes
-   the items touch.
+   the items touch; and the names table (below), so a new or changed name is the
+   first thing the user reads, not the last.
 
 2. **Ambiguity named, not guessed.** A ruling that reads two ways: both
    readings, the default if it is a standing ruling, held out of the items.
@@ -178,11 +179,13 @@ taken; never overwrite an earlier one. Commit it. Shape:
    | -- | -- | -- | -- | -- | -- | -- |
 
    Pen or pencil is as the record marks it; unmarked is said so. Verdict is
-   done, in flight #n, out, or in scope. Out is pencil, held, imagined, not
-   ordered, or touched by an open question; a ruling with nothing to build is
-   out, not ordered. A ruling already true in the code is done, and work already
-   started is in flight, pencil or not. Out rows collapse into groups, each with
-   its count and one reason.
+   done, in flight #n, out, or in scope. Out is held, imagined, not ordered, or
+   touched by an open question; a ruling with nothing to build is out, not
+   ordered. Pencil is in scope and planned as pen is (2026-11-17): pencil can be
+   reversed at any time, so each item resting on it goes through the
+   one-way-door test of the standing orders, in 5 below. A ruling already true
+   in the code is done, and work already started is in flight, pencil or not.
+   Out rows collapse into groups, each with its count and one reason.
 
 4. **Work items,** one session each, in the order the plan picks, dependencies
    named, and why that order in one line. Every open item of the umbrella lands
@@ -208,20 +211,48 @@ taken; never overwrite an earlier one. Commit it. Shape:
    cookies or similar persistence is an API-class change (pencil): the proposal
    calls it out, under Ambiguity or the item's defaults, and plans for it; it
    never halts the plan. The gate rubric (pen, 2026-10-22): a visual diff or UX
-   work is gated, and the plan marks that child gated; the rest is autonomous.
-   An umbrella item already one session in size is its own work item and its
-   child card carries only the link; a bigger one splits into children of the
-   batch. A careful sequence is one work item whose brief holds the sequence;
-   anything uncertain is a research item with its questions and its output. The
-   estimates summed are the batch's allocation, on the parent. The estimates
-   show as cost against the plan week (below).
+   work is gated, and the plan marks that child gated; the rest is autonomous. A
+   work item that adds or changes a name is gated too (2026-12-23, below). An
+   umbrella item already one session in size is its own work item and its child
+   card carries only the link; a bigger one splits into children of the batch. A
+   careful sequence is one work item whose brief holds the sequence; anything
+   uncertain is a research item with its questions and its output. The estimates
+   summed are the batch's allocation, on the parent. The estimates show as cost
+   against the plan week (below).
 
-5. **Pencil and new words.** How many items rest on pencil, and which pencil;
-   whether any item needs a new word or idea. If one does, name it and its two
-   exits, a veto here or back to the curia or agora; that item is not filed on
-   the yes.
+5. **Pencil and new words.** How many items rest on pencil, and which pencil.
+   For each such item, the one-way-door test: what reversing that pencil after
+   the item is built would throw away, and whether building it is a door that
+   closes behind it (something others store or build on, or that cannot be
+   reverted). A two-way one is planned like any other. A one-way one says its
+   loss in the item's defaults table and is shown here by name, so the yes is
+   given knowing it. Then whether any item needs a new word or idea. If one
+   does, name it and its two exits, a veto here or back to the curia or agora;
+   that item is not filed on the yes.
 
 6. **The yes.** The form it takes, from the size (below).
+
+**What an item is called.** A work item is named by an id that is valid outside
+the scoping and the batch (2026-11-05): the issue number where it plans one,
+else its card's id with its title; before the yes, when no card exists yet, its
+title. Never a letter, and never its place in the batch alone: a row number
+orders a table and names nothing. This holds in the proposal, the driver brief,
+card titles, the walk and workflow labels, and for the plan's agora questions,
+each named by its card's id and title.
+
+**Names shown early.** A work item that adds or changes a name in code or data
+that others store or call, an identifier or an API name by the top two layers of
+[iada](../iada/SKILL.md), is never a default the doer picks. The proposal lists
+every such name in one table, in its header: the name, the alternatives, the
+agent's pick, and who must change if it changes later, by iada's layers.
+
+| Item | Name | Alternatives | Pick | Who must change |
+| -- | -- | -- | -- | -- |
+
+The plan marks that child gated. Gated is no stop on the work: the worker builds
+it and opens the PR with the pick, and only the merge waits for the user, who
+may settle the name before the PR or on it. A name merged unreviewed is the one
+failure here.
 
 **Cost against the plan week.** The point is to show where the money goes,
 before the batch and during it; it is visibility, never a stop rule. A share of
@@ -229,10 +260,11 @@ a week is the unit that reads: about 1% is noise, 5% to 20% is the signal. The
 cost table is an account: one row per work item, numbered in batch order, its
 dollars in one column, so the totals sit at the foot of that column; a share of
 the week sits under each total, never on an item row. An item is spoken of by
-number and name, "3 (cost table in scoping)", never the number alone. The model
-and effort column comes last, so it is the one a narrow screen loses. When any
-child runs on Fable, those children get their own total and share of the Fable
-week. The plan figures are read fresh each run, never written down here:
+its name, as above; where the row number helps the eye it rides beside the name,
+"3 (cost table in scoping)", never alone. The model and effort column comes
+last, so it is the one a narrow screen loses. When any child runs on Fable,
+those children get their own total and share of the Fable week. The plan figures
+are read fresh each run, never written down here:
 
 ```bash
 python3 ~/.claude/lib/config.py get plan.week_usd        # all-models week, API-priced
@@ -305,14 +337,14 @@ Show the proposal and stop. Nothing is claimable before the user's yes.
 Ask which items to take; all is the default, and one word takes it. A reply may
 instead name items to take, items to leave out, or both, in plain words; read it
 as said. The plan's agora questions, every question of each card owned
-`human-ruling`, are listed apart and numbered (A1, A2), each with its pick,
-under the words "a plain yes takes these picks in pencil; the next agora
-confirms them". One without a pick says it stays open. One answered while the
-plan is held is logged by [on-the-yes.md](on-the-yes.md)'s bullet, and nothing
-is filed. An item over 150 words is split before it is shown. Measure with
-`wc -w` from the work-items heading to the next heading of its level or higher,
-so an item's own `###` heading counts inside the section, not as its end. Count
-as [brief.md](../agora/brief.md) counts, and say the count.
+`human-ruling`, are listed apart, each named by its card's id and title, each
+with its pick, under the words "a plain yes takes these picks in pencil; the
+next agora confirms them". One without a pick says it stays open. One answered
+while the plan is held is logged by [on-the-yes.md](on-the-yes.md)'s bullet, and
+nothing is filed. An item over 150 words is split before it is shown. Measure
+with `wc -w` from the work-items heading to the next heading of its level or
+higher, so an item's own `###` heading counts inside the section, not as its
+end. Count as [brief.md](../agora/brief.md) counts, and say the count.
 
 ## 6. On the yes
 
