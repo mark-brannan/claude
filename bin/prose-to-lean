@@ -105,6 +105,7 @@ PLAIN = re.compile(r"[^\W\d][\w']*")
 # The screen reads the file as Lean's own parser lists it (lib/prose_to_lean_screen.lean, screened()), by
 # syntax kind. The commands the file may hold; any other, `#` commands, notation, macros and syntax among
 # them, is refused, so nothing in the file changes the grammar the rest of it is read with.
+# `lemma` is the whole kind: Mathlib declares that syntax outside any namespace (Mathlib/Tactic/Lemma.lean).
 CMD = "Lean.Parser.Command."
 COMMANDS = {CMD + k for k in ("declaration", "namespace", "section", "end", "open", "variable", "universe", "set_option",
                               "attribute", "moduleDoc", "in", "eoi")} | {"lemma"}

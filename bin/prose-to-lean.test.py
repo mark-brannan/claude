@@ -206,6 +206,13 @@ def unclosed(extra):
     return statement(extra=extra).removesuffix("\nend Lib.Case\n")
 
 
+# Mathlib's `lemma`, with the syntax Mathlib/Tactic/Lemma.lean gives it: outside any namespace, so its kind is `lemma`.
+# Its macro is left out: the screen parses a declaration and never elaborates it.
+LEMMA = """syntax (name := lemma) (priority := default + 1) declModifiers
+  group("lemma " declId ppIndent(declSig) declVal) : command
+"""
+WITH_LEMMA = "import Lib\nimport Lib.Lemma\n\n"
+
 # The screen run as it runs in use: Lean's own parser, in the real sandbox, on a project of Lean's core
 # library only. Each refused case is (the text, what the refusal says); a passing one is the text.
 THREAD = {  # the five texts the old screen, which imitated Lean's lexer, let through
@@ -216,6 +223,7 @@ THREAD = {  # the five texts the old screen, which imitated Lean's lexer, let th
     "doc comment /--/ read as closed": "/--/ -- -/ @[tactic X] def evil := 1\n",
 }
 REFUSED = {
+    "a lemma beside the theorem": (statement(extra="lemma two : 2 = 2 := rfl\n\n", head=WITH_LEMMA), "2 theorems or lemmas"),
     **{name: (statement(extra=text), "tactic" if "tactic" in text else "run_cmd") for name, text in THREAD.items()},
     "line comment then attribute": (statement(extra="def a := 2--\nattribute [tactic X] evil\n"), "tactic"),
     "comment joins a numeral to #eval": (statement(extra="def a := 1/- -/#eval 1\n"), "#eval"),
@@ -283,6 +291,7 @@ REFUSED = {
 }
 PASSES = {
     "plain": statement(),
+    "one lemma": statement(head=WITH_LEMMA).replace("theorem claim", "@[simp] lemma claim"),
     "a heading in a docstring is no command": statement().replace("# A statement", "# A statement\n#eval in prose, elab too"),
     "an array literal": statement(extra="def xs : Array Nat := #[1, 2]\n\n"),
     "listed attributes": statement(extra="@[simp, reducible] def two := 2\n\n@[instance 100, local simp ←] def three := 3\n\n"
@@ -331,6 +340,7 @@ class LeanScreenTest(unittest.TestCase):
         root = base / "proj"
         (root / "Lib").mkdir(parents=True)
         (root / "lakefile.toml").write_text('name = "proj"\ndefaultTargets = ["Lib"]\n\n[[lean_lib]]\nname = "Lib"\n')
+        (root / "Lib/Lemma.lean").write_text(LEMMA)
         (root / "Lib.lean").write_text("namespace Lib\n\ntheorem old : True := trivial\n\nend Lib\n")
         # The sandbox holds the project read-only, so Lake must find its manifest there.
         (root / "lake-manifest.json").write_text(json.dumps({"version": "1.1.0", "packagesDir": ".lake/packages", "packages": [],
@@ -339,7 +349,7 @@ class LeanScreenTest(unittest.TestCase):
         cls.addClassCleanup(lambda: setattr(pl.bt, "WRAP", was[0]) or setattr(pl.bt, "TMP", was[1]))
         try:
             pl.bt.WRAP = pl.sandbox(root, base / "exchange")
-            built = pl.bt.lake(root, "build", seconds=600)
+            built = pl.bt.lake(root, "build", "Lib", "Lib.Lemma", seconds=600)
         except (pl.Stop, pl.bt.Unread) as e:
             raise unittest.SkipTest(f"no Lean in a sandbox here: {e}")
         if built.returncode:
