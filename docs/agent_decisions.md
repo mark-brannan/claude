@@ -1838,3 +1838,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t212628z
 - next-statement passes over New.Reduction.Zeros.Criterion Undo: take it off proofs.grh-lean.skip ([#790](https://github.com/mark-brannan/claude/pull/790))
+
+### 20261227t215840z
+- dashboard: rulings-waiting tile and both daily charts of the user's cards count ready cards only, past days included, like the Waiting on you tile Undo: drop the ready argument at those cards_open calls (no PR, branch main)
