@@ -1850,3 +1850,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t230353z
 - the broken-pipe race fix in lib/redaction.py rides in this PR Undo: drop the four lines in ask() ([#801](https://github.com/mark-brannan/claude/pull/801))
+
+### 20261227t230513z
+- Collector stays one word with no jargon entry, the user's word A machine with no collector gets none: the card stands alone Passage 1 in Where the card lands, passage 2 whole in The line Lookup is work-item list piped to grep for (collector) Undo: edit skills/card-write/SKILL.md on the PR ([#802](https://github.com/mark-brannan/claude/pull/802))
