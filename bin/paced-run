@@ -136,6 +136,21 @@ DENIED = ("Bash(git push)", "Bash(git push *)", "Bash(git -C * push *)", "Bash(g
 SESSION_ENV = {**{k: v for k, v in pq.ENV.items() if "REFUSAL" in k}, "CLAUDE_STOP_COMMIT": "off"}
 
 
+def no_push_env(env, outdir):
+    """The session's environment with no means to push: no tokens, an empty gh config,
+    no credential helper, an unusable push URL. The deny rules are the second layer."""
+    out = {k: v for k, v in {**env, **SESSION_ENV}.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+                                                                        "GITHUB_ENTERPRISE_TOKEN")}
+    empty = Path(outdir) / ".no-gh-config"
+    empty.mkdir(parents=True, exist_ok=True)
+    pairs = (("credential.helper", ""), ("remote.origin.pushurl", "no-push://disabled"), ("core.sshCommand", "false"))
+    out.update({"GH_CONFIG_DIR": str(empty), "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "false", "SSH_ASKPASS": "false",
+                "GIT_CONFIG_COUNT": str(len(pairs))})
+    for i, (k, v) in enumerate(pairs):
+        out[f"GIT_CONFIG_KEY_{i}"], out[f"GIT_CONFIG_VALUE_{i}"] = k, v
+    return out
+
+
 class Stop(Exception):
     """Nothing is spent; the text says why."""
 
@@ -164,16 +179,22 @@ def ended(*_):
 
 def halt(p, grace=5):
     """SIGTERM to p's whole group, SIGKILL after grace seconds."""
-    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, None)):
-        try:
-            os.killpg(p.pid, sig)
-        except OSError:
-            pass
-        try:
-            p.wait(timeout=wait)
-            return
-        except subprocess.TimeoutExpired:
-            continue
+    try:
+        os.killpg(p.pid, signal.SIGTERM)
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=grace)
+    except subprocess.TimeoutExpired:
+        pass
+    try:  # always: a leader that exited leaves its children in the group
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        p.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def group_run(cmd, timeout, input=None, **kw):
@@ -197,6 +218,10 @@ def group_run(cmd, timeout, input=None, **kw):
         halt(p, 2)
         raise
     finally:
+        try:  # members left after a normal exit
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
         CHILD = None
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
@@ -448,7 +473,7 @@ def session(e, cap, wt, outdir, caps, sid, effort, env, t):
            "--append-system-prompt", PROMPT.read_text(encoding="utf-8")]
     try:
         t.started = True
-        p = group_run(cmd, caps["seconds_per_entry"], input=text, cwd=wt, env={**env, **SESSION_ENV})
+        p = group_run(cmd, caps["seconds_per_entry"], input=text, cwd=wt, env=no_push_env(env, outdir))
         out, how = p.stdout, f"exit {p.returncode}"
     except OSError as err:
         t.started = False
