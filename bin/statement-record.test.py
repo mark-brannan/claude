@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -213,6 +214,13 @@ class FingerprintTest(Case):
         self.assertEqual(self.fps(), first, "a proof says nothing")
         self.write(BOOK.replace("4 * n", "n * 4"))
         self.assertTrue(all(first[n] != fp for n, fp in self.fps().items()), "the definition under each changed")
+
+    def test_both_readers_print_a_signature_under_one_step_cap(self):
+        """A back-translation is current only while its signature equals the record's, so neither may be cut short alone."""
+        caps = [re.findall(r"maxSteps\.set · (\d+)", (sr.LEAN.parent / f).read_text(encoding="utf-8"))
+                for f in (sr.LEAN.name, "back_translate.lean")]
+        self.assertEqual(len(caps[0]), 1)
+        self.assertEqual(caps[0], caps[1])
 
 
 class ReadTest(Case):
