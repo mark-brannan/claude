@@ -67,8 +67,8 @@ COUNT = re.compile(r"^\W*FLAGS\W+(\d+)\W*$")
 # Lean's letters for a name (Lean.isLetterLike): Python's \w is wider, and
 # takes λ, Π and Σ, which Lean reads as symbols. A name goes on with digits,
 # _, ', ! and ? and Lean's subscripts (Lean.isIdRest).
-LETTER = "A-Za-z_\u03b1-\u03ba\u03bc-\u03c9\u0391-\u039f\u03a1\u03a2\u03a4-\u03a9\u03ca-\u03fb\u1f00-\u1ffe\u2100-\u214f\U0001d49c-\U0001d59f"
-REST = LETTER + "0-9'!?\u2080-\u2089\u2090-\u209c\u1d62-\u1d6a"
+LETTER = "A-Za-z_\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u017f\u03b1-\u03ba\u03bc-\u03c9\u0391-\u039f\u03a1\u03a2\u03a4-\u03a9\u03ca-\u03fb\u1f00-\u1ffe\u2100-\u214f\U0001d49c-\U0001d59f"
+REST = LETTER + "0-9'!?\u2080-\u2089\u2090-\u209c\u1d62-\u1d6a\u2c7c"
 # What Lean lexes as one piece, so a `--` or `/-` inside it opens no comment:
 # a quoted name, a raw string, a string, a whole name (so the `'` that may end
 # one opens no character), a character.

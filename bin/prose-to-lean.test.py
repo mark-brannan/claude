@@ -178,8 +178,15 @@ class ScreenTest(unittest.TestCase):
         self.assertIn("runs code", self.fault(module(extra='def s := x\'"\' foo " run_cmd bar "\n')))
 
     def test_a_lambda_is_no_letter(self):
-        # Lean reads λ as a symbol and '"' as a character; a lexer that took λ' for a name would see run_cmd in a string.
-        self.assertIn("runs code", self.fault(module(extra='def s := λ\'"\' run_cmd "x"\n')))
+        # Lean reads λ as a symbol, '"' as a character and "/-" as a string, so run_cmd is code. A lexer that took
+        # λ' for a name would read a string, then a comment opened by /- hiding run_cmd.
+        self.assertIn("runs code", self.fault(module(extra='def s := λ\'"\' "/-" run_cmd "-/"\n')))
+
+    def test_latin_letters_name_and_an_unknown_letter_is_refused(self):
+        # é' is a name to Lean, so here run_cmd sits in a comment for Lean too.
+        pl.screened(module(extra='def s := é\'"\' "/-" run_cmd "-/"\n'), "Lib.Pigeon.pigeon", "Lib.Pigeon")
+        self.assertIn("after a plain letter", self.fault(module(extra="def s := ꙁ' + 1\n")))
+        pl.screened(module(extra="def zé' := 1\n"), "Lib.Pigeon.pigeon", "Lib.Pigeon")
 
     def test_a_quoted_theorem_name_is_refused(self):
         self.assertIn("plain identifier", self.fault(module(), "Lib.Pigeon.«a -/ #eval»"))
