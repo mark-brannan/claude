@@ -18,14 +18,17 @@
 #   1. fetch    git alone, no credentials: the commit, and the packages its
 #               lake-manifest.json pins. Nothing fetched is run.
 #   2. mathlib  its prebuilt files, by Mathlib's own tool, in a sandbox with a
-#               network that sees Mathlib and never the proof. Only at a commit
+#               network that sees Mathlib and never the proof, under the clock
+#               below from the first download on. Only at a commit
 #               on Mathlib's own branch or tags: GitHub serves a fork's commit
 #               under the parent's address too. Lake then accepts each file, with
 #               no network.
 #   3. build    the one module and what it imports
-#   4. axioms   lib/outside_proof.lean, which runs nothing of the proof's
-#   5. replay   leanchecker puts every module that is not Mathlib's through the
-#               kernel again: a build can be made to skip it
+#   4. axioms   lib/outside_proof.lean, which runs no initializer of the proof's
+#   5. replay   leanchecker puts every module that is not Lean's or Mathlib's
+#               through the kernel again: a build can be made to skip it. A
+#               module whose name could pass for one of theirs counts as the
+#               proof's, so it is never let off the replay.
 #   6. read     what the statement says and every definition its meaning rests
 #               on, packages other than Mathlib's included
 # Then back-translate says it in words, unless --no-words. That costs money; the
@@ -35,7 +38,10 @@
 # (config.json limits.outside_proof); crossing one stops them.
 #
 # What it cannot see: step 6 loads the proof, so its author's code could print a
-# false statement there. Steps 4 and 5 do not depend on it.
+# false statement there; steps 4 and 5 do not depend on it, and the target's
+# kind is taken from step 4. But steps 4 and 5 load the .olean files the proof's
+# own build wrote, which can hold any bytes: Lean checks a file's header, not the
+# objects in it, so a crafted file is not inert data to either.
 #
 # Exit 0 audited, whatever was found; 1 it could not be, and why; 2 usage; 3 a
 # refusal ended the reading. Linux only. Deps: bwrap, git, elan. Python stdlib.
@@ -50,6 +56,7 @@ import stat
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -68,6 +75,8 @@ FETCH_SECONDS = 1800  # a network that hangs, not a budget
 URL = re.compile(r"https://[\w.-]+(/[\w.-]+)+")
 SHA = re.compile(r"[0-9a-f]{40}")
 TOOLCHAIN = re.compile(r"leanprover/lean4:(v[\w.-]+)")
+PLAIN = re.compile(r"[^\W\d][\w'!?]*")  # a name component that is also a file name, with no dot to be read two ways
+KINDS = {"theorem", "axiom", "opaque", "structure", "inductive", "definition", "other"}  # lib/back_translate.lean's kindOf
 
 
 def load_back_translate():
@@ -104,9 +113,13 @@ def git(d, *args):
 
 
 def checkout(url, rev, d):
-    """url at rev in d, unless it is there already."""
+    """url at rev in d, unless it is there already: the mark, and git agreeing on both."""
     if (d / ".git/audited").exists():
-        return
+        try:
+            if git(d, "rev-parse", "HEAD") == rev and git(d, "remote", "get-url", "origin") == url:
+                return
+        except Stopped:
+            pass
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)
     git(d, "init", "-q")
@@ -130,11 +143,17 @@ def is_mathlibs_own(rev, history):
         return False
 
 
+def bare(url):
+    """A repo's address as it is compared: Lake keeps it as written, `.git` or not."""
+    return url.removesuffix(".git")
+
+
 def manifest(d):
-    """{name: (url, rev)} of the packages a project pins."""
+    """{name: (url, rev)} of the packages a project pins, each url as written: Lake
+    resets a package's remote to that, which a read-only checkout cannot take."""
     try:
         rows = json.loads((d / "lake-manifest.json").read_text(encoding="utf-8"))["packages"]
-        out = {r["name"]: (r["url"].removesuffix(".git"), r["rev"]) for r in rows}
+        out = {r["name"]: (r["url"], r["rev"]) for r in rows}
     except FileNotFoundError as e:
         raise Stopped(f"{d.name} has no lake-manifest.json, so what it builds on is not pinned") from e
     except (KeyError, TypeError, AttributeError, ValueError) as e:
@@ -167,11 +186,13 @@ def fetch(url, commit, base, work):
     lean, pins, packages = toolchain(root, base), manifest(root), root / ".lake/packages"
     for name, (where, rev) in pins.items():
         checkout(where, rev, packages / name)
-    if pins.get("mathlib", ("",))[0] != MATHLIB:
+    if bare(pins.get("mathlib", ("",))[0]) != MATHLIB:
         return root, lean, set()
     if not is_mathlibs_own(pins["mathlib"][1], base / "mathlib-history"):
         raise Stopped(f"the Mathlib commit it pins, {pins['mathlib'][1]}, is not on Mathlib's main branch or a tag")
     theirs = manifest(packages / "mathlib")
+    # Exactly, the address as written too: Lake would set each package's remote to Mathlib's form of it in step 2
+    # and back to the proof's in step 3, where it cannot.
     if any(pins.get(n) != pin for n, pin in theirs.items()) or toolchain(packages / "mathlib", base) != lean:
         raise Stopped("it pins another Lean or other packages than its Mathlib does, so Mathlib's prebuilt files do not fit")
     return root, lean, {"mathlib", *theirs}
@@ -205,7 +226,7 @@ def mathlib_files(root, lean, theirs, base, work, watch):
         d.mkdir(parents=True, exist_ok=True)
     inside = [(root / ".lake/packages" / n, mathlib / ".lake/packages" / n) for n in sorted(theirs - {"mathlib"})]
     where = {"cwd": mathlib, "lean": lean, "tmp": tmp, "write": [mathlib, *inside, cache], "env": {"MATHLIB_CACHE_DIR": str(cache)}}
-    fetched(boxed(["lake", "exe", "cache", "get"], network=True, **where), "Mathlib's prebuilt files")
+    watch.run("cache", boxed(["lake", "exe", "cache", "get"], network=True, **where))
     # Lake writes a mark beside each file it accepts, and a few come without one; later the folder is read-only.
     watch.run("mathlib", boxed(["lake", "build", "Mathlib"], **where))
     done.touch()
@@ -279,8 +300,13 @@ class Proof:
                      write=self.write if build else (), env=env)
 
     def is_library(self, module):
-        """Whether Lean finds this module in its own folder or Mathlib's."""
-        return any((d / (module.replace(".", "/") + ".olean")).exists() for d in self.library)
+        """Whether Lean finds this module, a list of its name's components, in its own folder or Mathlib's.
+        A component with a dot or a slash could name another module's file, so it is never the library's."""
+        return all(PLAIN.fullmatch(c) for c in module) and any((d / ("/".join(module) + ".olean")).exists() for d in self.library)
+
+    def shared(self, root):
+        """Whether Lean's or Mathlib's modules also start with this first component."""
+        return any((d / root).exists() or (d / (root + ".olean")).exists() for d in self.library)
 
     def sources(self, lake_env):
         """The source folders of everything that is not Mathlib's."""
@@ -309,16 +335,45 @@ def within(path, folders):
 
 
 def replay(proof, watch, own):
-    """Put every module in own through the kernel again. leanchecker is given the
-    first part of their names and finds the rest: it searches every compiled
-    file once for each name it is given, which for a few hundred takes longer
-    than the checking. Without a cap it takes a thread a core of the machine,
-    each with all of Mathlib loaded."""
-    roots = sorted({bt.quoted(m.split(".")[0]) for m in own})
-    said = watch.run("replay", proof.boxed("leanchecker", "-v", *roots, LEAN_PATH=proof.path, LEAN_NUM_THREADS=str(watch.lim["cores"])))
-    checked = {ln.removeprefix("replaying ").replace("«", "").replace("»", "") for ln in said.splitlines()}
-    if left := [m for m in own if m not in checked]:
-        raise Stopped(f"leanchecker passed over {len(left)} modules, {left[0]} the first")
+    """Put every module in own, each a list of components, through the kernel
+    again; how many were. leanchecker is given the first part of their names and
+    finds the rest: it searches every compiled file once for each name it is
+    given, which for a few hundred takes longer than the checking. A first part
+    that Lean or Mathlib also uses would put all of theirs through it too, so
+    those modules go by their full names. Without a cap it takes a thread a core
+    of the machine, each with all of Mathlib loaded."""
+    if not own:
+        return 0
+    if odd := next((m for m in own if not all(PLAIN.fullmatch(c) for c in m)), None):
+        raise Stopped(f"leanchecker cannot be given the module {'.'.join(map(bt.quoted, odd))}, so it cannot be put through the kernel again")
+    names = sorted({".".join(m) if proof.shared(m[0]) else m[0] for m in own})
+    said = watch.run("replay", proof.boxed("leanchecker", "-v", *names, LEAN_PATH=proof.path, LEAN_NUM_THREADS=str(watch.lim["cores"])))
+    checked = {tuple(bt.parts(ln.removeprefix("replaying "))) for ln in said.splitlines() if ln.startswith("replaying ")}
+    if left := [m for m in own if tuple(m) not in checked]:
+        raise Stopped(f"leanchecker passed over {len(left)} modules, {'.'.join(left[0])} the first")
+    return len(own)
+
+
+def clean_reading(said):
+    """What lib/outside_proof.lean printed last, once it has the shape that file gives it."""
+    try:
+        got = json.loads(said.splitlines()[-1])
+        ok = (isinstance(got["axioms"], list) and all(isinstance(x, str) for x in got["axioms"]) and got["kind"] in KINDS
+              and all(isinstance(m, list) and m and all(isinstance(c, str) for c in m) for m in got["modules"]))
+    except (IndexError, KeyError, TypeError, ValueError):
+        ok = False
+    if not ok:
+        raise Stopped("Lean listed no axioms that can be used")
+    return got
+
+
+def kinds(got, clean):
+    """The reading's kinds, each one of the few Lean has, and the target's the one Lean gave in step 4."""
+    if any(d.get("kind") not in KINDS for d in [got["target"], *got["rests_on"]]):
+        raise Stopped("the reading names a kind of declaration Lean does not have")
+    said = got["target"]["kind"]
+    if said != clean["kind"] and not (said, clean["kind"]) == ("structure", "inductive"):
+        raise Stopped(f"the reading calls the target a {said}, and Lean's own look at it a {clean['kind']}")
 
 
 def audit(proof, watch, module, name):
@@ -327,9 +382,8 @@ def audit(proof, watch, module, name):
     shutil.copy(HERE.parent / "lib/outside_proof.lean", proof.scripts / "axioms.lean")
     said = watch.run("axioms", proof.boxed("lean", "--run", "/scripts/axioms.lean", "\n".join(bt.parts(module)), "\n".join(bt.parts(name)),
                                            LEAN_PATH=proof.path))
-    clean = json.loads(said.splitlines()[-1])
-    own = [m for m in clean["modules"] if not proof.is_library(m)]
-    replay(proof, watch, own)
+    clean = clean_reading(said)
+    replayed = replay(proof, watch, [m for m in clean["modules"] if not proof.is_library(m)])
     sources = proof.sources(watch.run("sources", proof.boxed("lake", "env")))
     if not sources:
         raise Stopped("`lake env` named no source folder of the repo")
@@ -337,7 +391,9 @@ def audit(proof, watch, module, name):
     answer = proof.tmp / "read.json"
     answer.unlink(missing_ok=True)
     watch.run("read", proof.boxed("lean", "/scripts/read.lean", LEAN_PATH=proof.path, **bt.asked(name, sources, "/tmp/read.json")))
-    return {**proof.answer(answer), "axioms": clean["axioms"]}, len(own)
+    got = proof.answer(answer)
+    kinds(got, clean)
+    return {**got, "axioms": clean["axioms"]}, replayed
 
 
 # --------------------------------------------------------------- what is printed
@@ -358,7 +414,8 @@ def report(a, watch, lean, got, replayed):
     lines = sum(len(bt.source(d, True).splitlines()) for d in got["rests_on"])
     took = ", ".join(f"{step} {clock(s)}" for step, s in watch.took.items())
     rows = [("Builds", f"yes, with no network and no credentials; Lean {lean.name.rpartition('---')[2]}"),
-            ("Kernel, a second time", f"accepts all {replayed} modules that are not Mathlib's"),
+            ("Kernel, a second time", f"accepts all {replayed} modules that are not Lean's or Mathlib's" if replayed
+                                      else "nothing to put through it: every module it reads is Lean's or Mathlib's"),
             ("Assumes", assumed(got["axioms"])),
             ("Definitions to trust", f"{len(got['rests_on'])}, {lines} lines without comments"),
             ("Took", f"{took}; {watch.lim['cores']} cores"),
@@ -376,11 +433,12 @@ def arguments(argv):
     ap.add_argument("--no-words", action="store_true", help="skip back-translate, the one step that costs money")
     ap.add_argument("--again", action="store_true", help="read it in words again though nothing changed")
     ap.add_argument("--work", type=Path, default=Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / NAME)
-    ap.add_argument("--model", default="opus")
+    # The full id, as bin/back-translate's: the bare name follows the newest Opus, which may refuse this work.
+    ap.add_argument("--model", default="claude-opus-5-5")
     ap.add_argument("--effort", default="high")
     a = ap.parse_args(argv)
     a.url = a.url.removesuffix("/").removesuffix(".git")
-    if not URL.fullmatch(a.url):
+    if not URL.fullmatch(a.url) or len(work_folder(Path(), a.url, a.commit).name.encode()) > 255:
         ap.error(f"not an https address of a repo: {a.url}")
     if not SHA.fullmatch(a.commit):
         ap.error("the commit is its full 40-character hash, so that what was audited is one thing")
@@ -394,11 +452,16 @@ def arguments(argv):
     return a
 
 
+def work_folder(base, url, commit):
+    """One folder for one repo at one commit: its whole address, host included, and the whole hash, one name."""
+    return base / f"{urllib.parse.quote(url, safe='')}@{commit}"
+
+
 def main(argv=None):
     a = arguments(argv)
     module, _, name = a.target.partition(":")
     base = Path(os.path.realpath(a.work))
-    work = base / f"{a.repo.replace('/', '-')}-{a.commit[:12]}"
+    work = work_folder(base, a.url, a.commit)
     lim = config.get("limits.outside_proof")
     print(f"## {bt.code(name)}, an outside proof\n", flush=True)
     try:
