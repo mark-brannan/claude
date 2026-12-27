@@ -273,9 +273,9 @@ class GhRowTest(unittest.TestCase):
         self.assertEqual(self.row(self.BARE), "FAIL")
         self.assertEqual(self.row(None), "FAIL", "no gh at all")
 
-    def test_router_first_but_falling_back_to_the_user_warns(self):
-        self.assertEqual(self.row(self.ROUTER, secret=False), "WARN")
-        self.assertEqual(self.row(self.ROUTER, {"AGENT_BOT_OFF": "1"}), "WARN")
+    def test_the_router_needs_the_secret_and_nothing_inherited_moves_it(self):
+        self.assertEqual(self.row(self.ROUTER, secret=False), "FAIL", "every call fails")
+        self.assertEqual(self.row(self.ROUTER, {"AGENT_BOT_OFF": "1"}), "OK", "the router ignores it")
         self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "gho_t"}), "OK", "the router replaces it")
         self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "ghs_app"}), "OK", "the App's own token")
 

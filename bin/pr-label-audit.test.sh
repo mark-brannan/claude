@@ -385,7 +385,7 @@ eq 'exactly one comment was posted, to the stale-label PR, by number and -R repo
 eq 'the comment text is exactly the refresh trigger' 1 \
   "$(posted '--body @mergifyio refresh')"
 eq 'it posts as the user, not the agent App (Mergify refuses the App)' 1 \
-  "$(grep -c '^AGENT_BOT_OFF=1$' "$BIN/.comment-env")"
+  "$(grep -c '^AGENT_BOT_OFF=[0-9][0-9]*$' "$BIN/.comment-env")"
 
 # A green-but-unlabelled PR in a repo that defines the label is the other
 # refresh target; a green-and-labelled one is not.

@@ -86,6 +86,7 @@
       "Bash(~/home-automation/bridge/announce *)"
     ],
     "ask": [
+      "Bash(*AGENT_BOT_OFF=*)",
       "Bash(gh repo create:*)",
       "Bash(gh repo fork:*)",
       "Bash(gh api *user/repos*)",

@@ -47,8 +47,8 @@ Authorship changes one thing. `guard-review-threads` accepts a reply from the
 login its own `gh` call sees, or from a login in `review_thread_logins`. In a
 session that login is `mark-brannan-agent[bot]` (checked with a `viewer` query),
 and the guard already reads the bot account's replies as that login. When a call
-runs as the human instead (`AGENT_BOT_OFF`, a fallback) the guard sees the
-human, and the bot account's replies count only if the setting lists it.
+runs as the human instead (`AGENT_BOT_OFF=$$`) the guard sees the human, and the
+bot account's replies count only if the setting lists it.
 
 | Layer | Reaches | Leaves open | Cost |
 | -- | -- | -- | -- |
@@ -97,8 +97,8 @@ Mostly. What still lands under the human's login when an agent acts:
 | -- | -- | -- | -- |
 | `git push` | by design | 2,921 | no: pushes are not touches |
 | `gh pr merge` | by design: merging stays the human's | 28 | yes |
-| Mergify commands from `pr-label-audit` | `AGENT_BOT_OFF=1` | not split in the log | no: signed comments |
-| Any `gh` call with no bot-account secret, or `GH_TOKEN` set | silent fallback | unknown: the log records no identity | yes, any verb |
+| Mergify commands from `pr-label-audit` | `AGENT_BOT_OFF=$$` | not split in the log | no: signed comments |
+| One command the user approved | `AGENT_BOT_OFF=$$` | new, no data yet | yes, any verb |
 
 Proposed:
 
