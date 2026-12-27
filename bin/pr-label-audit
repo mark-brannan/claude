@@ -251,8 +251,7 @@ done
 # passed -- the default (no `--refresh`) is fully read-only and must never
 # shell out to see who it's authenticated as.
 if [ "$REFRESH" -eq 1 ]; then
-  # AGENT_BOT_OFF: the refresh comment is the user's, so is the login it is compared to.
-  login=$(AGENT_BOT_OFF=1 gh api user -q .login) || { echo "pr-label-audit: could not read the authenticated user" >&2; exit 1; }
+  login=$(gh api user -q .login) || { echo "pr-label-audit: could not read the authenticated user" >&2; exit 1; }
 fi
 
 single_pr=0
@@ -405,7 +404,8 @@ if [ "$REFRESH" -eq 1 ]; then
   # Selected outside the pipe: a jq failure inside `| while` would exit 0 with
   # zero targets, which reads exactly like "nothing to refresh".
   targets=$(audit -c refresh) || { echo "pr-label-audit: selecting refresh targets failed" >&2; exit 1; }
-  printf '%s\n' "$targets" | while IFS= read -r target; do
+  # Read from a here-document, not a pipe: a pipe's subshell is not $$.
+  while IFS= read -r target; do
     [ -n "$target" ] || continue
     t_owner=$(printf '%s' "$target" | jq -r '.owner')
     t_repo=$(printf '%s' "$target" | jq -r '.repo')
@@ -426,7 +426,9 @@ if [ "$REFRESH" -eq 1 ]; then
     # `gh pr comment` reads `owner/repo#n` as a branch name; the repo goes in -R.
     # AGENT_BOT_OFF: as the user, not the agent App -- Mergify refuses a command
     # from a sender without write access, and the App's contents are read-only.
-    AGENT_BOT_OFF=1 gh pr comment "$t_number" -R "$t_owner/$t_repo" --body '@mergifyio refresh' >/dev/null || \
+    AGENT_BOT_OFF=$$ gh pr comment "$t_number" -R "$t_owner/$t_repo" --body '@mergifyio refresh' >/dev/null || \
       echo "pr-label-audit: could not post the refresh comment on $t_owner/$t_repo#$t_number" >&2
-  done
+  done <<EOF
+$targets
+EOF
 fi
