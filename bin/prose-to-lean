@@ -97,6 +97,10 @@ RUNS = re.compile(r"#[A-Za-z_]\w*|\b(?:run_cmd|run_elab|run_meta|run_tac|by_elab
                   r"|declare_syntax_cat|notation|infix|infixl|infixr|prefix|postfix|simproc|dsimproc|initialize|builtin_initialize"
                   r"|unsafe|implemented_by|extern|native_decide|command_elab|term_elab|tactic_elab|env_extension)\b", re.M)
 PLAIN = re.compile(r"[^\W\d][\w']*")
+# The attributes the file may set, each with only a priority or a direction after
+# it. Any other may install code Lean runs while it builds (tactic, init, ...).
+ATTRIBUTES = {"simp", "reducible", "irreducible", "ext", "instance", "inline", "norm_cast", "push_cast"}
+ATTRIBUTE_ARGS = {"←", "<-", "↓", "high", "mid", "low", "default"}
 DECL = re.compile(r"^[ \t]*(?:@\[[^\]]*\][ \t]*)?(?:(?:private|protected|noncomputable)[ \t]+)*(theorem|lemma|axiom|example)\b", re.M)
 # A declaration with the name its source gives it.
 DECLARED = re.compile(DECL.pattern + r"[ \t\n]+([\w'.]+)", re.M)
@@ -158,14 +162,110 @@ def written(reply):
     return name[1], blocks[-1][1].rstrip() + "\n"
 
 
+def _string(src, i, holes):
+    """Where the string opening at src[i] ends, read plain or (holes) as an interpolated one; None if it never does."""
+    j = i + 1
+    while j < len(src):
+        if src[j] == "\\":
+            j += 2
+        elif src[j] == '"':
+            return j + 1
+        elif src[j] == "{" and holes:
+            try:
+                j = _hole(src, j + 1)
+            except Fault:
+                j = None
+            if j is None:
+                return None
+        else:
+            j += 1
+    return None
+
+
+def _hole(src, i):
+    """Where the hole whose code starts at src[i] ends, after its `}`; None if it never does."""
+    depth = 0
+    while i < len(src):
+        end, _ = _piece(src, i)
+        if src[i] == "{":
+            depth += 1
+        elif src[i] == "}":
+            if not depth:
+                return i + 1
+            depth -= 1
+        i = end
+    return None
+
+
+def _piece(src, i):
+    """(where the piece Lean reads at src[i] ends, whether it is a comment)."""
+    two = src[i:i + 2]
+    if two == "/-":
+        deep, j = 1, i + 2
+        while deep:
+            if j >= len(src):
+                raise Fault("The file has a `/-` comment that never closes; close it.")
+            deep, j = (deep + 1, j + 2) if src[j:j + 2] == "/-" else (deep - 1, j + 2) if src[j:j + 2] == "-/" else (deep, j + 1)
+        return j, True
+    if two == "--":
+        j = src.find("\n", i)
+        return (j if j >= 0 else len(src)), True
+    if src[i] == '"':
+        # Which strings Lean reads as interpolated depends on the syntax before them (s!, m!, f!, throwError, ...),
+        # so the screen reads every string both ways, and refuses one whose two readings end apart.
+        # A string that never closes is read on as code, as the old lexer did: Lean stops there, after what came before.
+        end = _string(src, i, False)
+        if end is None:
+            return i + 1, False
+        if end != _string(src, i, True):
+            raise Fault(f"The file has the string at `{src[i:i + 30].splitlines()[0]}`, which could end in a different place "
+                        "if Lean reads `{` in it as a hole; balance its braces, or write them `\\{`, with no `\"` in a hole.")
+        return end, False
+    m = bt.LEXEME.match(src, i)
+    return (m.end() if m else i + 1), False
+
+
+def code_of(src):
+    """Lean source without its comments and docstrings, lexed as Lean lexes it, interpolated strings included."""
+    out, i = [], 0
+    while i < len(src):
+        end, comment = _piece(src, i)
+        if not comment:
+            out.append(src[i:end])
+        i = end
+    return "\n".join(ln.rstrip() for ln in "".join(out).splitlines() if ln.strip())
+
+
+def attributes(bare):
+    """The attributes the file sets that are not on ATTRIBUTES, each as written."""
+    bad = []
+    for m in re.finditer(r"@\[|\battribute\s*\[", bare):
+        depth, j = 1, m.end()
+        while j < len(bare) and depth:
+            depth += {"[": 1, "]": -1}.get(bare[j], 0)
+            j += 1
+        if depth:
+            bad.append(bare[m.start():m.start() + 30].splitlines()[0])
+            continue
+        for entry in bare[m.end():j - 1].split(","):
+            words = entry.split()
+            words = words[1:] if words[:1] in (["local"], ["scoped"]) else words
+            name = words[0].removeprefix("-") if words else ""
+            if name not in ATTRIBUTES or not all(w in ATTRIBUTE_ARGS or w.isdigit() for w in words[1:]):
+                bad.append(entry.strip())
+    return bad
+
+
 def screened(code, theorem, module):
-    said, bare = [], bt.uncommented(code)
+    said, bare = [], code_of(code)
     decls = DECL.findall(bare)
     if decls.count("theorem") + decls.count("lemma") != 1:
         said.append(f"The file has {decls.count('theorem') + decls.count('lemma')} theorems or lemmas; it must have exactly one.")
     said += [f"The file declares an `{k}`; it may not." for k in sorted({"axiom", "example"} & set(decls))]
     said += [f"The file has `{m}`, which runs code or changes the language while it builds; take it out."
              for m in sorted({m.group().strip() for m in RUNS.finditer(bare)})]
+    said += [f"The file sets the attribute `{a}`; it may set only {', '.join(sorted(ATTRIBUTES))}, with a priority or a direction."
+             for a in sorted(set(attributes(bare)))]
     # A later Lean may take more letters into names than bt.LETTER knows; then a `'` after one could start a
     # character for the screen and not for Lean, so the screen refuses the doubt.
     said += [f"The file has `{m[0]}`: write a `'` after a plain letter only." for m in

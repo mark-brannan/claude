@@ -194,6 +194,36 @@ class ScreenTest(unittest.TestCase):
         self.assertIn("after a plain letter", self.fault(module(extra="def s := ꙁ' + 1\n")))
         pl.screened(module(extra="def zé' := 1\n"), "Lib.Pigeon.pigeon", "Lib.Pigeon")
 
+    def test_an_interpolated_string_hides_no_comment(self):
+        # Lean reads s!"{"/-"}" as one string with a "/-" hole, so run_cmd is code; a lexer without holes reads a
+        # string "{" and then a comment that hides it.
+        self.fault(module(extra='def s := s!"{"/-"}"\nrun_cmd IO.println 1\n-- "-/"\n'))
+        for bad in ('def s := s!"{s!"{"/-"}"}"\nrun_cmd IO.println 1\n-- "-/"\n',
+                    'def s := m!"{"/-"}"\nrun_cmd IO.println 1\n-- "-/"\n',
+                    'def s : MetaM Unit := throwError "{"/-"}"\nrun_cmd IO.println 1\n-- "-/"\n',
+                    'def s := s!"{x -- "\n}"\nrun_cmd IO.println 1\n',
+                    'def s := s!"{"\n'):
+            with self.subTest(bad=bad):
+                self.fault(module(extra=bad))
+
+    def test_strings_both_readings_agree_on_pass(self):
+        for good in ('def s := s!"{x} and {(y : Nat)} {\'}\'}"\n', 'def s := s!"\\{" /- run_cmd -/\n',
+                     'def s := r"{" /- run_cmd -/\n', 'def s := "/-" ++ "{}"\n'):
+            with self.subTest(good=good):
+                pl.screened(module(extra=good), "Lib.Pigeon.pigeon", "Lib.Pigeon")
+        self.assertIn("runs code", self.fault(module(extra='def s := r#"{"/-"}"#\nrun_cmd IO.println 1\n')))
+
+    def test_only_listed_attributes_pass(self):
+        for bad in ("@[tactic Lean.Parser.Tactic.tacticTrivial] def evil : Lean.Elab.Tactic.Tactic := fun _ => pure ()\n",
+                    "@[init foo] def evil : IO Unit := pure ()\n", "@[simp, scoped term_elab x] def evil := 1\n",
+                    "attribute [tactic Lean.Parser.Tactic.tacticTrivial] evil\n", "@[simp foo] def two := 2\n", "@[simp\n"):
+            with self.subTest(bad=bad):
+                self.assertIn("attribute", self.fault(module(extra=bad)))
+        for good in ("@[simp, reducible] def two := 2\n", "@[instance 100, local simp ←] def two := 2\n",
+                     "attribute [-simp] Nat.add_comm\n"):
+            with self.subTest(good=good):
+                pl.screened(module(extra=good), "Lib.Pigeon.pigeon", "Lib.Pigeon")
+
     def test_a_quoted_theorem_name_is_refused(self):
         self.assertIn("plain identifier", self.fault(module(), "Lib.Pigeon.«a -/ #eval»"))
 
