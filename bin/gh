@@ -49,7 +49,7 @@ def caller(argv):
 def note(args):
     """Append this call to the day's file. Best effort: gh runs whatever happens here."""
     try:
-        if not args or args[0] in ("auth", "--version", "version", "help") or args[:2] == ["api", "rate_limit"]:
+        if not args or args[0] in ("auth", "--version", "version", "help", "--help", "-h") or args[:2] == ["api", "rate_limit"]:
             return  # no quota spent
         ppid = os.getppid()
         try:
@@ -75,7 +75,7 @@ def fallback(args):
     """None when the call is the human's anyway; "" when it runs as the App; else why a call
     that is the App's runs as the human. Asking who the user is, the user's own
     credentials (gh auth), and merging, stay the user's. docs/agent-identity-spec.md."""
-    if (not args or os.environ.get("CLAUDECODE") != "1" or args[0] in ("auth", "--version", "version", "help")
+    if (not args or os.environ.get("CLAUDECODE") != "1" or args[0] in ("auth", "--version", "version", "help", "--help", "-h")
             or args[:2] in (["api", "user"], ["api", "/user"], ["pr", "merge"])):
         return None
     # ghs_ is an App installation token: gh-agent's own, run back through this shim.
