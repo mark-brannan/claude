@@ -1757,3 +1757,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t064909z
 - statement-record: a statement is a theorem; definitions get no row Undo: the thmInfo filter in lib/statement_record.lean ([#774](https://github.com/mark-brannan/claude/pull/774))
+
+### 20261227t065553z
+- merge label on claude#769 head 381ad522 as the agent App: inside item 8's brief, green, threads resolved, no PR-ownership hold; prior refusal was the human-token identity only (parent 1798309630c97bf00346d0) Undo: take the merge label off claude#769 ([#769](https://github.com/mark-brannan/claude/pull/769))
