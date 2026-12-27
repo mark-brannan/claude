@@ -1775,3 +1775,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t071742z
 - prose-to-lean caps: 3 build fixes, 2 repairs, $1 and 600 s a call, 1200 s a build, Refuto 60 s a search, 1200 s in all, 4 jobs; one theorem a module; sorry marked by an end comment and known-sorries.txt Undo: edit config.json limits.prose_to_lean ([#776](https://github.com/mark-brannan/claude/pull/776))
+
+### 20261227t083527z
+- statement-record hashes pp.all output with proofs off, not only field notation off Undo: revert the PR ([#777](https://github.com/mark-brannan/claude/pull/777))
