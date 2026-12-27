@@ -40,8 +40,8 @@
 #
 # The fingerprint is the first 16 hex of the SHA-256 of what Lean elaborated
 # the statement to, and of every package definition its meaning rests on: its
-# source, comments out, and what it elaborated to; all printed with notation
-# off. A proof is no part of it. A check or a reading counts
+# source, comments out, and what it elaborated to; all printed in full
+# (pp.all, proofs left out). A proof is no part of it. A check or a reading counts
 # for the statement as it is now when it is of this fingerprint: a reading that
 # names one must name this one; one that does not, and a Refuto run, count from
 # the update that first saw it; a back-translation must also have read this
@@ -171,7 +171,7 @@ def read_lean(where, roots):
 
 def fingerprint(t, files):
     """What the statement says: its elaborated signature, and each definition under it, without comments
-    and as elaborated. Lean's are the ones printed with notation off."""
+    and as elaborated. Lean's are the ones printed in full."""
     def lines(d):
         if d["file"] not in files:
             files[d["file"]] = Path(d["file"]).read_text(encoding="utf-8", errors="replace").splitlines()

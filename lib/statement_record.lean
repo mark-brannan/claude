@@ -5,8 +5,10 @@ object to $STATEMENT_RECORD_OUT: every theorem written in the package's own
 source, with what Lean elaborated it to, its axioms, and every definition of
 the package its meaning rests on. Proofs are not followed: what a proof uses is
 no part of what a statement says. Beside what reads well, each theorem and
-definition is given as `plain`, printed with notation off: a notation that
-comes to stand for something else prints the same folded back. The walk is lib/back_translate.lean's, for
+definition is given as `plain`, printed in full (`pp.all`, proofs left out):
+two meanings can read alike. A notation folds back over what it now stands for;
+field notation gives `a.le b` for `Nat.le` and `Int.le` alike; an argument or a
+bound variable's type goes unsaid. The walk is lib/back_translate.lean's, for
 every theorem at once, so one Lean process reads a whole package.
 -/
 open Lean Elab Command Meta in
@@ -25,23 +27,24 @@ open Lean Elab Command Meta in
       let p : System.FilePath := d ++ "/" ++ rel
       if ← p.pathExists then return some p.toString
     return none
-  let printing {α} (notation' : Bool) (act : MetaM α) : CommandElabM α := liftTermElabM do
-    withOptions (fun o => o.setBool `pp.numericTypes true |>.setBool `pp.coercions.types true
-        |>.setBool `pp.deepTerms true |>.setBool `pp.notation notation'
-        |> (Lean.pp.maxSteps.set · 200000)) act
-  let pp (n : Name) (notation' : Bool) : CommandElabM String := printing notation' do
-    return (← PrettyPrinter.ppSignature n).fmt.pretty 100
-  -- A definition with notation off: its signature, then its body, or its constructors'.
-  let plain (c : ConstantInfo) : CommandElabM String := do
-    let sig ← pp c.name false
-    let more ← match c with
-      -- Matchers and recursion helpers are put in place: their names move with unrelated code.
-      | .defnInfo v => pure [← printing false do
-          return (← Meta.ppExpr (← Meta.deltaExpand v.value (·.isInternalDetail))).pretty 100]
-      | .inductInfo v => v.ctors.mapM (pp · false)
-      | _ => pure []
-    return "\n".intercalate (sig :: more)
+  let printing {α} (opts : Options → Options) (act : MetaM α) : CommandElabM α := liftTermElabM do
+    withOptions (fun o => opts o |>.setBool `pp.deepTerms true |> (Lean.pp.maxSteps.set · 200000)) act
+  let pp (n : Name) : CommandElabM String :=
+    printing (·.setBool `pp.numericTypes true |>.setBool `pp.coercions.types true) do
+      return (← PrettyPrinter.ppSignature n).fmt.pretty 100
   let said (n : Name) : Name := (privateToUserName? n).getD n
+  -- Matchers and recursion helpers are put in place: their names move with unrelated code,
+  -- and `pp.all` prints a match as its matcher's name, without the patterns.
+  let full (e : Expr) : CommandElabM String :=
+    printing (·.setBool `pp.all true |>.setBool `pp.proofs false) do
+      return (← Meta.ppExpr (← Meta.deltaExpand e (·.isInternalDetail))).pretty 100
+  -- A constant in full: its type, then its body, or its constructors' types.
+  let plain (c : ConstantInfo) : CommandElabM String := do
+    let more ← match c with
+      | .defnInfo v => pure [← full v.value]
+      | .inductInfo v => v.ctors.mapM fun n => do return s!"{said n} : {← full (← getConstInfo n).type}"
+      | _ => pure []
+    return "\n".intercalate (s!"{said c.name} : {← full c.type}" :: more)
   let range (n : Name) : CommandElabM (Nat × Nat) := do
     let r := (← findDeclarationRanges? n).map (·.range)
     return ((r.map (·.pos.line)).getD 0, (r.map (·.endPos.line)).getD 0)
@@ -80,7 +83,7 @@ open Lean Elab Command Meta in
       let (first, last) ← range c.name
       let axioms ← collectAxioms c.name
       out := out.push (Json.mkObj [
-        ("name", (said c.name).toString), ("module", mod.toString), ("signature", ← pp c.name true), ("plain", ← pp c.name false),
+        ("name", (said c.name).toString), ("module", mod.toString), ("signature", ← pp c.name), ("plain", ← plain c),
         ("file", file), ("first", first), ("last", last),
         ("axioms", toJson (axioms.map (·.toString))), ("rests_on", Json.arr rests)])
   IO.FS.writeFile (← var "STATEMENT_RECORD_OUT") (Json.mkObj [("theorems", Json.arr out)]).compress

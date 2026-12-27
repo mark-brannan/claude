@@ -276,7 +276,7 @@ class GhRowTest(unittest.TestCase):
     def test_router_first_but_falling_back_to_the_user_warns(self):
         self.assertEqual(self.row(self.ROUTER, secret=False), "WARN")
         self.assertEqual(self.row(self.ROUTER, {"AGENT_BOT_OFF": "1"}), "WARN")
-        self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "gho_t"}), "WARN")
+        self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "gho_t"}), "OK", "the router replaces it")
         self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "ghs_app"}), "OK", "the App's own token")
 
     def test_outside_a_session_is_never_bad(self):

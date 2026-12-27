@@ -64,6 +64,14 @@ class Sweep(unittest.TestCase):
         self.assertIn("o/r#10, o/r#11", out)
         self.assertIn("fix 2, park 1", out)
 
+    def test_claude_starts_without_crons_github_token_and_prt_keeps_it(self):
+        with mock.patch.dict("os.environ", {"GH_TOKEN": "t", "KEPT": "1"}), mock.patch.object(ps.subprocess, "run") as ran:
+            ps.run(["claude", "--bg"])
+            env = ran.call_args.kwargs["env"]
+            self.assertEqual((env.get("GH_TOKEN"), env["KEPT"]), (None, "1"))
+            ps.run(["/x/prt", "--left"])
+            self.assertIsNone(ran.call_args.kwargs["env"], "prt inherits everything")
+
     def test_nothing_fixable_starts_nothing_and_is_no_failure(self):
         for nexts in ({}, {"park": 3}, {"wait": 1, "you": 2}):
             code, out, _ = self.go([], reply(plan(**nexts)))
