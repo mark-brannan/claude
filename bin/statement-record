@@ -197,18 +197,23 @@ def refuto(runs, where):
         report = json.loads(best[1].read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+    return refuto_report(best[0], report)
+
+
+def refuto_report(started, report):
+    """{theorem: what one Refuto run, started then, found}, from its report.json as read."""
     out = {}
     for b in report.get("bindings") or []:
         steps = b.get("steps") or []
         if not any(s.get("state") not in ("not-run", "not-applicable") or s.get("findings") for s in steps):
             continue  # nothing looked at it: no check, so risk() reads unknown
-        out[b["theorem"]] = result(best[0], [s["step"] for s in steps if s.get("state") not in ("not-run", "not-applicable")],
+        out[b["theorem"]] = result(started, [s["step"] for s in steps if s.get("state") not in ("not-run", "not-applicable")],
                                    [(s["step"], f) for s in steps for f in s.get("findings") or []],
                                    any(s.get("state") == "incomplete" for s in steps), False)
     for o in report.get("open_statements") or []:
         hyp = o.get("hypotheses") or {}
         out[o.get("constant") or o["subject"]] = result(
-            best[0], ["hypotheses", "refute"], [("hypotheses", f) for f in hyp.get("findings") or []],
+            started, ["hypotheses", "refute"], [("hypotheses", f) for f in hyp.get("findings") or []],
             o.get("refute") == "incomplete" or hyp.get("state") == "incomplete", o.get("refute") == "refuted")
     return out
 

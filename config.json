@@ -88,7 +88,7 @@
   },
   "limits": {
     "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
-    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns"],
+    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns", "loop_back.usd_per_call", "loop_back.seconds_per_call", "loop_back.chars"],
     "orchestrate": {
       "budget_usd": 60,
       "pr_cap": 0,
@@ -172,6 +172,12 @@
       "web_usd_per_call": 2,
       "web_turns": 12
     },
+    "loop_back": {
+      "source": "bin/loop-back's caps on its one call a step, seeds or week; all pencil. chars is how much the session reads: read-backs past it wait for the next seeds call, and a week's text is cut there, the cut said",
+      "usd_per_call": 1,
+      "seconds_per_call": 600,
+      "chars": 60000
+    },
     "dispatch": {
       "source": "lib/memfloor.py dispatch_room() and bin/reap-idle-sessions read these. Pencil, set 2026-12-16 from ~/.local/state/mem-sample/samples.jsonl (3,531 one-minute samples, 12-14 to 12-16): 1-minute load tracked memory pressure (r 0.95 with PSI full avg60), so the gate reads the pressure itself; full avg60 at 15% would have shut 45 of 105 drain minutes on 12-15 where load1 at 0.75/core shut 74. load5 at 3.0/core is a CPU backstop only (estimated load5 over 3.0/core in 13 of those 105 minutes)",
       "mem_available_floor_gb": 2.0,
@@ -206,6 +212,11 @@
   "dashboards": {
     "source": "what bin/project-dashboard writes a page for, by name. queue is a key of queues and record a key of records; seeds and out are inside the state repo: the folder a new seed goes in, and the Markdown file the page is written to",
     "complexity": {"queue": "complexity", "record": "complexity", "seeds": "state/complexity/seeds", "out": "state/complexity/README.md"}
+  },
+  "loops": {
+    "source": "what bin/loop-back feeds back, by name. record is a key of records and queue a key of queues: where the read-backs, the checks and the runs are. seeds and dir are inside the state repo: the folder new seeds are written to, and the tool's own folder (what it has read, the weekly pages, its refusals). seeds_per_run caps the seeds one call writes, so the queue does not flood; days is how long a weekly page stands; refusals_of names the tools whose refusals are the loop's. seeds_per_run and days are pencil",
+    "complexity": {"record": "complexity", "queue": "complexity", "seeds": "state/complexity/seeds", "dir": "state/complexity/loop-back",
+                   "seeds_per_run": 2, "days": 7, "refusals_of": ["back-translate", "prose-check", "priced-queue", "paced-run", "loop-back"]}
   },
   "plan": {
     "week_usd": 2000,
