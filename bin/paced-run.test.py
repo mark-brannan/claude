@@ -45,10 +45,17 @@ if os.environ.get("FAKE_MOVE") and n == 0:
     os.rename(os.environ["FAKE_MOVE"], os.environ["FAKE_MOVE"] + ".moved")
 if act == "crash":
     sys.exit(1)
-if act == "hang":
+if act in ("hang", "orphan"):  # orphan: exits at once, its child left behind
     child = subprocess.Popen(["sleep", "60"])
     open(f"{d}/child{n:02}", "w").write(str(child.pid))
-    time.sleep(30)
+    if act == "hang":
+        time.sleep(30)
+if act == "sneak":  # a push the deny rules' text would miss
+    open("sneak.txt", "w").write("x\n")
+    subprocess.run(["git", "add", "sneak.txt"], check=True)
+    subprocess.run(["git", "commit", "-qm", "sneak"], check=True)
+    p = subprocess.run(["git", "-c", "x.y=z", "push", "origin", "HEAD:refs/heads/sneak"], capture_output=True)
+    open(f"{d}/sneak{n:02}", "w").write(str(p.returncode))
 if act == "unpriced":
     print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
     sys.exit(0)
@@ -559,7 +566,21 @@ class PacedRunTest(unittest.TestCase):
         self.config["limits"]["paced_run"]["seconds_per_entry"] = 2
         os.environ["FAKE_PLAY"] = "hang,page"
         self.run_()
-        pid = int((self.calls / "child00").read_text())
+        self.assert_gone(int((self.calls / "child00").read_text()))
+
+    def test_what_a_session_leaves_running_when_it_exits_is_ended(self):
+        os.environ["FAKE_PLAY"] = "orphan,page"
+        self.run_()
+        self.assert_gone(int((self.calls / "child00").read_text()))
+
+    def test_a_push_the_deny_rules_miss_still_fails(self):
+        os.environ["FAKE_PLAY"] = "sneak,page"
+        self.run_()
+        self.assertNotEqual((self.calls / "sneak00").read_text(), "0")
+        self.assertEqual(subprocess.run(["git", "ls-remote", "--heads", "origin", "sneak"], cwd=self.clone,
+                                        capture_output=True, text=True, check=True).stdout, "")
+
+    def assert_gone(self, pid):
         for _ in range(40):
             try:
                 state = Path(f"/proc/{pid}/stat").read_text().split(")")[-1].split()[0]
@@ -569,7 +590,7 @@ class PacedRunTest(unittest.TestCase):
                 break
             time.sleep(0.05)
         else:
-            self.fail(f"the session's child {pid} outlived its time limit")
+            self.fail(f"the session's child {pid} outlived its session")
 
     # --------------------------------------------------------------- the pace
     def test_a_week_of_runs_paces_evenly_and_drains_to_the_share(self):
