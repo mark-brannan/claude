@@ -10,8 +10,6 @@ import sys
 import time
 from pathlib import Path
 
-SECRETS = os.environ.get("AGENT_BOT_SECRETS") or os.path.expanduser("~/.config/secrets/agent-bot.env")
-
 
 def real_gh():
     """The first gh on PATH outside a Claude layer's bin/ (one that holds gh-agent),
@@ -51,7 +49,7 @@ def caller(argv):
 def note(args):
     """Append this call to the day's file. Best effort: gh runs whatever happens here."""
     try:
-        if not args or args[0] in ("auth", "--version", "version", "help") or args[:2] == ["api", "rate_limit"]:
+        if not args or args[0] in ("auth", "--version", "version", "help", "--help", "-h") or args[:2] == ["api", "rate_limit"]:
             return  # no quota spent
         ppid = os.getppid()
         try:
@@ -75,9 +73,9 @@ def note(args):
 
 def fallback(args):
     """None when the call is the human's anyway; "" when it runs as the App; else why a call
-    that is the App's falls back to the human. Asking who the user is, the user's own
-    credentials (gh auth), and merging, stay the user's."""
-    if (not args or os.environ.get("CLAUDECODE") != "1" or args[0] == "auth"
+    that is the App's runs as the human. Asking who the user is, the user's own
+    credentials (gh auth), and merging, stay the user's. docs/agent-identity-spec.md."""
+    if (not args or os.environ.get("CLAUDECODE") != "1" or args[0] in ("auth", "--version", "version", "help", "--help", "-h")
             or args[:2] in (["api", "user"], ["api", "/user"], ["pr", "merge"])):
         return None
     # ghs_ is an App installation token: gh-agent's own, run back through this shim.
@@ -85,10 +83,11 @@ def fallback(args):
         return None
     # Any other GH_TOKEN is no choice of identity: a session inherits it from whatever
     # started the background service, a cron job included. gh-agent replaces it.
-    if os.environ.get("AGENT_BOT_OFF", "") not in ("", "0"):
-        return "AGENT_BOT_OFF is set"
-    if not os.path.exists(SECRETS):
-        return f"no App secret at {SECRETS}"
+    # AGENT_BOT_OFF=$$ names the shell that runs this one command, so an inherited value
+    # never matches. getpid: `sh -c` with one command execs it in the shell's own process.
+    off = os.environ.get("AGENT_BOT_OFF", "")
+    if off in (str(os.getppid()), str(os.getpid())):
+        return "AGENT_BOT_OFF names this command"
     return ""
 
 
@@ -97,8 +96,11 @@ if __name__ == "__main__":
     why = fallback(args)
     if why:
         print(f"gh: as the human, not the agent App: {why}", file=sys.stderr, flush=True)
-    elif why == "" and os.environ.get("GH_TOKEN"):  # it may have been set on purpose, for this one call
-        print("gh: as the agent App, not your GH_TOKEN; AGENT_BOT_OFF=1 uses yours", file=sys.stderr, flush=True)
+    elif why == "":  # either may have been set on purpose, for this one call
+        given = [k for k in ("GH_TOKEN", "AGENT_BOT_OFF") if os.environ.get(k, "") not in ("", "0")]
+        if given:
+            print(f"gh: as the agent App, whatever {' and '.join(given)} says; "
+                  "AGENT_BOT_OFF=$$ gh ... asks to run one command as the human", file=sys.stderr, flush=True)
     exe = str(Path(__file__).resolve().parent / "gh-agent") if why == "" else real_gh()
     if why != "":  # the App's call comes back through here with its token, and is noted then
         note(args)
