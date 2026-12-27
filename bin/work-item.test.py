@@ -418,19 +418,68 @@ class WorkItemTest(unittest.TestCase):
         self.assertEqual(fact(item, "status"), "done", "a refused closed changed nothing")
 
     def test_10b_one_quoted_argument_is_no_way_round(self):
-        # the fold reads every whitespace word of a log line, so the refusals do too
+        # several facts in one argument are facts, so the refusals read them all
         item = ok(A, "create", "--id", "1700000210077c62eb", "--brief", LINK, "Quoted")
         ok(A, "log", item, "status=ready")
         ok(A, "claim", item)
-        for line in ("note status=done", "status=done evidence=", "why: status=done evidence="):
+        for line in ("x=1 status=done", "status=done evidence=", "status=done merged by hand"):
             self.assertEqual(run(A, "log", item, line).returncode, 1,
                              f"[{line}] as one argument is done with no evidence")
         self.assertEqual(fact(item, "status"), "claimed", "no refused line changed the status")
-        ok(A, "log", item, "note status=done evidence=" + LINK)
-        for line in ("note status=closed", "status=Closed", "x=1 status=closed"):
+        ok(A, "log", item, "x=1 status=done evidence=" + LINK)
+        for line in ("status=closed by hand", "status=Closed", "x=1 status=closed"):
             self.assertNotEqual(run(A, "log", item, line).returncode, 0,
                                 f"[{line}] as one argument is closed, which only the sweep writes")
         self.assertEqual(fact(item, "status"), "done", "no refused line changed the status")
+
+    def test_10e_text_never_sets_a_fact(self):
+        item = ok(A, "create", "--id", "1700000211077c62eb", "--brief", LINK, "Text")
+        ok(A, "claim", item)
+        keep = ("status", "holder", "owner", "parent", "driver")
+        was = {k: fact(item, k) for k in keep}
+        for args in (
+                ("child=4", "outcome=left", "pr=o/r#1", "still status=ready for the driver to close"),
+                ("child=4 outcome=left pr=o/r#1 still status=ready for the driver",),
+                ("child=4", "why quotes status=done evidence=" + LINK),
+                ("status=claimed", "note=not yet status=done"),
+                ("note=still status=ready",),
+                ("why=still status=ready for the driver",),
+                ("the sweep writes status=closed",),
+                ("its card is owner=human-ruling, or owner=nobody",),
+                ("to release: log x parent=1700000000077c62eb driver=workflow",),
+                ("it reads (status=done), `status=done` and \"status=done\"",)):
+            p = run(A, "log", item, *args)
+            self.assertEqual(p.returncode, 0, f"{args}: {p.stderr}")
+            self.assertIn("own argument", p.stderr, f"{args}: the caller is told")
+            self.assertEqual({k: fact(item, k) for k in keep}, was, args)
+            # bin/metrics-db, lib/agent_est.py and lib/handoff.py read the line with patterns
+            self.assertNotRegex((self.dir / f"{item}.md").read_text(), r"\bstatus=(done|ready)\b", args)
+        url = "see https://example.com/?a=1&status=open and /x?status=open"
+        self.assertEqual(run(A, "log", item, url).stderr, "", "a URL's query is no fact word")
+        self.assertIn(url, (self.dir / f"{item}.md").read_text())
+
+    def test_10f_facts_passed_any_way_still_count(self):
+        item = ok(A, "create", "--id", "1700000212077c62eb", "--brief", LINK, "Facts")
+        for args, want in (
+                (("status=ready released the stale claim",), {"status": "ready"}),
+                (("stop", "made=stop", "home=o/r#1", "driver=workflow"), {"home": "o/r#1", "driver": "workflow"}),
+                (("pr=o/r#2 driver=-",), {"driver": "-"}),
+                (("owner=human-click", "needs evidence: a photo"), {"owner": "human-click"}),
+                (("text first", "owner=agent"), {"owner": "agent"}),
+                (("status=claimed",), {"status": "claimed"}),
+                (("status=done", "evidence=" + LINK, "note=merged; the card said status=ready"), {"status": "done"}),
+                (("status=ready",), {"status": "ready"}),
+                (("status=claimed",), {"status": "claimed"}),
+                (("status=done evidence=a/walk.md; ready: 1700000000077c62eb",), {"status": "done"})):
+            ok(A, "log", item, *args)
+            f = facts(item)
+            self.assertEqual({k: f[k] for k in want}, want, args)
+
+    def test_10g_a_line_already_in_a_log_folds_as_it_did(self):
+        item = ok(A, "create", "--id", "1700000213077c62eb", "--brief", LINK, "Old line")
+        with open(self.dir / f"{item}.md", "a") as fh:
+            fh.write("2099-01-01T00:00:00Z 077c62eb deferred: to the end of the line status=blocked\n")
+        self.assertEqual(fact(item, "status"), "blocked")
 
     def test_10c_any_line_break_is_no_way_round(self):
         # the fold reads with splitlines(), which breaks on more than "\n"
@@ -713,6 +762,20 @@ class ChildLeaseTest(unittest.TestCase):
         self.assertEqual("free\n", self.wi("two", B, "lease", batch).stdout, "two's copy trails origin")
         r = self.wi("two", B, "lease", "--fetch", batch)
         self.assertRegex(r.stdout, r"^live 077c62eb ", "--fetch reads origin's tip: " + r.stderr)
+
+    def test_07f_a_childs_end_never_drops_the_parents_lease(self):
+        # the line that moved a batch parent to ready while its driver ran
+        batch = "1700000105077c62eb"
+        self.wi("one", A, "create", "--id", batch, "--brief", LINK, "Batch")
+        self.wi("one", A, "log", batch, "driver=workflow")
+        self.assertEqual(0, self.wi("one", A, "claim", batch).returncode)
+        r = self.wi("one", A, "log", batch, "child=3", "outcome=left", "pr=o/r#1",
+                    "the carried card, which is still status=ready for the driver to close")
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.assertRegex(self.on_origin(batch) or "", r"^077c62eb ", "the lease stays")
+        f = dict(l.split("=", 1) for l in self.wi("one", A, "fold", batch).stdout.splitlines())
+        self.assertEqual(("claimed", "077c62eb"), (f["status"], f["holder"]))
+        self.wi("one", A, "release", batch)
 
     def test_07c_a_batch_parent_with_no_lease_file_has_not_let_go(self):
         # claimed before parents were leased: driver= but no LEASE, a minute-old log
