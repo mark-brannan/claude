@@ -1787,3 +1787,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t084657z
 - loop-back writes at most two seeds a call (the brief's default) Undo: seeds_per_run in config.json ([#780](https://github.com/mark-brannan/claude/pull/780))
+
+### 20261227t084700z
+- loop-back hands a reading over once, seeded or not; threads past the cap are left out Undo: the ledger row in seeds() ([#780](https://github.com/mark-brannan/claude/pull/780))
