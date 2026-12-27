@@ -43,9 +43,9 @@
 #        this script's. That, and the page before (of an earlier window), go to
 #        one fresh session with no tools, which writes what repeats and what that
 #        says about the approach and about the loop, and proposes changes to a
-#        prompt or a check. Each
-#        section gets a fair share of limits.loop_back.chars; what is cut to fit
-#        is named on the page. Nothing here makes a change: a proposal waits for
+#        prompt or a check. Each section gets a fair share of
+#        limits.loop_back.chars; what is cut to fit is named on the page.
+#        Nothing here makes a change: a proposal waits for
 #        a person and a pull request. Nothing in red: the table alone, and no
 #        call. --again writes a new page over the last one's window.
 #
@@ -419,9 +419,10 @@ def gathered(loop, since, now):
     statements = [s for s in (record.get("statements") or [] if isinstance(record, dict) else []) if isinstance(s, dict)]
     named = {s.get("name"): s.get("id") for s in statements if s.get("name") and s.get("id")}
     found, red["unread"], red["no_runs"] = refuto_runs(loop, since)
+    by_constant = {r["target"].rpartition(":")[2]: loop.statement(r["target"]) for r in readings(loop)}
     seen = set()
     for name, c in found + [(s.get("id"), c) for s in statements for c in s.get("checks") or [] if c.get("check") == "refuto"]:
-        sid = named.get(name, name if ":" in str(name) else loop.statement(name))
+        sid = named.get(name) or by_constant.get(name) or (name if ":" in str(name) else loop.statement(name))
         if stamped_since(c.get("ts"), since) and (c.get("flags") or c.get("incomplete")) and (sid, c["ts"]) not in seen:
             seen.add((sid, c["ts"]))
             red["refuto"].append({"statement": sid, "ts": c["ts"], "result": c.get("result"),
