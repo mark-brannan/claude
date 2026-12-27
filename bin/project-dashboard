@@ -175,7 +175,7 @@ def code(text):
 
 def fenced(text, lang=""):
     ticks = "`" * max([3, *(len(run) + 1 for run in re.findall(r"`{3,}", text))])
-    return [f"{ticks}{lang}", text.strip("\n"), ticks]
+    return [f"{ticks}{lang}", *text.strip("\n").split("\n"), ticks]
 
 
 def day(ts):
@@ -210,7 +210,12 @@ def reading(f, rows):
         return ""
     name = rows[0]["name"] if len(rows) == 1 else f"{len(rows)}-statements"
     value = "".join(f"{r['id']}@{r['fp']}\n" for r in rows)
-    return new_file(f, f["read"], f"{f['now'][:10]}-{slug(name)}.md", value)
+    return new_file(f, f["read"], f"{minute(f)}-{slug(name)}.md", value)
+
+
+def minute(f):
+    """The page's time as a filename prefix, so a second tap the same day names a new file."""
+    return f"{f['now'][:10]}-{f['now'][11:16].replace(':', '')}"
 
 
 def statements(f):
@@ -253,6 +258,16 @@ def statement_lines(f, r):
             f"  {code(r.get('signature', ''))}", f"  {checks_line(r)}"]
 
 
+def refused_at(t):
+    """When the API refused a text's check, from the marker prose-check keeps; "" when it cannot be read."""
+    try:
+        p = Path(t["file"])
+        marker = pc.refusal_record(pc.kept(p, None)[0].parent, p.read_text(encoding="utf-8"))
+        return json.loads(marker.read_text(encoding="utf-8")).get("ts", "") or ""
+    except (OSError, ValueError, AttributeError, pc.Unchecked):
+        return ""
+
+
 def red(f):
     """[(when, a line of Markdown)] for everything in red."""
     out = []
@@ -265,10 +280,11 @@ def red(f):
         page = pc.kept(Path(t["file"]), None)[1]
         if t["risk"] == "high":
             why = "; ".join(f"{esc(b['answer'])}: {esc(b['question'])} {esc(b['why'])[:200]}" for b in t["bad"][:2])
-            out.append((t["checked"] or "", f"Text [{esc(t['title'])}]({blob(f, rel(f, t['file']))}) is in red: {why} "
+            then = ", and the text has changed since" if t.get("changed_since") else ""
+            out.append((t["checked"] or "", f"Text [{esc(t['title'])}]({blob(f, rel(f, t['file']))}) is in red{then}: {why} "
                         f"([the finding]({blob(f, rel(f, page))}))"))
         elif t["refused"]:
-            out.append(("", f"The API refused the check of [{esc(t['title'])}]({blob(f, rel(f, t['file']))}); it is not sent again"))
+            out.append((refused_at(t), f"The API refused the check of [{esc(t['title'])}]({blob(f, rel(f, t['file']))}); it is not sent again"))
     q = f["queue"] or {}
     if q.get("refused"):
         out.append((q["refused"]["ts"], f"The API refused the last ranking of the queue, {day(q['refused']['ts'])}, "
@@ -332,6 +348,11 @@ def since_lines(f):
     if texts:
         out.append(f"- **{len(texts)} text{'s' * (len(texts) != 1)} screened**, {sum(t['risk'] == 'high' for t in texts)} in red, "
                    f"{sum(t['risk'] == 'medium' for t in texts)} unsure")
+    refusals = [t for t in f["texts"] if t["refused"] and t["risk"] != "high" and later(refused_at(t), s)]
+    if refusals:
+        out.append(f"- **The API refused** the check of {len(refusals)} text{'s' * (len(refusals) != 1)}: "
+                   + ", ".join(f"[{esc(t['title'])}]({blob(f, rel(f, t['file']))})" for t in refusals[:FEW])
+                   + (f" and {len(refusals) - FEW} more" if len(refusals) > FEW else ""))
     if f["added"]:
         keys = sorted(f["added"], key=f["added"].get, reverse=True)
         out.append(f"- **{len(keys)} new in the queue**: " + ", ".join(f"[{esc(title(f, k))}]({blob(f, k)})" for k in keys[:FEW])
@@ -385,7 +406,7 @@ def steer_lines(f):
             how = "" if p["state"] == "read" else f" ({esc(p['state'])})"
             out.append(f"  - [{esc(p['title'])}]({blob(f, p['file'])}){how}" + (f": {esc(p['moved'])}" if p.get("moved") else ""))
     if f["read"]:
-        looked = new_file(f, f["read"], f["now"][:10] + "-looked.md", f"Looked at the page written {f['now']}.{NL}")
+        looked = new_file(f, f["read"], minute(f) + "-looked.md", f"Looked at the page written {f['now']}.{NL}")
         out.append(f"- [I've looked]({looked}): the next page counts from now. Any reading or priority does the same.")
     return out
 
