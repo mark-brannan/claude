@@ -364,7 +364,8 @@ def refuto_end(r, kill=False):
     refuted = code == 1 and found > 0
     said = ("stopped at its time cap" if code is None else "REFUTED" if refuted else "nothing refuted" if code == 0
             else "incomplete" if code == 3 else "could not run")
-    return {"code": code, "refuted": refuted, "said": said, "text": "\n".join(lines[-15:])}
+    return {"code": code, "refuted": refuted, "said": said,
+            "text": "\n".join([ln for ln in lines if not ln.startswith("run: ")][-15:])}
 
 
 def compare(prose, words, a):
