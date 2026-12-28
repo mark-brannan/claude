@@ -1868,3 +1868,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261227t233853z
 - With the radar silent the 15-minute prompt gap stays A radar outage over five minutes inside a sitting splits it, as the tab does A prompt sent with nobody at the desk starts the clock from that prompt Undo: METRICS_SIT_GAP_MIN=5; count unknown minutes as present in stretches(); sat_down() returns None with nobody at the desk ([#806](https://github.com/mark-brannan/claude/pull/806))
+
+### 20261228t000856z
+- While the failed-pushes alert is up, the state-push job's own 'failed (exit 1)' line is folded into it Undo: drop _one_push_alert in lib/needs_a_hand.py ([#810](https://github.com/mark-brannan/claude/pull/810))
