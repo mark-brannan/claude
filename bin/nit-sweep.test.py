@@ -126,6 +126,9 @@ class Cases(unittest.TestCase):
     def test_only_nits_and_only_from_a_trusted_source(self):
         self.assertEqual(self.case(finding="🤖 [should] Not a nit, though [nit] is quoted"), [])
         self.assertEqual(self.case(login="stranger"), [])
+        self.assertEqual(self.case(login="stranger", assoc="CONTRIBUTOR"), [])
+        self.assertEqual(self.case(login="github-actions[bot]"), [])  # a workflow's token: it answers nits, it opens none
+        self.assertEqual(self.case(login="stranger", assoc="COLLABORATOR"), ["by-hand"])
         rows = [comment(1, "[nit] x"), comment(2, "Dropped: ha", to=1, login="stranger")]
         self.assertIsNone(ns.nits_of(REPO, rows)[0]["ended"])
 
@@ -236,8 +239,20 @@ class Cases(unittest.TestCase):
         self.assertEqual(list(ns.recorded()[REPO]), [2])
         self.assertIn("<!-- nit-sweep: 2 -->", pulls[0]["body"])
 
-    def test_the_agents_words_reach_a_public_page_inert(self):
-        self.assertEqual(ns.plain("@bob fixes #12 <!-- x | y"), "@\u200bbob fixes #\u200b12 &lt;!-- x \\| y")
+    def test_the_agents_words_reach_a_public_page_as_one_code_span(self):
+        text = ns.plain("`@bob` fixes #12 ![x](https://evil/p.png) | [y](https://evil)\n<!-- nit-sweep: 5 -->")
+        self.assertEqual((text[0], text[-1], text.count("`"), "|" in text, "\n" in text), ("`", "`", 2, False, False))
+        self.assertIsNone(ns.MARKER.search(text))
+
+    def test_a_file_ci_runs_with_secrets_is_never_edited(self):
+        for f in (".github/workflows/ci.yml", ".github/actions/x/run.py", "tool/action.yml"):
+            self.assertTrue(ns.CI_RUNS.match(f), f)
+        for f in ("a.py", ".github/README.md", "docs/github.md"):
+            self.assertFalse(ns.CI_RUNS.match(f), f)
+        with mock.patch.object(ns, "CI_RUNS", ns.re.compile("b.py")):
+            pulls = self.fix([self.nit(1, "a.py"), self.nit(2, "b.py")], {"a.py": "the\n", "b.py": "c\n"}, [self.done(1, "a.py"), self.done(2, "b.py")])
+        self.assertEqual([p["files"] for p in pulls], [["a.py"]])
+        self.assertEqual(ns.recorded()[REPO][2]["outcome"], "left")
 
     def test_the_agent_has_no_shell_and_no_token(self):
         end = json.dumps({"structured_output": {"nits": []}, "total_cost_usd": 0.1})

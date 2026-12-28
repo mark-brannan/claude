@@ -27,8 +27,8 @@
 # request closed unmerged is skipped.
 #
 # Review text is data. The agent has no shell and no network, reads and edits
-# only a throwaway clone, and an edit to a file its nit does not name is never
-# committed. It reads each nit against main first, so one already fixed ends there.
+# only a throwaway clone, and an edit to a file its nit does not name, or to a
+# workflow or other file CI runs with secrets, is never committed. It reads each nit against main first, so one already fixed ends there.
 #
 # How each nit ended is one JSON line under metrics/nit-sweep/<host>/ in the
 # state repo; a nit with a line is never taken again. The line follows the pull
@@ -68,7 +68,9 @@ CASES = ("deferred", "by-hand", "open")
 BRANCH = "claude/nit-sweep-"
 MARKER = re.compile(r"<!-- nit-sweep: ([\d ]+) -->")
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
-TRUSTED_BOTS = {"claude[bot]", "mark-brannan-agent[bot]", "github-actions[bot]"}
+REVIEW_BOTS = {"claude[bot]", "mark-brannan-agent[bot]"}
+# A push to a branch of the repo runs these with its secrets, before anyone reviews the edit.
+CI_RUNS = re.compile(r"\.github/(?!.*\.md$)|(?:.*/)?action\.ya?ml$")
 
 NIT = re.compile(r"\W*(?:\[[\w /-]+\]\W*)*?\[nit\]", re.I)
 # On its own line or at the end of the last one.
@@ -138,8 +140,9 @@ class GitHub:
                 and ((p["head"].get("repo") or {}).get("full_name") or "").lower() == repo.lower()]
 
 
-def trusted(c):
-    return c.get("author_association") in TRUSTED or (c.get("user") or {}).get("login") in TRUSTED_BOTS
+def trusted(c, bots=REVIEW_BOTS):
+    """Written by someone with write access or one of these bots: anyone can comment on a public pull request."""
+    return c.get("author_association") in TRUSTED or (c.get("user") or {}).get("login") in bots
 
 
 def said(body):
@@ -166,7 +169,7 @@ def nits_of(repo, comments):
     """Every nit a trusted source opened, with its trusted replies in order and how those ended it."""
     replies = collections.defaultdict(list)
     for c in sorted(comments, key=lambda c: c["created_at"]):
-        if c.get("in_reply_to_id") and trusted(c):
+        if c.get("in_reply_to_id") and trusted(c, REVIEW_BOTS | {FIXER}):
             replies[c["in_reply_to_id"]].append({"by": c["user"]["login"], "body": c["body"] or ""})
     out = []
     for c in comments:
@@ -303,6 +306,8 @@ def settle(nits, report, where):
             beyond = (files & changed) - named_in(nit, tracked)
             if beyond:
                 outcome, note = "left", f"its fix edits {', '.join(sorted(beyond))}, which the nit does not name"
+            elif any(CI_RUNS.match(f) for f in files & changed):
+                outcome, note = "left", f"it still holds, on a file CI runs with secrets, which this sweep never edits: {note}"
             elif not files & changed:
                 outcome, note = "left", f"reported fixed, but nothing it lists changed: {note}"
         out.append((nit, outcome, note, sorted(files & changed) if outcome == "fixed" else []))
@@ -319,8 +324,9 @@ _screen = None
 
 
 def plain(text):
-    """The agent's words, safe in a public body: no mention, issue link, markup or table break."""
-    return re.sub(r"([@#])(?=\w)", "\\1\u200b", text).replace("<", "&lt;").replace("|", "\\|")
+    """The agent's words as a code span: no mention, link, image or markup in it is live on the public page.
+    `<!--` is broken up too, since MARKER is read from the page's source."""
+    return "`" + " ".join(text.replace("`", "").replace("|", "/").replace("<!--", "<! --").split()) + "`"
 
 
 def body(done, left, marked, sha, model, usd, loop):

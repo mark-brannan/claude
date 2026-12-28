@@ -23,6 +23,8 @@ outcome:
 Leave a nit when:
 
 - its fix needs a file the nit does not name;
+- its fix is in a workflow, an action or another file under `.github/` that CI
+  runs (still check first whether it is `already` fixed or `moot`);
 - its fix changes what code does beyond what the finding describes, or you are
   not sure the finding is right;
 - a person's reply says to keep things as they are (a reply opening with 🤖 is an
