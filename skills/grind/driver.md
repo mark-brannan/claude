@@ -77,8 +77,9 @@ the harness then refuses from the shared checkout, `cd` or not.
   holds the child's id and no other, and its schema returns `rechecked`, the id
   copied from the command it ran, beside the output. The script compares
   `rechecked` with the child's id in code before it reads the result. Another
-  id, none, or an output that says `no work item` or `has no graded= line` is a
-  retry by a fresh agent, whatever the result, never an outcome. After three
+  id, or none, is a retry by a fresh agent, whatever the result, never an
+  outcome; an output on the right id, `unread:` included, takes the rules
+  above. After three
   tries the child ends `not started`, its why `not rechecked:` and the last
   output, and no `outcome=` line is logged, so the next run admits it again.
 
@@ -184,7 +185,7 @@ a step the card asks for could not be carried out or checked, and say
 which. The note is never empty: with nothing to say, "nothing held".
 Last, before you return pr, `~/.claude/bin/work-item log <parent-id>
 child=<n> hold=<yes, when the note opens with hold, or no> '<the note>'`,
-so a later run knows it.
+the note written with no `'` in it, so a later run knows it.
 ```
 
 | the child | start line, and what else its prompt says |
@@ -269,7 +270,8 @@ parent's id, logs it with `~/.claude/bin/agent-decision`, and runs the queue
 command again. Queued is the only ending that leaves on a `merge` label it
 added: when that command refuses, is denied or cannot run, the agent takes the
 label off before it returns, because Mergify merges a labelled PR once it is
-green, whatever `prt` refused. Not reasonable, or it cannot tell: no label, and
+green, whatever `prt` refused; a removal that is refused too puts
+`merge label still on` in the outcome line. Not reasonable, or it cannot tell: no label, and
 the child ends `left` with that reason. A guess made and recorded is the wanted
 outcome; a refusal by default is not. A refusal ends the child `left` with its
 line. A call the permission classifier denies ends it `denied`, the denial's
