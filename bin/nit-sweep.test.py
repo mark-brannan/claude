@@ -51,7 +51,9 @@ class Cases(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        env = mock.patch.dict(os.environ, {"NIT_SWEEP_DIR": f"{self.tmp.name}/rows", "CLAUDE_STATE_REPO": f"{self.tmp.name}/none"})
+        env = mock.patch.dict(os.environ, {"NIT_SWEEP_DIR": f"{self.tmp.name}/rows", "CLAUDE_STATE_REPO": f"{self.tmp.name}/none",
+                                           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+                                           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"})
         env.start()
         self.addCleanup(env.stop)
 
