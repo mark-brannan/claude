@@ -2803,6 +2803,9 @@ finally:
                                  {a1: None, log: '{"n":"seed"}\n{"n":"a"}\n{"n":"b"}\n'}),
             "with-card-appends": ({a1: None, both: "seed\na\n"}, {a1: edit, both: "seed\nb\n"},
                                   {a1: None, both: "seed\na\nb\n"}),
+            # A record edited apart on both sides merges plain, with no union driver.
+            "with-card-edits-apart": ({a1: None, card: "brief\n1\n2\n3\nA\n"}, {a1: edit, card: "brief0\n1\n2\n3\n"},
+                                      {a1: None, card: "brief0\n1\n2\n3\nA\n"}),
             "record-deleted-on-purpose": ({a1: None, card: None}, {a1: edit}, {a1: None, card: None}),
             # A record's conflict refuses, alone or beside a live file's.
             "record-edited": ({card: None}, {card: "brief\n1\n2\n3\n4\n"}, None),
