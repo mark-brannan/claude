@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,23 @@ class Cases(unittest.TestCase):
         self.assertEqual(self.case(login="stranger", assoc="COLLABORATOR"), ["by-hand"])
         rows = [comment(1, "[nit] x"), comment(2, "Dropped: ha", to=1, login="stranger")]
         self.assertIsNone(ns.nits_of(REPO, rows)[0]["ended"])
+
+    def test_a_long_hostile_comment_is_read_in_a_moment(self):
+        def late(*_):
+            raise AssertionError("still matching after 5 s")
+        self.addCleanup(signal.signal, signal.SIGALRM, signal.signal(signal.SIGALRM, late))
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+        for unit in ("[ ]", "[", "[a] ", "🤖 a · ", "🤖 ", "a · ", "```\n", "`", "<!-- nit-sweep: 1 ", "<!-- nit-sweep: " + "1 " * 9, "fixed ", "abc123"):
+            for text in (unit * 20000, "🤖 " + unit * 20000 + "!", "Fixed " + unit * 20000):
+                with self.subTest(unit):
+                    signal.setitimer(signal.ITIMER_REAL, 5)
+                    ns.NIT.match(text), ns.ended([{"by": "x", "body": text}]), ns.BODY_EDIT.search(text), ns.MARKER.search(text)
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+
+    def test_the_tags_before_nit(self):
+        for text, want in (("🤖 **[nit]** x", True), ("🤖 `[nit]` x", True), ("[easy] [nit] x", True), ("🤖 [NIT] x", True),
+                           ("🤖 [should] x [nit]", False), ("see [nit]", False)):
+            self.assertEqual(bool(ns.NIT.match(text)), want, text)
 
     def test_list_writes_nothing(self):
         self.case()

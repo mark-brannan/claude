@@ -72,7 +72,8 @@ REVIEW_BOTS = {"claude[bot]", "mark-brannan-agent[bot]"}
 # A push to a branch of the repo runs these with its secrets, before anyone reviews the edit.
 CI_RUNS = re.compile(r"\.github/(?!.*\.md$)|(?:.*/)?action\.ya?ml$")
 
-NIT = re.compile(r"\W*(?:\[[\w /-]+\]\W*)*?\[nit\]", re.I)
+# What sits between tags never holds a "[", so there is one way to read any text and the match is linear.
+NIT = re.compile(r"[^\w\[]*(?:\[[\w /-]+\][^\w\[]*)*?\[nit\]", re.I)
 # On its own line or at the end of the last one.
 SIGNED = re.compile(r"🤖 (?:claude-fixer\b[^🤖\n]*|[^🤖·\n]{1,40} · [^🤖·\n]+ · [^🤖\n]+)$", re.M)
 DEFERRED = re.compile(r"Deferred:", re.I)
