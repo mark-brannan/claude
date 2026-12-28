@@ -38,8 +38,8 @@ READMEs say where things are and how to view them; they do not define.
 | Present | Seconds ActivityWatch's afk watcher did not call away, on any host that exports input. |
 | At desk | Seconds the desk radar's Home Assistant sensor read "on". Unknown or unavailable is no data. |
 | Fixer-answered thread | A review thread holding a reply signed `claude-fixer` from the fixer's own login. Counted once, by the last such reply, on that reply's UTC day. |
-| Thread not finished | A fixer-answered thread whose last such reply opens `Left for the author:`, `Not taken by the fixer:` or `Not landed yet:`. A fixer failure. |
-| Thread deferred | One whose last such reply opens `Deferred:`. Never counted as finished or as a failure. |
+| Thread not finished | A fixer-answered thread whose last such reply opens `Left for the author:`, `Not taken by the fixer:` or `Not landed yet:`, or opens `Deferred:` on a thread still open when its pull request was last read. A fixer failure. |
+| Thread deferred | A resolved one whose last such reply opens `Deferred:`. Never counted as finished or as a failure. |
 | Standard repo | A repo on the vended-repos list, the one the shared files are sent to. |
 | Program file | A tracked file in a programming, shell, query or style language, by extension, or by its `#!` line when it has none. Data, configuration, workflows and images are not counted. |
 | Test file | A program file under a tests directory or named as a test, and every Gherkin `.feature` file. |
@@ -102,7 +102,7 @@ Sessions running at once, by hour, have a chart of their own.
 | Decision load | decisions per hour at the desk, 7d | same, for decisions | none | Decisions & friction |
 | Waiting on you | board cards owned by you, today | open cards owned `human-ruling` or `human-click` | down | Decisions & friction |
 | What lands | PRs merged, 7d | PRs with `merged_at` in window | none | Work landed |
-| CI fixer | review threads it did not finish, 7d | threads not finished | zero | Work landed |
+| CI fixer | review threads it did not finish, 7d | threads not finished | down | Work landed |
 | Cost | API-equivalent $, 7d | sum of session `cost_usd` | down | Cost |
 | GitHub API | highest share of an hourly budget, 7d | max over budgets of used / limit | down | GitHub API |
 
@@ -127,9 +127,9 @@ Delta colour: green when the change moves in the wanted direction.
 | hours waited at them, 7d | sum of opening to result / 3600 | down | How long did work stand still? |
 | open issues | issues created on or before the day and not closed by it | down | Is the backlog shrinking? |
 | open PRs | same, for pull requests | down | Is review keeping up? |
-| threads the CI fixer did not finish, 7d | threads not finished | zero | How often does the fixer fail? |
-| of those, on a [nit]; on any other finding | threads not finished, by the tags the finding opens with | zero | Is it nits, or work that needs an author? |
-| of the threads it answered, not finished, 7d | 100 x threads not finished / fixer-answered threads | zero | Is it failing less, whatever the week's volume? |
+| threads the CI fixer did not finish, 7d | threads not finished | down | How often does the fixer fail? |
+| of those, on a [nit]; on any other finding | threads not finished, by the tags the finding opens with | down | Is it nits, or work that needs an author? |
+| of the threads it answered, not finished, 7d | 100 x threads not finished / fixer-answered threads | down | Is it failing less, whatever the week's volume? |
 | threads it deferred, 7d | threads deferred | none | Are failures falling, or only renamed? |
 | rulings waiting | open cards owned `human-ruling` | down | Is my decision queue draining? |
 | API-equivalent $, 7d | sum of session `cost_usd`, rounded | down | What does the work cost? |

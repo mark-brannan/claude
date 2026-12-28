@@ -182,7 +182,7 @@ create table if not exists gh_items(repo text, number int, kind text, created_at
   primary key(repo, number, kind));
 create table if not exists gh_touched(repo text primary key, at text);
 create table if not exists fixer_threads(url text primary key, repo text, pr int, at text, kind text, said text,
-  outcome text, cause text);
+  resolved int, outcome text, cause text);
 create table if not exists fixer_read(repo text primary key, through text);
 create table if not exists unpriced_workflows(repo text, path text, url text, primary key(repo, path));
 create table if not exists session_pr(session_id text, repo text, number int, primary key(session_id, repo, number));
@@ -822,15 +822,15 @@ def load_fixer(cx, seconds=FIXER_SECONDS):
             continue
         for pr in prs:
             cx.execute("delete from fixer_threads where repo = ? and pr = ?", (repo, pr["number"]))
-            cx.executemany("insert or replace into fixer_threads(url, repo, pr, at, kind, said) values (?,?,?,?,?,?)",
-                           [(t["url"], repo, pr["number"], t["at"], t["kind"], t["said"]) for t in fa.threads_of(pr)])
+            cx.executemany("insert or replace into fixer_threads(url, repo, pr, at, kind, said, resolved) values (?,?,?,?,?,?,?)",
+                           [(t["url"], repo, pr["number"], t["at"], t["kind"], t["said"], t["resolved"]) for t in fa.threads_of(pr)])
             notes += fa.short_reads(pr, caps=("reviewThreads",))
         short += [f"{repo} {n}" for n in notes]
         cx.execute("insert or replace into fixer_read values (?,?)", (repo, max([p["updatedAt"] for p in prs] + [through or FIXER_SINCE])))
         cx.commit()
     # Worked out again for every row, so a changed pattern needs no second read of GitHub.
     cx.executemany("update fixer_threads set outcome = ?, cause = ? where url = ?",
-                   [(fa.outcome(said), fa.cause(said), url) for url, said in cx.execute("select url, said from fixer_threads").fetchall()])
+                   [(fa.outcome(said, res), fa.cause(said, res), url) for url, said, res in cx.execute("select url, said, resolved from fixer_threads").fetchall()])
     cx.execute("insert or replace into meta values ('fixer_unread', ?)", (", ".join(unread),))
     return points, unread, short
 

@@ -74,7 +74,13 @@ class ThreadsTest(unittest.TestCase):
                            ("Left for the author: not attempted.", "failed"), ("Not taken by the fixer: more than one suggestion fence.", "failed"),
                            ("Not landed yet: the branch moved. The fixer's next run takes it again.", "failed"),
                            ("Parked: a new wording", "unknown")):
-            self.assertEqual(fa.outcome("🤖 " + said), want, said)
+            self.assertEqual(fa.outcome("🤖 " + said, True), want, said)
+
+    def test_a_deferred_reply_on_an_open_thread_is_a_failure(self):
+        said = "🤖 Deferred: the fix is in another file."
+        self.assertEqual((fa.outcome(said, False), fa.cause(said, False)), ("failed", "deferred, but its thread was not resolved"))
+        self.assertEqual((fa.outcome(said, True), fa.cause(said, True)), ("deferred", "the fix is in another file"))
+        self.assertEqual(fa.outcome("🤖 Fixed in abc1234 (agent edit).", False), "fixed")  # only a deferral needs its resolve
 
     def test_the_known_causes_are_told_apart(self):
         left = "🤖 Left for the author: "
@@ -93,7 +99,7 @@ class ThreadsTest(unittest.TestCase):
                 (left + "needs judgment and a test in another file.", "the fix is in another file"),
                 (left + "needs design judgment.", "needs a judgment or a design choice"),
                 (left + "the agent gave no answer for it.", "other")):  # "for the author" in the opening is no reason
-            self.assertEqual(fa.cause(said), want, said)
+            self.assertEqual(fa.cause(said, False), want, said)
 
     def test_a_findings_kind_is_read_from_all_its_opening_tags(self):
         for body, want in (("🤖 [nit] [easy] x", "nit"), ("🤖 [easy] [nit] x", "nit"), ("**[nit]** x", "nit"), ("[nit] [should] x", "should"),
@@ -104,9 +110,9 @@ class ThreadsTest(unittest.TestCase):
         p = pr(1, "2026-11-05T00:00:00Z", threads=[
             (True, [comment("f1", "🤖 [nit] x"), fixer("a", "Not landed yet: the branch moved."), fixer("b", "Fixed in abc1234 (agent edit).")]),
             (False, [comment("f2", "**[should]** y"), fixer("c", "Left for the author: no."), comment("d", "thanks")]),
-            (False, [comment("f3", "why?"), fixer("e", "Deferred: no.")]),
+            (True, [comment("f3", "why?"), fixer("e", "Deferred: no.")]),
             (False, [comment("f4", "[nit] never answered"), comment("g", "ok")])])
-        self.assertEqual([(t["url"], t["kind"], fa.outcome(t["said"])) for t in fa.threads_of(p)],
+        self.assertEqual([(t["url"], t["kind"], fa.outcome(t["said"], t["resolved"])) for t in fa.threads_of(p)],
                          [("b", "nit", "fixed"), ("c", "should", "failed"), ("e", "other", "deferred")])
 
     def test_only_the_fixers_own_login_counts(self):

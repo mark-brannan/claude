@@ -838,10 +838,10 @@ class FixerTest(unittest.TestCase):
         self.cx.execute("insert or replace into gh_touched values (?, ?)", (name, touched))
         self.pages[name] = list(prs)
 
-    def pr(self, n, updated, *said):
+    def pr(self, n, updated, *said, resolved=True):
         sign = "\n\n🤖 claude-fixer · claude-haiku-5-5 · low · run 9"
         return {"number": n, "updatedAt": updated, "commits": {"nodes": []}, "reviewThreads": {"nodes": [
-            {"isResolved": False, "comments": {"nodes": [
+            {"isResolved": resolved, "comments": {"nodes": [
                 {"url": "f", "body": "[nit] x", "createdAt": updated, "author": None},
                 {"url": f"{n}-{i}", "body": f"🤖 {s}{sign}", "createdAt": updated,
                  "author": {"login": "github-actions", "__typename": "Bot"}}]}} for i, s in enumerate(said)]}}
@@ -859,6 +859,14 @@ class FixerTest(unittest.TestCase):
         mdb.load_fixer(self.cx)
         self.assertEqual(self.rows(), [("a/one", 1, "fixed"), ("a/one", 2, "fixed")])
         self.assertEqual(self.asked, [("a/one", 50), ("a/one", 5)])
+
+    def test_a_deferral_whose_thread_stayed_open_is_a_failure_until_it_is_resolved(self):
+        self.repo("a/one", "2026-12-02T00:00:00Z", self.pr(2, "2026-12-02T00:00:00Z", "Deferred: y", resolved=False))
+        mdb.load_fixer(self.cx)
+        self.assertEqual(self.rows(), [("a/one", 2, "failed")])
+        self.repo("a/one", "2026-12-03T00:00:00Z", self.pr(2, "2026-12-03T00:00:00Z", "Deferred: y"))
+        mdb.load_fixer(self.cx)
+        self.assertEqual(self.rows(), [("a/one", 2, "deferred")])
 
     def test_a_failed_read_keeps_its_rows_and_is_named(self):
         self.repo("a/one", "2026-12-02T00:00:00Z", self.pr(2, "2026-12-02T00:00:00Z", "Left for the author: x."))

@@ -155,7 +155,7 @@ class DashboardFixture(unittest.TestCase):
         cx.executemany("insert into dialogs_now values (?, 'alpha', ?, ?, ?)",
                        [("stuck-one", day(1), "guard-<b>x", 0), ("asks-one", day(1), "no rule", 1)])
         # The CI fixer: this week two threads not finished, one deferred, one fixed, one in a new wording; one not finished before.
-        cx.executemany("insert into fixer_threads values (?, 'acme/widgets', 2, ?, ?, 'x', ?, ?)", [
+        cx.executemany("insert into fixer_threads values (?, 'acme/widgets', 2, ?, ?, 'x', 1, ?, ?)", [
             ("u1", day(1), "nit", "failed", "round <b>cap"), ("u2", day(2), "should", "failed", "other"), ("u3", day(1), "nit", "deferred", "other"),
             ("u4", day(3), "nit", "fixed", "other"), ("u5", day(1), "nit", "unknown", "other"), ("u6", day(9), "other", "failed", "round <b>cap")])
         cx.execute("insert or replace into meta values ('fixer_unread', 'acme/<i>big')")

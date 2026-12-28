@@ -107,11 +107,13 @@ def is_fixer_reply(comment):
             and bool(SIGNED.search(comment["body"] or "")))
 
 
-def outcome(said):
+def outcome(said, resolved):
     """What a reply's opening line says became of its thread; "unknown" for a wording not in
-    OPENINGS, so a reworded failure is shown rather than lost."""
+    OPENINGS, so a reworded failure is shown rather than lost. A deferred thread is resolved
+    with the reply: one still open is a resolve that failed, as bin/prt reads it."""
     text = said.removeprefix("🤖").lstrip()
-    return next((out for opening, out in OPENINGS if text.startswith(opening)), "unknown")
+    got = next((out for opening, out in OPENINGS if text.startswith(opening)), "unknown")
+    return "failed" if got == "deferred" and not resolved else got
 
 
 def kind(finding):
@@ -121,9 +123,11 @@ def kind(finding):
     return next((k for k in ("should", "nit") if "[%s]" % k in tags), "other")
 
 
-def cause(said):
+def cause(said, resolved):
     """Why, read from what follows the opening ("Left for the author" is itself no reason),
     without the words of GitHub's own that a failure ends with: "(GitHub: Branch not found)"."""
+    if outcome(said, True) == "deferred" and not resolved:
+        return "deferred, but its thread was not resolved"
     why = said.partition(":")[2].partition(" (GitHub: ")[0]
     return next((name for name, pat in CAUSES if pat.search(why)), "other")
 
@@ -136,7 +140,7 @@ def threads_of(pr):
         replies = [c for c in t["comments"]["nodes"][1:] if is_fixer_reply(c)]
         if replies:
             out.append({"url": replies[-1]["url"], "at": replies[-1]["createdAt"],
-                        "kind": kind(t["comments"]["nodes"][0]["body"]),
+                        "kind": kind(t["comments"]["nodes"][0]["body"]), "resolved": t["isResolved"],
                         "said": replies[-1]["body"].strip().splitlines()[0]})
     return out
 

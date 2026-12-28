@@ -422,7 +422,7 @@ def fixer_figs(q, dkeys, today):
              tile("threads it deferred, 7d", count(*now, "deferred"), count(*prior, "deferred"), good=None)]
     unread = (q("select value from meta where key = 'fixer_unread'") or [{"value": ""}])[0]["value"]
     note = ("Each review thread the CI fixer answered counts once, by its last reply there, on the day (UTC) of that reply. Not finished is a reply that opens Left for the author, "
-            "Not taken by the fixer or Not landed yet, which leaves the thread open for someone else. Deferred is its own count, so failures cannot reach zero by being renamed; "
+            "Not taken by the fixer or Not landed yet, which leaves the thread open for someone else, or Deferred on a thread still open when last read. Deferred and resolved is its own count, so failures cannot reach zero by being renamed; "
             "a wording this page does not know is shown as such. Reasons are the fixer's fixed wordings, then a keyword reading of what its agent wrote. "
             "Its answers to top-level comments are not threads and are left out." + (f" Not read at the last refresh, so counts may be short: {unread}." if unread else ""))
     return tiles, figs, note, lambda lo, hi: count(lo, hi, "failed")
