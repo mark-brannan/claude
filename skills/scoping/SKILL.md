@@ -212,7 +212,8 @@ taken; never overwrite an earlier one. Commit it. Shape:
    calls it out, under Ambiguity or the item's defaults, and plans for it; it
    never halts the plan. The gate rubric (pen, 2026-10-22): a visual diff or UX
    work is gated, and the plan marks that child gated; the rest is autonomous. A
-   work item that adds or changes a name is gated too (2026-12-23, below). An
+   work item that adds or changes a name others store or call is gated too
+   (2026-12-23, below). An
    umbrella item already one session in size is its own work item and its child
    card carries only the link; a bigger one splits into children of the batch. A
    careful sequence is one work item whose brief holds the sequence; anything
