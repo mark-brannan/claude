@@ -113,7 +113,7 @@ def outcome(said, resolved):
     with the reply: one still open is a resolve that failed, as bin/prt reads it."""
     text = said.removeprefix("🤖").lstrip()
     got = next((out for opening, out in OPENINGS if text.startswith(opening)), "unknown")
-    return "failed" if got == "deferred" and not resolved else got
+    return "failed" if got == "deferred" and not resolved else got  # not a status: a thread's outcome
 
 
 def kind(finding):
