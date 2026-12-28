@@ -1874,3 +1874,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261228t000904z
 - Three failed state pushes in a row raise the alert, through the needs-a-hand list Undo: PUSH_FAILS in lib/needs_a_hand.py ([#810](https://github.com/mark-brannan/claude/pull/810))
+
+### 20261228t001133z
+- The recheck has its own agent, handed only the child's id Three failed rechecks end the child not started, with no outcome logged Workers log hold=yes or hold=no with their note Undo: revert the PR, or restore the one-agent recheck wording ([#811](https://github.com/mark-brannan/claude/pull/811))
