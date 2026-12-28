@@ -905,6 +905,10 @@ class FieldsTest(unittest.TestCase):
         self.wi("log", self.ID, "until=2027-02-01")
         self.assertNotIn("lacks", self.wi("brief", self.ID, self.FULL.replace("until: 2027-01-01 ", "")).stderr)
 
+    def test_a_tentative_adr_is_read_by_its_own_fields(self):
+        said = self.said(f"Adopt? {LINK} kind: tentative ADR until: 2027-01-01 judgment: direction est: 5 min")
+        self.assertIn("lacks settle:, repos: (", said)
+
 
 class WordingTest(unittest.TestCase):
     """The report on a request's wording: printed after the item is written,
