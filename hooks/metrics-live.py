@@ -575,8 +575,9 @@ class Hook:
         self.turns = num(nag.get("turns"), -1)
         self.bed_warn_at = num(nag.get("bed_warn_at"))
         self.bed_past_at = num(nag.get("bed_past_at"))
-        if self.tl_sitting != self.sit_start:
-            self.time_line, self.tl_sitting = 0, self.sit_start
+        if self.sit_start > self.tl_sitting:  # a later sitting; an earlier start re-bases this one
+            self.time_line = 0
+        self.tl_sitting = self.sit_start
         # A nag file from before context_rungs/context_stop_line existed has
         # context_line alone: derive both from it rather than trust a zero
         # that only means "this field didn't exist yet".

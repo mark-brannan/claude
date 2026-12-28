@@ -4,7 +4,8 @@ session logs, each day running 8am to 8am so a late night stays whole.
 sittings_html draws today, the week and four weeks, each in the shape that
 answers its own question; hours_html lines the days up by the clock; agents_html
 and window_html are the machine's side: sessions running, dollars spent. Reads
-metrics.db read-only; stdlib only; returns HTML fragments (inline SVG, no
+metrics.db read-only, and presence-export's files for the live clock (radar,
+sat_down); stdlib only; returns HTML fragments (inline SVG, no
 scripts) coloured by the dashboard's CSS variables."""
 import bisect, collections, datetime as dt, glob, html, json, math, os, sqlite3, time
 try:
