@@ -128,6 +128,7 @@ Delta colour: green when the change moves in the wanted direction.
 | open issues | issues created on or before the day and not closed by it | down | Is the backlog shrinking? |
 | open PRs | same, for pull requests | down | Is review keeping up? |
 | threads the CI fixer did not finish, 7d | threads not finished | zero | How often does the fixer fail? |
+| of those, on a [nit]; on any other finding | threads not finished, by the tags the finding opens with | zero | Is it nits, or work that needs an author? |
 | of the threads it answered, not finished, 7d | 100 x threads not finished / fixer-answered threads | zero | Is it failing less, whatever the week's volume? |
 | threads it deferred, 7d | threads deferred | none | Are failures falling, or only renamed? |
 | rulings waiting | open cards owned `human-ruling` | down | Is my decision queue draining? |

@@ -51,6 +51,9 @@ class PureTest(unittest.TestCase):
     def test_rejection_needs_signature_and_word(self):
         self.assertTrue(fa.is_rejection("Rejected: the finding is moot.\n\n" + SIGN))
         self.assertFalse(fa.is_rejection("Fixed (suggestion applied)\n\n" + SIGN))
+        self.assertTrue(fa.is_rejection("🤖 Rejected by the fixer: moot. No change made.\n\n" + SIGN))
+        self.assertFalse(fa.is_rejection("🤖 Deferred: the agent rejected it without saying why.\n\n" + SIGN))
+        self.assertFalse(fa.is_rejection("🤖 Left for the author: the agent rejected it but edited its file.\n\n" + SIGN))
         self.assertFalse(fa.is_rejection("I rejected this."))
         self.assertFalse(fa.is_rejection("Unrejected\n" + SIGN))
         self.assertFalse(fa.is_rejection("claude-fixer rejected this, but the finding was right"))
@@ -77,6 +80,8 @@ class ThreadsTest(unittest.TestCase):
         left = "🤖 Left for the author: "
         for said, want in (
                 (left + "fixed in the runner but not committed: createCommitOnBranch failed.", "createCommitOnBranch failed"),
+                (left + "fixed in the runner but not committed: createCommitOnBranch failed (GitHub: Branch not found).", "createCommitOnBranch failed"),
+                (left + "the push failed (GitHub: the branch moved).", "other"),  # GitHub's words are no reason of the fixer's
                 (left + "fixed in the runner but not committed: the branch moved after the review read it.", "the branch moved while it worked"),
                 ("🤖 Not landed yet: the branch changed the same lines meanwhile (a.py). The fixer's next run takes it.", "the branch moved while it worked"),
                 ("🤖 Not taken by the fixer: its change was reverted: the base branch changed it since the review, so the fix would overwrite that.",
@@ -89,6 +94,11 @@ class ThreadsTest(unittest.TestCase):
                 (left + "needs design judgment.", "needs a judgment or a design choice"),
                 (left + "the agent gave no answer for it.", "other")):  # "for the author" in the opening is no reason
             self.assertEqual(fa.cause(said), want, said)
+
+    def test_a_findings_kind_is_read_from_all_its_opening_tags(self):
+        for body, want in (("🤖 [nit] [easy] x", "nit"), ("🤖 [easy] [nit] x", "nit"), ("**[nit]** x", "nit"), ("[nit] [should] x", "should"),
+                           ("🤖 [should] not a [nit]", "should"), ("🤖 [blocker] x", "other"), ("x [nit]", "other"), (None, "other")):
+            self.assertEqual(fa.kind(body), want, body)
 
     def test_a_thread_counts_once_by_the_fixers_last_reply(self):
         p = pr(1, "2026-11-05T00:00:00Z", threads=[

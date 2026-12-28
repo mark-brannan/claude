@@ -414,7 +414,10 @@ def fixer_figs(q, dkeys, today):
                     + [fmt(count(*prior, "failed", cause=c)), count(*ever, "failed", cause=c)] for c in causes]
                    + [["all", count(*now, "failed")] + [count(*now, "failed", kind=k) for _, k in KINDS] + [fmt(count(*prior, "failed")), count(*ever, "failed")]]),
     ]
+    others = lambda days: None if days[1] < first else count(*days, "failed") - count(*days, "failed", kind="nit")
     tiles = [tile("threads the CI fixer did not finish, 7d; target 0", count(*now, "failed"), count(*prior, "failed")),
+             tile("of those, on a [nit]", count(*now, "failed", kind="nit"), count(*prior, "failed", kind="nit")),
+             tile("of those, on any other finding", others(now), others(prior)),
              tile("of the threads it answered, not finished, 7d", share(*now, "failed"), share(*prior, "failed"), unit="%"),
              tile("threads it deferred, 7d", count(*now, "deferred"), count(*prior, "deferred"), good=None)]
     unread = (q("select value from meta where key = 'fixer_unread'") or [{"value": ""}])[0]["value"]

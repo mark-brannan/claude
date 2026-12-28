@@ -77,7 +77,8 @@
 #       other PR is left out of the plan.
 #   --left: of that scope, only the PRs with an open review thread whose
 #       last word is the CI fixer's hand-off ("Left for the author", "Not
-#       taken by the fixer"). The fixer never returns to a thread it has
+#       taken by the fixer", or "Deferred" on a thread it failed to
+#       resolve). The fixer never returns to a thread it has
 #       replied to, so these wait on a run: bin/prt-sweep starts one on a
 #       schedule. Such a PR is planned like any other; the state column
 #       says how many threads were left. A PR whose threads could not be
@@ -880,8 +881,9 @@ ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False
 # The CI fixer's hand-off, as its reply words it (mark-brannan/.github,
 # actions/easy-fixes/fixer.py, report()): a thread it replied to and left
 # open. It never takes a thread that has a reply, so while this is the
-# thread's last word nobody is working it.
-FIXER_LEFT = re.compile(r"\A\s*🤖 (?:Left for the author|Not taken by the fixer):.*^🤖 claude-fixer\b", re.S | re.M)
+# thread's last word nobody is working it. A deferred nit's thread is resolved
+# with the reply, so an open one is a resolve that failed.
+FIXER_LEFT = re.compile(r"\A\s*🤖 (?:Left for the author|Not taken by the fixer|Deferred):.*^🤖 claude-fixer\b", re.S | re.M)
 
 
 FIXER_LOGIN = "github-actions"  # the workflow token, which the fixer replies under

@@ -67,7 +67,8 @@ query($owner: String!, $name: String!, $after: String, $first: Int!) {
 TRAILER = re.compile(r"^Claude-Fixer-Run:\s*\S+", re.M)
 # A signature opens its own line with the robot, so a human quoting the name does not count.
 SIGNED = re.compile(r"^🤖 claude-fixer\b", re.M)
-REJECTED = re.compile(r"\brejected\b", re.I)
+# The opening only: another outcome's reason may use the word ("Left for the author: the agent rejected it but ...").
+REJECTED = re.compile(r"\A\s*(?:🤖\s*)?Rejected\b", re.I)
 
 FIXER_LOGIN = "github-actions"  # the workflow token's bot, which the fixer replies under
 # How a reply opens, as fixer.py's report() words it (mark-brannan/.github,
@@ -96,7 +97,7 @@ CAUSES = tuple((name, re.compile(pat, re.I)) for name, pat in (
     ("needs a judgment or a design choice", r"\bjudgment\b|\b(?:re)?design\b|\bdecid|\bdecision\b|\bchoice\b|\bchoos|"
                                             r"\b(?:author|owner|user)'s\b|\bfor the (?:author|owner)\b|\bwhat (?:the|a) rule requires\b"),
 ))
-KIND = re.compile(r"^(?:🤖|\s|\*)*\[(nit|should)\]", re.I)
+TAGS = re.compile(r"^(?:🤖|\s|\*)*((?:\[\w+\][\s*]*)+)")  # the tags a finding opens with, as fixer.py reads them
 
 
 def is_fixer_reply(comment):
@@ -113,9 +114,17 @@ def outcome(said):
     return next((out for opening, out in OPENINGS if text.startswith(opening)), "unknown")
 
 
+def kind(finding):
+    """"should", "nit" or "other", from the tags the finding opens with; one tagged both is no nit."""
+    tags = TAGS.match(finding or "")
+    tags = tags.group(1).lower() if tags else ""
+    return next((k for k in ("should", "nit") if "[%s]" % k in tags), "other")
+
+
 def cause(said):
-    """Why, read from what follows the opening: "Left for the author" is itself no reason."""
-    why = said.partition(":")[2]
+    """Why, read from what follows the opening ("Left for the author" is itself no reason),
+    without the words of GitHub's own that a failure ends with: "(GitHub: Branch not found)"."""
+    why = said.partition(":")[2].partition(" (GitHub: ")[0]
     return next((name for name, pat in CAUSES if pat.search(why)), "other")
 
 
@@ -126,9 +135,8 @@ def threads_of(pr):
     for t in pr["reviewThreads"]["nodes"]:
         replies = [c for c in t["comments"]["nodes"][1:] if is_fixer_reply(c)]
         if replies:
-            kind = KIND.match(t["comments"]["nodes"][0]["body"] or "")
             out.append({"url": replies[-1]["url"], "at": replies[-1]["createdAt"],
-                        "kind": kind.group(1).lower() if kind else "other",
+                        "kind": kind(t["comments"]["nodes"][0]["body"]),
                         "said": replies[-1]["body"].strip().splitlines()[0]})
     return out
 

@@ -200,6 +200,7 @@ class DashboardFixture(unittest.TestCase):
         self.assertEqual(self.tile("threads the CI fixer did not finish, 7d; target 0"), "2")
         self.assertEqual(self.tile("of the threads it answered, not finished, 7d"), "40%")  # of five: deferred and unknown stay in
         self.assertEqual(self.tile("threads it deferred, 7d"), "1")
+        self.assertEqual((self.tile("of those, on a [nit]"), self.tile("of those, on any other finding")), ("1", "1"))
         self.assertEqual(self.kpi("review threads it did not finish, 7d; target 0")[:2], ("work", "2"))
         self.assertIn(f"{day(1)[:10]}\nnot finished: 1\ndeferred: 1\nwording not recognised: 1\ntotal: 3", self.page)
         row = "<td>round &lt;b&gt;cap</td>" + "".join(f"<td class=num>{n}</td>" for n in (1, 1, 0, 0, 1, 2))
