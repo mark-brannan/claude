@@ -116,12 +116,12 @@ link names one.
 
 **A card about setting up one machine joins that machine's collector:** the one
 card per machine, its title ending `(collector)`, that the user opens while
-standing at it. Find it with `work-item list | grep '(collector)'`. Append the
-new card's id to the collector's brief, by "Rewriting a card's brief" in
-[lifecycle.md](lifecycle.md), and log `collector=<its id>` on the new card. A
-collector a live session holds keeps its brief: log `collector=<its id>` on the
-new card only. A machine with no collector gets none from you: the card stands
-alone.
+standing at it. Find it with `work-item list | grep '(collector)'`: its title
+names the machine. Append the new card's id to the collector's brief, by
+"Rewriting a card's brief" in [lifecycle.md](lifecycle.md), and log
+`collector=<its id>` on the new card. A collector a live session holds keeps its
+brief: log `collector=<its id>` on the new card only. A machine with no
+collector gets none from you: the card stands alone.
 
 ## The line
 
