@@ -324,6 +324,8 @@ the signal, don't diagnose the feeling. If I say I'm fine, drop it.
   before it starts; it is not a knob. A timeout is set to the measured cost and
   read as a signal, never padded. A job the harness backgrounds gets one report,
   its cost and the load, and the turn comes back to me; no polling.
+- **It's always OK to load-balance work between my home computers:** the PC, the
+  two Mac minis, laptops if they are online, or even the Raspberry Pis.
 
 ## Double-loop learning
 
