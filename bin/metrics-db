@@ -793,7 +793,7 @@ def fixer_audit():
     return mod
 
 FIXER_SINCE = "2026-10-30T00:00:00Z"  # the day of the fixer's first reply anywhere
-FIXER_SECONDS = 60  # no new repo is started past this, so a first read never outlasts the scheduled job's timeout
+FIXER_SECONDS = 60  # no new repo is started past this; the bound is per repo started, not per run, so one long-history repo can run past it
 
 def load_fixer(cx, seconds=FIXER_SECONDS):
     """The review threads the CI fixer answered, in every live repo with a pull request
