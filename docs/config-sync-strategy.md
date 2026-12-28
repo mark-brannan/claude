@@ -5,26 +5,27 @@ researched 2026-08-20. Not auto-loaded into sessions; read when working on
 config sync. Revised same day to fold in an independent security review of the
 draft: symlink-flip installs and authorship provenance on auto-pushes (L1-L2).
 
-**Recommendation in one sentence:** keep dotfiles as the public source of truth,
-install `~/.claude` config from the tip of `main` with one atomic installer
-script everywhere ephemeral (cloud setup script, a composite action for CI), and
-close the local loop with a scoped Stop-hook auto-commit and a SessionStart
-staleness brief.
+**Recommendation in one sentence:** keep mark-brannan/claude, whose root is
+`~/.claude`, as the public source of truth, install it from the tip of `main`
+with one atomic installer script in cloud sessions and a composite action in CI,
+keep local clones current with a fast-forward cron, and report staleness at
+SessionStart.
 
 ______________________________________________________________________
 
 ## 1. The problem, precisely
 
-`~/.claude` config (CLAUDE.md, rules/, hooks/, settings.json) is yadm-managed in
-this repo, but nothing guarantees any given session runs current config:
+`~/.claude` config (CLAUDE.md, rules/, hooks/, settings.json) lived inside the
+dotfiles repo, managed by yadm, when this was researched, and nothing guaranteed
+any given session ran current config:
 
 - Cloud sessions start from a fresh VM; only the environment's setup script puts
   config there, and the environment snapshot can serve it a week stale.
-- CI sessions in other repos fabricate `$HOME/.claude` with a bespoke `curl` —
+- CI sessions in other repos fabricated `$HOME/.claude` with a bespoke `curl` —
   unbounded, and able to leave a mixed old/new instruction set (CodeRabbit
   findings on signalk-noaa-space-weather#97).
-- Local machines drift in both directions: push depends on remembering yadm,
-  pull depends on running `dotsync`, and neither direction has a staleness
+- Local machines drifted in both directions: push depended on remembering yadm,
+  pull depended on running `dotsync`, and neither direction had a staleness
   signal.
 
 Upstream, this is a known hole. Six anthropics/claude-code issues ask for config
@@ -47,12 +48,12 @@ This proposal covers gaps 1 and 3.
 
 ## 2. Entry points
 
-| Entry point | How config arrives today | Gap |
+| Entry point | How config arrives | Gap |
 | -- | -- | -- |
-| Local interactive (Mac, WSL, Pi) | yadm working tree in `$HOME` | manual push/pull, no drift signal |
-| Local headless (`claude -p`, cron) | same working tree | same |
-| Cloud sessions (claude.ai/code, mobile) | env setup script → `cloud-session-setup.sh` | snapshot-stale; per-file copy; env form unversioned |
-| CI in other repos (`claude-review.yml`) | bespoke curl per repo | non-atomic, bespoke |
+| Local interactive (Mac, WSL, Pi) | `~/.claude` is a clone; a `*/5` cron fast-forwards it | up to one cron run behind |
+| Local headless (`claude -p`, cron) | same clone | same |
+| Cloud sessions (claude.ai/code, mobile) | env setup script → `bin/cloud-session-setup.sh` | each saved env form must run that script; the form is unversioned |
+| CI in other repos (`claude-review.yml`) | composite action in mark-brannan/dotfiles (§6.4) | copies the tree, not staged by the installer |
 | Sub-sessions spawned from cloud | inherit the spawning environment | covered iff cloud is |
 | Desktop / Cowork local | reads local `~/.claude` | covered iff local is |
 | Cowork remote, cloud routines, claude.ai skills | server-side account store | unreachable client-side (out of scope) |
@@ -60,15 +61,11 @@ This proposal covers gaps 1 and 3.
 
 ## 3. What exists and what it's worth
 
-`cloud-session-setup.sh` is better than the usual community answer and most of
-it should survive: the yadm-machine refusal, the ephemeral-marker requirement,
-the INSTALL allowlist, SKIP_GLOBS tripwires, per-file backups, and
-prune-with-KEEP. What it lacks is exactly what #17 names: atomicity across the
-set and a completion signal a session can read.
+`bin/cloud-session-setup.sh` is better than the usual community answer: its
+guards, staged release and status file (§6.2) are what the others lack.
 
-The continuity hooks prove the two patterns this proposal reuses:
-Stop-hook-grade automation ("commits and pushes every Stop, unprompted") and
-loud degradation ("absence is reported, not repaired" — the state-repo notice).
+The continuity hooks prove the pattern this proposal reuses: loud degradation
+("absence is reported, not repaired" — the state-repo notice).
 
 The env setup-script web form is itself config that nothing version-controls.
 Today it holds clone-and-run logic; anything that stays in it should be a
@@ -97,13 +94,12 @@ Assets:
 
 Threats, in the order they matter:
 
-- **T1 — config-repo compromise, including by the agent itself.** The local rule
-  is "commit straight to main" for dotfiles-scale edits, and Claude sessions
-  carry the user's push credentials. A prompt-injected session that edits a hook
-  on `main` becomes code running in every consumer's next session. `main`'s
-  branch protection is the gate, the same one every other repo the user owns
-  relies on; first-party config is not pinned (R3), so nothing sits between a
-  merge and the next session.
+- **T1 — config-repo compromise, including by the agent itself.** Claude
+  sessions carry the user's push credentials, and a prompt-injected session that
+  gets a hook edit onto `main` has code running in every consumer's next
+  session. `main`'s branch protection is the gate, the same one every other repo
+  the user owns relies on; first-party config is not pinned (R3), so nothing
+  sits between a merge and the next session.
 - **T2 — fetch-path substitution.** A loose-file `curl` means whatever the
   network returns becomes standing orders. Fetch with git, so what installs is
   one commit's tree. (Do not hash GitHub tarballs: codeload archives are
@@ -120,16 +116,15 @@ Threats, in the order they matter:
   anthropics/claude-code#62486). Any design that treats it as declaratively
   owned will see dirty diffs or silent loss.
 - **T6 — auto-commit leaking secrets.** Automation that commits `$HOME` paths
-  raises exposure; scope it to the allowlist and keep the yadm `pre_commit`
-  secret guard in the path.
+  raises exposure; nothing auto-commits `~/.claude` (§6.5).
 - **T7 — silent staleness.** Both directions, both local and ephemeral.
-- **T8 — the project-dir hook fallback.** Every hook entry in `settings.json`
+- **T8 — the project-dir hook fallback.** A hook entry in `settings.json` that
   falls back to `$CLAUDE_PROJECT_DIR/.claude/hooks/*` when the `$HOME` copy is
-  absent — so in a cloud session on a third-party repo, an incomplete seed hands
-  user-scope trust to that repo's own files. (Independently flagged on the
-  global board, 2026-08-20.) Seed completeness is a security property, not a
-  convenience. PR #20 removes the fallback and completes the seeded hook set;
-  this design keeps that invariant.
+  absent would, in a cloud session on a third-party repo with an incomplete
+  seed, hand user-scope trust to that repo's own files. (Independently flagged
+  on the global board, 2026-08-20.) Seed completeness is a security property,
+  not a convenience. `settings.json` carries no such fallback, and the seed
+  installs the complete hook set; this design keeps that invariant.
 
 ## 5. Requirements
 
@@ -139,7 +134,8 @@ Threats, in the order they matter:
     is never pinned, at any hop
     ([mark-brannan/.github#18](https://github.com/mark-brannan/.github/issues/18)):
     a pin is a bump only the user can do, in every consumer, forever.
-04. **R4 local push** — Stop-hook-grade, not memory.
+04. **R4 local changes** — reach `main` through a worktree and a PR; `~/.claude`
+    is never edited in place.
 05. **R5 local pull** — automated fetch with a visible behind/ahead signal.
 06. **R6 failure visibility** — degraded sessions know and say so.
 07. **R7 secret exclusion** — enforced by tripwire, not convention.
@@ -152,14 +148,15 @@ Threats, in the order they matter:
 
 ### 6.1 Source and channel
 
-The source of truth stays here, public, yadm-managed. The channel is `main`:
-every consumer installs its tip. No release tags, no signing ceremony, no
-per-consumer bump; a fix lands everywhere at the next session start (R3).
+The source of truth is mark-brannan/claude, public; its root is `~/.claude`. The
+channel is `main`: every consumer installs its tip. No release tags, no signing
+ceremony, no per-consumer bump; a fix lands everywhere at the next session start
+(R3).
 
 ### 6.2 One installer
 
-`cloud-session-setup.sh` evolves rather than being replaced — its guards are the
-part the community versions get wrong (see §7). Changes:
+`bin/cloud-session-setup.sh` is the installer; its guards are the part the
+community versions get wrong (see §7). Its rules:
 
 1. Run **from the checkout it installs**, so script and content are the same
    revision — no version skew between installer logic and file set.
@@ -174,8 +171,7 @@ part the community versions get wrong (see §7). Changes:
    present, report loudly.
 5. Install the *complete* hook set or none of it: a partial set plus the
    `$CLAUDE_PROJECT_DIR` fallback in `settings.json` is T8 — third-party code
-   running with user-scope trust. PR #20 removes that fallback and seeds the
-   full hook set; this design keeps that invariant.
+   running with user-scope trust.
 
 ### 6.3 Cloud bootstrap — seed, then refresh
 
@@ -189,18 +185,17 @@ two-stage:
 `main`, run the installer from that checkout.
 
 ```
-set -e
-SEED="$HOME/.local/share/dotfiles-seed"
-git clone -q --depth 1 https://github.com/mark-brannan/dotfiles "$SEED"
-CLOUD_SESSION=1 sh "$SEED/.local/bin/claude-config-install.sh"
-exit 0
+git clone -q https://github.com/mark-brannan/claude \
+  "$HOME/.local/share/claude-seed" 2>/dev/null
+CLOUD_SESSION=1 sh "$HOME/.local/share/claude-seed/bin/cloud-session-setup.sh" || true
 ```
 
-**Refresh (SessionStart hook, runs every session).** The seeded config includes
-a hook step: bounded `git fetch` of `main`, install if the tip moved, update
-`.sync-status.json` either way. This is what makes a session current despite the
-snapshot, and it's where provenance comes from — without it, "which config is
-this session running" is unanswerable after the fact.
+**Refresh (SessionStart hook, runs every session).**
+`hooks/session-start-seed-refresh.py` re-runs the installer, which fast-forwards
+the seed checkout, installs, and writes `.sync-status.json`. This is what makes
+a session current despite the snapshot, and it's where provenance comes from —
+without it, "which config is this session running" is unanswerable after the
+fact.
 
 **Workspace trust does not gate this (verified 2026-08-21).** P0's V1 found that
 a cloud workspace has `hasTrustDialogAccepted: false` in `~/.claude.json`, that
@@ -251,24 +246,13 @@ The action checks out `main` and runs the installer from it into
 fixed structurally by the installer's stage-then-install; the pinning finding is
 answered by R3.
 
-### 6.5 Local push (R4)
+### 6.5 Local changes (R4)
 
-A Stop hook, same shape as `stop-continuity.sh`: if yadm-managed paths under
-`.claude/` on the INSTALL list have uncommitted changes, commit and push them
-(`yadm add <paths> && yadm commit && yadm push`), with the existing `pre_commit`
-secret guard in the loop and a flock against parallel sessions. Failure lands in
-the checkpoint, not in silence. Auto-push to `main` means an edit reaches every
-session at its next start; that is the posture (R3).
-
-One exception: `settings.json`. Claude Code rewrites it at runtime (#62486), so
-auto-committing it would push runtime churn — and occasionally runtime *damage*
-— into the source of truth. The hook diffs it and reports; a human commits it.
-Everything else on the INSTALL list (CLAUDE.md, rules/, hooks/) is
-agent-untouched at runtime and safe to auto-commit.
-
-Auto-committed pushes carry distinct authorship (the Claude co-author trailer),
-because auto-push otherwise launders agent edits under the user's name (L1), so
-the log shows which edits an agent made.
+Nothing pushes from `~/.claude`. A change is made in a worktree of a second
+clone, merges to `main` by PR, and reaches each machine by the pull in §6.6. A
+Stop hook that auto-committed local edits is not part of this design
+([mark-brannan/claude#4](https://github.com/mark-brannan/claude/pull/4)): with
+`~/.claude` its own clone, its commits only carried the clone's rewritten paths.
 
 ### 6.6 Local pull (R5)
 
@@ -304,15 +288,17 @@ Claude Code writes those keys to the user `settings.json`, not
 
 ### 6.7 The brief (R6)
 
-One or two lines merged into the existing SessionStart continuity hook — a new
-hook would double the fixed context tax:
+One or two lines at SessionStart.
 
-- `config: main@1a2b3c4 (current)` — healthy.
-- `config: main@1a2b3c4, origin 4 ahead` — refresh pending or failed quietly.
-- `config: 2 behind, cron skipped your edits to settings.json: they conflicted with upstream and are in git stash`
-  — the cron's last skip, cause named.
-- `config: DEGRADED — <reason>` — no status file, incomplete install, fetch
-  failure.
+In a cloud session, `session-start-continuity.py` reads `.sync-status.json`:
+
+- `config: main@1a2b3c4 (installed 2026-10-02T23:58:09Z)` — healthy.
+- `config: DEGRADED — <reason>` — no status file, an incomplete install, or a
+  failed fetch.
+
+On a machine with a clone, `session-start-sync-status.py` is silent while the
+clone is current, and otherwise says how far behind `origin/main` it is and what
+the last cron run did, a skip and its cause included.
 
 Known limit, worth stating in the brief's doc comment: a running session will
 not re-read a skill it already loaded (#36693), and hook config is cached for
@@ -411,15 +397,16 @@ proxy, but the state repo 403s until attached per-session.
 
 ## 9. Testing
 
-- **bats suite** for the installer, run in dotfiles CI (ubuntu + macos matrix):
-  fresh install; re-run idempotence; INSTALL-entry missing from checkout;
+- **Installer suite**, `bin/cloud-session-setup.test.sh` in this repo's CI, to
+  cover: fresh install; re-run idempotence; INSTALL-entry missing from checkout;
   simulated truncated stage (kill mid-stage — the `current` symlink must still
   point at the previous set); fetch failure (must install nothing, report);
   user-scope install in an untrusted workspace (hooks must still fire);
-  SKIP_GLOBS tripwire; prune with KEEP; yadm-machine refusal; dry-run parity.
-- **Composite action smoke test**: a workflow in this repo consumes the action
-  at `@main`, then asserts `$HOME/.claude/CLAUDE.md` matches the checkout and
-  `.sync-status.json` says `complete: true`.
+  SKIP_GLOBS tripwire; a dropped entry gone from the next release; yadm-machine
+  refusal; dry-run parity.
+- **Composite action smoke test**: `claude-config-smoke.yml` in
+  mark-brannan/dotfiles runs the action when it changes and asserts the config
+  landed.
 - **Canary**: the existing environment, one throwaway session after a config
   change lands — the brief line is the assertion. No standing infrastructure.
 
@@ -462,8 +449,10 @@ survey shows the asks are currently scattered and stale-botted:
    credentials are populated for SessionStart hooks but not setup scripts —
    which would mean the refresh stage (§6.3) can reach private sources even
    though the seed stage can't. Determines the README note and nothing else.
+   **Answered:** not at setup time; only once attached mid-session.
 3. **V3** — seeded `~/.claude/skills` load in cloud sessions: seed one no-op
    skill, ask for it. Decides whether skills join the INSTALL list.
+   **Answered:** they load.
 4. **V5** — user-scope `permissions.allow` in an untrusted workspace: seed a
    permission user-scope in a cloud environment, attempt a call it allows, and
    see whether it is honored or the "not been trusted" message names it. Decides
@@ -481,7 +470,7 @@ survey shows the asks are currently scattered and stale-botted:
 - **P2** — bootstrap swap in the environment form (§6.3). Fixes T2/T4.
 - **P3** — composite action; PR to signalk replacing the curl step; close the
   CodeRabbit findings there.
-- **P4** — local Stop-hook push + SessionStart fetch/notify. Fixes R4/R5.
+- **P4** — local pull and SessionStart notify (§6.6, §6.7). Fixes R5.
 - **P5** (optional) — extract: template repo + writeup, the Anthropic issue from
   §10. Decide after P1-P4 have run for a few weeks.
 
