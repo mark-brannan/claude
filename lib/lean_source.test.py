@@ -116,6 +116,17 @@ class TextTest(unittest.TestCase):
                 self.assertEqual(ls.statement(text), said)
 
 
+class GitTest(unittest.TestCase):
+    def test_git_keeps_the_way_to_the_network_and_nothing_else_of_ours(self):
+        ours = {"PATH": "/bin", "HTTPS_PROXY": "http://proxy:1", "SSL_CERT_FILE": "/ca.pem", "GITHUB_TOKEN": "t", "GIT_ASKPASS": "a"}
+        with mock.patch.dict(os.environ, ours, clear=True), mock.patch.object(ls.subprocess, "run") as run:
+            run.return_value.returncode = 0
+            ls.git(".", "init")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["HTTPS_PROXY"], env["SSL_CERT_FILE"], env["HOME"]), ("http://proxy:1", "/ca.pem", "/nonexistent"))
+        self.assertFalse({"GITHUB_TOKEN", "GIT_ASKPASS"} & set(env))
+
+
 class ProofTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

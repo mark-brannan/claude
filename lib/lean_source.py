@@ -30,6 +30,9 @@ import state
 
 DECLARATIONS, OUT, REVIEWS = "data/declarations.json.gz", "data/out-for-review.json", "reviews"
 FETCH_SECONDS = 1800  # a network that hangs, not a budget
+# how this machine reaches the network: without them a fetch behind a proxy or its own CA fails
+NETWORK_ENV = ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy",
+               "SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH")
 
 # Lean's letters for a name (Lean.isLetterLike): Python's \w is wider, and
 # takes λ, Π and Σ, which Lean reads as symbols. A name goes on with digits,
@@ -204,9 +207,10 @@ class File:
 
 # ------------------------------------------------------------ a published proof
 def git(d, *args):
-    """git with none of this machine's settings or credentials, https only, no hook."""
+    """git with none of this machine's git settings or credentials, https only, no hook; its proxy and CAs are kept."""
     env = {"PATH": os.environ["PATH"], "HOME": "/nonexistent", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
            "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "https"}
+    env |= {k: os.environ[k] for k in NETWORK_ENV if k in os.environ}
     try:
         p = subprocess.run(["git", "-C", str(d), "-c", "core.hooksPath=/dev/null", *args], capture_output=True, text=True,
                            timeout=FETCH_SECONDS, env=env)
