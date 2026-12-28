@@ -1871,3 +1871,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261228t000856z
 - While the failed-pushes alert is up, the state-push job's own 'failed (exit 1)' line is folded into it Undo: drop _one_push_alert in lib/needs_a_hand.py ([#810](https://github.com/mark-brannan/claude/pull/810))
+
+### 20261228t000904z
+- Three failed state pushes in a row raise the alert, through the needs-a-hand list Undo: PUSH_FAILS in lib/needs_a_hand.py ([#810](https://github.com/mark-brannan/claude/pull/810))
