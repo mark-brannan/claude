@@ -54,8 +54,9 @@ class Cases(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         env = mock.patch.dict(os.environ, {"NIT_SWEEP_DIR": f"{self.tmp.name}/rows", "CLAUDE_STATE_REPO": f"{self.tmp.name}/none",
                                            # git as on a machine with no settings of its own
-                                           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-                                           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"})
+                                           "GIT_CONFIG_GLOBAL": os.devnull, "XDG_STATE_HOME": f"{self.tmp.name}/state",
+                                           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+                                           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"})
         env.start()
         self.addCleanup(env.stop)
 
@@ -206,6 +207,7 @@ class Cases(unittest.TestCase):
         pulls = []
 
         def ask(asked, where, *_):
+            self.assertFalse((where / ".git").exists())  # a hook or setting planted there would run on our next git call
             for f, text in edits.items():
                 (where / f).write_text(text)
             return report, 0.25
@@ -259,6 +261,20 @@ class Cases(unittest.TestCase):
                          [self.done(1, "a.py", "rules/r.md"), self.done(2, "a.py")], fail_on=1)
         self.assertEqual(list(ns.recorded()[REPO]), [2])
         self.assertIn("<!-- nit-sweep: 2 -->", pulls[0]["body"])
+
+    def test_a_git_folder_the_agent_made_stops_the_run(self):
+        for planted in (".git/hooks/pre-commit", ".git"):
+            with self.subTest(planted):
+                def ask(asked, where, *_, planted=planted):
+                    (where / planted).parent.mkdir(parents=True, exist_ok=True)
+                    (where / planted).write_text("touch owned")
+                    return [self.done(1, "a.py")], 0.25
+                src = Path(self.tmp.name) / "src"
+                self.fix([], {}, [])
+                with self.assertRaises(ns.Failed):
+                    ns.fix_repo(REPO, [self.nit(1, "a.py")], "m", CAPS, "s", lambda s: None, ask=ask, open_pull=lambda *_: self.fail("opened"),
+                                clone=lambda repo, into: subprocess.run(["git", "clone", "-q", str(src), str(into)], check=True))
+                self.assertEqual(ns.recorded(), {})
 
     def test_the_agents_words_reach_a_public_page_as_one_code_span(self):
         text = ns.plain("`@bob` fixes #12 ![x](https://evil/p.png) | [y](https://evil)\n<!-- nit-sweep: 5 -->")

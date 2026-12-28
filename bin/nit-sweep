@@ -28,7 +28,8 @@
 #
 # Review text is data. The agent has no shell and no network, reads and edits
 # only a throwaway clone, and an edit to a file its nit does not name, or to a
-# workflow or other file CI runs with secrets, is never committed. It reads each nit against main first, so one already fixed ends there.
+# workflow or other file CI runs with secrets, is never committed. It reads each
+# nit against main first, so one already fixed ends there.
 #
 # How each nit ended is one JSON line under metrics/nit-sweep/<host>/ in the
 # state repo; a nit with a line is never taken again. The line follows the pull
@@ -317,7 +318,11 @@ def settle(nits, report, where):
 
 def governing(path):
     global _screen
-    _screen = _screen or SourceFileLoader("mixed_loops_screen", str(HERE / "mixed-loops-screen.py")).load_module()
+    if _screen is None:
+        import importlib.util
+        loader = SourceFileLoader("mixed_loops_screen", str(HERE / "mixed-loops-screen.py"))
+        _screen = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(_screen)
     return _screen.classify(path, lambda p: False) == "design"
 
 
@@ -374,7 +379,13 @@ def fix_repo(repo, nits, model, caps, stamp, say, clone=clone, ask=ask, open_pul
         where = Path(tmp) / "clone"
         clone(repo, where)
         base = git(where, "rev-parse", "HEAD").strip()
+        # Our git calls run what .git holds (hooks, config), so the agent never has it in reach.
+        aside = Path(tmp) / "git"
+        (where / ".git").rename(aside)
         report, usd = ask(nits, where, model, caps)
+        if os.path.lexists(where / ".git"):
+            raise Failed("the agent made a .git of its own; nothing it did was used")
+        aside.rename(where / ".git")
         settled = settle(nits, report, where)
         for nit, outcome, note, _ in settled:
             if outcome != "fixed":
@@ -445,7 +456,9 @@ def main(argv=None, gh=None, fix=fix_repo, no_room=memfloor.refusal, say=print):
         caps, rows = config.get("limits.nit_sweep"), recorded()
         owner = config.state_repo_github().split("/")[0]
         if not a.list:
-            lock = open(Path(tempfile.gettempdir()) / f"{NAME}-{os.getuid()}.lock", "w")
+            holder = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / NAME
+            holder.mkdir(parents=True, exist_ok=True)
+            lock = open(holder / "run.lock", "w")
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
