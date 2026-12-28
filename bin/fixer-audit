@@ -25,6 +25,9 @@
 # Both are matched in pull requests updated inside the window, and kept only
 # when their own timestamp is inside it.
 #
+# metrics-db reads the same pages through this file (threads_of, outcome, cause)
+# to count the threads the fixer answered and did not finish.
+#
 # Exit 0 when every repo was read, 1 when some could not be (the report names
 # them and says its counts are lower bounds), 2 on usage, 3 when gh is missing.
 # Python 3 stdlib only; needs gh logged in.
@@ -45,15 +48,16 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 
 QUERY = """
-query($owner: String!, $name: String!, $after: String) {
+query($owner: String!, $name: String!, $after: String, $first: Int!) {
+  rateLimit { cost }
   repository(owner: $owner, name: $name) {
-    pullRequests(first: 50, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pullRequests(first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number title url updatedAt
         commits(last: 50) { totalCount nodes { commit { oid committedDate messageHeadline messageBody url } } }
         reviewThreads(first: 50) { totalCount nodes { isResolved
-          comments(first: 20) { totalCount nodes { url body createdAt author { login } } } } }
+          comments(first: 20) { totalCount nodes { url body createdAt author { login __typename } } } } }
       }
     }
   }
@@ -64,6 +68,69 @@ TRAILER = re.compile(r"^Claude-Fixer-Run:\s*\S+", re.M)
 # A signature opens its own line with the robot, so a human quoting the name does not count.
 SIGNED = re.compile(r"^🤖 claude-fixer\b", re.M)
 REJECTED = re.compile(r"\brejected\b", re.I)
+
+FIXER_LOGIN = "github-actions"  # the workflow token's bot, which the fixer replies under
+# How a reply opens, as fixer.py's report() words it (mark-brannan/.github,
+# .github/actions/easy-fixes), and what that says became of the thread. "failed":
+# taken up and not finished. "Left for the owner" is a wording it no longer writes.
+OPENINGS = (("Fixed in ", "fixed"), ("Rejected by the fixer", "rejected"), ("Deferred:", "deferred"),
+            ("Left for the owner", "owner"), ("Left for the author:", "failed"),
+            ("Not taken by the fixer:", "failed"), ("Not landed yet:", "failed"))
+# Why a thread was not finished, first match wins: the fixer's own fixed wordings,
+# then two readings of what an agent wrote in its own words.
+CAUSES = tuple((name, re.compile(pat, re.I)) for name, pat in (
+    ("createCommitOnBranch failed", r"createCommitOnBranch failed"),
+    ("the branch moved while it worked", r"\bthe branch moved\b|\bthe branch changed the same lines\b"),
+    ("the base branch changed the file since the review", r"base branch changed it since|merge with the base changed this file"),
+    ("its agent only gets the base branch's copy of the path", r"base branch's copy of"),
+    ("round cap spent", r"\bround cap\b|rounds for this pull request are spent"),
+    ("the finding was on an earlier commit", r"posted on an earlier commit"),
+    ("the text to replace is not in the PR body", r"body-old text is not in"),
+    ("the agent left another thread on the file unfinished", r"left a thread on it unfinished"),
+    ("another suggestion covers the same lines", r"suggestion on the same lines|overlap another suggestion"),
+    ("a path the fixer may not write", r"token cannot write contents|refused a change under|is a risky path|\bsensitive file\b"),
+    ("asks for an edit to the PR's title or body", r"\bPR[- ](?:body|title)\b|\bre(?:title|name) the PR\b"),
+    ("the fix is in another file", r"\b(?:an)?other (?:\w+ )?files?\b|\bdifferent file\b|\bfix(?:es)? (?:is|are|belongs?|lies|edits) |"
+                                   r"\b(?:across|spans) |\boutside th(?:is|e)\b|\btest file\b|"
+                                   r"\bneeds edits (?:to|in) |\bnot the finding's file\b|\bmay only edit\b"),
+    ("needs a judgment or a design choice", r"\bjudgment\b|\b(?:re)?design\b|\bdecid|\bdecision\b|\bchoice\b|\bchoos|"
+                                            r"\b(?:author|owner|user)'s\b|\bfor the (?:author|owner)\b|\bwhat (?:the|a) rule requires\b"),
+))
+KIND = re.compile(r"^(?:🤖|\s|\*)*\[(nit|should)\]", re.I)
+
+
+def is_fixer_reply(comment):
+    """Signed, and from the fixer's own login: anyone may write the words on a public pull request."""
+    who = comment.get("author") or {}
+    return (who.get("login") == FIXER_LOGIN and who.get("__typename") == "Bot"
+            and bool(SIGNED.search(comment["body"] or "")))
+
+
+def outcome(said):
+    """What a reply's opening line says became of its thread; "unknown" for a wording not in
+    OPENINGS, so a reworded failure is shown rather than lost."""
+    text = said.removeprefix("🤖").lstrip()
+    return next((out for opening, out in OPENINGS if text.startswith(opening)), "unknown")
+
+
+def cause(said):
+    """Why, read from what follows the opening: "Left for the author" is itself no reason."""
+    why = said.partition(":")[2]
+    return next((name for name, pat in CAUSES if pat.search(why)), "other")
+
+
+def threads_of(pr):
+    """One row per review thread the fixer answered, by its last reply there: a thread
+    "not landed yet" that a later run fixed counts once, as fixed."""
+    out = []
+    for t in pr["reviewThreads"]["nodes"]:
+        replies = [c for c in t["comments"]["nodes"][1:] if is_fixer_reply(c)]
+        if replies:
+            kind = KIND.match(t["comments"]["nodes"][0]["body"] or "")
+            out.append({"url": replies[-1]["url"], "at": replies[-1]["createdAt"],
+                        "kind": kind.group(1).lower() if kind else "other",
+                        "said": replies[-1]["body"].strip().splitlines()[0]})
+    return out
 
 
 def is_fixer_commit(message):
@@ -89,11 +156,11 @@ CAPS = (("commits", 50), ("reviewThreads", 50))
 COMMENT_CAP = 20
 
 
-def short_reads(pr):
+def short_reads(pr, caps=("commits", "reviewThreads")):
     """What a pull request holds past the query's caps, so the report says its counts are short."""
     out = []
     for key, cap in CAPS:
-        if pr[key].get("totalCount", 0) > cap:
+        if key in caps and pr[key].get("totalCount", 0) > cap:
             out.append("#%d has %d %s, the first %d read" % (pr["number"], pr[key]["totalCount"], key, cap)
                        if key == "reviewThreads" else
                        "#%d has %d commits, the last %d read" % (pr["number"], pr[key]["totalCount"], cap))
@@ -122,9 +189,9 @@ def rows_from_pr(repo, pr, since):
     return out
 
 
-def gh_graphql(repo, after):
+def gh_graphql(repo, after, first=50):
     owner, name = repo.split("/")
-    cmd = ["gh", "api", "graphql", "-f", "query=" + QUERY, "-F", "owner=" + owner, "-F", "name=" + name]
+    cmd = ["gh", "api", "graphql", "-f", "query=" + QUERY, "-F", "owner=" + owner, "-F", "name=" + name, "-F", "first=%d" % first]
     if after:
         cmd += ["-F", "after=" + after]
     done = subprocess.run(cmd, capture_output=True, text=True)
@@ -134,10 +201,10 @@ def gh_graphql(repo, after):
     return json.loads(done.stdout)
 
 
-def collect(repo, since, fetch=gh_graphql):
-    """(rows, note) for one repo; note is '' or why the read is short."""
-    rows, after, seen, notes = [], None, set(), []
-    for page in range(MAX_PAGES):
+def prs_since(repo, since, fetch, notes, max_pages=MAX_PAGES):
+    """The repo's pull requests updated at or after `since`, newest update first; a page cap reached is added to `notes`."""
+    after = None
+    for page in range(max_pages):
         data = fetch(repo, after)
         prs = (data.get("data") or {}).get("repository")
         if prs is None:
@@ -145,14 +212,21 @@ def collect(repo, since, fetch=gh_graphql):
         prs = prs["pullRequests"]
         for pr in prs["nodes"]:
             if parse_time(pr["updatedAt"]) < since:
-                return dedupe(rows, seen), joined(notes)
-            rows += rows_from_pr(repo, pr, since)
-            notes += short_reads(pr)
+                return
+            yield pr
         if not prs["pageInfo"]["hasNextPage"]:
-            return dedupe(rows, seen), joined(notes)
+            return
         after = prs["pageInfo"]["endCursor"]
-    notes.append("stopped after %d pages of pull requests; older ones in the window are not counted" % MAX_PAGES)
-    return dedupe(rows, seen), joined(notes)
+    notes.append("stopped after %d pages of pull requests; older ones in the window are not counted" % max_pages)
+
+
+def collect(repo, since, fetch=gh_graphql):
+    """(rows, note) for one repo; note is '' or why the read is short."""
+    rows, notes = [], []
+    for pr in prs_since(repo, since, fetch, notes):
+        rows += rows_from_pr(repo, pr, since)
+        notes += short_reads(pr)
+    return dedupe(rows, set()), joined(notes)
 
 
 def joined(notes):

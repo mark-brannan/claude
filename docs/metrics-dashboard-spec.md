@@ -37,6 +37,9 @@ READMEs say where things are and how to view them; they do not define.
 | Context tokens | Cache-read + cache-creation + uncached input tokens. |
 | Present | Seconds ActivityWatch's afk watcher did not call away, on any host that exports input. |
 | At desk | Seconds the desk radar's Home Assistant sensor read "on". Unknown or unavailable is no data. |
+| Fixer-answered thread | A review thread holding a reply signed `claude-fixer` from the fixer's own login. Counted once, by the last such reply, on that reply's UTC day. |
+| Thread not finished | A fixer-answered thread whose last such reply opens `Left for the author:`, `Not taken by the fixer:` or `Not landed yet:`. A fixer failure. |
+| Thread deferred | One whose last such reply opens `Deferred:`. Never counted as finished or as a failure. |
 | Standard repo | A repo on the vended-repos list, the one the shared files are sent to. |
 | Program file | A tracked file in a programming, shell, query or style language, by extension, or by its `#!` line when it has none. Data, configuration, workflows and images are not counted. |
 | Test file | A program file under a tests directory or named as a test, and every Gherkin `.feature` file. |
@@ -99,6 +102,7 @@ Sessions running at once, by hour, have a chart of their own.
 | Decision load | decisions per hour at the desk, 7d | same, for decisions | none | Decisions & friction |
 | Waiting on you | board cards owned by you, today | open cards owned `human-ruling` or `human-click` | down | Decisions & friction |
 | What lands | PRs merged, 7d | PRs with `merged_at` in window | none | Work landed |
+| CI fixer | review threads it did not finish, 7d | threads not finished | zero | Work landed |
 | Cost | API-equivalent $, 7d | sum of session `cost_usd` | down | Cost |
 | GitHub API | highest share of an hourly budget, 7d | max over budgets of used / limit | down | GitHub API |
 
@@ -123,6 +127,9 @@ Delta colour: green when the change moves in the wanted direction.
 | hours waited at them, 7d | sum of opening to result / 3600 | down | How long did work stand still? |
 | open issues | issues created on or before the day and not closed by it | down | Is the backlog shrinking? |
 | open PRs | same, for pull requests | down | Is review keeping up? |
+| threads the CI fixer did not finish, 7d | threads not finished | zero | How often does the fixer fail? |
+| of the threads it answered, not finished, 7d | 100 x threads not finished / fixer-answered threads | zero | Is it failing less, whatever the week's volume? |
+| threads it deferred, 7d | threads deferred | none | Are failures falling, or only renamed? |
 | rulings waiting | open cards owned `human-ruling` | down | Is my decision queue draining? |
 | API-equivalent $, 7d | sum of session `cost_usd`, rounded | down | What does the work cost? |
 | cold context share, 7d | 100 x cache-creation / (cache-creation + cache-read) tokens | down | How much context is paid for at the write price? |
@@ -149,6 +156,26 @@ is complete. Board cards start when the item store did.
 | Open pull requests | open PRs per day, all repos | Is review keeping up? |
 | PRs merged per week | merged PRs by week, split `claude/*` head branch vs other | How much lands from agent branches? |
 | Board cards in the agent's queue | open cards per day owned `agent` | What is queued for the agent? |
+
+### CI fixer (tab: Work landed)
+
+Every live repo of the user's, from the fixer's first reply on 2026-10-30. A
+reply in a wording not known here is drawn as "wording not recognised", never
+dropped. The fixer's answers to a pull request's top-level comments are not
+threads and are not counted.
+
+| Chart | Formula | Question |
+| -- | -- | -- |
+| Threads the CI fixer did not finish, and those it deferred, per day | counts by day; target 0 | Is it reaching zero? |
+| Share of the threads it answered, weekly | 100 x not finished, and deferred, / fixer-answered threads | Is it failing less often? |
+| Threads it answered per week, by what became of them | not finished, deferred, fixed or rejected, handed to the owner | What does it do with what it takes up? |
+| Threads not finished per week, by the finding's tag | `[nit]`, `[should]`, other | Is it nits that hold work up? |
+| Threads not finished per week, by reason | the last 7 days' four commonest reasons, the rest `other` | What should be fixed first? |
+| Why it did not finish them | reason by last 7 days (and tag), the 7 before, all | Same, in full |
+
+A reason is one of the fixer's fixed wordings, or else a keyword reading of the
+sentence its agent wrote. A sentence naming both another file and a judgment
+counts as another file.
 
 ### At the desk (tab: Your time)
 
@@ -314,7 +341,8 @@ A colour added for a model or a session statistic is the same in every chart,
 legend and key on the page: the series is coloured by what it is, never by its
 position in the chart. Today: fable orange, opus blue, sonnet green, haiku
 amber, other grey; max (p100) orange, p99.9 red, p99 purple, p95 green, p90
-blue, avg dark grey, p25 teal, p10 grey. The table is `COLOR` in
+blue, avg dark grey, p25 teal, p10 grey; not finished red, deferred amber, fixed
+or rejected green, handed to the owner grey. The table is `COLOR` in
 `bin/metrics-dashboard`.
 
 ## Open for ruling
