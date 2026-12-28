@@ -37,14 +37,14 @@ the harness then refuses from the shared checkout, `cd` or not.
 - **Admission, one at a time.** Before a child's worker starts, an agent on
   `haiku` makes the stop check, then waits for room in one Bash call at the
   tool's longest timeout, `~/.claude/bin/dispatch-room --wait`, and again, after
-  a stop check, when that ends with no room (exit 1). Room found, it makes the
-  recheck, last before the worker starts. One call returns within the prompt
-  cache's five minutes, so each loop turn reads its context warm. Admissions run
-  in series across the whole script, so starts are spaced and each reads the
-  machine after the last. No semaphore and no worker count.
+  a stop check, when that ends with no room (exit 1). Room found, a second agent
+  on `haiku` makes the recheck, last before the worker starts. One call returns
+  within the prompt cache's five minutes, so each loop turn reads its context
+  warm. Admissions run in series across the whole script, so starts are spaced
+  and each reads the machine after the last. No semaphore and no worker count.
 
-- **The stop check** is the admission agent's and each worker's step 0, and no
-  later agent's:
+- **The stop check** is the first admission agent's and each worker's step 0,
+  and no later agent's:
 
   ```sh
   ~/.claude/bin/grind-watch stopped --clock <clock, epoch seconds> <parent-id>
@@ -56,9 +56,9 @@ the harness then refuses from the shared checkout, `cd` or not.
   its end, its fix rounds and its merge included; the round cap bounds it, and
   so do the wrap check and the hard stop.
 
-- **The recheck** is the admission agent's, once per child, after the wait for
-  room, so nothing moves unseen while the child waits: has anything it was
-  graded against moved (docs/distributed-grind.md §2)?
+- **The recheck** is the second admission agent's, once per child, after the
+  wait for room, so nothing moves unseen while the child waits: has anything it
+  was graded against moved (docs/distributed-grind.md §2)?
 
   ```sh
   ~/.claude/bin/grind-watch recheck <id>
@@ -73,6 +73,15 @@ the harness then refuses from the shared checkout, `cd` or not.
   when GitHub's quota is spent; unread still, the child ends `left` with that
   line, since nothing shows its source held still.
 
+  The parent's id and the child's look alike, so the recheck agent's prompt
+  holds the child's id and no other, and its schema returns `rechecked`, the id
+  copied from the command it ran, beside the output. The script compares
+  `rechecked` with the child's id in code before it reads the result. Another
+  id, none, or an output that says `no work item` or `has no graded= line` is a
+  retry by a fresh agent, whatever the result, never an outcome. After three
+  tries the child ends `not started`, its why `not rechecked:` and the last
+  output, and no `outcome=` line is logged, so the next run admits it again.
+
 - **The wrap check** is step 2's, made before a fixer, the driver's own review
   or a verdict agent starts:
 
@@ -85,16 +94,19 @@ the harness then refuses from the shared checkout, `cd` or not.
   child ends `left`, its why `wrap up:` and then `prt`'s line. A `merge` still
   runs: it is one command.
 
-- **One line back.** Every agent returns against a schema, and a worker's `note`
-  travels whole to every later step for its child.
+- **One line back.** Every agent returns against a schema, and a worker's
+  `note`, which the schema refuses empty, travels whole to every later step for
+  its child.
 
 - **The parent's log is the run's memory.** A worker logs `child=<n> pr=<ref>`
-  as its PR opens, and the agent that ends a child logs
+  as its PR opens and `child=<n> hold=<yes or no> '<its note>'` just before it
+  returns, and the agent that ends a child logs
   `child=<n> outcome=<outcome> pr=<ref> <why>`, each with
   `~/.claude/bin/work-item log <parent-id>`; with no PR, `pr=` is left out. A
   script a successor writes, or one written again after a stall, starts from
   those lines: a child with an outcome is finished, one with a PR and no outcome
-  enters at step 2, the rest start at step 1.
+  enters at step 2 with the note and the hold its `hold=` line gives, the rest
+  start at step 1.
 
 - **The script ends with each child's outcome** and nothing else: the walk, the
   arete check and the maxims checks run after it returns.
@@ -169,7 +181,10 @@ never parked.
 Return: status (pr, report, no-repro, parked, not-dispatched, failed), pr
 as <owner/repo>#<pr>, and note: one line. Open it with "hold" only when
 a step the card asks for could not be carried out or checked, and say
-which.
+which. The note is never empty: with nothing to say, "nothing held".
+Last, before you return pr, `~/.claude/bin/work-item log <parent-id>
+child=<n> hold=<yes, when the note opens with hold, or no> '<the note>'`,
+so a later run knows it.
 ```
 
 | the child | start line, and what else its prompt says |
@@ -236,7 +251,11 @@ critical-review skill, never calls EnterWorktree, and records
 `~/.claude/bin/prt queue <ref> --merge`. It checks the PR as it stands against
 `rules/code.md`, "PR ownership", and queues it or refuses with the reasons. No
 agent runs `gh pr merge`. The step is skipped, and the child ends `left`, for a
-gated child and for a `note` that opens with "hold".
+gated child and for a `note` that opens with "hold". The script makes that check
+in code on every child. An empty or missing note, as from a worker that died
+after its PR opened, never passes it: the script reads the child's `hold=` line
+on the parent, and with none the child ends `left`, its why
+`no worker note: hold unknown`.
 
 **The labels are the driver's.** Where the PR needs `mixed-loops-ok` or `merge`
 to go on, an agent on `opus` makes a small risk call, a limited authority the
@@ -247,12 +266,15 @@ on this head, and the guard's reason holds up (a split that would leave each
 half standing alone, a governing change that is more than form). Reasonable: it
 adds the label, posts one signed PR comment with the one-line reason and the
 parent's id, logs it with `~/.claude/bin/agent-decision`, and runs the queue
-command again. Not reasonable, or it cannot tell: no label, and the child ends
-`left` with that reason. A guess made and recorded is the wanted outcome; a
-refusal by default is not. A refusal ends the child `left` with its line. A call
-the permission classifier denies ends it `denied`, the denial's exact text in
-the outcome line, and is never tried another way: the PR is the user's to queue
-with a word.
+command again. Queued is the only ending that leaves on a `merge` label it
+added: when that command refuses, is denied or cannot run, the agent takes the
+label off before it returns, because Mergify merges a labelled PR once it is
+green, whatever `prt` refused. Not reasonable, or it cannot tell: no label, and
+the child ends `left` with that reason. A guess made and recorded is the wanted
+outcome; a refusal by default is not. A refusal ends the child `left` with its
+line. A call the permission classifier denies ends it `denied`, the denial's
+exact text in the outcome line, and is never tried another way: the PR is the
+user's to queue with a word.
 
 Merged means it reached main. When a later child waits on this one, the agent
 waits for the PR to leave the open state:
@@ -328,8 +350,8 @@ again. A grind walk adds:
 - **A row for every child,** started or not: PR, outcome (`merged`, `queued`,
   `left`, `waiting`, `denied`, `report`, `no-repro`, `parked`, `moved`,
   `not started`) and the why, which for `left` and `waiting` is `prt`'s line,
-  for `moved` the source and for `not started` the stop. A `queued` PR's state
-  is read again first.
+  for `moved` the source and for `not started` the stop or the failed recheck. A
+  `queued` PR's state is read again first.
 - **`actual=` is measured, with its parts:** `cost_usd` of every session a
   `driver_session=` line on the parent names (the live metrics file counts the
   Workflow's agents; `/orchestrate` §5 has the read), and CI's runs on the
