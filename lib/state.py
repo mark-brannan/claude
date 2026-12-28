@@ -550,6 +550,38 @@ def push_lock(secs=PUSH_LOCK_SECS, repo=None):
             push_lock_release()
 
 
+PUSH_FAILS_NAME = "claude-state-push-failures.json"
+
+
+def push_failures(repo):
+    """The state pushes that failed in a row, up to the last one, from this
+    clone: {"count", "since" (epoch of the first), "why" (the last's reason)};
+    None when the last one landed. lib/needs_a_hand.py lists a long run."""
+    try:
+        with open(f"{repo}/.git/{PUSH_FAILS_NAME}", encoding="utf-8") as f:
+            rec = json.load(f)
+        return {"count": int(rec["count"]), "since": float(rec["since"]), "why": str(rec["why"])}
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def note_push(repo, failed=None):
+    """Record how a push of the state clone ended: failed is why it did not
+    land, None that it did or that nothing was left to push. In the git dir,
+    like the push stamp: another machine's failures are not this one's. Never
+    raises: the push matters more than its record."""
+    path = f"{repo}/.git/{PUSH_FAILS_NAME}"
+    try:
+        if failed is None:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        was = push_failures(repo) or {"count": 0, "since": time.time()}
+        atomic.write(path, json.dumps({"count": was["count"] + 1, "since": was["since"], "why": failed}) + "\n")
+    except OSError:
+        pass
+
+
 @contextlib.contextmanager
 def items_lock(repo, secs):
     """`with items_lock(repo, secs) as held:` -- no work item in repo's clone

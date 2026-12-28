@@ -1453,13 +1453,7 @@ class Stop:
         except OSError:
             pass
 
-        # The pause between attempts; STOP_PUSH_BACKOFF_SECS exists for the
-        # test suite, which fails pushes on purpose and need not wait them out.
-        try:
-            backoff = float(os.environ.get("STOP_PUSH_BACKOFF_SECS") or 3)
-        except ValueError:
-            backoff = 3
-        if push_state(SR, cloud, backoff):
+        if push_state(SR, cloud):
             if not cloud:
                 self.note_behind()
             return
@@ -1846,7 +1840,17 @@ def catch_up(SR, new, cloud):
             restore_aside(SR, aside)
 
 
-def push_state(SR, cloud, backoff=3):
+def push_backoff():
+    """The pause between push attempts, in seconds; STOP_PUSH_BACKOFF_SECS
+    exists for the test suites, which fail pushes on purpose and need not
+    wait them out."""
+    try:
+        return float(os.environ.get("STOP_PUSH_BACKOFF_SECS") or 3)
+    except ValueError:
+        return 3
+
+
+def push_state(SR, cloud):
     """Push the state clone's commits as origin's main, then bring the clone
     up to what was pushed; True once pushed. Run under the push lock with cwd
     at SR. bin/state-push calls it too.
@@ -1868,6 +1872,7 @@ def push_state(SR, cloud, backoff=3):
             why = clone_wedge(cloud)
             if why:
                 print(f"state repo: not pushed ({why})", file=sys.stderr)
+                state.note_push(SR, why)
                 return False
             # The cron job finds a detached clone before any Stop does: the
             # push carries the merge, and what would not merge is said.
@@ -1886,15 +1891,18 @@ def push_state(SR, cloud, backoff=3):
             # on a fresh fetch.
             if new and (new == tip.strip() or git_bounded(120, "push", "-q", "origin", f"{new}:refs/heads/main") == 0):
                 git_ok("update-ref", "refs/remotes/origin/main", new)
+                state.note_push(SR)
                 if cloud or git("rev-parse", "HEAD")[1].strip() != new:
                     caught = catch_up(SR, new, cloud)
                     if not caught:
                         why = "a work item was being written" if caught is None else "a local change in the way"
                         print(f"state repo: pushed; the clone stays behind origin ({why})", file=sys.stderr)
                 return True
-        time.sleep(max(0, left(attempt * backoff)))
-    # bin/state-push's caller reads this; the Stop's own stderr goes nowhere.
+        time.sleep(max(0, left(attempt * push_backoff())))
+    # bin/state-push's caller reads this; the Stop's own stderr goes nowhere,
+    # so the failure is counted too, and needs-a-hand lists a run of them.
     print(f"state repo: not pushed ({why})", file=sys.stderr)
+    state.note_push(SR, why)
     return False
 
 
