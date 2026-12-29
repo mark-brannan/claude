@@ -212,9 +212,33 @@ class Apart(unittest.TestCase):
                 if kind:
                     m.type, m.linkname = kind, "/etc/hosts"
                 t.addfile(m, None if kind else io.BytesIO(b"ok"))
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(pj.record, "gh", lambda *a, **k: buf.getvalue()):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(pj.record, "gh", lambda *a, into, **k: into.write(buf.getvalue())):
             pj.unpacked("o/r", "a" * 40, Path(d) / "head")
             self.assertEqual([str(p.relative_to(d)) for p in Path(d).rglob("*") if not p.is_dir()], ["head/a/x.py"])
+            self.assertEqual((Path(d) / "head/a/x.py").read_bytes(), b"ok")
+
+    def test_the_tarball_and_both_copies_go_to_the_disk(self):
+        seen = []
+
+        def unpack(repo, sha, into):
+            seen.append(into.parent.parent)
+
+        def run(cmd, **kw):
+            seen.append(kw["stdout"])
+            return mock.Mock(returncode=0)
+        with mock.patch.object(pj.record, "ask", lambda *a: (CLEAR, 0.1, 1, "m")), mock.patch.object(pj, "unpacked", unpack):
+            pj.ask("o/r#1", [], True, "s-1", facts())
+        self.assertEqual(seen, [Path(pj.DISK)] * 2)
+        with (tempfile.TemporaryDirectory() as d, mock.patch("subprocess.run", run), mock.patch.object(pj.tarfile, "open", mock.MagicMock()),
+              mock.patch.object(pj.tempfile, "TemporaryFile", wraps=tempfile.TemporaryFile) as made):
+            pj.unpacked("o/r", "a" * 40, Path(d))
+        made.assert_called_once_with(dir=pj.DISK)
+        self.assertNotEqual(seen[-1], pj.subprocess.PIPE)
+
+    def test_a_tarball_gh_could_not_read_stops_the_review(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(pj.record, "gh", lambda *a, **k: None):
+            with self.assertRaisesRegex(RuntimeError, "could not be read"):
+                pj.unpacked("o/r", "a" * 40, Path(d))
 
     def test_only_the_tarball_call_gets_the_longer_limit(self):
         seen = []
