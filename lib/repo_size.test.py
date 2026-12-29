@@ -76,6 +76,27 @@ class CountingTest(unittest.TestCase):
         self.assertEqual(share([[1, 2, 3, 4, 5, 6, 0, 1, 2, 3, 4, 5, 6]]), 100 * 12 / 13)  # within one file
 
 
+class LongItemsTest(unittest.TestCase):
+    def test_which_list_items_are_long(self):
+        short, long = "- short\n", "- " + "x" * 150 + "\n"
+        for name, text, want in (
+                ("past one line", short + long, [(2, 40)]),
+                ("fits one line", short + "- " + "x" * 110 + "\n", []),
+                ("alone in its list", long, []),
+                ("no longer than its shortest neighbour", long + long, []),
+                ("past a neighbour that is itself long", "- " + "x" * 130 + "\n" + long, [(2, 20)]),
+                ("a link counts as its text", short + "- [a](" + "u" * 150 + ")\n", []),
+                ("wrapped lines are one item", short + "- " + "x" * 80 + "\n  " + "x" * 80 + "\n", [(2, 51)]),
+                ("a second paragraph is the item's", short + "- " + "x" * 80 + "\n\n  " + "x" * 80 + "\n", [(2, 51)]),
+                ("a paragraph after the list is not", short + "- a\n\n" + "x" * 150 + "\n", []),
+                ("a heading ends the list", short + "# h\n" + long, []),
+                ("nested items have their own neighbours", "1. a\n   " + long + "   " + long + "2. b\n", []),
+                ("the parent's text goes on after no child", "- a\n  - b\n- " + "x" * 150 + "\n", [(3, 40)]),
+                ("code is not prose", short + "- a\n\n```\n" + long + "```\n", [])):
+            with self.subTest(name):
+                self.assertEqual(repo_size.long_items(text), want)
+
+
 class ClonesTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -170,7 +191,7 @@ class ClonesTest(unittest.TestCase):
         read = repo_size.Clone.read
 
         def fails_late(clone, names):
-            if ":" in names[0]:
+            if any(":" in n for n in names):
                 raise subprocess.CalledProcessError(124, ["git", "-C", clone.path, "cat-file"])
             return read(clone, names)
         with unittest.mock.patch.object(repo_size.Clone, "read", fails_late):
@@ -187,6 +208,21 @@ class ClonesTest(unittest.TestCase):
         row = self.cx.execute("select code, test, generated, paste_code, paste_test, largest from repo_snap order by rowid").fetchone()
         self.assertEqual(row[:5], (20, 10, 20, 0, 0))
         self.assertEqual(json.loads(row[5]), [[10, "a.py"], [10, "link.py"]])
+
+    def trim(self, repo="r"):
+        row = self.cx.execute("select files from repo_trim where repo = ?", (repo,)).fetchone()
+        return row and json.loads(row[0])
+
+    def test_prose_to_cut_names_long_items_and_files_past_their_cap(self):
+        long = "- a\n- " + "x" * 120 + "\n- " + "x" * 150 + "\n"
+        self.commit("r", 1, {"long one.md": "# h\n\n" + long, "fine.md": "- a\n", "over.md": "a\n" * 12, "CHANGELOG.md": long,
+                             "docs/decisions.md": long, "docs/adr/1.md": long, "dist/a.md": long, "a.py": long,
+                             "docs/budgets.json": json.dumps({"lines": {"over.md": 10, "fine.md": 5, "required": True}})})
+        self.load("r")
+        self.assertEqual(self.trim(), [["long one.md", 5, 2, 50, 0], ["over.md", 1, 0, 0, 2]])
+        self.commit("r", 0.5, {"long one.md": "- a\n", "docs/budgets.json": "not json"})
+        self.load("r")
+        self.assertEqual(self.trim(), [])
 
     def test_no_list_is_no_repos(self):
         self.assertEqual(repo_size.load(self.cx, str(self.home), [str(self.home)]), (0, 0))

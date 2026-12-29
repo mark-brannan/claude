@@ -650,6 +650,16 @@ class WindowsAndBucketsTest(unittest.TestCase):
         self.assertEqual(row("beta")[7:9], ["–", "–"])
         self.assertEqual(row("gone"), ["gone", "no clone here"] + ["–"] * 9)
 
+    def test_prose_to_cut_puts_files_past_their_cap_first_and_skips_an_unread_repo(self):
+        def setup(cx):
+            cx.executemany("insert into repo_listed values (?, ?)", [("alpha", None), ("gone", "no clone here")])
+            files = [[f"f{i}.md", 3, 1, i, 0] for i in range(12)] + [["over.md", 1, 0, 0, 2]]
+            cx.executemany("insert into repo_trim values (?, 'x', ?)", [("alpha", json.dumps(files)), ("gone", json.dumps([["unread.md", 1, 1, 9999, 0]]))])
+        page = self.render("trim", setup)
+        shown = re.findall(r"<td>alpha</td><td>(\w+\.md):\d+</td>", page)
+        self.assertEqual(shown, ["over.md"] + [f"f{i}.md" for i in range(11, 2, -1)])
+        self.assertNotIn("unread.md:", page)
+
     def test_no_list_of_repos_says_so(self):
         self.assertIn("is not on this machine", self.repos_page({}, {}))
 

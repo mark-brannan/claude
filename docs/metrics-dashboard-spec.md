@@ -49,6 +49,9 @@ READMEs say where things are and how to view them; they do not define.
 | Blank lines | Blank lines of all the files counted above. |
 | Lines added | Lines at the end of the window minus lines at its start, so moved or rewritten lines count nothing and a cleanup goes below zero. |
 | Copy-paste share | Percentage of non-blank lines in a run of six such lines seen more than once in the repo, spaces collapsed. |
+| Long list item | A markdown list item over 110 characters, links and emphasis stripped, and longer than the shortest item in its list. |
+| Characters over | What a long list item runs past 110 characters, or past the shortest item in its list where that is longer. |
+| Lines over its cap | Lines of a markdown file past the cap its repo sets in `docs/budgets.json`; 0 with no cap. |
 
 ## Windows
 
@@ -303,6 +306,11 @@ table.
 | Copy-paste share, weekly | copy-paste share, claude and languette, code files and test files | Is copying creeping back? |
 | Every standard repo, today | lines of each kind; code lines added, 7 and 28 days (sorted by 28); copy-paste share, code and tests | Which repo should I look at? |
 | Ten largest code files | repo, file, its lines today and 28 days ago | Which file should be split? |
+| Prose to cut first | ten markdown files: long list items, characters over, lines over its cap; most lines over first, then most characters | Which prose should I cut? |
+
+"Prose to cut first" leaves out changelogs, decision files and ADRs, which are
+records, and generated files. It names candidates; nothing is cut from it
+unasked.
 
 What these cannot show: the same job done twice in different words, the same
 prose repeated in markdown, and code that nothing calls. Those take a reading of

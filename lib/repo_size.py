@@ -43,6 +43,11 @@ GENERATED_HEAD = re.compile(r"@generated\b"
                             r"|\bgenerated\b.*\b(do not|don't) (hand-?)?edit\b"
                             r"|\b(do not|don't) (hand-?)?edit\b.*\bgenerated\b"
                             r"|\bgenerated\b.*\bnot this file\b", re.I | re.S)
+RECORD = re.compile(r"(^|/)(changelog|(\w+_)?decisions)\.md$|(^|/)adr/", re.I)  # kept as written, never trimmed
+CAPS = "docs/budgets.json"  # a repo's line caps, bin/prose-budget's config
+ONE_LINE = 110   # characters of a list item that fit one rendered line (rules/writing.md)
+ITEM = re.compile(r"( *)(?:[-*+]|\d+[.)]) +(.*)")
+MARKUP = re.compile(r"!?\[([^\]]*)\]\([^)]*\)|[*`]")
 LAYOUT = (tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER)
 
 COUNTS = ("code", "comment", "test", "markdown", "blank", "generated")
@@ -129,6 +134,37 @@ def paste_share(files):
     return 100 * copied / total if total else None
 
 
+def long_items(text):
+    """[(line, characters over)] of the list items longer than both one rendered line and the shortest
+    item beside them, as a reader sees them: links and emphasis stripped, code blocks skipped."""
+    lists, open_lists, fence, after_blank = [], {}, None, False
+    for i, s in enumerate(lines_of(text), 1):
+        bare = s.strip()
+        if fence or bare.startswith(("```", "~~~")):
+            fence = bare[:3] if not fence else None if bare.startswith(fence) else fence
+            after_blank = False
+            continue
+        item = ITEM.match(s)
+        if item:
+            depth = len(item[1])
+            open_lists = {d: x for d, x in open_lists.items() if d <= depth}
+            if depth not in open_lists:
+                open_lists[depth] = []
+                lists.append(open_lists[depth])
+            open_lists[depth].append([i, item[2]])
+        elif bare and (s.startswith("#") or after_blank and not s.startswith(" ")):
+            open_lists = {}
+        elif bare and open_lists:
+            open_lists[max(open_lists)][-1][1] += " " + bare
+        after_blank = not bare
+    out = []
+    for found in lists:
+        sizes = [len(" ".join(MARKUP.sub(r"\1", words).split())) for _, words in found]
+        most = max(ONE_LINE, min(sizes))
+        out += [(line, size - most) for (line, _), size in zip(found, sizes) if size > most and len(found) > 1]
+    return sorted(out)
+
+
 class Clone:
     """One repo's clone, and what its files hold, read once however many commits share them."""
 
@@ -208,6 +244,28 @@ class Clone:
         return {**{k: n[k] for k in COUNTS}, "paste_code": share["code"], "paste_test": share["test"],
                 "largest": json.dumps(largest)}
 
+    def trim(self, commit):
+        """[[path, line of the longest item, long items, characters over, lines over the file's cap]] of one
+        commit's markdown files with anything to cut."""
+        listed = self.git("ls-tree", "-r", "-z", "--name-only", commit).decode("utf-8", "replace").split("\0")
+        paths = [p for p in listed if p.lower().endswith(".md") and "\n" not in p and not RECORD.search(p)]
+        texts = self.read([f"{commit}:{p}" for p in paths + [CAPS] * (CAPS in listed)])
+        try:
+            caps = json.loads(texts.get(f"{commit}:{CAPS}", "{}")).get("lines", {})
+        except (ValueError, AttributeError):
+            caps = {}
+        out = []
+        for path in paths:
+            text = texts.get(f"{commit}:{path}")
+            if text is None or is_generated(path, text):
+                continue
+            items, cap = long_items(text), caps.get(path) if isinstance(caps, dict) else None
+            past = max(len(lines_of(text)) - cap, 0) if type(cap) is int else 0
+            if items or past:
+                worst = max(items, key=lambda x: x[1])[0] if items else 1
+                out.append([path, worst, len(items), sum(over for _, over in items), past])
+        return out
+
 
 def when(history, now):
     """{label: the time main is read at}: "0" to "28" days ago, and each week's Monday for that
@@ -235,6 +293,11 @@ def load_repo(cx, repo, path, now):
         if sha and sha not in known:
             row = {"repo": repo, "commit_sha": sha, **clone.snap(sha)}
             cx.execute(f"insert into repo_snap({','.join(row)}) values ({','.join('?' * len(row))})", list(row.values()))
+    head = at["0"]
+    if not cx.execute("select 1 from repo_trim where repo = ? and commit_sha = ?", (repo, head)).fetchone():
+        files = json.dumps(clone.trim(head))
+        cx.execute("delete from repo_trim where repo = ?", (repo,))
+        cx.execute("insert into repo_trim values (?,?,?)", (repo, head, files))
     cx.executemany("insert into repo_at values (?,?,?)", [(repo, label, sha) for label, sha in at.items()])
     return None
 
@@ -262,6 +325,7 @@ def load(cx, home, roots, now=None):
         rules = hashlib.sha256(f.read()).hexdigest()
     if cx.execute("select value from meta where key = 'repo_rules'").fetchone() != (rules,):
         cx.execute("delete from repo_snap")
+        cx.execute("delete from repo_trim")
         cx.execute("insert or replace into meta values ('repo_rules', ?)", (rules,))
     for t in ("repo_at", "repo_listed", "repo_largest"):
         cx.execute(f"delete from {t}")
