@@ -115,10 +115,11 @@ Neither look below is ever the PR's author's:
   - `awaits "<YYYY-MM-DD>: <event>"`: reviewed again from that date.
   - `visual-clear`, `visual-concern "<Word>: <line>"`: the look at the pictures.
     A concern is a hold, and reads like one.
-- **`own_review`** (CI's review never covered the head: its cap, a follow-up
-  skip, no verdict): a fresh agent, neither the author nor the fixer, runs the
-  critical-review skill on that head, whose threads are the round's review, and
-  logs `~/.claude/bin/prt verdict <ref> <head sha> reviewed --by <agent id>`.
+- **`own_review`** (CI's review never covered the head: its cap, no verdict, or a
+  follow-up skip that is more than a nit fix after a clean review): a fresh
+  agent, neither the author nor the fixer, runs the critical-review skill on that
+  head, whose threads are the round's review, and logs
+  `~/.claude/bin/prt verdict <ref> <head sha> reviewed --by <agent id>`.
 
 What the user has said of one repo, past the rule, is in `config.json`'s
 `unattended_merge` block, under `repos`. Nothing lets a hold through for a whole
