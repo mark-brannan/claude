@@ -124,6 +124,17 @@ def unmarked(text):
     return text
 
 
+def above(lines, first):
+    """The comment that touches a declaration from above: `--` lines, or one `/- -/` block."""
+    i = first - 1
+    if i and lines[i - 1].rstrip().endswith("-/"):
+        start = next((j for j in range(i - 1, -1, -1) if lines[j].lstrip().startswith("/-")), i)
+        return lines[start:i]
+    while i and lines[i - 1].lstrip().startswith("--"):
+        i -= 1
+    return lines[i:first - 1]
+
+
 def statement(text):
     """A theorem's bare text up to its proof: to the `:=` outside every bracket that is no `let`'s, or its first case."""
     deep, bound, i = 0, 0, 0
@@ -205,6 +216,85 @@ class File:
         return self.declared[n] if n < len(self.declared) else None
 
 
+# ------------------------------------------------------------- what uses a name
+def uses_at(text, names):
+    """The lines, from 0, of a bare text that use one of the names in full, with its first parts left
+    off, or behind a term, as in `h.landau`. A bound variable of the same name counts too."""
+    by, out = {parts(n)[-1]: parts(n) for n in names}, []
+    for n, ln in enumerate(text.split("\n")):
+        for said in map(parts, re.findall(NAME, ln)):
+            full = by.get(said[-1]) if said else None
+            if full and (said == full[-len(said):] or len(said) > 1 and said[0][:1].islower()):
+                out.append(n)
+                break
+    return out
+
+
+def excerpt(path, d, names, chars):
+    """A declaration that uses one of the names, comments and all: the comment above it and its text, or past
+    chars its statement and the lines around each use, a `…` for what is left out."""
+    lines = Path(path).read_text(encoding="utf-8", errors="replace").split("\n")
+    own, bare = lines[d["first"] - 1:d["last"]], _bare("\n".join(lines[d["first"] - 1:d["last"]]), True)
+    whole = "\n".join([*above(lines, d["first"]), *own])
+    if len(whole) <= chars:
+        return whole
+    keep = {n + k for n in uses_at(bare, names) for k in range(-2, 3)} | set(range(statement(bare).count("\n") + 1))
+    out = above(lines, d["first"])
+    for n, ln in enumerate(own):
+        if n in keep:
+            out.append(ln)
+        elif out[-1:] != ["  …"]:
+            out.append("  …")
+    cut = "\n".join(out)
+    return cut if len(cut) <= chars else cut[:chars] + "\n  …"
+
+
+def used_by(found, module, names, most, chars):
+    """What bin/back-translate shows of the declarations that use one: at most `most` of found, (name, module, path,
+    declaration) each, one a file in turn, the other files before its own, and how many there are."""
+    turn, order = defaultdict(int), []
+    for n, m, path, d in sorted(found, key=lambda x: (x[1], x[3]["first"])):
+        order.append((turn[m], m == module, m, n, path, d))
+        turn[m] += 1
+    return {"of": len(order), "shown": [
+        {"name": n, "module": m, "kind": KINDS.get(d["kind"], d["kind"]), "text": excerpt(path, d, names, chars // most)}
+        for _, _, m, n, path, d in sorted(order, key=lambda x: x[:4])[:most]]}
+
+
+IMPORT = re.compile(rf"^(?:public\s+)?(?:meta\s+)?import\s+(?:all\s+)?({NAME})", re.M)
+
+
+def users_in(folders, module, name, most, chars):
+    """used_by for a declaration of a project on disk, by its name in the source text of the module it is in and of
+    those that import that. A file a link leads out of its folder to is not read."""
+    texts = {}
+    for folder in map(os.path.realpath, folders):
+        for d, inside, files in os.walk(folder):
+            inside[:] = [x for x in inside if not x.startswith(".")]
+            for f in files:
+                p = os.path.join(d, f)
+                if f.endswith(".lean") and os.path.realpath(p).startswith(folder + os.sep) and os.path.isfile(p):
+                    m = tuple(os.path.relpath(p, folder)[:-5].split(os.sep))
+                    texts.setdefault(m, (p, Path(p).read_text(encoding="utf-8", errors="replace")))
+    over = defaultdict(set)
+    for m, (_, text) in texts.items():
+        for n in IMPORT.findall(text) if "import" in text else ():
+            over[tuple(parts(n))].add(m)
+    seen, todo = set(), [tuple(parts(module))]
+    while todo:
+        if (m := todo.pop()) not in seen:
+            seen.add(m)
+            todo += over[m]
+    found, last = [], parts(name)[-1]
+    for m in seen & set(texts):
+        path, text = texts[m]
+        for d in File(path).declared if last in text else ():
+            body = unmarked(d["text"])
+            if d["name"] != name and uses_at(body[HEAD.match(body).end():], [name]):  # past its own name, which may end the same
+                found.append((d["name"] or "(an instance with no name)", ".".join(m), path, d))
+    return {**used_by(found, module, [name], most, chars), "by_name": True}
+
+
 # ------------------------------------------------------------ a published proof
 def git(d, *args):
     """git with none of this machine's git settings or credentials, https only, no hook; its proxy and CAs are kept."""
@@ -269,6 +359,10 @@ class Proof:
         self.modules = defaultdict(list)
         for n, row in self.index.items():
             self.modules[row["module"]].append(n)
+        self.over = defaultdict(set)  # name: what the index has using it
+        for n, row in self.index.items():
+            for u in row["uses"]:
+                self.over[u].add(n)
         self.file = functools.cache(self._file)
         self.beneath = functools.cache(self._beneath)
 
@@ -306,6 +400,21 @@ class Proof:
         shown = {id(at[1]) for at in named.values()}
         return named, [u for u, at in found.items() if u not in named and id(at[1]) not in shown and at[1]["name"] == u]
 
+    def inside(self, m, d):
+        """A type's constructors and fields, which have rows of their own."""
+        return [k for k in self.modules[m] if d["name"] and k.startswith(d["name"] + ".") and
+                self.index[k].get("line") and self.file(m).at(self.index[k]["line"]) is d]
+
+    def users(self, name, most, chars):
+        """used_by for a statement, from the index. One in a module the config skips is counted and not shown."""
+        module, d = self.declared(name)
+        names, found = {name, *self.inside(module, d)}, {}
+        for n in sorted(set().union(*(self.over[k] for k in names))):
+            if (at := self.declared(n)) and at[1] is not d:
+                found.setdefault(id(at[1]), (at[1]["name"] or n, at[0], self.path(at[0]), at[1]))
+        shown = [x for x in found.values() if x[1] not in self.at.get("skip", ())]
+        return {**used_by(shown, module, names, most, chars), "of": len(found)}
+
     def _beneath(self, name):
         """[(name, module, declaration)] of every definition under a declaration's meaning, nearest first."""
         module, d = self.declared(name)
@@ -318,10 +427,7 @@ class Proof:
                 seen.add(id(under))
                 own = under["name"] if under["name"] in self.index else n
                 out.append((own, m, under))
-                # A type's constructors and fields have rows of their own.
-                inside = [k for k in self.modules[m] if under["name"] and k.startswith(under["name"] + ".") and
-                          self.index[k].get("line") and self.file(m).at(self.index[k]["line"]) is under]
-                for k in {own, n, *inside}:
+                for k in {own, n, *self.inside(m, under)}:
                     later += self.direct(k, under)[0].items()
             todo = later
         return out
@@ -352,7 +458,8 @@ class Proof:
         return {"target": self.row(name, module, d, opens=True), "rests_on": rests, "library": [], "axioms": [],
                 "hole_in_meaning": any(re.search(r"\bsorry\b", x["text"]) for x in [
                     {"text": statement(d["text"]) if d["kind"] in PROVED else d["text"]}, *(u for _, _, u in self.beneath(name))]),
-                "from_source": {"commit": self.at["commit"], "left": left, "unnamed": sorted(self.direct(name, d)[1]),
+                "outside": True,
+                "from_source": {"commit": self.at["commit"], "module": module, "atlas": self.at["index_repo"], "left": left, "unnamed": sorted(self.direct(name, d)[1]),
                                 "url": f"https://github.com/{self.at['repo']}/blob/{self.at['commit']}/{where}#L{d['first']}"}}
 
     # ------------------------------------------------------- what to read next

@@ -226,7 +226,8 @@ class AuditTest(Folder):
             (tools / name).chmod(0o755)
         os.environ["PATH"] = f"{tools}:{os.environ['PATH']}"
         self.limits = dict(LIMITS)
-        self.patch(op.config, "get", lambda key: self.limits)
+        real = op.config.get
+        self.patch(op.config, "get", lambda key: self.limits if key == "limits.outside_proof" else real(key))
         self.patch(op, "fetch", self.fetch)
         self.patch(op.os, "sched_setaffinity", lambda *_: None)
 
@@ -260,7 +261,10 @@ class AuditTest(Folder):
             code, out = self.run_main()
         self.assertEqual(code, 0)
         self.assertIn("IN WORDS", out)
-        self.assertEqual(told.call_args[0][0]["axioms"], ["propext", "cheat`"])
+        got = told.call_args[0][0]
+        self.assertEqual(got["axioms"], ["propext", "cheat`"])
+        self.assertTrue(got["outside"])  # so the flags the second check dropped are printed
+        self.assertIn("of", got["used_by"])
 
     def test_a_refusal_or_no_answer_still_leaves_the_audit(self):
         refused = op.bt.Refused({"request_id": "req_A", "category": "c"})

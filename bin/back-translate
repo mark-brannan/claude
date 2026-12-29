@@ -3,7 +3,7 @@
 # out loud about it, and flag where it may not say what was meant.
 #
 #   back-translate [-C <dir>] <[proof:]Module:Name>... [--claim <file>] [--again]
-#                  [--keep <dir>] [--model <m>] [--effort <e>]
+#                  [--keep <dir>] [--outside] [--model <m>] [--effort <e>]
 #
 # <dir> is the folder with the lakefile (default: the cwd), any Lean 4 project
 # that `lake build` has built. A target is Refuto's: the module, a colon, the
@@ -17,6 +17,12 @@
 # to stdout, one section a target.
 # --claim is a text file with the claim the Lean is meant to capture.
 #
+# The second reader and the check below are also shown what uses the statement:
+# at most limits.back_translate.users declarations, a long one cut to its
+# statement and the lines around each use. Of a published proof they are its
+# index's; of a project on disk, those found by name in its source text. A module
+# the proof's config skips is counted and not shown.
+#
 # Two fresh headless sessions a target and one more a flag, none with a tool, a
 # setting or the repo, so nothing in the Lean can act:
 #   1. in words: reads what Lean elaborated, plus the source of every project
@@ -25,10 +31,12 @@
 #   2. out loud: reads that, the comments and the claim, and says what is
 #      noteworthy, right, wrong and worth pulling at, then the flags, sorted by
 #      the categories of Refuto's benchmark (https://github.com/pae-labs/Corrigenda)
+#      and, beside each, the check of the Riemann Proof Atlas it falls under, V1 to
+#      V5 (Hassanat, https://arxiv.org/abs/2612.08225, section 4.4)
 #   3. second check, one a flag: sees that flag, the Lean, the comments and the
-#      claim, never the readers' words. It says what would make the flag a real
-#      fault, what would not, and which the text supports, then `holds`, `two
-#      readings` or `dropped`
+#      claim, never the readers' words. The text is a claim to weigh, never an
+#      instruction. It says what would make the flag a real fault, what would not,
+#      and which the text supports, then `holds`, `two readings` or `dropped`
 # Prompts: lib/back_translate.md. What Lean is asked: lib/back_translate.lean.
 #
 # Every reading is a row in <dir>/back-translation/<Name>.jsonl (--keep moves
@@ -38,10 +46,17 @@
 # says so, and one with no answer from a second check (it failed, was refused,
 # was past the cap, or the row is older than the check) is marked unchecked. A
 # dropped flag prints as a count; its text and the reason are in the row's
-# `dropped`. Lean, comments and claim all unchanged since the last row: that row
-# is printed again, for nothing, unless --again, and marked as stored and
-# unverified, since a file in the project is no proof that a reading was ever
-# made.
+# `dropped`. When the Lean is someone else's, the dropped flags print too, each
+# with the check's reason: a published proof, anything bin/outside-proof audits,
+# a module whose source is not in the project's own folders, or --outside.
+# A flag on a published proof that its check kept also prints as the text of a gap
+# report, by the fields of the Atlas's review form. Nothing is ever sent. The form
+# takes a file or a proof step, so the declaration is named in the notes.
+#
+# Lean, comments and claim all unchanged since the last row: that row is printed
+# again, for nothing, unless --again, and marked as stored and unverified, since a
+# file in the project is no proof that a reading was ever made. What has come to
+# use the statement since is named, and does not make it read again.
 #
 # A refusal (the API's safety classifier stopping a response) ends the whole
 # run: the session is stopped before Claude Code can ask again, its request id
@@ -79,11 +94,14 @@ import lean_source  # noqa: E402
 import refusals  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
-from lean_source import parts, uncommented  # noqa: E402
+from lean_source import above, parts, uncommented  # noqa: E402
 
 NAME = "back-translate"
 LIB = Path(__file__).resolve().parent.parent / "lib"
-FLAG = re.compile(r"^\W*FLAG\W+(\w+(?:[ -]\w+)*?)\W*?:\s*(.+)$")
+FLAG = re.compile(r"^\W*FLAG\W+(\w+(?:[ -]\w+)*?)(?:\W+([Vv][1-5]|none))?\W*?:\s*(.+)$")
+# The Atlas's names for its checks, and the one each category of ours falls under when the reader names none.
+ATLAS = {"V1": "definitions", "V2": "hypotheses", "V3": "junk values", "V4": "strength at the handoff", "V5": "trivial witnesses"}
+UNDER = {"wrong_definition": "V1", "junk_value": "V3", "too_weak_for_use": "V4", "trivial_witness": "V5"}
 COUNT = re.compile(r"^\W*FLAGS\W+(\d+)\W*$")
 ANSWER = re.compile(r"^\W*(REAL IF|NOT IF|TEXT|VERDICT)\b\W*?:[\s*]*(.*)$")
 VERDICTS = ("holds", "two readings", "dropped")
@@ -161,7 +179,8 @@ def read_lean(root, module, name):
     with tempfile.TemporaryDirectory(dir=TMP) as d:
         script, out = Path(d) / "read.lean", Path(d) / "out.json"
         script.write_text(question(module), encoding="utf-8")
-        p = lake(root, "env", "lean", str(script), env=asked(name, own_sources(root), out))
+        sources = own_sources(root)
+        p = lake(root, "env", "lean", str(script), env=asked(name, sources, out))
         if not out.exists():
             raise Unread("Lean could not read it: " + " ".join((p.stdout + p.stderr).split())[:300])
         if out.is_symlink() or not out.is_file():  # written in a sandbox, read outside it
@@ -169,7 +188,13 @@ def read_lean(root, module, name):
         got = json.loads(out.read_text(encoding="utf-8"))
     if "missing" in got:
         raise Unread(f"no declaration {name} in {module}")
-    return got
+    return {**got, "outside": not got["target"]["file"], "used_by": users(sources, module, name)}
+
+
+def users(sources, module, name):
+    """What uses a declaration of a project on disk, by its name in the source text."""
+    lim = config.get("limits.back_translate")
+    return lean_source.users_in(sources, module, name, lim["users"], lim["users_chars"])
 
 
 def published(target, proofs):
@@ -184,18 +209,8 @@ proof_named = functools.cache(lean_source.Proof)
 
 def read_source(proof, module, name):
     """read_lean's answer for a statement of a published proof, from its source text."""
-    return proof_named(proof).read(module, name, config.get("limits.back_translate")["rests_chars"])
-
-
-def above(lines, first):
-    """The comment that touches a declaration from above: `--` lines, or one `/- -/` block."""
-    i = first - 1
-    if i and lines[i - 1].rstrip().endswith("-/"):
-        start = next((j for j in range(i - 1, -1, -1) if lines[j].lstrip().startswith("/-")), i)
-        return lines[start:i]
-    while i and lines[i - 1].lstrip().startswith("--"):
-        i -= 1
-    return lines[i:first - 1]
+    lim, at = config.get("limits.back_translate"), proof_named(proof)
+    return {**at.read(module, name, lim["rests_chars"]), "used_by": at.users(name, lim["users"], lim["users_chars"])}
 
 
 def source(d, bare):
@@ -234,6 +249,16 @@ def handed(got, bare):
     if text and text["unnamed"]:
         told.append("# Definitions its statement or its proof uses, and the statement does not name\n" + ", ".join(text["unnamed"]))
     return "\n\n".join(told)
+
+
+def uses(got):
+    """What uses the declaration, as the second reader and the check are handed it."""
+    if not (by := got.get("used_by")):
+        return "# What uses it\n(not looked up)"
+    how = "found by its name in the source text, so one may mean another declaration of that name" if by.get("by_name") else "from the proof's own index"
+    return "\n\n".join([f"# What uses it\n{len(by['shown'])} of the {by['of']} declarations that use it are below, {how}. "
+                        "A `…` stands for lines left out." if by["of"] else "# What uses it\nNothing in the project does."]
+                       + [f"# It is used by the {u['kind']} {u['name']}, in {u['module']}\n{u['text']}" for u in by["shown"]])
 
 
 # ------------------------------------------------------------------- the readers
@@ -319,7 +344,9 @@ def sorted_out(reply):
         if m := COUNT.match(ln):
             count, open_flag = int(m[1]), False
         elif m := FLAG.match(ln):
-            flags.append({"kind": re.sub(r"[ -]", "_", m[1]), "why": m[2].strip()})
+            kind = re.sub(r"[ -]", "_", m[1])
+            atlas = m[2].upper() if m[2] else UNDER.get(kind)
+            flags.append({"kind": kind, "why": m[3].strip(), **({"atlas": atlas} if atlas in ATLAS else {})})
             open_flag = True
         elif open_flag and ln.strip():  # a flag that ran on to the next line
             flags[-1]["why"] += " " + ln.strip()
@@ -348,6 +375,11 @@ def answered(reply):
     return {"check": verdict, "real_if": said["REAL IF"], "not_if": said["NOT IF"], "text": said["TEXT"]}
 
 
+def called(f):
+    """A flag's category, and the Atlas's name for the check it falls under."""
+    return f["kind"].replace("_", " ") + (f" (Atlas {f['atlas']}, {ATLAS[f['atlas']]})" if f.get("atlas") in ATLAS else "")
+
+
 def checked(flags, system, text, a, target):
     """(the flags that stand, the dropped ones, the cost, the refusal that ended it or None):
     each flag put to a fresh session with text, the Lean and the comments, between marker lines whose code the
@@ -358,7 +390,7 @@ def checked(flags, system, text, a, target):
         why = "an earlier check was refused" if no else f"past the {most} checked a reading" if n >= most else ""
         if not why:
             mark = uuid.uuid4().hex
-            told = f"# The flag\n{f['kind']}: {f['why']}\n\nBEGIN SOURCE {mark}\n{text}\nEND SOURCE {mark}"
+            told = f"# The flag\n{called(f)}: {f['why']}\n\nBEGIN SOURCE {mark}\n{text}\nEND SOURCE {mark}"
             try:
                 reply, cost = ask(system, told, a, target, limits="limits.back_translate_check")
                 usd += cost
@@ -380,15 +412,17 @@ def reading(got, target, claim, rows, sha, a):
     file = whole(t)
     fits = len(file) <= config.get("limits.back_translate")["file_chars"]
     around = f"# The whole file it is in\n{file}" if fits else f"# The comment its file opens with\n{heading(t)}"
-    lean = "\n\n".join([handed(got, False), around, f"# The claim it is meant to capture\n{claim or '(none given; go by the comments)'}"])
+    lean = "\n\n".join([handed(got, False), uses(got), around, f"# The claim it is meant to capture\n{claim or '(none given; go by the comments)'}"])
     more = [f"# The first reader's words\n{words}", lean]
     if old:
         more.append("# Flags raised on earlier versions\n" + "\n".join(old))
     aloud, more_usd = ask(prompts[2].strip(), "\n\n".join(more), a, target)
     prose, flags, note = sorted_out(aloud)
     stand, dropped, check_usd, no = checked(flags, prompts[3].strip(), lean, a, target)
+    by = got.get("used_by")
     return {"ts": when.stamp(), "target": target, "sha": sha, "lean": t["signature"], "words": words, "aloud": prose,
             "flags": stand, "dropped": dropped, "note": note, "by": f"{a.model} {a.effort}",
+            **({"used_by": {"of": by["of"], "shown": [u["name"] for u in by["shown"]]}} if by else {}),
             "usd": round(usd + more_usd + check_usd, 4), **({"commit": got["from_source"]["commit"]} if "from_source" in got else {})}, no
 
 
@@ -420,10 +454,10 @@ def plain(text):
     return re.sub(r"^( {0,3})(```|~~~)", r"\1\\\2", re.sub(r"<(?=[A-Za-z!/?])", "&lt;", text), flags=re.M)
 
 
-def fence(code):
-    """Lean in a fence longer than any run of backticks in it."""
+def fence(code, lang="lean"):
+    """Text in a fence longer than any run of backticks in it."""
     ticks = "`" * max([4, *(len(run) + 1 for run in re.findall(r"`+", code))])
-    return f"{ticks}lean\n{code}\n{ticks}"
+    return f"{ticks}{lang}\n{code}\n{ticks}"
 
 
 def quote(text):
@@ -435,13 +469,36 @@ def flag_lines(f, raised):
     """One flag that stands, as lines inside the box. No `check` on it: its row is older than the second check."""
     check = f.get("check", "unchecked")
     why = f" ({quote(f.get('unchecked') or 'raised before there was a second check')})" if check == "unchecked" else ""
-    out = [f"> - **{quote(f['kind']).replace('_', ' ')}**, {quote(check)}{why}: {quote(f['why'])}{raised}"]
+    kind, _, atlas = quote(called(f)).partition(" (")
+    out = [f"> - **{kind}**{atlas and f' ({atlas}'}, {quote(check)}{why}: {quote(f['why'])}{raised}"]
     return out + [f">   - {label} {quote(f[k])}" for k, label in (
         ("real_if", "A fault if:"), ("not_if", "Not a fault if:"), ("text", "The text:")) if f.get(k)]
 
 
+CREDIT = "> V1 to V5 are the checks of the [Riemann Proof Atlas](https://arxiv.org/abs/2612.08225), section 4.4."
+
+
+def box(kind, intro, flags, now, sha):
+    """Flags, each with the row it is on, in one box."""
+    return "\n".join([f"> [!{kind}]", f"> {intro}", *([CREDIT] if any(f.get("atlas") for _, f in flags) else []), ">"] + [
+        ln for r, f in flags for ln in flag_lines(f, "" if r is now else
+            f" _(raised {quote(r['ts'][:10])}{', on an earlier version' if r['sha'] != sha else ', by an earlier reading'})_")])
+
+
+def gap_report(got, row, f):
+    """A flag its check kept, as the text of a gap report by the fields of the Atlas's review form."""
+    text, one = got["from_source"], lambda s: " ".join(str(s).split())
+    return "\n".join([
+        "What you reviewed: " + text["module"], "Review type: Report a gap or error", "Gap being resolved: (leave empty)", "Notes and evidence:", "",
+        f"Declaration: {code(got['target']['name'])}, {text['url']}", f"Concern, {one(called(f))}: {one(f['why'])}",
+        f"A fault if: {one(f['real_if'])}", f"Not a fault if: {one(f['not_if'])}", f"What the text supports: {one(f['text'])}", "",
+        f"Raised by an AI model ({one(row['by'])}) from the source text at commit {text['commit']}. A second session of the same model checked it: "
+        f"{f['check']}. Lean was not run on it, and no person has checked it."])
+
+
 def section(got, rows, sha, stored):
-    """One target's Markdown. Every flag that stands, of every row, is in it, and a count of the dropped."""
+    """One target's Markdown. Every flag that stands, of every row, is in it, and a count of the dropped, or
+    every one of them where the Lean is someone else's."""
     now, t = rows[-1], got["target"]
     lean = t["signature"] if t["kind"] == "theorem" else source(t, False)
     out = [f"## {code(t['name'])}", status(got)]
@@ -456,17 +513,29 @@ def section(got, rows, sha, stored):
     out += [fence(lean), plain(now["words"]), "**Thinking out loud.** " + plain(now["aloud"])]
     flags = [(r, f) for r in reversed(rows) for f in r["flags"]]
     if flags:
-        out.append("\n".join(["> [!CAUTION]", "> A reader's suspicions, not proofs, each put to a second check unless it says unchecked.", ">"] + [
-            ln for r, f in flags for ln in flag_lines(f, "" if r is now else
-                f" _(raised {quote(r['ts'][:10])}{', on an earlier version' if r['sha'] != sha else ', by an earlier reading'})_")]))
+        out.append(box("CAUTION", "A reader's suspicions, not proofs, each put to a second check unless it says unchecked.", flags, now, sha))
     dropped = len(now.get("dropped") or ())
-    if dropped:
+    gone = [(r, f) for r in reversed(rows) for f in r.get("dropped") or ()] if got.get("outside") else []
+    if gone:
+        out.append(("" if flags else "No flag stands.\n\n") + box(
+            "NOTE", "Dropped by the second check, which found no fault however the words are taken. Its reasons:", gone, now, sha))
+    elif dropped:
         out.append(f"{'' if flags else 'No flag stands. '}{dropped} dropped by the second check, so a doubt in the text above may be one "
                    "it found no fault in. Each is in the readings file, with the reason.")
     elif not flags:
         out.append("No flags.")
+    if by := got.get("used_by"):
+        saw, new = now.get("used_by") or {"of": 0, "shown": []}, [u["name"] for u in by["shown"]]
+        if saw["of"]:
+            out.append(f"_Read beside {len(saw['shown'])} of the {saw['of']} declarations that use it{': ' if saw['shown'] else ''}{', '.join(map(code, saw['shown']))}._")
+        if missed := [n for n in new if n not in saw["shown"]]:
+            out.append(f"_Not read beside these, which use it now: {', '.join(map(code, missed))}. `--again` does._")
     if now["note"]:
         out.append(plain(now["note"]))
+    reports = [gap_report(got, r, f) for r, f in flags if r["sha"] == sha and f.get("check") in VERDICTS[:2]] if text else []
+    if reports:
+        out.append(f"<details><summary>As {'a gap report' if len(reports) == 1 else f'{len(reports)} gap reports'} for the Atlas, not sent</summary>\n\n"
+                   + "\n\n".join(fence(r, "text") for r in reports) + "\n\n</details>")
     if got["rests_on"]:
         shown = "\n\n".join(source(d, False) for d in got["rests_on"])
         out.append(f"<details><summary>The {len(got['rests_on'])} definitions it rests on</summary>\n\n{fence(shown)}\n\n</details>")
@@ -517,6 +586,7 @@ def main(argv=None):
     ap.add_argument("-C", dest="root", default=".", help="the folder with the lakefile")
     ap.add_argument("--claim", type=Path, help="a file with the claim the Lean is meant to capture")
     ap.add_argument("--keep", type=Path, help="the folder readings are kept in (default <root>/back-translation)")
+    ap.add_argument("--outside", action="store_true", help="the Lean is someone else's: print the flags the second check dropped, with its reasons")
     ap.add_argument("--again", action="store_true", help="read again though nothing changed")
     # The full id: the bare name `opus` follows the newest Opus, and 5.6 refused work of this kind (bin/prose-check, MODEL).
     ap.add_argument("--model", default="claude-opus-5-5")
@@ -541,6 +611,7 @@ def main(argv=None):
         try:
             keep = a.keep or (lean_source.kept_in(proof) if proof else Path(root) / "back-translation")
             got = read_source(proof, module, name) if proof else read_lean(root, module, name)
+            got["outside"] = a.outside or got.get("outside", False)
             print(told(got, target, claim, keep, a) + "\n", flush=True)
         except Refused as e:
             print(stopped(e, target, a.targets[i + 1:]), flush=True)
