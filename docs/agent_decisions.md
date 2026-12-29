@@ -1886,3 +1886,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t010557z
 - Nit-fix rule covers only CI's follow-up skip, not its per-PR cap A fix is matched to its nit by file, not by line or size pr-blockers --ci-review changes with prt, so the two agree Undo: widen FOLLOWUP; compare hunks in nit_fix; call ci_review in blockers ([#819](https://github.com/mark-brannan/claude/pull/819))
+
+### 20261229t011306z
+- the Stop hook records a session on a machine without jq, since nothing in it runs jq now Undo: put the jq check back in stop-continuity.py main() ([#824](https://github.com/mark-brannan/claude/pull/824))
