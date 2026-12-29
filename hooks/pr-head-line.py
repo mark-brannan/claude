@@ -29,7 +29,7 @@ push, and after a `gh pr create` or a `gh pr edit` that sets the body, what a
 script can see missing from it is added to the session's context. A report
 only: nothing is refused. Only PRs in the repos of the state repo's owner,
 whose PR rules these are; `wording.pr_bodies: false` in config.json turns it
-off. One row a check in the state dir's metrics/wording/. Cost: nothing more
+off. Each check writes one row to the state dir's metrics/wording/. Cost: nothing more
 after a push, one read after a create or an edit.
 
 Prints nothing else. Fails open: any error, a failing `gh` included, exits 0 and is
