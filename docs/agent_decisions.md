@@ -1901,3 +1901,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t021407z
 - pause, then ask passes print-layer-50; @draft comes off since merging confirms it; spend-loop counts as the fourth harm-reduction case Undo: restore the old label lines and @draft ([#830](https://github.com/mark-brannan/claude/pull/830))
+
+### 20261229t022347z
+- back-translate: V4 and V5 see at most five of the statements that use this one, 12,000 characters in all back-translate: a new use of a statement is named on the page and does not make it read again back-translate: a gap report prints for holds and two readings, not for an unchecked flag Undo: raise users and users_chars in config.json; put the uses in the reading's sha; keep holds only ([#831](https://github.com/mark-brannan/claude/pull/831))
