@@ -213,13 +213,13 @@ taken; never overwrite an earlier one. Commit it. Shape:
    never halts the plan. The gate rubric (pen, 2026-10-22): a visual diff or UX
    work is gated, and the plan marks that child gated; the rest is autonomous. A
    work item that adds or changes a name others store or call is gated too
-   (2026-12-23, below). An
-   umbrella item already one session in size is its own work item and its child
-   card carries only the link; a bigger one splits into children of the batch. A
-   careful sequence is one work item whose brief holds the sequence; anything
-   uncertain is a research item with its questions and its output. The estimates
-   summed are the batch's allocation, on the parent. The estimates show as cost
-   against the plan week (below).
+   (2026-12-23, "Names shown early" below). An umbrella item already one session
+   in size is its own work item and its child card carries only the link; a
+   bigger one splits into children of the batch. A careful sequence is one work
+   item whose brief holds the sequence; anything uncertain is a research item
+   with its questions and its output. The estimates summed are the batch's
+   allocation, on the parent. The estimates show as cost against the plan week
+   (below).
 
 5. **Pencil and new words.** How many items rest on pencil, and which pencil.
    For each such item, the one-way-door test: what reversing that pencil after
