@@ -7,10 +7,10 @@ it.
 The page (backlog_page.html) is one screen that narrows: what grind can run and
 what is blocked on the user first, then a list to filter, sort and group, then
 the item itself. page_items() is all it draws from: every card, and every open
-issue and pull request no card carries, each in one lane named for who acts
-next. A link is never the title: each one is listed under its item with what it
-points at (a pull request, an issue, a named document, a session checkpoint), in
-the words the card's writer gave it.
+issue and pull request no card on the page links, each in one lane named for
+who acts next. A link is never the title: each one is listed under its item with
+what it points at (a pull request, an issue, a named document, a session
+checkpoint), in the words the card's writer gave it.
 
 A price is a range because a worker session's cost is measured two ways that
 disagree: spend per merged PR, and what finished agent cards cost. A card
@@ -190,7 +190,7 @@ def parse(rows):
 @dataclass
 class Board:
     """What a page is drawn from. rate: a worker session's (low, high) dollars,
-    None when unmeasured. github: each open issue and PR no card carries, with
+    None when unmeasured. github: each open issue and PR no card here links, with
     the last survey's grade, "" when it has none."""
     cards: list
     err: str | None = None
@@ -285,6 +285,38 @@ def _open_github(known):
     return out
 
 
+def _fold(cards, gh):
+    """(cards, gh) with each piece of work in one of them: an issue or PR a
+    card links is that card's, by its brief's links. Two exceptions keep live
+    work and its price on the page: an issue only dead cards link stays, and
+    they go; and where no card for it has a price, the first takes the
+    issue's size. A parent is priced by its children."""
+    by_id, linking = {g["id"].lower(): g for g in gh}, {}
+    for c in cards:
+        for link in c["links"]:
+            m = _GH.match(link["url"])
+            g = by_id.get(f"{m.group(1)}/{m.group(2)}#{m.group(4)}".lower()) if m else None
+            if g:
+                linking.setdefault(g["id"], {})[c["id"]] = c
+                if link["name"].endswith(f"#{g['number']}") and g["title"]:
+                    link["name"] += f": {g['title']}"
+    parents, gone, folded = {c["parent"] for c in cards}, set(), set()
+    for g in gh:
+        cs = linking.get(g["id"], {})
+        if g["grade"] != "dead" and all(c["grade"] == "dead" for c in cs.values()):
+            gone.update(cs)
+    for g in gh:
+        cs = [c for i, c in linking.get(g["id"], {}).items() if i not in gone]
+        if not cs:
+            continue
+        folded.add(g["id"])
+        live = [c for c in cs if c["owner"] == "agent" and LANES[c["grade"]] in PRICED]
+        if live and LANES[g["grade"]] in PRICED and not any(
+                c["sessions"] is not None or c["usd"] or c["id"] in parents for c in live):
+            live[0]["sessions"] = g["sessions"]
+    return [c for c in cards if c["id"] not in gone], [g for g in gh if g["id"] not in folded]
+
+
 def load(repo=None):
     """The live board, graded and priced; repo keeps only what is homed there."""
     import state
@@ -297,6 +329,7 @@ def load(repo=None):
         want = repo.rsplit("/", 1)[-1].lower()
         cards = [c for c in cards if _group(c).lower() == want]
         gh = [g for g in gh if g["id"].partition("#")[0].rsplit("/", 1)[-1].lower() == want]
+    cards, gh = _fold(cards, gh)  # after the filter: a page folds only into cards it shows
     return Board(cards, err, session_rate(), gh)
 
 
@@ -359,7 +392,7 @@ def _github_line(b):
     n = {g: [i for i in b.github if i["grade"] == g] for g, _, _ in GRADES}
     s = sum(i["sessions"] or 0 for i in n["green"])
     cost = f", {_usd(s * b.rate[0], s * b.rate[1])}" if b.rate else ""
-    return (f"GitHub issues and PRs, not added above because some are the same work as a card: {len(n['green'])} ready "
+    return (f"GitHub issues and PRs that no card above links, not in the table: {len(n['green'])} ready "
             f"(~{s:.0f} sessions{cost}), {len(n['amber'])} need an answer, {len(n['red'])} yours, {len(n['dead'])} dead, {len(n[''])} not graded.")
 
 
