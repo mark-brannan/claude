@@ -312,7 +312,7 @@ def _fold(cards, gh):
     for g in gh:
         cs = linking.get(g["id"], {})
         if g["grade"] != "dead" and all(c["grade"] == "dead" for c in cs.values()):
-            gone.update(cs)
+            gone.update(cs)  # dead work has no price, but a card left here would link a listed issue
     for g in gh:
         cs = [c for i, c in linking.get(g["id"], {}).items() if i not in gone]
         if not cs:
