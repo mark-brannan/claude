@@ -1892,3 +1892,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t011944z
 - A nit's fix is matched by line (within 10, at most 20 lines a nit), replacing the match by file Undo: change NEAR and PER_NIT in bin/pr-blockers ([#819](https://github.com/mark-brannan/claude/pull/819))
+
+### 20261229t012004z
+- Backlog page: a dead card that alone links a live issue leaves the page, over the review's ask to keep it Undo: revert the merge commit's change to _fold ([#821](https://github.com/mark-brannan/claude/pull/821#discussion_r5080658106)) ([#821](https://github.com/mark-brannan/claude/pull/821))
