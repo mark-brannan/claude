@@ -394,7 +394,8 @@ def nit_fix(owner, repo, n, base, last, head):
     nits = []
     for t, c, end in rows:
         if (c.get("author") or {}).get("__typename") == "Bot" and NIT.match(c["body"]):
-            nits.append((t["path"], c["body"]))
+            if ((c.get("originalCommit") or {}).get("oid") or "").startswith(last) or (reviewed and end["createdAt"] >= reviewed):
+                nits.append((t["path"], c["body"]))
         elif t["comments"]["totalCount"] < 2 or end["createdAt"] >= reviewed or UNDONE.match(end["body"]):
             return False
     if not nits:
@@ -408,7 +409,7 @@ def nit_fix(owner, repo, n, base, last, head):
     then, now = {x[0]: x for x in then}, {x[0]: x for x in now}
     changed = [p for p in {**then, **now} if then.get(p) != now.get(p)]
     return bool(changed) and all(
-        any(p == path or re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", body) for path, body in nits)
+        any(p == path or re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-]|\.\w)", body) for path, body in nits)
         for p in changed)
 
 
