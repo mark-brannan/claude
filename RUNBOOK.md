@@ -66,6 +66,7 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
   `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]`
   (its header says what it cannot see)
 - [Pick up what the CI fixer left](#pick-up-what-the-ci-fixer-left)
+- [Sweep up the nits merged PRs left](#sweep-up-the-nits-merged-prs-left)
 - [Audit the `awaiting-human` label](#audit-the-awaiting-human-label)
 - [Find out which session holds a branch](#find-out-which-session-holds-a-branch)
 - [Re-sign a PR's commits by hand](#re-sign-a-prs-commits-by-hand)
@@ -841,6 +842,21 @@ It worked when the session named `prt sweep <time>` shows in Desktop or at
 https://claude.ai/code and the next `prt --left --dry-run` lists fewer. Its
 spend is under `limits.prt` in `config.json`.
 
+## Sweep up the nits merged PRs left
+
+Resolve any `[nit]` thread to unblock a pull request, with or without a reply:
+once it merges, the sweep finds the nit, fixes it if it still holds, and opens a
+pull request that goes through normal review. To have one left alone, reply
+`Dropped:` and why.
+
+```bash
+~/.claude/bin/nit-sweep --list          # what is waiting, per repo; changes nothing
+~/.claude/bin/nit-sweep searoom         # fix one repo's; no name is every repo
+```
+
+It worked when the pull requests it prints are open and the next `--list` shows
+that repo with none to fix. Its caps are `limits.nit_sweep` in `config.json`.
+
 ## Audit the `awaiting-human` label
 
 The search above only finds pull requests the label *reached*. Two silent
@@ -1009,19 +1025,10 @@ is `FAIL`.
   reached the hooks. `git -C ~/.claude reflog -10` says how it got there;
   `git -C ~/.claude checkout main && git -C ~/.claude pull --ff-only` puts it
   back.
-
 - `merge bake` FAIL → a hook or a sync job broke after the last pull; the row
-  names it. If the merge did it, go back one commit and hold there, then revert
-  the merge on `main`:
-
-  ```bash
-  bad=$(git -C ~/.claude rev-parse HEAD); good=$(git -C ~/.claude rev-parse 'HEAD@{1}')
-  echo "$bad $good" > ~/.local/state/dotfiles-sync/claude-hold
-  git -C ~/.claude reset --keep "$good"
-  ```
-
+  names it. If the merge did it, revert that merge on `main`; the clone pulls
+  the revert within five minutes.
 - `metrics hook by hand` FAIL → its stderr is the bug; every wiring hides it.
-
 - `hook records` FAIL → nothing is wired; see
   [A hook didn't fire in a cloud session](#a-hook-didnt-fire-in-a-cloud-session).
 

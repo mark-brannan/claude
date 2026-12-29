@@ -284,7 +284,7 @@ FRICTION_PER_100_TURNS, FRICTION_MIN_TURNS = 25, 150
 def bake_opened():
     """(short sha, epoch) of the clone's last move to another commit, or None without a reflog.
     A stash leaves entries that move nothing, so those are passed over."""
-    log = [ln.split() for ln in (git("log", "-g", "-50", "--format=%H %gd", "--date=unix", "HEAD") or "").splitlines()]
+    log = [ln.split() for ln in (git("log", "-g", "--format=%H %gd", "--date=unix", "HEAD") or "").splitlines()]
     for i, (sha, at) in enumerate(log):
         if i + 1 == len(log) or log[i + 1][0] != sha:
             return sha[:7], int(at[len("HEAD@{"):-1])

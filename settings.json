@@ -70,6 +70,8 @@
       "Bash(delete-remote-branches *)",
       "Bash(pickup-list handoff *)",
       "Bash(~/.claude/bin/gh-resolve-thread *)",
+      "Bash(~/.claude/bin/vale-install)",
+      "Bash(vale-install)",
       "Bash(~/.claude/bin/andon)",
       "Bash(~/.claude/bin/andon pull)",
       "Bash(~/.claude/bin/andon pull --hard)",
