@@ -400,6 +400,14 @@ class MetricsLiveTest(unittest.TestCase):
         w.has("a silent radar ends nothing: 10 min between prompts is still a sitting", "⏱ 1h0[0-9]", out)
         out, mins = prompt("r-silent2", 61, 40, [(70, 30)], known=30)
         w.t("and 40 min between prompts still ends one", 0, mins)
+
+        # The radar comes back and finds an earlier start for the same sitting.
+        out, mins = prompt("r-other", 65, 10, [(70, 30)], known=30)
+        w.has("one session says the hour while the radar is silent", "⏱ 1h0[56]", out)
+        out, mins = prompt("r-back", 65, 10, [(85, 1)])
+        w.t("another's prompt moves the start earlier", True, 84 <= mins <= 86)
+        w.t("and the first does not say the hour again", "",
+            w.msg(w.hook(w.payload(tp, "r-other", w.scratch), "prompt")))
         return self.done(w)
 
     # --- 2b. the clock belongs to the prompt -------------------------------------
@@ -482,11 +490,11 @@ class MetricsLiveTest(unittest.TestCase):
 
         # A restarted clock frees every session to speak again, not only the
         # one whose prompt restarted it.
-        w.clock(61, 10)
+        w.clock(62, 10)
         P("mI")
         w.t("the hour is spent in that session", "", w.msg(P("mI")))
         before_break = w.read(w.sitf)["sitting_start"]
-        w.clock(62, 10)
+        w.clock(61, 10)  # a new sitting starts later, never earlier
         w.t("which is a different sitting", "no",
             "yes" if before_break == w.read(w.sitf)["sitting_start"] else "no")
         w.has("a restarted clock frees the other session to speak again", "⏱ 1h0[0-9]", w.msg(P("mI")))
