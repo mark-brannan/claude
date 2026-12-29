@@ -2,6 +2,10 @@
 text an agent wrote for the user, and log what they matched. A report only:
 no function here refuses a write or raises for a failure of Vale.
 
+A PR body gets pr_body() instead, which reads its shape and runs no Vale (why:
+the `cnl` curia, question 15). hooks/pr-head-line.py prints its report; its
+rows have `kind` "pr".
+
 Imported, never run directly; stdlib only. Vale is the pinned binary that
 bin/vale-install puts on ~/.local/bin. A rule in config.json is Vale's own
 definition (`vale`, https://docs.vale.sh) with the reason and the rewrite a
@@ -37,6 +41,20 @@ STYLE = "Wording"
 FIELD = re.compile(r"\s+(?=(?:default|undo|until|risk|evidence|judgment|est|kind|link"
                    r"|repo|model|effort|read_at):\s)")
 SHOWN = 8  # words of a long sentence that a report quotes
+
+# pr_body()'s reading of a PR body. Quoted text is no part of its shape.
+QUOTED = re.compile(r"^[ \t]*(```+|~~~+).*?^[ \t]*\1[`~]*[ \t]*$|`[^`\n]+`|<!--.*?-->", re.M | re.S)
+PENCIL = re.compile(r"^##+ Pencil\b", re.M)
+# A first line that says whether the user is needed: it opens with a reason a PR
+# waits (rules/code.md, PR ownership), or holds one of these words. Loose on
+# purpose: a miss costs less than a report that is wrong.
+ASKS = re.compile(r"^\W*(Serious|Hidden|Surprising|Drifted|Unknown|People|Rule):"
+                  r"|\b(nothing|need(s|ed)?|you|your|a yes|waits? (for|on)|label)\b", re.I)
+PR_RULES = {
+    "FirstLineSilent": "the first line does not say what is needed from the user, or that nothing is",
+    "NoPencilList": "no `## Pencil:` list; write `## Pencil: none` if you took no default",
+    "PencilNotFolded": "`## Pencil:` is outside <details>; what agents need sits folded",
+}
 
 
 class Unchecked(Exception):
@@ -119,6 +137,39 @@ def report(matches):
     on = rules()
     return [f'"{m["text"]}"' + (f' ({m["words"]} words)' if "words" in m else "")
             + f': {on[m["rule"]]["why"]}; {on[m["rule"]]["rewrite"]}' for m in matches]
+
+
+def pr_body(body):
+    """What a script can see missing from a PR body (rules/code.md, PR
+    ownership), as [{rule, text}]. No Vale: these read the body's shape."""
+    bare = QUOTED.sub("", body.replace("\r\n", "\n"))
+    first = next((ln.strip() for ln in bare.split("\n") if ln.strip()), "")
+    out = []
+    if not ASKS.search(first):
+        out.append({"rule": "FirstLineSilent", "text": first[:120]})
+    pencil = PENCIL.search(bare)
+    if not pencil:
+        out.append({"rule": "NoPencilList", "text": ""})
+    else:
+        above = bare[:pencil.start()]
+        if above.count("<details") <= above.count("</details>"):
+            out.append({"rule": "PencilNotFolded", "text": ""})
+    return out
+
+
+def pr_report(matches):
+    """One line a match of pr_body()."""
+    return [PR_RULES[m["rule"]] + (f': "{m["text"]}"' if m["text"] else "") for m in matches]
+
+
+def pr_body_and_log(state_dir, sid, url, body):
+    """pr_body(), with its row beside the Vale ones: `kind` "pr", `after` the
+    first line only, since GitHub keeps the body and its edits."""
+    matches = pr_body(body)
+    row = {"ts": when.stamp(), "session_id": sid, "kind": "pr", "ref": url, "before": None,
+           "after": body.strip().split("\n")[0].strip(), "matches": matches}
+    state.append_row(os.path.join(str(state_dir), "metrics", "wording"), sid, row)
+    return matches
 
 
 def check_and_log(state_dir, sid, kind, ref, before, after):

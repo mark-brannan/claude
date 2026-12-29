@@ -1774,12 +1774,12 @@ def union_tree(tree, conflicts):
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
-def merge_tree(tip, head, *opts):
+def merge_tree(tip, head):
     """(tree, conflicts) of merging head into tip off the tree, conflicts as
     union_tree() takes them, {} when clean. ("", {}) when git cannot: one
-    older than 2.38, or without one of opts."""
+    older than 2.38."""
     # gitrun, not bounded(): its output keeps the NULs that `-z` separates by.
-    p = gitrun.exact("merge-tree", "--write-tree", "-z", *opts, tip, head, timeout=max(1, left(60)))
+    p = gitrun.exact("merge-tree", "--write-tree", "-z", tip, head, timeout=max(1, left(60)))
     if p.returncode not in (0, 1):  # 1 is a conflict
         return "", {}
     parts = p.stdout.split("\0")
@@ -1792,6 +1792,56 @@ def merge_tree(tip, head, *opts):
         conflicts.setdefault(path, {})[stage] = (mode, blob)
     # A conflict with no path listed is not one to settle.
     return ("", {}) if p.returncode and not conflicts else (parts[0].strip(), conflicts)
+
+
+def merge_paths(tip, head):
+    """merge_tree() with rename detection off: each path is merged with the
+    same path on the other side. `merge-tree -X no-renames` would do, but the
+    git Apple ships (2.39) has no -X there. ("", {}) when git cannot, or when
+    tip and head have more than one merge base. The tree leaves out the paths
+    in conflicts; union_tree() puts back each one it settles."""
+    bases = gitrun.out("merge-base", "--all", tip, head).split()
+    if len(bases) != 1:
+        return "", {}
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
+        if gitrun.run("read-tree", "-i", "-m", "--aggressive", bases[0], tip, head, env=env,
+                      timeout=max(1, left(60))).returncode:
+            return "", {}
+        unmerged = gitrun.exact("ls-files", "-u", "-z", env=env)
+        if unmerged.returncode:
+            return "", {}
+        conflicts = {}
+        for entry in filter(None, unmerged.stdout.split("\0")):
+            meta, _, path = entry.partition("\t")
+            mode, blob, stage = meta.split()
+            conflicts.setdefault(path, {})[stage] = (mode, blob)
+        for path, stages in list(conflicts.items()):
+            if gitrun.run("update-index", "--force-remove", "--", path, env=env).returncode:
+                return "", {}
+            if not {"2", "3"} <= stages.keys() or any(mode != "100644" for mode, _ in stages.values()):
+                continue
+            sides = []
+            for s in ("2", "1", "3"):  # ours, base, theirs; an add/add has no base
+                blob = gitrun.run("cat-file", "blob", stages[s][1], binary=True) if s in stages else None
+                if blob is not None and blob.returncode:
+                    return "", {}
+                sides.append(os.path.join(d, s))
+                with open(sides[-1], "wb") as fh:
+                    fh.write(blob.stdout if blob else b"")
+            # .gitattributes gives some records git's union driver.
+            union = gitrun.out("check-attr", "merge", "--", path).endswith(": merge: union")
+            merged = gitrun.run("merge-file", "-p", *(["--union"] if union else []), *sides, binary=True)
+            if merged.returncode:
+                continue  # a conflict inside the file
+            oid = gitrun.run("hash-object", "-w", "--stdin", input=merged.stdout, binary=True)
+            if oid.returncode or gitrun.run("update-index", "--add", "--cacheinfo",
+                                            f"100644,{oid.stdout.decode().strip()},{path}",
+                                            env=env).returncode:
+                return "", {}
+            del conflicts[path]
+        out = gitrun.run("write-tree", env=env)
+    return (out.stdout.strip(), conflicts) if out.returncode == 0 else ("", {})
 
 
 def onto(tip):
@@ -1817,7 +1867,7 @@ def onto(tip):
         others = {p: s for p, s in conflicts.items() if not LIVE_FILE.search(p)}
         if others and not union_tree(tree, others):
             return ""
-        tree, conflicts = merge_tree(tip, head, "-X", "no-renames")
+        tree, conflicts = merge_paths(tip, head)
     if conflicts:
         tree = union_tree(tree, conflicts)
     if not tree:
@@ -1881,7 +1931,7 @@ def push_state(SR, cloud, backoff=3):
             rc, tip = git("rev-parse", "-q", "--verify", "FETCH_HEAD^{commit}")
             new = onto(tip.strip()) if rc == 0 and tip.strip() else ""
             why = ("push refused" if new else
-                   "no commit to push: a conflict beyond two appends to a log or two writes of a pickup item or a deleted live metrics file, a failed signature, git before 2.38, or a merge-tree without -X")
+                   "no commit to push: a conflict beyond two appends to a log or two writes of a pickup item or a deleted live metrics file, a failed signature, or git before 2.38")
             # A conflict, or a push lost to a moved tip, is tried once more
             # on a fresh fetch.
             if new and (new == tip.strip() or git_bounded(120, "push", "-q", "origin", f"{new}:refs/heads/main") == 0):
