@@ -732,9 +732,10 @@ class Repo:
 # --- checking ------------------------------------------------------------------
 
 class Checker:
-    def __init__(self, rules, repo, config_rel, mode, base=None, only=None, allow_relax=False):
+    def __init__(self, rules, repo, config_rel, mode, base=None, only=None, allow_relax=False, written=None):
         self.rules, self.repo, self.config_rel, self.mode, self.base = rules, repo, config_rel, mode, base
         self.only, self.allow_relax = only, allow_relax
+        self.written = written
         self.findings = []
         self.advisories = []
         self.info = []
@@ -822,6 +823,8 @@ class Checker:
                 # "Already in that list": a list this change wrote whole has no neighbour to copy.
                 old = [sum(w) for item, w in zip(items, widths) if item["line"] not in new]
                 for item, w in zip(items, widths):
+                    if self.written is not None and not self.written.intersection(item["lines"]):
+                        continue
                     if old and item["line"] in new and sum(w) > min(old):
                         self.shape("bullet_length", f, item["line"],
                                    f"{sum(w)} characters, longer than the shortest neighbour ({min(old)})")
@@ -1157,6 +1160,8 @@ def main(argv=None):
     mode.add_argument("--staged", action="store_true")
     mode.add_argument("--base", metavar="REF")
     ap.add_argument("--file", nargs="+", default=None)
+    ap.add_argument("--lines", nargs="*", type=int, default=None,
+                    help="with --file: bullet_length and item_width speak only for items touching these lines")
     ap.add_argument("--warn-only", action="store_true")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require-config", action="store_true")
@@ -1195,7 +1200,8 @@ def main(argv=None):
         if args.file:
             only = [os.path.relpath(os.path.abspath(p), root).replace(os.sep, "/") for p in args.file]
             only = [p for p in only if not p.startswith("..")]
-        checker = Checker(rules, repo, config_rel, which, args.base, only, args.allow_relax)
+        written = None if args.lines is None else set(args.lines)
+        checker = Checker(rules, repo, config_rel, which, args.base, only, args.allow_relax, written)
         findings = checker.run()
     except ConfigError as e:
         print(f"prose-budget: bad config {config}: {e}", file=sys.stderr)

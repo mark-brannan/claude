@@ -33,6 +33,26 @@ def engine():
         or os.path.join(HERE, "..", "bin", "prose-budget")
 
 
+def written_lines(ti, file):
+    """The lines an Edit or MultiEdit left in the file, or None when the call
+    wrote all of it, so an advisory is said once and not on every later edit."""
+    if "new_string" not in ti and "edits" not in ti:  # Write
+        return None
+    with open(file, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    out = set()
+    for e in ti.get("edits") or [ti]:
+        new = e.get("new_string") if isinstance(e, dict) else None
+        if not isinstance(new, str) or not new:
+            continue
+        i = text.find(new)
+        while i >= 0:
+            first = text.count("\n", 0, i) + 1
+            out.update(range(first, first + new.rstrip("\n").count("\n") + 1))
+            i = text.find(new, i + len(new)) if e.get("replace_all") else -1
+    return out
+
+
 def main():
     eng = engine()
     if not (os.path.isfile(eng) and os.access(eng, os.X_OK)):
@@ -42,7 +62,9 @@ def main():
     if not isinstance(file, str) or not file.endswith((".md", ".json")) or not os.path.isfile(file):
         return
 
-    p = subprocess.run([eng, "--tree", "--file", file], cwd=os.path.dirname(file) or ".",
+    written = written_lines(ti, file)
+    only = [] if written is None else ["--lines", *map(str, sorted(written))]
+    p = subprocess.run([eng, "--tree", "--file", file, *only], cwd=os.path.dirname(file) or ".",
                        stdin=subprocess.DEVNULL, capture_output=True)
     out = p.stdout.decode("utf-8", "replace").rstrip("\n")
     err = p.stderr.decode("utf-8", "replace")
