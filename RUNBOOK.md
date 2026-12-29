@@ -1031,10 +1031,12 @@ is `FAIL`.
   the merge on `main`:
 
   ```bash
-  bad=$(git -C ~/.claude rev-parse HEAD); good=$(git -C ~/.claude rev-parse 'HEAD@{1}')
+  bad=$(git -C ~/.claude rev-parse HEAD); good=$(git -C ~/.claude rev-parse HEAD~1)
   echo "$bad $good" > ~/.local/state/dotfiles-sync/claude-hold
   git -C ~/.claude reset --keep "$good"
   ```
+
+  Until the revert lands on `main`, `live ~/.claude` reads FAIL, 1 behind: that is the hold working.
 
 - `metrics hook by hand` FAIL → its stderr is the bug; every wiring hides it.
 
