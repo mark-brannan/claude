@@ -592,8 +592,9 @@ parent's `child=` lines, and says so.
   each is: `you` is the user's, its `why` which condition of the rule is true of
   it and what would happen; anything else is an agent's still, and its row says
   what would move it. No unfinished PR is put to the user.
-- **Children not started,** by plan, with the stop that left them, and the bench
-  plans never started, which stay kept for a later order.
+- **Children not started,** by plan, with the stop or the failed recheck that
+  left them, and the bench plans never started, which stay kept for a later
+  order.
 
 A yes to a row is `/prt` §6's "When the user answers". End with what remains, in
 one line.

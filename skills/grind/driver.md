@@ -78,10 +78,10 @@ the harness then refuses from the shared checkout, `cd` or not.
   copied from the command it ran, beside the output. The script compares
   `rechecked` with the child's id in code before it reads the result. Another
   id, or none, is a retry by a fresh agent, whatever the result, never an
-  outcome; an output on the right id, `unread:` included, takes the rules
-  above. After three
-  tries the child ends `not started`, its why `not rechecked:` and the last
-  output, and no `outcome=` line is logged, so the next run admits it again.
+  outcome; an output on the right id, `unread:` included, takes the rules above.
+  After three tries the child ends `not started`, its why `not rechecked:` and
+  the last output, and no `outcome=` line is logged, so the next run admits it
+  again.
 
 - **The wrap check** is step 2's, made before a fixer, the driver's own review
   or a verdict agent starts:
@@ -271,12 +271,12 @@ command again. Queued is the only ending that leaves on a `merge` label it
 added: when that command refuses, is denied or cannot run, the agent takes the
 label off before it returns, because Mergify merges a labelled PR once it is
 green, whatever `prt` refused; a removal that is refused too puts
-`merge label still on` in the outcome line. Not reasonable, or it cannot tell: no label, and
-the child ends `left` with that reason. A guess made and recorded is the wanted
-outcome; a refusal by default is not. A refusal ends the child `left` with its
-line. A call the permission classifier denies ends it `denied`, the denial's
-exact text in the outcome line, and is never tried another way: the PR is the
-user's to queue with a word.
+`merge label still on` in the outcome line. Not reasonable, or it cannot tell:
+no label, and the child ends `left` with that reason. A guess made and recorded
+is the wanted outcome; a refusal by default is not. A refusal ends the child
+`left` with its line. A call the permission classifier denies ends it `denied`,
+the denial's exact text in the outcome line, and is never tried another way: the
+PR is the user's to queue with a word.
 
 Merged means it reached main. When a later child waits on this one, the agent
 waits for the PR to leave the open state:
