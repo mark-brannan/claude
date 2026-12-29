@@ -487,6 +487,39 @@ class Places(Base):
         self.assertEqual((it["source"], it["text"]),
                          ("state repo", "1 rescue branch(es) not merged back; 1 more already merged (oldest 2026-11-04)"))
 
+    def test_failed_state_pushes_are_one_item_from_the_third_in_a_row(self):
+        sr = self.home / "nostate"
+        repo(sr)
+        self.job("state-push", exit=1)
+        job = ("job state-push", "failed (exit 1)")
+        with mock.patch.object(state.time, "time", return_value=NOW - DAY):
+            for _ in range(2):
+                state.note_push(sr, "push refused")
+        self.assertEqual(self.texts(self.gather()), [job], "two in a row: the job's own item only")
+        state.note_push(sr, "push refused")
+        [third] = self.gather()
+        self.assertEqual((third["source"], third["text"], third["age_days"]),
+                         ("state repo", "3 pushes in a row failed: push refused", 1))
+        state.note_push(sr, "fetch of origin's main failed")
+        [fourth] = self.gather()
+        self.assertEqual(fourth["text"], "4 pushes in a row failed: fetch of origin's main failed")
+        self.assertEqual(fourth["id"], third["id"], "one outage is one item")
+        state.note_push(sr)
+        self.job("state-push")
+        self.assertEqual(self.gather(), [], "a push that lands clears it")
+        for _ in range(3):
+            state.note_push(sr, "push refused")
+        [later] = self.gather()
+        self.assertNotEqual(later["id"], third["id"], "a later outage is a new item")
+
+    def test_a_state_push_job_that_failed_otherwise_keeps_its_item(self):
+        sr = self.home / "nostate"
+        repo(sr)
+        for _ in range(3):
+            state.note_push(sr, "push refused")
+        self.job("state-push", exit=124, timed_out=True)
+        self.assertEqual(sorted(s for s, _ in self.texts(self.gather())), ["job state-push", "state repo"])
+
     def test_clone_backups_and_stashes(self):
         c = self.home / "workshop"
         repo(c)
