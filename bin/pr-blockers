@@ -363,7 +363,7 @@ NIT = re.compile(r"^\s*(?:\U0001F916\s*)?\[nit\](?:\s*\[easy\])?(?!\s*\[)")
 UNDONE = re.compile(r"^\s*\U0001F916\s*(?:Left |Not taken|Not landed)")  # a reply that hands the finding on
 FOUND = """query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){
 pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}
-nodes{isResolved path comments(first:1){totalCount nodes{author{__typename} body createdAt originalCommit{oid}}}
+nodes{isResolved path diffSide originalLine originalStartLine comments(first:1){totalCount nodes{author{__typename} body createdAt originalCommit{oid}}}
 last:comments(last:1){nodes{body createdAt}}}}}}}"""
 
 
@@ -377,7 +377,7 @@ def uncovered(owner, repo, n, base, head, callers, runs, unreadable=None):
 def nit_fix(owner, repo, n, base, last, head):
     """Whether the review of `last` was clean and the PR's own change since then only fixes nits.
     Clean: no finding but a bot's [nit] was opened on `last` or since, and every earlier one was answered
-    before that review. Only nits: each file changed since is one a nit sits on or names in full.
+    before that review. Only nits: every line changed since is near one of `last`'s nits, and they are few.
     What cannot be read or told is False: the head counts as unreviewed."""
     try:
         text = gh("api", "graphql", "--paginate", "-f", f"query={FOUND}",
@@ -387,29 +387,48 @@ def nit_fix(owner, repo, n, base, last, head):
     threads = [t for page in values(text) for t in page["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]]
     if not all(t["isResolved"] and t["comments"]["nodes"] and t["last"]["nodes"] for t in threads):
         return False
-    rows = [(t, t["comments"]["nodes"][0], t["last"]["nodes"][0]) for t in threads]
-    # With no finding on `last` its review time is unknown, so no earlier finding is known to precede it.
-    reviewed = min((c["createdAt"] for _, c, _ in rows
-                    if ((c.get("originalCommit") or {}).get("oid") or "").startswith(last)), default="")
-    nits = []
-    for t, c, end in rows:
+    rows = [(t, c, t["last"]["nodes"][0], ((c.get("originalCommit") or {}).get("oid") or "").startswith(last))
+            for t in threads for c in t["comments"]["nodes"]]
+    reviewed = min((c["createdAt"] for _, c, _, on_last in rows if on_last), default="")
+    nits = {}  # path -> the line ranges on `last` that its nits sit on
+    for t, c, end, on_last in rows:
         if (c.get("author") or {}).get("__typename") == "Bot" and NIT.match(c["body"]):
-            nits.append((t["path"], c["body"]))
+            if on_last and t.get("diffSide") == "RIGHT" and t.get("originalLine"):
+                nits.setdefault(t["path"], []).append((t.get("originalStartLine") or t["originalLine"], t["originalLine"]))
         elif t["comments"]["totalCount"] < 2 or end["createdAt"] >= reviewed or UNDONE.match(end["body"]):
             return False
     if not nits:
         return False
+    slug, run = f"{owner}/{repo}", lambda a: gh(*a, missing="null")
     try:
-        then, now = (ghrest.own_patch(lambda a: gh(*a, missing="null"), f"{owner}/{repo}", base, sha) for sha in (last, head))
+        then, now = (ghrest.own_patch(run, slug, base, sha) for sha in (last, head))
+        since = ghrest.rest(run, f"repos/{slug}/compare/{last}...{head}")
+        if since["status"] != "ahead" or isinstance(then, str) or isinstance(now, str):  # rebased, or too many files to know them all
+            return False
+        patches = {x["filename"]: x.get("patch") for x in since["files"]}
     except (KeyError, TypeError):  # a commit GitHub no longer has
         return False
-    if isinstance(then, str) or isinstance(now, str):  # too many files to know them all
-        return False
     then, now = {x[0]: x for x in then}, {x[0]: x for x in now}
-    changed = [p for p in {**then, **now} if then.get(p) != now.get(p)]
-    return bool(changed) and all(
-        any(p == path or re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", body) for path, body in nits)
-        for p in changed)
+    changed = [p for p in {**then, **now} if then.get(p) != now.get(p)]  # a base merged in changes none of these
+    return bool(changed) and all(patches.get(p) and by_nits(patches[p], nits.get(p, [])) for p in changed)
+
+
+NEAR, PER_NIT = 10, 20  # a nit's fix: lines this close to it, and at most this many added and removed for each nit
+
+
+def by_nits(patch, ranges):
+    """Whether every line a patch adds or removes is near one of those line ranges of its old side, and few are."""
+    at, touched = 0, []
+    for l in patch.split("\n"):
+        if l.startswith("@@"):
+            at = int(re.match(r"@@ -(\d+)", l)[1])
+        elif l[:1] in ("+", "-"):
+            touched.append(at)
+            at += l[0] == "-"
+        elif l[:1] != "\\":
+            at += 1
+    return len(touched) <= PER_NIT * len(ranges) and all(
+        any(a - NEAR <= x <= b + NEAR for a, b in ranges) for x in touched)
 
 
 def touches_workflows(owner, repo, n, head):
