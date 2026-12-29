@@ -2597,8 +2597,9 @@ def decide(args):
             print(f"{c[0]} (exists)")
             return 0
     # The card is found by the PR's own link: a line that links a picture or an issue gets it too.
+    # evidence: follows est:, so the Backlog page, which knows no such label, does not read it into risk:.
     brief = (f"{q} ([{label}]({url}){'' if links(pr_url, f'{q} {url}') else beside}) default: {field['default']} undo: {field['undo']} "
-             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind} est: 2 min (agent guess)\n")
+             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind} est: 2 min (agent guess) evidence: [{label}]({url})\n")
     i = new_id()
     work_item("create", "--id", i, "--owner", "human-ruling", "--repo", f"{owner}/{name}",
               "--brief", "-", q[:70], stdin=brief)

@@ -93,7 +93,8 @@
 # The same three name on stderr, and only name, what a request (owner
 # human-ruling or human-click) lacks: a link, its time estimate (`est: <n>
 # min|h`, as the Backlog page reads it) and, on a decision card, default,
-# undo, until (in the brief, or logged), risk and judgment (skills/card-write).
+# undo, until (in the brief, or logged), risk, evidence and judgment
+# (skills/card-write).
 # Python 3 stdlib only.
 import contextlib
 import os
@@ -848,7 +849,7 @@ def check_wording(it, before, after):
 
 # The page's reading of an estimate (lib/backlog.py): a number and a unit.
 ESTIMATE = re.compile(r"(?<!\S)\*{0,2}(?i:est)\*{0,2}:\*{0,2}\s+~?\s*[0-9]+(\.[0-9]+)?\s*(min|h|hr|hours?)\b")
-RULING_FIELDS = ("default", "undo", "until", "risk", "judgment")
+RULING_FIELDS = ("default", "undo", "until", "risk", "evidence", "judgment")
 TENTATIVE_FIELDS = ("until", "settle", "repos", "judgment")  # skills/card-write/tentative-adr.md
 
 

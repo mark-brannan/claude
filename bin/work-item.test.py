@@ -864,7 +864,7 @@ class ChildLeaseTest(unittest.TestCase):
 class FieldsTest(unittest.TestCase):
     """What a request lacks is named after the write, and never refuses it."""
     ID = "1700000950077c62eb"
-    FULL = f"Which? {LINK} default: a undo: b until: 2027-01-01 risk: c judgment: risk est: 2 min"
+    FULL = f"Which? {LINK} default: a undo: b until: 2027-01-01 risk: c evidence: e judgment: risk est: 2 min"
 
     def setUp(self):
         t = tempfile.TemporaryDirectory()
@@ -888,7 +888,7 @@ class FieldsTest(unittest.TestCase):
         self.assertNotIn("lacks", self.said(self.FULL))
 
     def test_a_bare_decision_card_lacks_all_but_the_link(self):
-        self.assertIn("lacks default:, undo:, until:, risk:, judgment:, est: <n> min|h (", self.said(f"Which? {LINK}"))
+        self.assertIn("lacks default:, undo:, until:, risk:, evidence:, judgment:, est: <n> min|h (", self.said(f"Which? {LINK}"))
 
     def test_a_click_card_needs_only_an_estimate_with_a_unit(self):
         self.assertIn("lacks est: <n> min|h (", self.said(f"Click it {LINK} why you: learn est: 18", "human-click"))
@@ -914,7 +914,7 @@ class WordingTest(unittest.TestCase):
     """The report on a request's wording: printed after the item is written,
     and never a reason the item is not. Vale is a stub that matches one word."""
     ID = "1700000900077c62eb"
-    ASKED = f"{LINK} default: a undo: b until: c risk: d judgment: risk est: 1 min"
+    ASKED = f"{LINK} default: a undo: b until: c risk: d evidence: e judgment: risk est: 1 min"
     STUB = """#!/usr/bin/env python3
 import json, sys
 text = sys.stdin.read()
