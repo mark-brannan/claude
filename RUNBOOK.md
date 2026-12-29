@@ -346,7 +346,7 @@ own home: edit `lib-metrics-fmt.jq` for the row, `metrics_format.py` and
 
 | File | What it owns |
 | -- | -- |
-| `session-metrics.jq` | the measurement — tokens, turns, decisions, time |
+| `session_metrics.py` | the measurement — tokens, turns, decisions, time |
 | `metrics-live.py` | writes the cache; prints the event block, up to four lines (`block()` sets their order) |
 | `statusline-metrics.py` | prints the one-line statusline row |
 | `lib-metrics-fmt.jq` | **the statusline row**: its fields and their order |
@@ -362,7 +362,7 @@ after a session with two or more prompts.
 
 A decision is tagged `junk` in the session record when a non-retracted human
 friction record lands within 30 transcript entries after it
-(`session-metrics.jq`; self-reports do not count). `metrics-rollup.py` reports
+(`session_metrics.py`; self-reports do not count). `metrics-rollup.py` reports
 `totals.junk`, `totals.junk_rate` and `totals.junk_by_day` (by session start
 date). Test: `python3 hooks/metrics-junk.test.py`.
 

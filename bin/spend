@@ -3,7 +3,7 @@
 #
 # Joins two things the hooks already record:
 #   metrics/sessions/**/<id>.json   one per session: cost_usd (sub-agents
-#                                   included since hooks/session-metrics.jq
+#                                   included since hooks/session_metrics.py
 #                                   prices them), tokens, branch, repo, commits
 #   commits.jsonl                   every commit by session id and branch
 #   metrics/headless-runs/*.jsonl   one per headless claude run with no transcript (the

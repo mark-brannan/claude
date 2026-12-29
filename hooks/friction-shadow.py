@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Label each prompt the user typed for friction with Haiku, beside the regex
-in session-metrics.jq and never in place of it. No readout or nag reads this.
+in session_metrics.py and never in place of it. No readout or nag reads this.
 
   friction-shadow.py --session ID --transcript FILE   label what has no label yet
   friction-shadow.py --report [DAYS]                  regex against shadow, 7 days by default
@@ -58,7 +58,7 @@ CAP = 5    # model calls in one run
 TRIES = 3  # calls one prompt may cost before it is left unlabelled
 PROMPT_CHARS, PRIOR_CHARS, NEXT_CHARS, EXCERPT_CHARS = 4000, 1500, 400, 300
 
-# What is not the user typing. The first line is session-metrics.jq's
+# What is not the user typing. The first line is session_metrics.py's
 # user_prompt, the second its automated_re, the third what only a user record
 # (never an enqueue) can hold.
 MACHINE = re.compile(
@@ -158,7 +158,7 @@ def was_declined(rec):
 def prompts(path):
     """Every prompt the human typed in the transcript, in order, each with what
     it is judged by. turn_index is its enqueue's place among the records, the
-    number session-metrics.jq keys a friction event by; None without an enqueue."""
+    number session_metrics.py keys a friction event by; None without an enqueue."""
     found, said, enqueued, marks = [], [], [], []
     i = -1
     with open(path, encoding="utf-8", errors="replace") as fh:

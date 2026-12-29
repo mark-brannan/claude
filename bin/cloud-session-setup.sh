@@ -153,7 +153,7 @@ lib/wording.py
 bin/view-server
 hooks/curia-roll.py
 hooks/curia_words.py
-hooks/session-metrics.jq
+hooks/session_metrics.py
 hooks/lib-metrics-fmt.jq
 hooks/lib-metrics-test-harness.sh
 hooks/session-start-continuity.py

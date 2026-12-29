@@ -26,8 +26,8 @@ normal here, and per-session paths mean two of them never touch the same
 file and so never conflict on push.
 
 A port of stop-continuity.sh (dotfiles#517), byte for byte in what it
-writes. The transcript is still read by session-metrics.jq, through jq;
-everything after that is plain Python, and the shared answers --
+writes. The transcript is read by session_metrics.py, beside this file; the
+shared answers --
 archivable, the locks, where state lives -- are lib/state.py's.
 
 Always exits 0. A metrics hook that can fail a session is worse than no
@@ -62,10 +62,8 @@ HELD_HEADING = "## Held back from the state commit"
 
 
 # ------------------------------------------------------------ jq, by hand
-# The transcript's metrics come back from jq as one JSON document; every
-# later jq step of the shell hook is done here. Numbers keep the literal
-# text jq printed (jq preserves a literal it did not compute on), so a
-# re-serialized record is jq -c's byte for byte.
+# Every jq step of the shell hook is done here. Numbers keep the literal text
+# they were read as, so a re-serialized record is jq -c's byte for byte.
 class Num:
     __slots__ = ("text",)
 
@@ -481,42 +479,30 @@ class Stop:
 
     def run(self):
         sid, cwd = self.sid, self.cwd
-        jqprog = f"{HOOK_DIR}/session-metrics.jq"
-        if not os.path.isfile(jqprog):
-            return
-
         # Working repo (the one being worked on), distinct from the state repo.
         self.work_root = git("-C", cwd, "rev-parse", "--show-toplevel")[1]
         self.work_repo = basename(self.work_root) if self.work_root else basename(cwd)
         self.work_branch = git("-C", cwd, "rev-parse", "--abbrev-ref", "HEAD")[1]
         work_root, work_repo = self.work_root, self.work_repo
 
-        # Sub-agent transcripts feed cost, tokens and the blocked count (session-metrics.jq).
+        # Sub-agent transcripts feed cost, tokens and the blocked count (session_metrics.py).
         subs = sorted(glob.glob(os.path.splitext(self.tp)[0] + "/subagents/**/agent-*.jsonl",
                                recursive=True))
-        subargs = []
-        if subs:
-            with tempfile.NamedTemporaryFile("wb", suffix=".jsonl", delete=False) as tf:
-                for f in subs:
-                    try:
-                        with open(f, "rb") as fh:
-                            tf.write(fh.read() + b"\n")
-                    except OSError:
-                        continue  # vanished or unreadable: skip that file
-            subargs = ["--slurpfile", "subs", tf.name]
-        rc, out = cap(["jq", "-s", *subargs, "--arg", "sid", sid, "--arg", "repo", work_repo,
-                       "--arg", "branch", self.work_branch, "--arg", "cwd", cwd,
-                       "--arg", "now", self.now,
-                       "--arg", "slug", f"{self.today}-{work_repo}-{sid[:8]}",
-                       "-f", jqprog, self.tp])
-        if subargs:
-            try:
-                os.unlink(subargs[2])
-            except OSError:
-                pass
-        if rc != 0 or not out:
+        try:
+            with open(self.tp, "rb") as fh:
+                main = fh.read()
+            subrecs = []
+            for f in subs:
+                try:
+                    with open(f, "rb") as fh:
+                        subrecs.append(fh.read() + b"\n")
+                except OSError:
+                    continue  # vanished or unreadable: skip that file
+            out = session_metrics.derive(main, b"".join(subrecs), sid=sid, repo=work_repo, branch=self.work_branch,
+                                         cwd=cwd, now=self.now, slug=f"{self.today}-{work_repo}-{sid[:8]}")
+        except (OSError, session_metrics.Unreadable):
             return
-        self.metrics = metrics = parse(out)
+        self.metrics = metrics = parse(session_metrics.dumps(out))
 
         self.SD = SD = state.state_dir()
         LIVE = f"{SD}/metrics/live"
@@ -1959,8 +1945,6 @@ def _bye(signum, frame):
 
 
 def main():
-    if shutil.which("jq") is None:
-        return
     try:
         ev = parse(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
     except ValueError:
@@ -1994,6 +1978,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGINT, _bye)
     try:
         import gitrun
+        import session_metrics
         import state
         import when
         from redaction import Unavailable, redact
