@@ -1877,3 +1877,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261228t001133z
 - The recheck has its own agent, handed only the child's id Three failed rechecks end the child not started, with no outcome logged Workers log hold=yes or hold=no with their note Undo: revert the PR, or restore the one-agent recheck wording ([#811](https://github.com/mark-brannan/claude/pull/811))
+
+### 20261229t010206z
+- merge bake: a hook error's stage counts by its first word, so skip-file PATH is one kind merge bake: a state-push run that could not reach origin is not a failed run merge bake: two failed runs in a row fail it; the memo's any-failure-in-the-first-hour rule is left out merge bake: five days without 1,500 calls reads thin evidence, as OK Undo: revert the PR ([#820](https://github.com/mark-brannan/claude/pull/820))
