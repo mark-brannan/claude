@@ -322,40 +322,60 @@ def bake_sessions(sd, opened, home):
         if not isinstance(s, dict) or str(s.get("started_at") or "") < since \
                 or not (str(s.get("cwd") or "") + "/").startswith(home + "/"):
             continue
-        refused = s.get("blocked") or {}
-        out.append((str(s.get("ended_at") or s["started_at"]), s.get("tool_calls") or 0, s.get("user_turns") or 0,
-                    sum(refused.get(k) or 0 for k in ("rule", "classifier", "user")),
-                    (s.get("friction") or {}).get("total") or 0))
+        try:
+            refused, friction = s.get("blocked") or {}, s.get("friction") or {}
+            out.append((when_.stamp(when_.epoch(s.get("ended_at") or s["started_at"])), int(s.get("tool_calls") or 0),
+                        int(s.get("user_turns") or 0), sum(int(refused.get(k) or 0) for k in ("rule", "classifier", "user")),
+                        int(friction.get("total") or 0)))
+        except (AttributeError, TypeError, ValueError):
+            continue  # a malformed record is one session uncounted
     return sorted(out)
 
 
-def bake_row(sha, opened, now, errors, runs, sessions):
-    """What broke between the clone's move at opened and the bake's close. FAIL is a tooling signal,
-    a new or bursting swallowed error or two failed job runs in a row; WARN is a note on the day."""
-    close, calls = opened + BAKE_CAP, 0
+def bake_close(opened, sessions):
+    """When the bake ends: a day and BAKE_CALLS calls after opened, whichever is later, or the cap."""
+    calls = 0
     for ended, n, *_ in sessions:
         calls += n
         if calls >= BAKE_CALLS:
-            close = min(close, max(opened + BAKE_MIN, when_.epoch(ended)))
-            break
-    start, end = when_.stamp(opened), when_.stamp(min(now, close))
+            return min(opened + BAKE_CAP, max(opened + BAKE_MIN, when_.epoch(ended)))
+    return opened + BAKE_CAP
+
+
+def bake_failures(opened, start, end, errors, runs):
+    """The tooling signals: a new kind of swallowed error, a burst, two failed job runs in a row."""
+    errors = [r for r in errors if isinstance(r.get("ts"), str)]
     mine = [r for r in errors if start <= r["ts"] <= end]
     lookback = when_.stamp(opened - BAKE_LOOKBACK)
     before = {error_kind(r) for r in errors if lookback <= r["ts"] < start}
-    hard = ["new swallowed error in %s, stage %s" % k for k in sorted({error_kind(r) for r in mine} - before)]
+    out = ["new swallowed error in %s, stage %s" % k for k in sorted({error_kind(r) for r in mine} - before)]
     if len(mine) >= BAKE_BURST:
-        hard.append("%d swallowed errors" % len(mine))
+        out.append("%d swallowed errors" % len(mine))
     for job, rs in runs.items():
         bad = [failed for ts, failed in rs if start <= ts <= end]
         if any(a and b for a, b in zip(bad, bad[1:])):
-            hard.append("%s failed two runs in a row" % job)
+            out.append("%s failed two runs in a row" % job)
+    return out
+
+
+def bake_notes(calls, turns, refused, friction):
+    """How the days went, which is not only the merge's doing."""
+    out = []
+    if calls >= BAKE_CALLS and 100 * refused > REFUSED_PER_100_CALLS * calls:
+        out.append("note: %.1f refused per 100 calls, over %s" % (100 * refused / calls, REFUSED_PER_100_CALLS))
+    if turns >= FRICTION_MIN_TURNS and 100 * friction > FRICTION_PER_100_TURNS * turns:
+        out.append("note: %.1f friction per 100 turns, over %s" % (100 * friction / turns, FRICTION_PER_100_TURNS))
+    return out
+
+
+def bake_row(sha, opened, now, errors, runs, sessions):
+    """What broke between the clone's move at opened and the bake's close: FAIL on a tooling
+    signal, WARN on a note."""
+    close = bake_close(opened, sessions)
+    start, end = when_.stamp(opened), when_.stamp(min(now, close))
     day = [s for s in sessions if s[0] <= end]
     calls, turns, refused, friction = (sum(s[i] for s in day) for i in (1, 2, 3, 4))
-    notes = []
-    if calls >= BAKE_CALLS and 100 * refused > REFUSED_PER_100_CALLS * calls:
-        notes.append("note: %.1f refused per 100 calls, over %s" % (100 * refused / calls, REFUSED_PER_100_CALLS))
-    if turns >= FRICTION_MIN_TURNS and 100 * friction > FRICTION_PER_100_TURNS * turns:
-        notes.append("note: %.1f friction per 100 turns, over %s" % (100 * friction / turns, FRICTION_PER_100_TURNS))
+    hard, notes = bake_failures(opened, start, end, errors, runs), bake_notes(calls, turns, refused, friction)
     if now < close:
         where = "%s live %s, %d of %d calls" % (sha, when_.age(max(0, now - opened)), calls, BAKE_CALLS)
     else:
@@ -365,12 +385,17 @@ def bake_row(sha, opened, now, errors, runs, sessions):
 
 
 def merge_bake_row(sd, now):
-    move = bake_opened()
-    if move is None:
-        return (WARN, "no reflog in %s, so no telling when it last moved" % LIVE)
-    home = os.path.expanduser("~")
-    return bake_row(*move, now, hooktrace.recent(sd, now - move[1] + BAKE_LOOKBACK, now),
-                    bake_runs(home), bake_sessions(sd, move[1], home))
+    """bake_row on this machine's records. dotfiles-sync undoes a pull when this tool exits 1, a
+    traceback included, so a record this cannot read is a WARN."""
+    try:
+        move = bake_opened()
+        if move is None:
+            return (WARN, "no reflog in %s, so no telling when it last moved" % LIVE)
+        home = os.path.expanduser("~")
+        return bake_row(*move, now, hooktrace.recent(sd, now - move[1] + BAKE_LOOKBACK, now),
+                        bake_runs(home), bake_sessions(sd, move[1], home))
+    except Exception as e:  # noqa: BLE001 -- one row's failure is that row, not the table's
+        return (WARN, "could not read the bake: %s: %s" % (type(e).__name__, e))
 
 
 # Orphaned interop Relays seen alive before accept4 failed: 124. /proc/<pid>/comm reads

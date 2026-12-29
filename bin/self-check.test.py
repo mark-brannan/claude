@@ -285,6 +285,17 @@ class MergeBakeTest(unittest.TestCase):
         self.assertEqual(self.row(23, [self.err(22)], sessions=early)[0], "FAIL", "enough calls, not yet a day")
         self.assertEqual(self.row(40, [self.err(35)], sessions=[self.day(36, 1500)])[0], "FAIL", "a day, calls not in yet")
 
+    def test_an_error_row_with_a_numeric_time_is_skipped(self):
+        self.assertEqual(self.row(3, [dict(self.err(1), ts=5), self.err(-5), self.err(1)])[0], "OK")
+
+    def test_a_crash_is_a_warning_never_a_failure(self):
+        # dotfiles-sync undoes a pull when self-check exits 1, which a traceback does too.
+        with mock.patch.object(sc, "bake_opened", return_value=("abc1234", OPENED)), \
+                mock.patch.object(sc, "bake_sessions", side_effect=TypeError("odd")):
+            status, value = sc.merge_bake_row("/unused", OPENED + 60)
+        self.assertEqual(status, "WARN")
+        self.assertIn("TypeError: odd", value)
+
     def test_at_five_days_without_the_calls_it_is_thin_evidence(self):
         status, value = self.row(24 * 9, [self.err(24 * 6)], sessions=[self.day(2, 100)])
         self.assertEqual(status, "OK")
@@ -326,7 +337,9 @@ class BakeInputsTest(unittest.TestCase):
             session(sd, "mine", "/home/u/repo", after, 7)
             session(sd, "earlier", "/home/u/repo", before, 100)
             session(sd, "elsewhere", "/Users/u/repo", after, 1000)
-            Path(sd, "metrics", "sessions", "ab", "torn.json").write_text("{")
+            for name, body in (("torn", "{"), ("odd", json.dumps({"cwd": "/home/u/repo", "started_at": after, "blocked": [1]})),
+                               ("words", json.dumps({"cwd": "/home/u/repo", "started_at": after, "tool_calls": "many"}))):
+                Path(sd, "metrics", "sessions", "ab", name + ".json").write_text(body)
             self.assertEqual(sc.bake_sessions(sd, OPENED, "/home/u"), [(after, 7, 2, 6, 4)])
 
 
