@@ -971,16 +971,6 @@ def locked(a, q, cfg, caps, share, resets, now):
     return NEEDS_A_HAND if r.hands else 0
 
 
-def room_by(deadline):
-    """None once the machine has room; why it has none, when that is still so at the
-    deadline (time.monotonic()). Waiting costs nothing; ending here strands the budget."""
-    while True:
-        why = memfloor.refusal()
-        if not why or time.monotonic() + ROOM_EVERY_S > deadline:
-            return why
-        time.sleep(ROOM_EVERY_S)
-
-
 def work(a, q, cfg, caps, left, run_id, names, env, r):
     """The ranking, then the entries in order while the budget, the clock and the
     machine hold. One entry going wrong is counted and the next is tried; a
@@ -1001,9 +991,9 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         if time.monotonic() > clock:
             r.hands.append(f"stopped starting entries after {caps['minutes_per_run']:g} minutes")
             break
-        why_not = room_by(clock)
+        why_not, _ = memfloor.wait(clock, ROOM_EVERY_S, record=True)
         if why_not:
-            r.hands.append(f"stopped starting entries: {why_not}")
+            r.hands.append(f"stopped starting entries, after waiting for room until the run's {caps['minutes_per_run']:g} minutes were up: {why_not}")
             break
         e.entry_text = texts[e.entry]
         e.private = private_of(e, cfg, names)

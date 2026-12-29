@@ -181,7 +181,7 @@ class PacedRunTest(unittest.TestCase):
             p = mock.patch.object(target, "load", lambda *a: self.config)
             p.start()
             self.addCleanup(p.stop)
-        for p in (mock.patch.object(pr.memfloor, "refusal", lambda *a, **k: None),
+        for p in (mock.patch.object(pr.memfloor, "check", lambda *a, **k: (None, "")),
                   mock.patch.object(pr.pq, "rank", self.fake_rank)):
             p.start()
             self.addCleanup(p.stop)
@@ -245,13 +245,15 @@ class PacedRunTest(unittest.TestCase):
     def test_a_full_machine_is_waited_for_and_the_entries_still_run(self):
         os.environ["FAKE_PLAY"] = "page,page,page"
         looks = iter(["full", "full"])
-        with mock.patch.object(pr.memfloor, "refusal", lambda *a, **k: next(looks, None)), mock.patch.object(pr, "ROOM_EVERY_S", 0.01):
+        with mock.patch.object(pr.memfloor, "check", lambda *a, **k: (next(looks, None), "")), mock.patch.object(pr, "ROOM_EVERY_S", 0.01):
             code, out = self.run_()
         self.assertEqual((code, len(self.claude_calls())), (0, 3), out)
 
-    def test_a_machine_still_full_at_the_deadline_says_why(self):
-        with mock.patch.object(pr.memfloor, "refusal", lambda *a, **k: "full"), mock.patch.object(pr, "ROOM_EVERY_S", 0.01):
-            self.assertEqual(pr.room_by(pr.time.monotonic() + 0.05), "full")
+    def test_a_machine_still_full_at_the_deadline_says_it_waited(self):
+        with mock.patch.object(pr.memfloor, "check", lambda *a, **k: ("full", "")), mock.patch.object(pr, "ROOM_EVERY_S", 1e9):
+            code, out = self.run_()
+        self.assertEqual((code, self.claude_calls()), (pr.NEEDS_A_HAND, []))
+        self.assertIn("after waiting for room until the run's 60 minutes were up: full", out)
 
     def test_a_refusal_is_kept_skipped_and_never_sent_again(self):
         os.environ["FAKE_PLAY"] = "refuse,page"
