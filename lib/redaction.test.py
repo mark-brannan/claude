@@ -131,10 +131,12 @@ class Redact(unittest.TestCase):
                      "curl -u " + '\\"' * n, "curl -u " + "\\\\\\\"" * n, "curl -u " + ":" * n, '"curl ' + '\\"' * n, '\\"curl ' + "\\\\\\\"" * n,
                      '"curl" ' * n, "curl " + "$'" * n,
                      "://" * n, "://a:" * n, "://" + ":" * n, "://a:" + "b" * n, "authorization" * n,
-                     "authorization" + " " * n, "authorization:" + "\\\"" * n, "authorization: basic" + " " * n):
+                     "authorization" + " " * n, "authorization:" + "\\\"" * n, "authorization: basic" + " " * n,
+                     "authorization: basic " + "$(" * n, "authorization: basic " + "`a" * n):
             with self.subTest(text[:24]):
                 start = time.monotonic()
-                for rx, rep in redaction.EXTRA[-4:-1]:
+                for rx, rep in [pair for pair in redaction.EXTRA
+                                if any(w in pair[0].pattern for w in ("authorization", "://", "curl"))]:
                     rx.sub(rep, text)
                 self.assertLess(time.monotonic() - start, 5)
 

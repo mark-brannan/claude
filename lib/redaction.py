@@ -69,7 +69,7 @@ EXTRA = (
     (re.compile(r"(?i)(?P<k>(api|access|auth|oauth|bearer|client|secret|private|refresh|session)[_-]?(key|token|secret)"
                 r"|_authtoken|passwo?r?d|passphrase|credential)(?P<s>\s*[:=]\s*)[^\s'\"]{6,}"), r"\g<k>\g<s>[redacted]"),
     (re.compile(r"(?i)\b(?P<b>bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\g<b> [redacted]"),
-    (re.compile(r"""(?i)(?P<k>\bauthorization[\\"']*\s*[:=][\s\\"']*(?:basic|bearer|token)\s+)(?:\$\([^)]*\)|`[^`]*`|[^\s"'\\])+"""), r"\g<k>[redacted]"),
+    (re.compile(r"""(?i)(?P<k>\bauthorization[\\"']*\s*[:=][\s\\"']*(?:basic|bearer|token)\s+)(?:\$\([^)]{0,500}\)|`[^`]*`|[^\s"'\\])+"""), r"\g<k>[redacted]"),
     (re.compile(r"""://[^\s/?#"'<>\\:]*:[^\s/?#"'<>\\]*@"""), "://[redacted]@"),
     (CURL, curl_user),
     (re.compile(r"(?:\b|(?<=\\[nrt]))sk-[A-Za-z0-9_-]{20,}"), "[redacted]"),
