@@ -162,7 +162,9 @@ class PrBody(unittest.TestCase):
 
     def test_a_first_line_that_asks_passes(self):
         for first in ("It needs a yes to the wording.", "This waits for a yes on the picture.",
-                      "Your call: two options.", "<!-- bot -->\nNothing is needed."):
+                      "Your call: two options.", "<!-- bot -->\nNothing is needed.",
+                      "Unknown: its storm thresholds were never checked.",
+                      "**Rule:** the standing orders now drop nits, for agents."):
             with self.subTest(first):
                 self.assertNotIn("FirstLineSilent", self.rules(first))
 

@@ -2,10 +2,9 @@
 text an agent wrote for the user, and log what they matched. A report only:
 no function here refuses a write or raises for a failure of Vale.
 
-A PR body gets pr_body() instead, which reads its shape and runs no Vale: over
-50 merged bodies on 2026-12-28 the Vale rules matched 90 times on 37 of them,
-and none of the review findings on those PRs' bodies was of their kind.
-hooks/pr-head-line.py prints its report; its rows have `kind` "pr".
+A PR body gets pr_body() instead, which reads its shape and runs no Vale (why:
+the `cnl` curia, question 15). hooks/pr-head-line.py prints its report; its
+rows have `kind` "pr".
 
 Imported, never run directly; stdlib only. Vale is the pinned binary that
 bin/vale-install puts on ~/.local/bin. A rule in config.json is Vale's own
@@ -46,9 +45,11 @@ SHOWN = 8  # words of a long sentence that a report quotes
 # pr_body()'s reading of a PR body. Quoted text is no part of its shape.
 QUOTED = re.compile(r"^[ \t]*(```+|~~~+).*?^[ \t]*\1[`~]*[ \t]*$|`[^`\n]+`|<!--.*?-->", re.M | re.S)
 PENCIL = re.compile(r"^##+ Pencil\b", re.M)
-# Words of a first line that says whether the user is needed. Loose on purpose:
-# a miss costs less than a report that is wrong.
-ASKS = re.compile(r"\b(nothing|need(s|ed)?|you|your|a yes|waits? (for|on)|label)\b", re.I)
+# A first line that says whether the user is needed: it opens with a reason a PR
+# waits (rules/code.md, PR ownership), or holds one of these words. Loose on
+# purpose: a miss costs less than a report that is wrong.
+ASKS = re.compile(r"^\W*(Serious|Hidden|Surprising|Drifted|Unknown|People|Rule):"
+                  r"|\b(nothing|need(s|ed)?|you|your|a yes|waits? (for|on)|label)\b", re.I)
 PR_RULES = {
     "FirstLineSilent": "the first line does not say what is needed from the user, or that nothing is",
     "NoPencilList": "no `## Pencil:` list; write `## Pencil: none` if you took no default",
