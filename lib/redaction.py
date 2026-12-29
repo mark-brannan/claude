@@ -38,15 +38,41 @@ SKIP = ("curl-auth-header", "curl-auth-user")
 # Their groups hold a fragment, not the secret, so the whole match goes.
 WHOLE = ("jwt-base64", "microsoft-teams-webhook")
 
+# A curl command to the end of its line, continued lines and quoted line breaks
+# included, then each user option in it with the shell word it takes. The command
+# is found once and the options read inside it, and nothing follows either
+# pattern's last part to make it back up: that keeps both linear. A quote opens a
+# string wherever it stands, and JSON's \" is one too, so where the quoting is
+# unclear more goes, never less. Only a quote known to close a string that opened
+# right before curl ends a word.
+_JSON = r"""\\"(?:\\\\\\"|\\\\(?!\\")|\\[^"\\]|[^\\"])*"""
+CURL = re.compile(r"""(?:\\?["'])?\bcurl\b(?:\\\r\n|\\.|\$'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|'[^']*'|[^\n])*""", re.S)
+CURL_QUOTED = re.compile(rf"""(?P<cmd>{_JSON}(?=\\")|"(?:\\.|[^"\\])*(?=")|'[^']*(?='))\\?["'](?=[\s,;)\]}}&|]|$)""", re.S)
+CURL_USER = re.compile(r"""(?P<k>(?<![\w-])(?:-[0-9A-TV-Za-tv-z#:]*[uU]|--(?:proxy-)?user)(?:["'],|\\\r?\n|[\s=])*)"""
+                       r"""(?!-|\\?["']?\+%)"""  # not another option, nor a date's +%H:%M
+                       rf"""(?P<v>(?:{_JSON}(?:\\")?|\$'(?:\\.|[^'\\])*'?|"(?:\\.|[^"\\])*"?|'[^']*'?|\\.|[^\s"'\\])+)""", re.S)
+
+
+def curl_user(m):
+    """A curl command without its user:password; a user name alone stays."""
+    quoted = CURL_QUOTED.match(m[0])
+    end = quoted.end("cmd") if quoted else 0
+    return "".join(CURL_USER.sub(lambda u: u["k"] + "[redacted]" if ":" in u["v"] else u[0], part)
+                   for part in (m[0][:end], m[0][end:]))
+
+
 # What gitleaks passes over and a chat holds: a key block cut off before its
-# end, a password too short or plain for its entropy test, a bearer header
-# outside a curl command, and the sk- tokens it has no rule for, Claude's own
-# OAuth token among them.
+# end, a password too short or plain for its entropy test, an Authorization
+# header outside a curl command, a user and password in a URL or given to curl,
+# and the sk- tokens it has no rule for, Claude's own OAuth token among them.
 EXTRA = (
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(-----END [A-Z ]*PRIVATE KEY-----|$)", re.S), "[redacted]"),
     (re.compile(r"(?i)(?P<k>(api|access|auth|oauth|bearer|client|secret|private|refresh|session)[_-]?(key|token|secret)"
                 r"|_authtoken|passwo?r?d|passphrase|credential)(?P<s>\s*[:=]\s*)[^\s'\"]{6,}"), r"\g<k>\g<s>[redacted]"),
     (re.compile(r"(?i)\b(?P<b>bearer)\s+[A-Za-z0-9._~+/=-]{16,}"), r"\g<b> [redacted]"),
+    (re.compile(r"""(?i)(?P<k>\bauthorization[\\"']*\s*[:=][\s\\"']*(?:basic|bearer|token)\s+)(?:\$\([^)]{0,500}\)|`[^`]*`|[^\s"'\\])+"""), r"\g<k>[redacted]"),
+    (re.compile(r"""://[^\s/?#"'<>\\:]*:[^\s/?#"'<>\\]*@"""), "://[redacted]@"),
+    (CURL, curl_user),
     (re.compile(r"(?:\b|(?<=\\[nrt]))sk-[A-Za-z0-9_-]{20,}"), "[redacted]"),
 )
 
