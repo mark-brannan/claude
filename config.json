@@ -22,8 +22,9 @@
     "enabled": true
   },
   "wording": {
-    "source": "lib/wording.py runs these; pencil, a trial that is measured and adjusted. The rules are those whose samples were true in a trial of 25 Vale rules on 2026-12-24. requests false turns off the check bin/work-item makes on a brief owned human-ruling. In a rule, vale is Vale's own definition (https://docs.vale.sh/checks), why and rewrite are what a report prints, and \"on\": false leaves the rule out",
+    "source": "lib/wording.py runs these; pencil, a trial that is measured and adjusted. The rules are those whose samples were true in a trial of 25 Vale rules on 2026-12-24. requests false turns off the check bin/work-item makes on a brief owned human-ruling; pr_bodies false turns off the report hooks/pr-head-line.py makes on a PR body, which runs no Vale rule. In a rule, vale is Vale's own definition (https://docs.vale.sh/checks), why and rewrite are what a report prints, and \"on\": false leaves the rule out",
     "requests": true,
+    "pr_bodies": true,
     "timeout_seconds": 5,
     "rules": {
       "ThisFollowedByVerb": {

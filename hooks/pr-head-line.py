@@ -24,7 +24,15 @@ when that is not the one read, it is written back with its Head: line set.
 Cost: one read per pushed branch, one write when the line was stale, one more
 when an edit came in between.
 
-Prints nothing. Fails open: any error, a failing `gh` included, exits 0 and is
+It also reports on the body it holds (lib/wording.py, pr_body()): after a
+push, and after a `gh pr create` or a `gh pr edit` that sets the body, what a
+script can see missing from it is added to the session's context. A report
+only: nothing is refused. Only PRs in the repos of the state repo's owner,
+whose PR rules these are; `wording.pr_bodies: false` in config.json turns it
+off. One row a check in the state dir's metrics/wording/. Cost: nothing more
+after a push, one read after a create or an edit.
+
+Prints nothing else. Fails open: any error, a failing `gh` included, exits 0 and is
 traced (lib/hooktrace.py); a branch with no PR, or a repo not on GitHub, is not
 an error.
 """
@@ -41,6 +49,8 @@ import lib_state  # noqa: E402  (puts lib/ on sys.path; reads the event)
 
 PUSH = re.compile(r"\bgit\b.*\bpush\b")  # per line: `.` does not cross a newline
 HEAD_LINE = re.compile(r"^Head: [0-9a-f]{7,40}(?=[ \t\r]*$)", re.M)  # `\r`: GitHub's web editor saves CRLF
+PR_WRITE = re.compile(r"\bpr\s+(create|edit)\b")
+BODY_FLAG = re.compile(r"(--body(-file)?($|=)|-[bF])")
 MCP_PUSH = re.compile(r"mcp__.*__(push_files|create_or_update_file|delete_file)")
 NO_PR = re.compile(r"no pull requests found|no git remotes found|none of the git remotes")
 REDIRECT = re.compile(r"\d*[<>]")
@@ -108,26 +118,74 @@ def write(pr_id, body, cwd):
     return ([n["diff"] for n in pr["userContentEdits"]["nodes"]] + [None, None])[:2]
 
 
-def set_head(br, cwd, *repo):
-    """Bring the Head: line of br's open PR up to date; repo is `-R owner/name` or nothing."""
-    r = gh("pr", "view", br, *repo, "--json", "id,number,state,body,headRefOid", cwd=cwd)
+def view(br, cwd, *repo):
+    """br's PR as GitHub holds it (br: a branch, number or URL; "" the checkout's), or None."""
+    r = gh("pr", "view", *([br] if br else []), *repo, "--json", "id,number,state,body,headRefOid,url", cwd=cwd)
     if r.returncode:
         if NO_PR.search(r.stderr):
-            return
+            return None
         raise RuntimeError(f"gh pr view {br}: {r.stderr.strip()}")
-    pr = json.loads(r.stdout)
-    if pr.get("state") != "OPEN" or not pr.get("headRefOid"):
+    return json.loads(r.stdout)
+
+
+def bodies_written(cmd, cwd, resp):
+    """(directory, PR, `-R` args) for each `gh pr create` and each `gh pr edit`
+    with a body in the command; PR is what view() takes."""
+    shell = importlib.import_module("log-gh-writes")
+    found, here = [], cwd
+    for toks in shell.segments(cmd):
+        if toks[0] == "cd":
+            here = shell.chdir(here, toks[1:])
+            continue
+        cut = next((i for i, t in enumerate(toks) if REDIRECT.match(t)), len(toks))
+        hit = shell.classify(toks[:cut])
+        if not hit:
+            continue
+        verb, target, repo, _ = hit
+        if verb == "pr create":
+            target = shell.printed_url_target(resp)
+            if not target:
+                continue
+        elif verb != "pr edit" or not any(BODY_FLAG.match(t) for t in toks[:cut]):
+            continue
+        found.append((shell.workdir(here, []) or cwd, target, ["-R", repo] if repo else []))
+    return found
+
+
+def check_body(pr, sid, said):
+    """Add to `said` what pr_body() finds missing from an open PR of the owner's."""
+    import config
+    import wording
+    url = pr.get("url") or ""
+    owner = config.get("state_repo.github").split("/")[0]
+    if pr.get("state") != "OPEN" or not config.get("wording.pr_bodies") \
+            or not url.startswith(f"https://github.com/{owner}/"):
         return
+    sd = lib_state.state_dir()
+    body = pr.get("body") or ""
+    found = wording.pr_body_and_log(sd, sid, url, body) if sd else wording.pr_body(body)
+    if found:
+        said[url] = f"PR body check, a report only, nothing is blocked. {url}:\n" \
+            + "\n".join(f"  {ln}" for ln in wording.pr_report(found))
+
+
+def set_head(br, cwd, *repo):
+    """Bring the Head: line of br's open PR up to date; repo is `-R owner/name` or
+    nothing. Return the PR as read, or None."""
+    pr = view(br, cwd, *repo)
+    if not pr or pr.get("state") != "OPEN" or not pr.get("headRefOid"):
+        return pr
     seen = pr.get("body") or ""
     new = with_head(seen, pr["headRefOid"])
     if new == seen:
-        return
+        return pr
     now, replaced = write(pr["id"], new, cwd)
     if replaced not in (None, seen):  # someone edited the body since the read: put theirs back, with the line
         _, again = write(pr["id"], with_head(replaced, pr["headRefOid"]), cwd)
         if again not in (None, now):
             raise RuntimeError(f"PR {pr['number']}: a body edit made during the push was overwritten;"
                                " it is in the body's edit history")
+    return pr
 
 
 def main():
@@ -136,14 +194,29 @@ def main():
     cwd = str(ev.get("cwd") or "")
     if not cwd or not os.path.isdir(cwd):
         return
-    if MCP_PUSH.fullmatch(tool):
-        if all(args.get(k) for k in ("owner", "repo", "branch")):
-            set_head(args["branch"], cwd, "-R", f"{args['owner']}/{args['repo']}")
-    elif tool == "Bash":
-        cmd = str(args.get("command") or "")
-        if PUSH.search(cmd):
-            for wd, br in pushes(cmd, cwd):
-                set_head(br, wd)
+    sid, said = str(ev.get("session_id") or "unknown"), {}
+    try:
+        if MCP_PUSH.fullmatch(tool):
+            if all(args.get(k) for k in ("owner", "repo", "branch")):
+                pr = set_head(args["branch"], cwd, "-R", f"{args['owner']}/{args['repo']}")
+                if pr:
+                    check_body(pr, sid, said)
+        elif tool == "Bash":
+            cmd = str(args.get("command") or "")
+            if PUSH.search(cmd):
+                for wd, br in pushes(cmd, cwd):
+                    pr = set_head(br, wd)
+                    if pr:
+                        check_body(pr, sid, said)
+            if PR_WRITE.search(cmd):
+                for wd, target, repo in bodies_written(cmd, cwd, ev.get("tool_response")):
+                    pr = view(target, wd, *repo)
+                    if pr:
+                        check_body(pr, sid, said)
+    finally:
+        if said:
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
+                                                     "additionalContext": "\n".join(said.values())}}))
 
 
 if __name__ == "__main__":

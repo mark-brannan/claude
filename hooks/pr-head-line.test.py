@@ -26,9 +26,9 @@ open(os.path.join(d, "calls"), "a").write(os.getcwd() + " " + " ".join(a) + "\n"
 if a[:2] == ["pr", "view"]:
     if pr["fail"]:
         sys.exit(pr["fail"])
-    if a[2] != pr["branch"]:
+    if a[2] not in (pr["branch"], pr["url"], "--json"):
         sys.exit(f'no pull requests found for branch "{a[2]}"')
-    print(json.dumps({k: pr[k] for k in ("id", "number", "state", "body", "headRefOid")}))
+    print(json.dumps({k: pr[k] for k in ("id", "number", "state", "body", "headRefOid", "url")}))
 elif a == ["api", "graphql", "--input", "-"]:
     v = json.load(sys.stdin)["variables"]
     assert v["id"] == pr["id"]
@@ -68,15 +68,19 @@ class PrHeadLineTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_hook(self, body, command="git push origin feature", branch="feature", state="OPEN", cwd=None,
-                 tool="Bash", args=None, fail="", between=(), redacted=False):
+                 tool="Bash", args=None, fail="", between=(), redacted=False, owner="mark-brannan", response=None):
         (self.gh / "pr.json").write_text(json.dumps(
             {"branch": branch, "id": "PR_x", "between": between, "redacted": redacted, "number": 7, "state": state, "body": body, "headRefOid": LIVE,
-             "fail": fail}))
-        ev = {"tool_name": tool, "tool_input": args or {"command": command}, "cwd": str(cwd or self.repo)}
-        subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), text=True,
-                       env=self.env, capture_output=True, timeout=30)
+             "fail": fail, "url": f"https://github.com/{owner}/r/pull/7"}))
+        ev = {"tool_name": tool, "tool_input": args or {"command": command}, "cwd": str(cwd or self.repo),
+              "session_id": "abcd1234-0000", "tool_response": response}
+        self.out = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), text=True,
+                       env=self.env, capture_output=True, timeout=30).stdout
         w = self.gh / "written"
         return w.read_bytes().decode() if w.exists() else None
+
+    def said(self):
+        return json.loads(self.out)["hookSpecificOutput"]["additionalContext"] if self.out else ""
 
     def writes(self):
         return (self.gh / "calls").read_text().count(" api graphql ")
@@ -208,6 +212,45 @@ class PrHeadLineTest(unittest.TestCase):
                                     args={"owner": "o", "repo": "r", "branch": "other"})
                 self.assertEqual(out, "Head: c0ec689\n")
                 self.assertIn(" pr view other -R o/r ", (self.gh / "calls").read_text())
+
+    def test_a_create_reports_what_the_body_lacks(self):
+        url = "https://github.com/mark-brannan/r/pull/7"
+        self.run_hook("## Why\n\nbecause\n", command="gh pr create --title t --body-file /tmp/b.md",
+                      response={"stdout": url + "\n"})
+        self.assertIn("does not say what is needed", self.said())
+        self.assertIn("no `## Pencil:` list", self.said())
+        self.assertIn(f"pr view {url} ", (self.gh / "calls").read_text())
+        row, = [json.loads(ln) for f in (self.home / "state").rglob("metrics/wording/**/*.jsonl")
+                for ln in f.read_text().splitlines()]
+        self.assertEqual((row["kind"], row["ref"], row["after"]), ("pr", url, "## Why"))
+        self.assertEqual([m["rule"] for m in row["matches"]], ["FirstLineSilent", "NoPencilList"])
+
+    def test_a_push_reports_on_the_body_it_read(self):
+        self.run_hook("Nothing needed.\n\nHead: c0ec689\n")
+        self.assertIn("no `## Pencil:` list", self.said())
+        self.assertEqual((self.gh / "calls").read_text().count(" pr view "), 1)
+
+    def test_an_edit_reports_only_when_it_sets_the_body(self):
+        for command in ("gh pr edit --body x", "gh pr edit --body-file=/tmp/b.md", "gh pr edit -F /tmp/b.md"):
+            with self.subTest(command):
+                self.run_hook("x\n", command=command)
+                self.assertIn("PR body check", self.said())
+        (self.gh / "calls").unlink()
+        self.run_hook("x\n", command="gh pr edit 7 --add-reviewer someone")
+        self.assertFalse((self.gh / "calls").exists())
+
+    def test_a_whole_body_says_nothing(self):
+        body = "Nothing needed.\n\n<details>\n\n## Pencil: none\n\nHead: c0ec689\n\n</details>\n"
+        self.run_hook(body)
+        self.assertEqual(self.out, "")
+
+    def test_another_owner_s_pr_is_not_checked(self):
+        self.run_hook("## Why\n", owner="someone-else", command="gh pr edit --body x")
+        self.assertEqual(self.out, "")
+
+    def test_a_create_that_printed_no_url_is_not_checked(self):
+        self.run_hook("## Why\n", command="gh pr create --web", response={"stdout": ""})
+        self.assertFalse((self.gh / "calls").exists())
 
     def test_the_settings_matcher_runs_the_hook_on_every_push_tool(self):
         entries = json.loads((HOOK.parent.parent / "settings.json").read_text())["hooks"]["PostToolUse"]
