@@ -44,7 +44,7 @@ GENERATED_HEAD = re.compile(r"@generated\b"
                             r"|\b(do not|don't) (hand-?)?edit\b.*\bgenerated\b"
                             r"|\bgenerated\b.*\bnot this file\b", re.I | re.S)
 RECORD = re.compile(r"(^|/)(changelog|(\w+_)?decisions)\.md$|(^|/)adr/", re.I)  # kept as written, never trimmed
-CAPS = "docs/budgets.json"  # a repo's line caps, bin/prose-budget's config
+CAPS = ("docs/budgets.json", ".prose-budgets.json")  # a repo's line caps, bin/prose-budget's CONFIG_NAMES
 ONE_LINE = 110   # characters of a list item that fit one rendered line (rules/writing.md)
 ITEM = re.compile(r"( *)(?:[-*+]|\d+[.)]) +(.*)")
 MARKUP = re.compile(r"!?\[([^\]]*)\]\([^)]*\)|[*`]")
@@ -141,7 +141,7 @@ def long_items(text):
     for i, s in enumerate(lines_of(text), 1):
         bare = s.strip()
         if fence or bare.startswith(("```", "~~~")):
-            fence = bare[:3] if not fence else None if bare.startswith(fence) else fence
+            fence = re.match(r"`{3,}|~{3,}", bare)[0] if not fence else None if bare.startswith(fence) else fence
             after_blank = False
             continue
         item = ITEM.match(s)
@@ -249,9 +249,10 @@ class Clone:
         commit's markdown files with anything to cut."""
         listed = self.git("ls-tree", "-r", "-z", "--name-only", commit).decode("utf-8", "replace").split("\0")
         paths = [p for p in listed if p.lower().endswith(".md") and "\n" not in p and not RECORD.search(p)]
-        texts = self.read([f"{commit}:{p}" for p in paths + [CAPS] * (CAPS in listed)])
+        caps_at = next((c for c in CAPS if c in listed), None)
+        texts = self.read([f"{commit}:{p}" for p in paths + [caps_at] * bool(caps_at)])
         try:
-            caps = json.loads(texts.get(f"{commit}:{CAPS}", "{}")).get("lines", {})
+            caps = json.loads(texts.get(f"{commit}:{caps_at}", "{}")).get("lines", {})
         except (ValueError, AttributeError):
             caps = {}
         out = []
