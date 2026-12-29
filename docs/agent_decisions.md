@@ -1895,3 +1895,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t012004z
 - Backlog page: a dead card that alone links a live issue leaves the page, over the review's ask to keep it Undo: revert the merge commit's change to _fold ([#821](https://github.com/mark-brannan/claude/pull/821#discussion_r5080658106)) ([#821](https://github.com/mark-brannan/claude/pull/821))
+
+### 20261229t015537z
+- prose-budget's two new length checks are advisory, not red in CI a list the change wrote whole gets no shortest-neighbour advisory the new checks reuse voice.targets; no new config key Undo: SHAPE_IS_RED = True in bin/prose-budget ([#828](https://github.com/mark-brannan/claude/pull/828))
