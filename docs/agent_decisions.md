@@ -1898,3 +1898,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t015537z
 - prose-budget's two new length checks are advisory, not red in CI a list the change wrote whole gets no shortest-neighbour advisory the new checks reuse voice.targets; no new config key Undo: SHAPE_IS_RED = True in bin/prose-budget ([#828](https://github.com/mark-brannan/claude/pull/828))
+
+### 20261229t021407z
+- pause, then ask passes print-layer-50; @draft comes off since merging confirms it; spend-loop counts as the fourth harm-reduction case Undo: restore the old label lines and @draft ([#830](https://github.com/mark-brannan/claude/pull/830))
