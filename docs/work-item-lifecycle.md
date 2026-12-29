@@ -47,7 +47,7 @@ The id's shape, sources and open questions: [work-item-id.md](work-item-id.md).
 | Rule | Code |
 | -- | -- |
 | Six statuses: open, ready, claimed, blocked, done, closed. One second attribute, the owner: human-ruling, human-click or agent. An item is created open, always | `work-item create` writes `status=open` |
-| Transitions: open → ready; any status → claimed; claimed → blocked, ready, done; blocked → ready; done → ready; done → closed by the user's acceptance only, never on a clock; no claimed → open | `work-item log` refuses any other step |
+| Transitions: open → ready; any status → claimed; claimed → blocked, ready, done; blocked → ready; done → ready; done → closed by acceptance only, the user's always included, never on a clock; no claimed → open | `work-item log` refuses any other step |
 | Every work item is claimable, cards included: the claim extends to every home an item can have | `work-item claim` |
 | A claim is valid from any status, and never while another session holds it; the stale-claim rule is the agent's toil | `work-item claim` refuses a held item |
 | A claim lapses once the claiming session has been silent one hour since its last Stop; a new claim then takes over and logs the old session id; a resumed session re-claims. Measured over 137 session records: median 0.36 h, p90 1.07 h, none past two hours | `work-item claim`; the Stop hook writes a `stop` line on the held item |
@@ -58,7 +58,7 @@ The id's shape, sources and open questions: [work-item-id.md](work-item-id.md).
 | `closed` carries a reason, GitHub's shape and GitHub's words: `reason=completed` is done-done by acceptance, `reason=not-planned` is scope ruled out; `duplicate` and `reopened` are known too. The reason word is not validated | `work-item log` |
 | A ruling that closes a PR or cuts scope retires the cards carrying that scope in the same step: the sitting shows the cards, closes each whose whole brief is the cut scope and rewrites the brief of one that carries more; the roll stamp is the evidence; undo is closed → claimed | the agora |
 | Close, then archive, then delete, each after a window, never keeping indefinitely; the windows are the research's to propose, and keeping is the default until the research and monitoring exist | the sweep |
-| A parent goes done and holds for closed, with a lint over the whole tree at parent-done and acceptance by agent and user at done → closed. The acceptance period follows the acceptance and never stands in for it | the whole-tree sweep writes `closed`; `work-item log` refuses it from anything else |
+| A parent goes done and holds for closed, with a lint over the whole tree at parent-done and acceptance by agent and user at done → closed. The acceptance period follows the acceptance and never stands in for it; `closed` is written when the period ends | the whole-tree sweep writes `closed`; `work-item log` refuses it from anything else |
 
 Open: what counts as acceptance, the acceptance period and the sweep's
 mechanics.
