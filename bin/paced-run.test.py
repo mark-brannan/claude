@@ -242,6 +242,17 @@ class PacedRunTest(unittest.TestCase):
         self.assertEqual(len(list((self.root / "notes").glob("*-notes*.md"))), 2)  # two pages, neither over the other
         self.assertEqual([r["event"] for r in self.ledger()], ["start", "spent", "spent", "spent", "end"])
 
+    def test_a_full_machine_is_waited_for_and_the_entries_still_run(self):
+        os.environ["FAKE_PLAY"] = "page,page,page"
+        looks = iter(["full", "full"])
+        with mock.patch.object(pr.memfloor, "refusal", lambda *a, **k: next(looks, None)), mock.patch.object(pr, "ROOM_EVERY_S", 0.01):
+            code, out = self.run_()
+        self.assertEqual((code, len(self.claude_calls())), (0, 3), out)
+
+    def test_a_machine_still_full_at_the_deadline_says_why(self):
+        with mock.patch.object(pr.memfloor, "refusal", lambda *a, **k: "full"), mock.patch.object(pr, "ROOM_EVERY_S", 0.01):
+            self.assertEqual(pr.room_by(pr.time.monotonic() + 0.05), "full")
+
     def test_a_refusal_is_kept_skipped_and_never_sent_again(self):
         os.environ["FAKE_PLAY"] = "refuse,page"
         code, out = self.run_()

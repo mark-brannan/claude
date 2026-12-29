@@ -39,8 +39,8 @@
 #      price and no proposed run, at usd_per_entry, the most a session may spend
 #   3. gives each one headless session with tools (prompt: lib/paced_run.md) in
 #      this tool's own worktree of the clone, capped at usd_per_entry and what
-#      is left, and stops starting them after minutes_per_run, when the
-#      machine has no room (lib/memfloor.py), or after a session that exited
+#      is left, and stops starting them after minutes_per_run (a machine with no
+#      room, lib/memfloor.py, is waited for until then), or after a session that exited
 #      by itself before its first event, whose stderr its line quotes, since
 #      what stopped it (a login, a flag, a limit) would stop the next one too.
 #      A session cannot publish: it
@@ -140,6 +140,7 @@ KINDS = ("breadth", "depth", "unranked", "rank")
 CAPS = ("usd_per_run", "usd_per_day", "usd_per_entry", "every_hours", "minutes_per_run", "seconds_per_entry",
         "seconds_per_check")
 NEEDS_A_HAND = 10
+ROOM_EVERY_S = 30  # between two looks for room on the machine
 # What opens a comment's line, dropped before a name wrapped over lines is searched for.
 COMMENT = re.compile(r"^\s*(?:<!--|/-[-!]?|--|//+!?|/\*+|\*+|#+|;+|%+)")
 # A private name of fewer letters and digits than this is found only as a word (see pattern()).
@@ -970,6 +971,16 @@ def locked(a, q, cfg, caps, share, resets, now):
     return NEEDS_A_HAND if r.hands else 0
 
 
+def room_by(deadline):
+    """None once the machine has room; why it has none, when that is still so at the
+    deadline (time.monotonic()). Waiting costs nothing; ending here strands the budget."""
+    while True:
+        why = memfloor.refusal()
+        if not why or time.monotonic() + ROOM_EVERY_S > deadline:
+            return why
+        time.sleep(ROOM_EVERY_S)
+
+
 def work(a, q, cfg, caps, left, run_id, names, env, r):
     """The ranking, then the entries in order while the budget, the clock and the
     machine hold. One entry going wrong is counted and the next is tried; a
@@ -990,7 +1001,7 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         if time.monotonic() > clock:
             r.hands.append(f"stopped starting entries after {caps['minutes_per_run']:g} minutes")
             break
-        why_not = memfloor.refusal()
+        why_not = room_by(clock)
         if why_not:
             r.hands.append(f"stopped starting entries: {why_not}")
             break
