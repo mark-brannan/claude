@@ -2731,6 +2731,7 @@ finally:
         w = self.world("live-files")
         live, card = "state/global/metrics/live/", "state/global/items/x.md"
         a1, b1, b2, log = live + "aa/a1.nag.json", live + "bb/b1.nag.json", live + "bb/b2.nag.json", "state/global/commits.jsonl"
+        both = "state/global/items/both.md"  # the union driver merges it, as it does every card
         nag = "".join(f'"k{i}": {i},\n' for i in range(20))  # alike, so git sees a rename
 
         def put(c, files):
@@ -2752,7 +2753,8 @@ finally:
             """Origin's side and the local side of one push, then what origin
             holds of want's paths; want None when the push must refuse."""
             origin, A = w.make_state(name)
-            put(A, {a1: nag, card: "brief\n1\n2\n3\n", log: '{"n":"seed"}\n'})
+            put(A, {a1: nag, card: "brief\n1\n2\n3\n", log: '{"n":"seed"}\n', both: "seed\n",
+                    ".gitattributes": f"{both} merge=union\n"})
             w.gitq(A, "push", "origin", "main")
             B = w.S / f"{name}-b"
             sh("git", "clone", "-q", "-b", "main", str(origin), str(B), env=w.base)
@@ -2799,6 +2801,11 @@ finally:
             "with-log-appends": ({a1: None, log: '{"n":"seed"}\n{"n":"a"}\n'},
                                  {a1: edit, log: '{"n":"seed"}\n{"n":"b"}\n'},
                                  {a1: None, log: '{"n":"seed"}\n{"n":"a"}\n{"n":"b"}\n'}),
+            "with-card-appends": ({a1: None, both: "seed\na\n"}, {a1: edit, both: "seed\nb\n"},
+                                  {a1: None, both: "seed\na\nb\n"}),
+            # A record edited apart on both sides merges plain, with no union driver.
+            "with-card-edits-apart": ({a1: None, card: "brief\n1\n2\n3\nA\n"}, {a1: edit, card: "brief0\n1\n2\n3\n"},
+                                      {a1: None, card: "brief0\n1\n2\n3\nA\n"}),
             "record-deleted-on-purpose": ({a1: None, card: None}, {a1: edit}, {a1: None, card: None}),
             # A record's conflict refuses, alone or beside a live file's.
             "record-edited": ({card: None}, {card: "brief\n1\n2\n3\n4\n"}, None),
