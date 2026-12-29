@@ -66,7 +66,7 @@ NAME = "arete-corpus"
 HERE = Path(__file__).resolve().parent
 VERSIONS = ("named", "redacted")
 SKILL, AREAS, ORDERS = "skills/arete-check/SKILL.md", "skills/arete-check/areas.md", "CLAUDE.md"
-FULL_ID = re.compile(r"claude-[a-z]+-\d[\w.-]*")
+FULL_ID = re.compile(r"claude-[\w.-]*\d[\w.-]*")
 # --max-turns 1 with no tools: one answer, and nothing to act with.
 FLAGS = ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1"]
 # Always the same folder: its path is in what Claude Code tells the reader, links
@@ -235,9 +235,13 @@ def perform(read, message, instructions, pin, out, lim, purse):
         print(line(read, "not read: the run's money would not cover it"), flush=True)
         return None
     ts = when.stamp()
-    brief, got = ask(instructions, message, pin["model"], pin["effort"], lim)
-    # A read that reports no cost is taken to have cost its cap.
-    purse.back(lim["usd_per_read"] - (lim["usd_per_read"] if got["total_cost_usd"] is None else got["total_cost_usd"]))
+    spent = lim["usd_per_read"]  # a read that fails, or reports no cost, is taken to have cost its cap
+    try:
+        brief, got = ask(instructions, message, pin["model"], pin["effort"], lim)
+        if got["total_cost_usd"] is not None:
+            spent = got["total_cost_usd"]
+    finally:
+        purse.back(lim["usd_per_read"] - spent)
     row = {"ts": ts, "what": NAME, **read, "pin": pin["pin"], **got}
     if brief:
         row["brief"] = sha(brief)
