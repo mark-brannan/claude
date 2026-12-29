@@ -1000,15 +1000,28 @@ the newest):
 ```
 
 One table: the live `~/.claude` clone's branch and sha against `origin/main`,
-its dirty files, this session's hook records by event and the last one, the
-metrics cache's last event, and the metrics hook run by hand on this session's
-transcript with its stderr kept. Exit 1 when any row is `FAIL`.
+its dirty files, what broke since it last pulled, this session's hook records by
+event and the last one, the metrics cache's last event, and the metrics hook run
+by hand on this session's transcript with its stderr kept. Exit 1 when any row
+is `FAIL`.
 
 - `live ~/.claude` FAIL → the clone is off `main` or behind it, so no fix has
   reached the hooks. `git -C ~/.claude reflog -10` says how it got there;
   `git -C ~/.claude checkout main && git -C ~/.claude pull --ff-only` puts it
   back.
+
+- `merge bake` FAIL → a hook or a sync job broke after the last pull; the row
+  names it. If the merge did it, go back one commit and hold there, then revert
+  the merge on `main`:
+
+  ```bash
+  bad=$(git -C ~/.claude rev-parse HEAD); good=$(git -C ~/.claude rev-parse 'HEAD@{1}')
+  echo "$bad $good" > ~/.local/state/dotfiles-sync/claude-hold
+  git -C ~/.claude reset --keep "$good"
+  ```
+
 - `metrics hook by hand` FAIL → its stderr is the bug; every wiring hides it.
+
 - `hook records` FAIL → nothing is wired; see
   [A hook didn't fire in a cloud session](#a-hook-didnt-fire-in-a-cloud-session).
 

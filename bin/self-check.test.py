@@ -93,6 +93,21 @@ class LiveCloneTest(unittest.TestCase):
         self.assertEqual(status, "WARN")
         self.assertIn("fetch failed", value)
 
+    def test_the_bake_opens_at_the_last_move_not_at_a_stash(self):
+        sh(self.origin, "git", "commit", "-q", "--allow-empty", "-m", "two")
+        sh(sc.LIVE, "git", "pull", "-q", "--ff-only")
+        opened = sc.bake_opened()
+        self.assertEqual(opened[0], sc.git("rev-parse", "HEAD")[:7])
+        env = {"GIT_COMMITTER_DATE": "@%d +0000" % (opened[1] + 9999)}
+        with mock.patch.dict(os.environ, env):
+            sh(sc.LIVE, "git", "reset", "-q", "--hard", "HEAD")
+        self.assertEqual(sc.bake_opened(), opened)
+
+    def test_no_clone_has_no_bake(self):
+        sc.LIVE = "/nonexistent"
+        self.assertIsNone(sc.bake_opened())
+        self.assertEqual(sc.merge_bake_row("/unused", 0)[0], "WARN")
+
     def test_dirty_paths_keep_their_first_letter(self):
         Path(sc.LIVE, "settings.json").write_text("{}")
         self.assertEqual(sc.dirty_row(), ("WARN", "1: settings.json"))
@@ -212,6 +227,107 @@ class HookErrorsRowTest(unittest.TestCase):
         status, value = sc.hook_errors_row("/unused", rows=[{"hook": "log-commit", "stage": "main", "error": "E: x"}])
         self.assertEqual(status, "WARN")
         self.assertIn("log-commit x1", value)
+
+
+OPENED = 1794900000
+
+
+class MergeBakeTest(unittest.TestCase):
+    def at(self, hours):
+        return sc.when_.stamp(OPENED + hours * 3600)
+
+    def err(self, hours, hook="metrics-live", stage="nag_lock"):
+        return {"ts": self.at(hours), "hook": hook, "stage": stage}
+
+    def day(self, hours, calls, turns=0, refused=0, friction=0):
+        return (self.at(hours), calls, turns, refused, friction)
+
+    def row(self, hours, errors=(), runs=None, sessions=()):
+        return sc.bake_row("abc1234", OPENED, OPENED + hours * 3600, list(errors), runs or {}, list(sessions))
+
+    def test_a_quiet_open_bake_is_ok(self):
+        self.assertEqual(self.row(3, sessions=[self.day(1, 412)]), ("OK", "abc1234 live 3h, 412 of 1500 calls"))
+
+    def test_an_error_kind_first_seen_since_the_move_fails(self):
+        status, value = self.row(3, [self.err(1, stage="hook"), self.err(-5)])
+        self.assertEqual(status, "FAIL")
+        self.assertIn("metrics-live, stage hook", value)
+
+    def test_a_kind_seen_in_the_two_weeks_before_does_not(self):
+        self.assertEqual(self.row(3, [self.err(-13 * 24), self.err(1)])[0], "OK")
+        self.assertEqual(self.row(3, [self.err(-15 * 24), self.err(1)])[0], "FAIL")
+
+    def test_another_path_in_the_stage_is_the_same_kind(self):
+        # metrics-rollup traces `skip-file PATH`, a new path nearly every time.
+        errors = [self.err(-5, "metrics-rollup", "skip-file /a.json"), self.err(1, "metrics-rollup", "skip-file /b.json")]
+        self.assertEqual(self.row(3, errors)[0], "OK")
+
+    def test_a_burst_of_a_known_kind_fails(self):
+        # The 2026-11-14 shape: the kind was two days old, a hundred rows landed.
+        old = [self.err(-48)]
+        self.assertEqual(self.row(3, old + [self.err(1)] * 9)[0], "OK")
+        self.assertEqual(self.row(3, old + [self.err(1)] * 10)[0], "FAIL")
+
+    def test_two_failed_runs_in_a_row_fail_and_one_does_not(self):
+        def runs(*failed):
+            return {"dotfiles-sync": [(self.at(i / 12), f) for i, f in enumerate(failed)]}
+        self.assertEqual(self.row(3, runs=runs(True, False, True))[0], "OK")
+        status, value = self.row(3, runs=runs(False, True, True))
+        self.assertEqual(status, "FAIL")
+        self.assertIn("dotfiles-sync", value)
+
+    def test_runs_that_failed_before_the_move_are_not_its_fault(self):
+        self.assertEqual(self.row(3, runs={"dotfiles-sync": [(self.at(-2), True), (self.at(-1), True)]})[0], "OK")
+
+    def test_it_closes_at_a_day_and_the_calls_whichever_is_later(self):
+        early = [self.day(2, 1500)]
+        self.assertEqual(self.row(30, [self.err(25)], sessions=early)[0], "OK", "after the close at a day")
+        self.assertEqual(self.row(23, [self.err(22)], sessions=early)[0], "FAIL", "enough calls, not yet a day")
+        self.assertEqual(self.row(40, [self.err(35)], sessions=[self.day(36, 1500)])[0], "FAIL", "a day, calls not in yet")
+
+    def test_at_five_days_without_the_calls_it_is_thin_evidence(self):
+        status, value = self.row(24 * 9, [self.err(24 * 6)], sessions=[self.day(2, 100)])
+        self.assertEqual(status, "OK")
+        self.assertIn("baked 5d, 100 calls: thin evidence", value)
+
+    def test_a_rough_day_is_a_note_never_a_failure(self):
+        status, value = self.row(30, sessions=[self.day(20, 1600, turns=200, refused=160, friction=60)])
+        self.assertEqual(status, "WARN")
+        self.assertIn("10.0 refused per 100 calls", value)
+        self.assertIn("30.0 friction per 100 turns", value)
+
+    def test_no_note_on_too_little_use(self):
+        self.assertEqual(self.row(30, sessions=[self.day(20, 100, turns=20, refused=50, friction=20)])[0], "OK")
+
+
+class BakeInputsTest(unittest.TestCase):
+    def test_a_timeout_failed_ten_did_not_and_an_unreachable_origin_is_the_networks(self):
+        with tempfile.TemporaryDirectory() as home:
+            d = Path(home, ".local", "state", "jobs")
+            d.mkdir(parents=True)
+            foots = ["exit 0 (1s)", "timed out after 120s (124s)", "exit 10 (1s)", "exit 1 (2s)"]
+            Path(d, "dotfiles-sync.log").write_text("".join(
+                "=== 2026-11-17T10:%02d:01Z dotfiles-sync\n--- dotfiles-sync: %s\n" % (i, f) for i, f in enumerate(foots)))
+            Path(d, "state-push.log").write_text("".join(
+                "=== 2026-11-17T10:%02d:01Z state-push\nstate repo: not pushed (%s)\n--- state-push: exit 1 (2s)\n" % (i, why)
+                for i, why in enumerate(["fetch of origin's main failed", "push refused"])))
+            runs = sc.bake_runs(home)
+        self.assertEqual([failed for _, failed in runs["dotfiles-sync"]], [False, True, False, True])
+        self.assertEqual([failed for _, failed in runs["state-push"]], [False, True])
+
+    def test_only_this_machines_sessions_started_since_count(self):
+        def session(sd, name, cwd, started, calls):
+            path = Path(sd, "metrics", "sessions", "ab", name + ".json")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"cwd": cwd, "started_at": started, "ended_at": started, "tool_calls": calls, "user_turns": 2,
+                                        "blocked": {"rule": 1, "classifier": 2, "user": 3, "guard": 90}, "friction": {"total": 4}}))
+        after, before = sc.when_.stamp(OPENED + 60), sc.when_.stamp(OPENED - 60)
+        with tempfile.TemporaryDirectory() as sd:
+            session(sd, "mine", "/home/u/repo", after, 7)
+            session(sd, "earlier", "/home/u/repo", before, 100)
+            session(sd, "elsewhere", "/Users/u/repo", after, 1000)
+            Path(sd, "metrics", "sessions", "ab", "torn.json").write_text("{")
+            self.assertEqual(sc.bake_sessions(sd, OPENED, "/home/u"), [(after, 7, 2, 6, 4)])
 
 
 class NeedsAHandRowTest(unittest.TestCase):

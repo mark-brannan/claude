@@ -5,6 +5,7 @@
 #
 # Rows: the live ~/.claude clone's branch and sha against origin/main, its
 # dirty files, the hooks that traced a swallowed error in the last day, the
+# merge bake (what broke since the clone last moved, bake_row), the
 # needs-a-hand list's count and oldest age (bin/needs-a-hand), whose gh an
 # agent runs in a session (the layer's router or a bare gh, bin/gh), the
 # memory free (RAM plus swap) and its pressure, warn under the start floor
@@ -269,6 +270,109 @@ def hook_errors_row(sd, rows=None):
     return (WARN, "%d: %s" % (len(rows), hooktrace.summary(rows)))
 
 
+# The merge bake: the clone's last move is watched until it has a day and this many tool calls
+# behind it, five days at most; the next move starts it over. The thresholds are guesses.
+BAKE_MIN, BAKE_CAP, BAKE_CALLS = 86400, 5 * 86400, 1500
+BAKE_LOOKBACK = 14 * 86400  # an error kind traced this recently before the move is not new
+BAKE_BURST = 10             # this many swallowed errors in one bake fail it, new or not
+BAKE_JOBS = ("dotfiles-sync", "state-push")
+# The two notes, each judged only on the volume its base rate was measured over.
+REFUSED_PER_100_CALLS = 8.5
+FRICTION_PER_100_TURNS, FRICTION_MIN_TURNS = 25, 150
+
+
+def bake_opened():
+    """(short sha, epoch) of the clone's last move to another commit, or None without a reflog.
+    A stash leaves entries that move nothing, so those are passed over."""
+    log = [ln.split() for ln in (git("log", "-g", "-50", "--format=%H %gd", "--date=unix", "HEAD") or "").splitlines()]
+    for i, (sha, at) in enumerate(log):
+        if i + 1 == len(log) or log[i + 1][0] != sha:
+            return sha[:7], int(at[len("HEAD@{"):-1])
+    return None
+
+
+def error_kind(row):
+    """(hook, stage) without what a stage says after its first word: `skip-file PATH` is one kind."""
+    return str(row.get("hook", "?")), (str(row.get("stage") or "?").split() or ["?"])[0]
+
+
+def bake_runs(home):
+    """{job: [(start stamp, failed)]}. Exit 10 is cron-jobs' "ran fine"; a state-push that could
+    not reach origin is the network's failure, not the merge's."""
+    out = {}
+    for job in BAKE_JOBS:
+        path = os.path.join(home, ".local", "state", "jobs", job + ".log")
+        out[job] = [(b["ts"], b["exit"] not in (0, 10) and not any("fetch of origin's main failed" in ln for ln in b["lines"]))
+                    for b in needs_a_hand.log_blocks(path, job)]
+    return out
+
+
+def bake_sessions(sd, opened, home):
+    """This machine's sessions started since opened, by when they ended:
+    [(end stamp, tool calls, user turns, refused calls, friction)]."""
+    out, since = [], when_.stamp(opened)
+    for path in glob.glob(os.path.join(sd, "metrics", "sessions", "**", "*.json"), recursive=True):
+        try:
+            if os.path.getmtime(path) < opened:
+                continue
+            with open(path, encoding="utf-8") as fh:
+                s = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(s, dict) or str(s.get("started_at") or "") < since \
+                or not (str(s.get("cwd") or "") + "/").startswith(home + "/"):
+            continue
+        refused = s.get("blocked") or {}
+        out.append((str(s.get("ended_at") or s["started_at"]), s.get("tool_calls") or 0, s.get("user_turns") or 0,
+                    sum(refused.get(k) or 0 for k in ("rule", "classifier", "user")),
+                    (s.get("friction") or {}).get("total") or 0))
+    return sorted(out)
+
+
+def bake_row(sha, opened, now, errors, runs, sessions):
+    """What broke between the clone's move at opened and the bake's close. FAIL is a tooling signal,
+    a new or bursting swallowed error or two failed job runs in a row; WARN is a note on the day."""
+    close, calls = opened + BAKE_CAP, 0
+    for ended, n, *_ in sessions:
+        calls += n
+        if calls >= BAKE_CALLS:
+            close = min(close, max(opened + BAKE_MIN, when_.epoch(ended)))
+            break
+    start, end = when_.stamp(opened), when_.stamp(min(now, close))
+    mine = [r for r in errors if start <= r["ts"] <= end]
+    lookback = when_.stamp(opened - BAKE_LOOKBACK)
+    before = {error_kind(r) for r in errors if lookback <= r["ts"] < start}
+    hard = ["new swallowed error in %s, stage %s" % k for k in sorted({error_kind(r) for r in mine} - before)]
+    if len(mine) >= BAKE_BURST:
+        hard.append("%d swallowed errors" % len(mine))
+    for job, rs in runs.items():
+        bad = [failed for ts, failed in rs if start <= ts <= end]
+        if any(a and b for a, b in zip(bad, bad[1:])):
+            hard.append("%s failed two runs in a row" % job)
+    day = [s for s in sessions if s[0] <= end]
+    calls, turns, refused, friction = (sum(s[i] for s in day) for i in (1, 2, 3, 4))
+    notes = []
+    if calls >= BAKE_CALLS and 100 * refused > REFUSED_PER_100_CALLS * calls:
+        notes.append("note: %.1f refused per 100 calls, over %s" % (100 * refused / calls, REFUSED_PER_100_CALLS))
+    if turns >= FRICTION_MIN_TURNS and 100 * friction > FRICTION_PER_100_TURNS * turns:
+        notes.append("note: %.1f friction per 100 turns, over %s" % (100 * friction / turns, FRICTION_PER_100_TURNS))
+    if now < close:
+        where = "%s live %s, %d of %d calls" % (sha, when_.age(max(0, now - opened)), calls, BAKE_CALLS)
+    else:
+        where = "%s baked %s, %d calls%s" % (sha, when_.age(close - opened), calls,
+                                             "" if calls >= BAKE_CALLS else ": thin evidence, not a pass")
+    return (FAIL if hard else WARN if notes else OK, "; ".join([where] + hard + notes))
+
+
+def merge_bake_row(sd, now):
+    move = bake_opened()
+    if move is None:
+        return (WARN, "no reflog in %s, so no telling when it last moved" % LIVE)
+    home = os.path.expanduser("~")
+    return bake_row(*move, now, hooktrace.recent(sd, now - move[1] + BAKE_LOOKBACK, now),
+                    bake_runs(home), bake_sessions(sd, move[1], home))
+
+
 # Orphaned interop Relays seen alive before accept4 failed: 124. /proc/<pid>/comm reads
 # `Relay` for most and `Relay(<pid>)` for a few under init (2026-11-12: 127 and 5), so
 # the count is a prefix match.
@@ -352,7 +456,9 @@ def main(argv):
     args = ap.parse_args(argv)
 
     rows = [("live ~/.claude", *live_row(not args.offline)), ("dirty files", *dirty_row()),
-            ("hook errors", *hook_errors_row(state_dir())), ("needs a hand", *needs_a_hand_row()), ("gh for agents", *gh_row())]
+            ("hook errors", *hook_errors_row(state_dir())),
+            ("merge bake", *merge_bake_row(state_dir(), datetime.now(timezone.utc).timestamp())),
+            ("needs a hand", *needs_a_hand_row()), ("gh for agents", *gh_row())]
     mem = memfloor.row()
     if mem:
         rows.append(("memory", *mem))
