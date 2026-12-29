@@ -288,8 +288,8 @@ def _open_github(known):
 def _fold(cards, gh):
     """(cards, gh) with each piece of work in one of them: an issue or PR a
     card links is that card's, by its brief's links. Two exceptions keep live
-    work and its price on the page: an issue only dead cards link stays, and
-    they go; and where no card for it has a price, the first takes the
+    work and its price on the page: an issue only dead cards link stays an
+    issue, and those cards stay in the sweep lane; and where no card for it has a price, the first takes the
     issue's size. A parent is priced by its children."""
     by_id, linking = {g["id"].lower(): g for g in gh}, {}
     for c in cards:
@@ -300,21 +300,19 @@ def _fold(cards, gh):
                 linking.setdefault(g["id"], {})[c["id"]] = c
                 if link["name"].endswith(f"#{g['number']}") and g["title"]:
                     link["name"] += f": {g['title']}"
-    parents, gone, folded = {c["parent"] for c in cards}, set(), set()
+    parents, folded = {c["parent"] for c in cards}, set()
     for g in gh:
-        cs = linking.get(g["id"], {})
-        if g["grade"] != "dead" and all(c["grade"] == "dead" for c in cs.values()):
-            gone.update(cs)
-    for g in gh:
-        cs = [c for i, c in linking.get(g["id"], {}).items() if i not in gone]
+        cs = list(linking.get(g["id"], {}).values())
         if not cs:
             continue
+        if g["grade"] != "dead" and all(c["grade"] == "dead" for c in cs):
+            continue  # live work only dead cards link stays an issue; the cards stay in the sweep lane
         folded.add(g["id"])
         live = [c for c in cs if c["owner"] == "agent" and LANES[c["grade"]] in PRICED]
         if live and LANES[g["grade"]] in PRICED and not any(
                 c["sessions"] is not None or c["usd"] or c["id"] in parents for c in live):
             live[0]["sessions"] = g["sessions"]
-    return [c for c in cards if c["id"] not in gone], [g for g in gh if g["id"] not in folded]
+    return cards, [g for g in gh if g["id"] not in folded]
 
 
 def load(repo=None):
