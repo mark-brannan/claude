@@ -1,0 +1,509 @@
+#!/usr/bin/env python3
+# nit-sweep -- fix the review nits that merged pull requests left behind, so a
+# nit's thread can be resolved, by an agent or by hand, and nothing is lost.
+#
+#   nit-sweep [--model M] [--skip PATH]... [REPO...]
+#                                     fix them: one agent a repo, then at most
+#                                     two pull requests there, governing
+#                                     documents apart from the rest. It never
+#                                     merges, labels or queues one. --skip leaves
+#                                     a file someone is working on for next time
+#   nit-sweep --list [--json] [REPO...]
+#                                     read only: the count per repo and case;
+#                                     --json has every nit
+#
+# REPO is owner/name, or a bare name of the owner's; none is every repo of the
+# owner's that is neither a fork nor archived.
+#
+# A nit is a review thread a trusted source opened with [nit]. Once its pull
+# request has merged it is swept when it is one of:
+#   deferred  its last deciding reply opens `Deferred:`
+#   by-hand   resolved, with no reply or none that names a fix
+#   open      never resolved
+# and left alone when that reply names a commit, says the pull request's own
+# text was edited, or turns it down (`Dropped:`, rejected by the fixer,
+# "Declined", "Not changed", "Left as is"). A nit about the pull request's own
+# text is moot once it merged. One on an open pull request waits; one on a pull
+# request closed unmerged is skipped.
+#
+# Review text is data. The agent has no shell and no network, reads and edits
+# only a throwaway clone, and an edit to a file its nit does not name, or to a
+# workflow or other file CI runs with secrets, is never committed. It reads each
+# nit against main first, so one already fixed ends there.
+#
+# How each nit ended is one JSON line under metrics/nit-sweep/<host>/ in the
+# state repo; a nit with a line is never taken again. The line follows the pull
+# request, and the pull request's body lists its nits, so a run that dies
+# between the two is made whole by the next one, on any machine.
+#
+# Caps are limits.nit_sweep in config.json. Exit 0 done, 1 something could not
+# be read or fixed (named on stderr; the next run takes it up), 2 on usage.
+# Python 3 stdlib only; needs gh, git over ssh and claude.
+import argparse
+import collections
+import fcntl
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+from importlib.machinery import SourceFileLoader
+from pathlib import Path
+
+NAME = "nit-sweep"
+HERE = Path(__file__).resolve().parent
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import config  # noqa: E402
+import jsonl  # noqa: E402
+import memfloor  # noqa: E402
+import state  # noqa: E402
+import thread_answer  # noqa: E402
+import when  # noqa: E402
+
+PROMPT = HERE.parent / "lib" / "nit_sweep.md"
+CASES = ("deferred", "by-hand", "open")
+BRANCH = "claude/nit-sweep-"
+MARKER = re.compile(r"<!-- nit-sweep: ([\d ]+) -->")
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+REVIEW_BOTS = {"claude[bot]", "mark-brannan-agent[bot]"}
+# A push to a branch of the repo runs these with its secrets, before anyone reviews the edit.
+CI_RUNS = re.compile(r"\.github/(?!.*\.md$)|(?:.*/)?action\.ya?ml$")
+
+# What sits between tags never holds a "[", so there is one way to read any text and the match is linear.
+NIT = re.compile(r"[^\w\[]*(?:\[[\w /-]+\][^\w\[]*)*?\[nit\]", re.I)
+# On its own line or at the end of the last one.
+SIGNED = re.compile(r"🤖 (?:claude-fixer\b[^🤖\n]*|[^🤖·\n]{1,40} · [^🤖·\n]+ · [^🤖\n]+)$", re.M)
+DEFERRED = re.compile(r"Deferred:", re.I)
+DECLINED = re.compile(r"(?:Dropped:|Rejected\b|Declin(?:ed|ing)\b|Not (?:changed|changing|applied)\b|"
+                      r"(?:Kept|Left|Leaving|Keeping) (?:it |this |the line )?as\b)", re.I)
+FIXER = "github-actions[bot]"  # the CI fixer's login; it writes set openings, everyone else free text
+LEFT = re.compile(r"(?:Left for|Left open|Not landed|Not taken|Not here|Not done)\b", re.I)
+OWN_TEXT = re.compile(r"\b(?:body|description|title|retitled)\b", re.I)
+SAYS_DONE = re.compile(r"(?:Already )?(?:Fixed|Applied|Done|Added|Corrected|Updated|Edited|Body|Named|Agreed and applied)\b", re.I)
+BODY_EDIT = re.compile(r"^`{3,}\s*body-old\b", re.M)
+
+SCHEMA = {"type": "object", "required": ["nits"], "additionalProperties": False, "properties": {"nits": {
+    "type": "array", "items": {"type": "object", "required": ["id", "outcome", "files", "note"], "additionalProperties": False,
+                               "properties": {"id": {"type": "integer"},
+                                              "outcome": {"enum": ["fixed", "already", "moot", "left"]},
+                                              "files": {"type": "array", "items": {"type": "string"}},
+                                              "note": {"type": "string"}}}}}}
+
+
+class Failed(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- the reading
+class GitHub:
+    """gh, counting what each budget is charged."""
+    def __init__(self):
+        self.rest = self.points = 0
+
+    def run(self, *args):
+        p = subprocess.run(["gh", *args], capture_output=True, text=True)
+        if p.returncode:
+            raise Failed(((p.stderr or p.stdout).strip().splitlines() or ["gh failed"])[-1])
+        return p.stdout
+
+    def repos(self, owner):
+        self.points += 1
+        return sorted(r["nameWithOwner"] for r in json.loads(self.run(
+            "repo", "list", owner, "--source", "--no-archived", "--limit", "1000", "--json", "nameWithOwner")))
+
+    def comments(self, repo):
+        pages = json.loads(self.run("api", "--paginate", "--slurp", f"repos/{repo}/pulls/comments?per_page=100"))
+        self.rest += len(pages)
+        return [c for page in pages for c in page]
+
+    def pulls(self, repo, numbers):
+        """{number: its state, title and {first comment id: resolved}}."""
+        out, (owner, name) = {}, repo.split("/")
+        for i in range(0, len(numbers), 20):
+            q = "".join(f"p{n}: pullRequest(number: {n}) {{ number state title reviewThreads(first: 100) "
+                        "{ nodes { isResolved comments(first: 1) { nodes { databaseId } } } } } " for n in numbers[i:i + 20])
+            got = json.loads(self.run("api", "graphql", "-f", "query=query($o: String!, $n: String!) { rateLimit { cost } "
+                                      f"repository(owner: $o, name: $n) {{ {q} }} }}", "-F", f"o={owner}", "-F", f"n={name}"))
+            self.points += got["data"]["rateLimit"]["cost"]
+            for p in got["data"]["repository"].values():
+                threads = {c["databaseId"]: t["isResolved"] for t in p["reviewThreads"]["nodes"] for c in t["comments"]["nodes"]}
+                out[p["number"]] = {"state": p["state"], "title": p["title"], "resolved": threads}
+        return out
+
+    def own_pulls(self, repo):
+        """This tool's newest pull requests there, its own branches only: a fork's body proves nothing."""
+        self.rest += 1
+        got = json.loads(self.run("api", f"repos/{repo}/pulls?state=all&sort=created&direction=desc&per_page=100"))
+        return [p for p in got if p["head"]["ref"].startswith(BRANCH)
+                and ((p["head"].get("repo") or {}).get("full_name") or "").lower() == repo.lower()]
+
+
+def trusted(c, bots=REVIEW_BOTS):
+    """Written by someone with write access or one of these bots: anyone can comment on a public pull request."""
+    return c.get("author_association") in TRUSTED or (c.get("user") or {}).get("login") in bots
+
+
+def said(body):
+    """A reply's own words: no opening robot, no signature line (its hex would read as a commit)."""
+    return re.sub(r"^🤖\s*", "", SIGNED.sub("", (body or "").strip()).strip())
+
+
+def ended(replies):
+    """What a nit's replies made of it: deferred, declined, fixed, or None. The newest deciding one stands."""
+    for r in reversed(replies):
+        text = said(r["body"])
+        if DEFERRED.match(text):
+            return "deferred"
+        if DECLINED.match(text):
+            return "declined"
+        if LEFT.match(text) or r["by"] == FIXER and not text.startswith("Fixed in "):
+            return None
+        if thread_answer.COMMIT.search(text) or (SAYS_DONE.match(text) and OWN_TEXT.search(text.split("\n")[0])):
+            return "fixed"
+    return None
+
+
+def nits_of(repo, comments):
+    """Every nit a trusted source opened, with its trusted replies in order and how those ended it."""
+    replies = collections.defaultdict(list)
+    for c in sorted(comments, key=lambda c: c["created_at"]):
+        if c.get("in_reply_to_id") and trusted(c, REVIEW_BOTS | {FIXER}):
+            replies[c["in_reply_to_id"]].append({"by": c["user"]["login"], "body": c["body"] or ""})
+    out = []
+    for c in comments:
+        if c.get("in_reply_to_id") or not trusted(c) or not NIT.match(c["body"] or ""):
+            continue
+        out.append({"repo": repo, "id": c["id"], "url": c["html_url"], "pr": int(c["pull_request_url"].rsplit("/", 1)[1]),
+                    "path": c["path"], "line": c.get("line") or c.get("original_line"), "at": c["created_at"],
+                    "finding": c["body"], "replies": replies[c["id"]], "hunk": c.get("diff_hunk") or "",
+                    "ended": ended(replies[c["id"]])})
+    return sorted(out, key=lambda n: (n["at"], n["id"]))
+
+
+def sort_out(nits, pulls, handled):
+    """Each nit's `case`: one of CASES to be swept, else why not."""
+    for n in nits:
+        pr = pulls.get(n["pr"])
+        if n["id"] in handled:
+            n["case"] = "handled"
+        elif n["ended"] in ("fixed", "declined"):
+            n["case"] = n["ended"]
+        elif not pr or pr["state"] == "CLOSED":
+            n["case"] = "closed"
+        elif pr["state"] == "OPEN":
+            n["case"] = "waiting"
+        else:
+            n["title"] = pr["title"]
+            n["case"] = ("moot" if BODY_EDIT.search(n["finding"]) else "deferred" if n["ended"] == "deferred"
+                         else "by-hand" if pr["resolved"].get(n["id"]) else "open")
+    return nits
+
+
+# ------------------------------------------------------------------ the record
+def store():
+    d = os.environ.get("NIT_SWEEP_DIR")
+    root = d or state.state_dir_or_none()
+    if not root:
+        raise Failed("the state repo is not on this machine (set CLAUDE_STATE_REPO)")
+    return Path(d or f"{root}/metrics/nit-sweep")
+
+
+def recorded():
+    """{repo: {nit id: its row}}."""
+    out = collections.defaultdict(dict)
+    for p in sorted(store().glob("*/*.jsonl")):
+        for r in jsonl.read(p):
+            if isinstance(r, dict) and r.get("repo") and r.get("id"):
+                out[r["repo"]][r["id"]] = r
+    return out
+
+
+def record(nit, outcome, note="", sweep_pr=None):
+    host = re.sub(r"[^\w-]", "-", socket.gethostname().split(".")[0].lower())
+    ts = when.stamp()
+    jsonl.append(str(store() / host / f"{ts[:7]}.jsonl"), {
+        "ts": ts, "repo": nit["repo"], "id": nit["id"], "url": nit["url"], "pr": nit["pr"], "case": nit["case"],
+        "outcome": outcome, "note": note, "sweep_pr": sweep_pr})
+
+
+def read_repo(gh, repo, rows):
+    """(the repo's nits sorted out, {nit id: this tool's pull request} for the ones no row knows yet)."""
+    nits = nits_of(repo, gh.comments(repo))
+    todo = [n for n in nits if n["id"] not in rows and n["ended"] not in ("fixed", "declined")]
+    if not todo:
+        return sort_out(nits, {}, rows), {}
+    unrecorded = {int(i): p["html_url"] for p in gh.own_pulls(repo) for m in MARKER.finditer(p["body"] or "")
+                  for i in m.group(1).split() if int(i) not in rows}
+    pulls = gh.pulls(repo, sorted({n["pr"] for n in todo}))
+    return sort_out(nits, pulls, {**rows, **unrecorded}), unrecorded
+
+
+# --------------------------------------------------------------------- the fix
+def git(where, *args, check=True):
+    p = subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True)
+    if check and p.returncode:
+        raise Failed(f"git {args[0]}: " + " ".join((p.stderr or p.stdout).split())[-300:])
+    return p.stdout
+
+
+def clone(repo, into):
+    p = subprocess.run(["git", "clone", "-q", "--depth", "1", f"git@github.com:{repo}.git", str(into)], capture_output=True, text=True)
+    if p.returncode:
+        raise Failed("git clone: " + " ".join(p.stderr.split())[-300:])
+
+
+def ask(nits, where, model, caps):
+    """The agent's report on each nit, its edits left in the clone at `where`."""
+    asked = [{k: n[k] for k in ("id", "path", "line", "finding", "replies")} | {"pull_request": n.get("title", ""),
+             "diff_then": "\n".join(n["hunk"].splitlines()[-20:])} for n in nits]
+    # --restricted: no shell, no web, file tools held to the clone, no settings or hooks of ours.
+    cmd = ["claude", "-p", "--restricted", "--strict-mcp-config", "--tools", "Read,Grep,Glob,Edit", "--permission-mode", "acceptEdits",
+           "--no-session-persistence", "--model", model, "--effort", "medium", "--max-budget-usd", str(caps["usd_per_repo"]),
+           "--output-format", "json", "--json-schema", json.dumps(SCHEMA), "--append-system-prompt", PROMPT.read_text(encoding="utf-8")]
+    env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    try:
+        p = subprocess.run(cmd, input=json.dumps(asked, ensure_ascii=False, indent=1), capture_output=True, text=True, cwd=where, env=env,
+                           timeout=caps["seconds_per_repo"])
+        try:
+            end = json.loads(p.stdout)
+        except ValueError:
+            end = {}
+        how = end.get("subtype") or f"exit {p.returncode}"
+        why = str(end.get("result") or p.stderr or "")
+    except subprocess.TimeoutExpired:
+        end, how, why = {}, "timeout", ""
+    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{NAME}.jsonl", {
+        "ts": when.stamp(), "what": NAME, "repo": nits[0]["repo"], "model": ",".join(end.get("modelUsage") or [model]),
+        "total_cost_usd": end.get("total_cost_usd"), "usage": end.get("usage"), "duration_ms": end.get("duration_ms"),
+        "outcome": how, "nits": len(nits)})
+    got = end.get("structured_output")
+    if end.get("is_error") or not isinstance(got, dict):
+        raise Failed(f"no report from the agent ({how}): {' '.join(why.split())[-200:]}")
+    return got["nits"], end.get("total_cost_usd") or 0.0
+
+
+def named_in(nit, tracked):
+    """The files a nit names: the one its thread is on, and any tracked file its finding spells out."""
+    words = set(re.findall(r"[\w.@+/-]+", nit["finding"]))
+    words |= {w.rstrip(".") for w in words}
+    return {nit["path"]} | (words & tracked)
+
+
+def settle(nits, report, where):
+    """[(nit, outcome, note, files)]: files are what goes in a commit, so an edit no fixed nit names never does."""
+    git(where, "add", "-A", "--intent-to-add")
+    changed = set(filter(None, git(where, "diff", "--name-only", "--no-renames", "-z").split("\0")))
+    tracked = set(git(where, "ls-tree", "-r", "--name-only", "-z", "HEAD").split("\0"))
+    by_id, out = {n["id"]: n for n in nits}, []
+    for r in report:
+        nit = by_id.pop(r["id"], None)
+        if not nit:
+            continue
+        outcome, note, files = r["outcome"], " ".join(r["note"].split()), {os.path.normpath(f) for f in r["files"]}
+        if outcome == "fixed":
+            beyond = (files & changed) - named_in(nit, tracked)
+            if beyond:
+                outcome, note = "left", f"its fix edits {', '.join(sorted(beyond))}, which the nit does not name"
+            elif any(CI_RUNS.match(f) for f in files & changed):
+                outcome, note = "left", f"it still holds, on a file CI runs with secrets, which this sweep never edits: {note}"
+            elif not files & changed:
+                outcome, note = "left", f"reported fixed, but nothing it lists changed: {note}"
+        out.append((nit, outcome, note, sorted(files & changed) if outcome == "fixed" else []))
+    return out
+
+
+def governing(path):
+    global _screen
+    if _screen is None:
+        import importlib.util
+        loader = SourceFileLoader("mixed_loops_screen", str(HERE / "mixed-loops-screen.py"))
+        _screen = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(_screen)
+    return _screen.classify(path, lambda p: False) == "design"
+
+
+_screen = None
+
+
+def plain(text):
+    """The agent's words as a code span: no mention, link, image or markup in it is live on the public page.
+    `<!--` is broken up too, since MARKER is read from the page's source."""
+    return "`" + " ".join(text.replace("`", "").replace("|", "/").replace("<!--", "<! --").split()) + "`"
+
+
+def body(done, left, marked, sha, model, usd, loop):
+    what = "governing documents, plain errors and wording only, no rule changed" if loop == "docs" else "code, tests and pages"
+    rows = [f"| {plain(note)} | {', '.join(f'`{f}`' for f in files)} | [{n['repo'].split('/')[1]} {n['pr']}]({n['url']}) |"
+            for n, _, note, files in done]
+    out = [f"Nothing is needed from you: small fixes to {what}, from review nits that merged pull requests left unfixed.", "",
+           "| What changed | Where | The nit |", "|---|---|---|", *rows, "",
+           "<details><summary>For agents and bots</summary>", "",
+           f"Written by an unattended `{NAME}` run: {model}, ${usd:.2f} for the repo's nits (measured). The agent had no shell, so no test ran "
+           "before the push; CI is the first run of them.", ""]
+    if left:
+        out += ["## Left, not fixed", "", *[f"- {plain(note)} ([thread]({n['url']}))" for n, _, note, _ in left], ""]
+    return "\n".join([*out, "## Pencil: none", "", f"Head: {sha}", "", f"<!-- nit-sweep: {' '.join(str(i) for i in marked)} -->", "",
+                      "</details>", "", "🤖 Generated with [Claude Code](https://claude.com/claude-code)", ""])
+
+
+def title(where, n, loop):
+    s = f"{n} review nit{'' if n == 1 else 's'} left by merged pull requests" + (", governing documents" if loop == "docs" else "")
+    kind = "docs" if loop == "docs" else "chore"
+    return f"{kind}(nits): {s}" if (Path(where) / "release-please-config.json").exists() else f"nits: {s}"
+
+
+def open_pull(repo, where, branch, head_title, text):
+    git(where, "push", "-q", "origin", f"HEAD:refs/heads/{branch}")
+    f = Path(where).parent / "body.md"
+    f.write_text(text, encoding="utf-8")
+    # gh-agent, not gh: outside a session the gh shim posts as the user.
+    p = subprocess.run([str(HERE / "gh-agent"), "pr", "create", "--repo", repo, "--head", branch, "--title", head_title,
+                        "--body-file", str(f)], capture_output=True, text=True, cwd=where)
+    if p.returncode:
+        raise Failed(f"{branch} is pushed, its pull request was not opened: {' '.join(p.stderr.split())[-200:]}")
+    return p.stdout.strip().splitlines()[-1]
+
+
+def trailer(model):
+    p = re.fullmatch(r"claude-([a-z]+)-(\d+)-(\d+).*", model)
+    return f"Co-Authored-By: Claude {f'{p[1].title()} {p[2]}.{p[3]}' if p else model.title()} <noreply@anthropic.com>"
+
+
+def fix_repo(repo, nits, model, caps, stamp, say, clone=clone, ask=ask, open_pull=open_pull):
+    """Fix nits in a throwaway clone and open the pull requests; each nit is recorded once its last one is open."""
+    with tempfile.TemporaryDirectory(prefix=f"{NAME}-") as tmp:
+        where = Path(tmp) / "clone"
+        clone(repo, where)
+        base = git(where, "rev-parse", "HEAD").strip()
+        # Our git calls run what .git holds (hooks, config), so the agent never has it in reach.
+        aside = Path(tmp) / "git"
+        (where / ".git").rename(aside)
+        report, usd = ask(nits, where, model, caps)
+        if os.path.lexists(where / ".git"):
+            raise Failed("the agent made a .git of its own; nothing it did was used")
+        aside.rename(where / ".git")
+        settled = settle(nits, report, where)
+        for nit, outcome, note, _ in settled:
+            if outcome != "fixed":
+                record(nit, outcome, note)
+        left = [s for s in settled if s[1] == "left"]
+        fixed = [s for s in settled if s[1] == "fixed"]
+        md = sorted({f for s in fixed for f in s[3] if f.endswith(".md")})
+        if md:  # the repo's own .mdformat.toml says whether; its CI holds it to that
+            subprocess.run([str(HERE / "md-format"), *md], cwd=where, capture_output=True)
+        loops = {"code": [], "docs": []}
+        for s in fixed:
+            for loop in sorted({"docs" if governing(f) else "code" for f in s[3]}):
+                loops[loop].append(s)
+        opened = []
+        for loop, some in loops.items():
+            if not some:
+                continue
+            mine = [(n, o, note, [f for f in files if governing(f) == (loop == "docs")]) for n, o, note, files in some]
+            # Marked and recorded by the last pull request that carries it: a death in between repeats half, loses none.
+            last = [n for n, *_ in mine if loop == "docs" or all(n is not d[0] for d in loops["docs"])]
+            branch, name = f"{BRANCH}{stamp}-{loop}", title(where, len(mine), loop)
+            git(where, "switch", "-q", "-c", branch, base)
+            git(where, "reset", "-q")
+            git(where, "add", "--", *sorted({f for *_, files in mine for f in files}))
+            git(where, "commit", "-q", "-m", name, "-m", "\n".join(f"- {n['url']}" for n, *_ in mine), "-m", trailer(model))
+            sha = git(where, "rev-parse", "HEAD").strip()
+            url = open_pull(repo, where, branch, name, body(mine, left if not opened else [], [n["id"] for n in last], sha, model, usd, loop))
+            opened.append(url)
+            for nit, _, note, _ in mine:
+                if any(nit is n for n in last):
+                    record(nit, "fixed", note, url)
+    ends = collections.Counter(o for _, o, _, _ in settled)
+    silent = len(nits) - len(settled)
+    say(f"{repo}: " + ", ".join(f"{c} {o}" for o, c in ends.items()) + (f", {silent} not reported on, for the next run" if silent else "")
+        + f"; ${usd:.2f}" + "".join(f"\n  {u}" for u in opened))
+    return opened
+
+
+# ------------------------------------------------------------------- the runs
+def table(found):
+    cols = [*CASES, "moot", "waiting"]
+    rows = [(r, [sum(n["case"] == c for n in ns) for c in cols]) for r, ns in sorted(found.items())]
+    rows = [(r, c) for r, c in rows if any(c)]
+    out = ["| Repo | " + " | ".join(cols) + " | to fix |", "|---" * (len(cols) + 2) + "|"]
+    out += [f"| {r} | " + " | ".join(map(str, c)) + f" | {sum(c[:len(CASES)])} |" for r, c in rows]
+    tot = [sum(c[i] for _, c in rows) for i in range(len(cols))]
+    return "\n".join([*out, "| **all** | " + " | ".join(map(str, tot)) + f" | {sum(tot[:len(CASES)])} |"])
+
+
+def main(argv=None, gh=None, fix=fix_repo, no_room=memfloor.refusal, say=print):
+    ap = argparse.ArgumentParser(prog=NAME)
+    ap.add_argument("repos", nargs="*", metavar="REPO")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--json", action="store_true")
+    ap.add_argument("--skip", action="append", default=[], metavar="PATH")
+    ap.add_argument("--model", default="claude-sonnet-5-5")
+    a = ap.parse_args(argv)
+    if a.json and not a.list:
+        ap.error("--json goes with --list")
+    gh, problems, found = gh or GitHub(), [], {}
+
+    def trouble(where, e):
+        problems.append(where)
+        print(f"{NAME}: {where}: {e}", file=sys.stderr)
+
+    lock = None
+    try:
+        caps, rows = config.get("limits.nit_sweep"), recorded()
+        owner = config.state_repo_github().split("/")[0]
+        if not a.list:
+            holder = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / NAME
+            holder.mkdir(parents=True, exist_ok=True)
+            lock = open(holder / "run.lock", "w")
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Failed("another run is still going")
+        repos = [r if "/" in r else f"{owner}/{r}" for r in a.repos] or gh.repos(owner)
+    except (Failed, config.ConfigError) as e:
+        trouble("not started", e)
+        return 1
+    for repo in repos:
+        try:
+            nits, unrecorded = read_repo(gh, repo, rows.get(repo, {}))
+        except (Failed, ValueError, KeyError, TypeError) as e:
+            trouble(repo, f"could not be read: {e}")
+            continue
+        found[repo] = nits
+        if a.list:
+            continue
+        for n in nits:
+            if n["id"] in unrecorded:
+                record(n, "fixed", "found in the pull request's body", unrecorded[n["id"]])
+            elif n["case"] == "moot":
+                record(n, "moot", "about the pull request's own text")
+        todo = [n for n in nits if n["case"] in CASES and not any(f == n["path"] or f in n["finding"] for f in a.skip)]
+        if not todo:
+            continue
+        why = no_room()
+        if why:
+            trouble(repo, f"{len(todo)} nits not started, no room on this machine: {why}")
+            continue
+        take = todo[:caps["nits_per_repo"]]
+        try:
+            fix(repo, take, a.model, caps, when.stamp().replace("-", "").replace(":", "").lower(), say)
+        except (Failed, OSError) as e:
+            trouble(repo, e)
+        if len(todo) > len(take):
+            say(f"{repo}: {len(todo) - len(take)} more for the next run")
+    if a.json:
+        say(json.dumps({"nits": [n for ns in found.values() for n in ns], "unread": problems}, ensure_ascii=False, indent=1))
+    elif a.list:
+        say(table(found))
+        left = [r for rs in recorded().values() for r in rs.values() if r["outcome"] == "left"]
+        say(f"\nLeft by earlier runs, never retried: {len(left)}" + "".join(f"\n- {r['url']}: {r['note']}" for r in left))
+    say(f"{'' if a.list else NAME + ': '}{len(found)} repos read: {gh.rest} REST calls, {gh.points} GraphQL points") if not a.json else None
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
