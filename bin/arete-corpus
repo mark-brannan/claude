@@ -182,8 +182,8 @@ def ask(instructions, message, model, effort, lim):
     if not why and stop == "refusal":
         why = "refusal"
     elif not why and (end.get("is_error") or end.get("subtype") != "success"):
-        why = f"{'error' if end.get('subtype') == 'success' else end.get('subtype')}: {brief}"[:200]
-    elif not why and stop != "end_turn":
+        why = f"{'error' if end.get('subtype') == 'success' else end.get('subtype')}: {brief}"[:200]  # not a status
+    elif not why and stop !="end_turn":
         why = f"cut short: {stop}"
     elif not why and answered != [model]:
         why = f"answered by {', '.join(answered) or 'no model named'}, not {model}"
