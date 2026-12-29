@@ -20,6 +20,8 @@
 # The base is read by its oid, never its branch name.
 # A reviewing notice with no review job that ran is no verdict; a full GraphQL
 # connection is read over REST; a wait reads workflow edits once per head.
+# A follow-up CI skipped is no line when the last reviewed head was clean and
+# only nits were fixed since; any other finding or any other file keeps it.
 # `gh` is a stub serving fixtures.
 import base64
 import json
@@ -170,8 +172,10 @@ class Test(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_tool(self, v, commits_text, ref="o/r#5", th=None, err=None, flags=(), runs=(), runs_reply=None, files=("bin/x.py",)):
-        (self.T / "rest.json").write_text(json.dumps({"repos/o/r/pulls/5/files": [{"filename": p} for p in files]}))
+    def run_tool(self, v, commits_text, ref="o/r#5", th=None, err=None, flags=(), runs=(), runs_reply=None, files=("bin/x.py",),
+                 routes=None):
+        (self.T / "rest.json").write_text(json.dumps({"repos/o/r/pulls/5/files": [{"filename": p} for p in files],
+                                                      **(routes or {})}))
         (self.T / "view.json").write_text(json.dumps(v))
         (self.T / "threads.json").write_text(th or threads())
         (self.T / "runs.json").write_text(runs_reply or head_runs(*runs))
@@ -608,6 +612,62 @@ class Test(unittest.TestCase):
         self.assertIn("a fork's pull request" if fork else "CI review skipped", want)
 
     # A check run's name is anyone's to choose; a verdict counts only from the review's own triage.
+    LAST = "1a57" * 10
+
+    def nit_fix(self, *found, then=(("a.py", "teh"),), now=(("a.py", "the"),), why="follow-up", flags=("--ci-review",)):
+        """The lines for a head CI skipped, its findings, and the PR's own change at the last reviewed head and now."""
+        def patch(files):
+            return files and {"files": [{"filename": p, "status": "modified", "sha": x,
+                                         "patch": f"@@ -1 +1 @@\n-old\n+{x}"} for p, x in files]}
+        why = {"follow-up": "follow-up: no risky path or governing document changed since the last reviewed head "
+                            f"({self.LAST[:7]})"}.get(why, why)
+        return self.run_tool(view(), page(commit("a")), runs=[triage(why=why)], flags=flags, th=threads(*found), routes={
+            f"repos/o/r/compare/{BASE}...{self.LAST[:7]}": patch(then), f"repos/o/r/compare/{BASE}...{HEAD}": patch(now)})
+
+    def finding(self, tags="[nit] [easy]", path="a.py", on=None, at="05", answered="07", reply="Fixed", kind="Bot", said="typo"):
+        """A resolved finding opened at one minute and last answered at another (None: never)."""
+        first = {"author": {"__typename": kind, "login": "claude"}, "body": f"\U0001F916 {tags} {said}",
+                 "createdAt": f"2026-01-01T00:{at}:00Z", "originalCommit": {"oid": on or self.LAST}}
+        end = {"body": f"\U0001F916 {reply}", "createdAt": f"2026-01-01T00:{answered}:00Z"} if answered else first
+        return {"isResolved": True, "isOutdated": False, "path": path, "line": 1,
+                "comments": {"totalCount": 2 if answered else 1, "nodes": [first]}, "last": {"nodes": [end]}}
+
+    def test_ci_review_counts_a_nit_fix_after_a_clean_review_as_reviewed(self):
+        nit, old = self.finding(), {"on": "0" * 40, "at": "01"}
+        for case, args in {
+            "a nit": ([nit], {}),
+            "a nit that names the other file it is about": (
+                [self.finding(said="`docs/b.md` says otherwise")], {"now": (("a.py", "teh"), ("docs/b.md", "x"))}),
+            "a should answered before the clean review": ([nit, self.finding("[should]", **old, answered="02")], {}),
+        }.items():
+            with self.subTest(case):
+                self.assertEqual(self.nit_fix(*args[0], **args[1]), (0, ""))
+
+    def test_ci_review_still_names_a_skipped_head_that_is_more_than_a_nit_fix(self):
+        nit, old = self.finding(), {"on": "0" * 40, "at": "01"}
+        for case, args in {
+            "a should": ([self.finding("[should]")], {}),
+            "an easy should": ([self.finding("[should] [easy]")], {}),
+            "a nit that is a judgment": ([self.finding("[nit] [judgment]")], {}),
+            "a should beside the nit": ([nit, self.finding("[should]")], {}),
+            "a scanner's finding": ([nit, self.finding("## CodeQL")], {}),
+            "a person's comment since": ([nit, self.finding("please rename", kind="User", on=HEAD, at="09", answered="10")], {}),
+            "a person's nit": ([self.finding(kind="User")], {}),
+            "an earlier should answered since": ([nit, self.finding("[should]", **old, answered="08")], {}),
+            "an earlier should never answered": ([nit, self.finding("[should]", **old, answered=None)], {}),
+            "an earlier should left to the author": (
+                [nit, self.finding("[should]", **old, answered="02", reply="Left for the author: hard")], {}),
+            "another file changed": ([nit], {"now": (("a.py", "the"), ("b.py", "x"))}),
+            "a file whose name only ends in the nit's": ([self.finding(path="lib/a.py", said="lib/a.py")], {}),
+            "the last reviewed head is gone": ([nit], {"then": None}),
+            "no finding at all": ([], {}),
+            "the cap": ([nit], {"why": "cap: 3 reviews already on this PR (at most 3)"}),
+        }.items():
+            with self.subTest(case):
+                code, out = self.nit_fix(*args[0], **args[1])
+                self.assertEqual(code, 1)
+                self.assertTrue(out.startswith(f"CI review skipped head {HEAD[:7]}: "), out)
+
     def test_ci_review_on_a_fork_has_no_verdict_whatever_its_runs_say(self):
         code, out = self.run_tool(view(fork=True), page(commit("a")), runs=[triage("default", "reviewed")],
                                   flags=["--ci-review"])

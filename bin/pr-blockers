@@ -39,7 +39,9 @@
 # that counts it as a review round (a batch driver's clean test): a head whose
 # review workflow skipped it prints a `CI review skipped` line carrying the
 # triage job's reason (its `review triage: skip (<why>)` notice), and a head
-# with no triage verdict prints a `CI review: no verdict` line. A check run's
+# with no triage verdict prints a `CI review: no verdict` line. A follow-up
+# the triage skipped prints nothing when the last reviewed head was clean and
+# only nits were fixed since (nit_fix): that head counts as reviewed. A check run's
 # name is its workflow's to choose, so a verdict counts only from the triage
 # job of a workflow that, on the base branch, calls the shared review, with an
 # outcome the triage writes, on a PR from the repo itself, and only when one
@@ -355,6 +357,61 @@ def ci_review(callers, runs, sha, unreadable=None):
     return [f"CI review skipped head {sha[:7]}: {oneline(m[2], 200)}; {fix}"]
 
 
+# The triage's reason for a follow-up skip, as ci_review prints it; it names the last reviewed head.
+FOLLOWUP = re.compile(r"CI review skipped head \w+: follow-up: .*\(([0-9a-f]{7,40})\); fix: ")
+NIT = re.compile(r"^\s*(?:\U0001F916\s*)?\[nit\](?:\s*\[easy\])?(?!\s*\[)")
+UNDONE = re.compile(r"^\s*\U0001F916\s*(?:Left |Not taken|Not landed)")  # a reply that hands the finding on
+FOUND = """query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){
+pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}
+nodes{isResolved path comments(first:1){totalCount nodes{author{__typename} body createdAt originalCommit{oid}}}
+last:comments(last:1){nodes{body createdAt}}}}}}}"""
+
+
+def uncovered(owner, repo, n, base, head, callers, runs, unreadable=None):
+    """ci_review's line, or none where the head it skipped only fixes the nits a clean review left."""
+    lines = ci_review(callers, runs, head, unreadable)
+    m = FOLLOWUP.match(lines[0]) if lines else None
+    return [] if m and nit_fix(owner, repo, n, base, m[1], head) else lines
+
+
+def nit_fix(owner, repo, n, base, last, head):
+    """Whether the review of `last` was clean and the PR's own change since then only fixes nits.
+    Clean: no finding but a bot's [nit] was opened on `last` or since, and every earlier one was answered
+    before that review. Only nits: each file changed since is one a nit sits on or names in full.
+    What cannot be read or told is False: the head counts as unreviewed."""
+    try:
+        text = gh("api", "graphql", "--paginate", "-f", f"query={FOUND}",
+                  "-f", f"o={owner}", "-f", f"r={repo}", "-F", f"n={n}")
+    except NoGraphQL:
+        return False
+    threads = [t for page in values(text) for t in page["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]]
+    if not all(t["isResolved"] and t["comments"]["nodes"] and t["last"]["nodes"] for t in threads):
+        return False
+    rows = [(t, t["comments"]["nodes"][0], t["last"]["nodes"][0]) for t in threads]
+    # With no finding on `last` its review time is unknown, so no earlier finding is known to precede it.
+    reviewed = min((c["createdAt"] for _, c, _ in rows
+                    if ((c.get("originalCommit") or {}).get("oid") or "").startswith(last)), default="")
+    nits = []
+    for t, c, end in rows:
+        if (c.get("author") or {}).get("__typename") == "Bot" and NIT.match(c["body"]):
+            nits.append((t["path"], c["body"]))
+        elif t["comments"]["totalCount"] < 2 or end["createdAt"] >= reviewed or UNDONE.match(end["body"]):
+            return False
+    if not nits:
+        return False
+    try:
+        then, now = (ghrest.own_patch(lambda a: gh(*a, missing="null"), f"{owner}/{repo}", base, sha) for sha in (last, head))
+    except (KeyError, TypeError):  # a commit GitHub no longer has
+        return False
+    if isinstance(then, str) or isinstance(now, str):  # too many files to know them all
+        return False
+    then, now = {x[0]: x for x in then}, {x[0]: x for x in now}
+    changed = [p for p in {**then, **now} if then.get(p) != now.get(p)]
+    return bool(changed) and all(
+        any(p == path or re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", body) for path, body in nits)
+        for p in changed)
+
+
 def touches_workflows(owner, repo, n, head):
     """Whether a PR's changed files include a workflow file, read over REST, which GraphQL-less sessions share.
     Read once per head: a wait's ticks share the answer, and a push is a new head."""
@@ -476,7 +533,7 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
         elif touches_workflows(owner, repo, n, pr["headRefOid"]):
             unreadable = "the PR edits a workflow file, so the run that wrote a verdict may be its own copy"
         callers, runs = (set(), []) if unreadable else head_runs(owner, repo, pr["headRefOid"], pr["baseRefOid"])
-        out += ci_review(callers, runs, pr["headRefOid"], unreadable)
+        out += uncovered(owner, repo, n, pr["baseRefOid"], pr["headRefOid"], callers, runs, unreadable)
     out = talk + conflicts + out
     if state == "BLOCKED" and not out:
         out.append("BLOCKED, cause not named by pr-blockers: likely review approval or a ruleset rule")

@@ -673,7 +673,7 @@ class PrtTest(PrtBase):
 
         def own(patch):
             files = [{"filename": "bin/x", "status": "modified", "sha": "s", "patch": patch}]
-            with mock.patch.object(mod, "rest", lambda path: {"files": files}):
+            with mock.patch.object(mod, "_gh_out", lambda args: json.dumps({"files": files})):
                 return mod.own_patch("o/r", "main", "a" * 40)
         one = own("@@ -1,2 +1,2 @@ def a\n x\n-old\n+new")
         self.assertEqual(one, own("@@ -41,2 +50,2 @@ def a\n y\n-old\n+new"), "only the line numbers moved")
