@@ -13,6 +13,7 @@ Reading the rules takes Python 3.11. On an older one redact() has a newer
 python3.x on the machine do it, and raises Unavailable when there is none:
 the caller then keeps its record without the text.
 """
+import contextlib
 import functools
 import glob
 import json
@@ -144,6 +145,10 @@ def ask(worker, text):
         pass
     worker.kill()
     worker.wait()
+    # A failed flush leaves the text buffered: left open, the finalizer flushes
+    # it again and prints the broken pipe on stderr.
+    with contextlib.suppress(OSError):
+        worker.stdin.close()
     return None
 
 

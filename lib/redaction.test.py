@@ -110,6 +110,13 @@ class OlderPython(unittest.TestCase):
                          "assert got[0] == 'it is [redacted]\\nand a second line', got[0]\nassert got[1:] == texts[1:]")
         self.assertEqual((r.returncode, r.stderr), (0, ""))
 
+    def test_a_dead_worker_is_left_with_its_stdin_closed(self):
+        worker = subprocess.Popen(["true"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        worker.wait()
+        self.addCleanup(worker.stdout.close)
+        self.assertIsNone(redaction.ask(worker, "text"))
+        self.assertTrue(worker.stdin.closed)
+
     def test_with_none_newer_it_raises_and_never_hands_the_text_back(self):
         self.python("python3.10")
         self.python("python3.14-config")
