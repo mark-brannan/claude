@@ -59,7 +59,7 @@ TRIES = 3  # calls one prompt may cost before it is left unlabelled
 PROMPT_CHARS, PRIOR_CHARS, NEXT_CHARS, EXCERPT_CHARS = 4000, 1500, 400, 300
 
 # What is not the user typing. The first line is session_metrics.py's
-# user_prompt, the second its automated_re, the third what only a user record
+# user_prompt, the second its AUTOMATED, the third what only a user record
 # (never an enqueue) can hold.
 MACHINE = re.compile(
     r"\s*(?:<(?:task-notification|agent-message|cross-session-message|system-reminder)\b"

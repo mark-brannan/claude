@@ -392,7 +392,7 @@ class ShellTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0)
 
 
-class JqTest(unittest.TestCase):
+class SessionMetricsTest(unittest.TestCase):
     def test_session_metrics_prices_from_the_same_table(self):
         got = session_costs([event("m", "claude-fable-5-1", output_tokens=1_000_000,
                               cache_read_input_tokens=1_000_000)])
