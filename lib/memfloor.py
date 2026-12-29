@@ -48,6 +48,7 @@ passes; no /proc/meminfo, and row() is None. Stdlib only.
 import os
 import re
 import sys
+import time
 
 import config
 import memsample
@@ -123,6 +124,16 @@ def check(room=True, record=False):
         return None, "room not asked: this start replaces a session"
     room, line = dispatch_room(record=record)
     return (None, line) if room else (line + "; not starting",) * 2
+
+
+def wait(deadline, every, record=False):
+    """check()'s (why, line) once there is room, or at the last look that fits
+    before the deadline (time.monotonic()), one look each `every` seconds."""
+    while True:
+        why, line = check(record=record)
+        if not why or time.monotonic() + every > deadline:
+            return why, line
+        time.sleep(every)
 
 
 def refusal(room=True, record=False):
