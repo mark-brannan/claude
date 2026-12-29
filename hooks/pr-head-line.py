@@ -24,16 +24,16 @@ when that is not the one read, it is written back with its Head: line set.
 Cost: one read per pushed branch, one write when the line was stale, one more
 when an edit came in between.
 
-It also reports on the body it holds (lib/wording.py, pr_body()): after a
-push, and after a `gh pr create` or a `gh pr edit` that sets the body, what a
-script can see missing from it is added to the session's context. A report
-only: nothing is refused. Only PRs in the repos of the state repo's owner,
-whose PR rules these are; `wording.pr_bodies: false` in config.json turns it
-off. Each check writes one row to the state dir's metrics/wording/. Cost: nothing more
-after a push, one read after a create or an edit.
+It also reports on a body (lib/wording.py, pr_body()): after a `gh pr create`
+or a `gh pr edit` that sets the body, what a script can see missing from it is
+added to the session's context. Not after a push, which would repeat an
+unchanged report. A report only: nothing is refused. Only PRs in the repos of
+the state repo's owner, whose PR rules these are; `wording.pr_bodies: false` in
+config.json turns it off. Each check writes one row to the state dir's
+metrics/wording/. Cost: one read after a create or an edit.
 
-Prints nothing else. Fails open: any error, a failing `gh` included, exits 0 and is
-traced (lib/hooktrace.py); a branch with no PR, or a repo not on GitHub, is not
+Prints nothing else. Fails open: any error, a failing `gh` included, exits 0 and
+is traced (lib/hooktrace.py); a branch with no PR, or a repo not on GitHub, is not
 an error.
 """
 import importlib
@@ -171,21 +171,20 @@ def check_body(pr, sid, said):
 
 def set_head(br, cwd, *repo):
     """Bring the Head: line of br's open PR up to date; repo is `-R owner/name` or
-    nothing. Return the PR as read, or None."""
+    nothing."""
     pr = view(br, cwd, *repo)
     if not pr or pr.get("state") != "OPEN" or not pr.get("headRefOid"):
-        return pr
+        return
     seen = pr.get("body") or ""
     new = with_head(seen, pr["headRefOid"])
     if new == seen:
-        return pr
+        return
     now, replaced = write(pr["id"], new, cwd)
     if replaced not in (None, seen):  # someone edited the body since the read: put theirs back, with the line
         _, again = write(pr["id"], with_head(replaced, pr["headRefOid"]), cwd)
         if again not in (None, now):
             raise RuntimeError(f"PR {pr['number']}: a body edit made during the push was overwritten;"
                                " it is in the body's edit history")
-    return pr
 
 
 def main():
@@ -198,16 +197,12 @@ def main():
     try:
         if MCP_PUSH.fullmatch(tool):
             if all(args.get(k) for k in ("owner", "repo", "branch")):
-                pr = set_head(args["branch"], cwd, "-R", f"{args['owner']}/{args['repo']}")
-                if pr:
-                    check_body(pr, sid, said)
+                set_head(args["branch"], cwd, "-R", f"{args['owner']}/{args['repo']}")
         elif tool == "Bash":
             cmd = str(args.get("command") or "")
             if PUSH.search(cmd):
                 for wd, br in pushes(cmd, cwd):
-                    pr = set_head(br, wd)
-                    if pr:
-                        check_body(pr, sid, said)
+                    set_head(br, wd)
             if PR_WRITE.search(cmd):
                 for wd, target, repo in bodies_written(cmd, cwd, ev.get("tool_response")):
                     pr = view(target, wd, *repo)

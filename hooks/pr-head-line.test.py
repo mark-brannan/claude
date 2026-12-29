@@ -225,10 +225,9 @@ class PrHeadLineTest(unittest.TestCase):
         self.assertEqual((row["kind"], row["ref"], row["after"]), ("pr", url, "## Why"))
         self.assertEqual([m["rule"] for m in row["matches"]], ["FirstLineSilent", "NoPencilList"])
 
-    def test_a_push_reports_on_the_body_it_read(self):
-        self.run_hook("Nothing needed.\n\nHead: c0ec689\n")
-        self.assertIn("no `## Pencil:` list", self.said())
-        self.assertEqual((self.gh / "calls").read_text().count(" pr view "), 1)
+    def test_a_push_repeats_no_report(self):
+        self.run_hook("## Why\n\nHead: c0ec689\n")
+        self.assertEqual(self.out, "")
 
     def test_an_edit_reports_only_when_it_sets_the_body(self):
         for command in ("gh pr edit --body x", "gh pr edit --body-file=/tmp/b.md", "gh pr edit -F /tmp/b.md"):
@@ -240,8 +239,8 @@ class PrHeadLineTest(unittest.TestCase):
         self.assertFalse((self.gh / "calls").exists())
 
     def test_a_whole_body_says_nothing(self):
-        body = "Nothing needed.\n\n<details>\n\n## Pencil: none\n\nHead: c0ec689\n\n</details>\n"
-        self.run_hook(body)
+        body = "Nothing needed.\n\n<details>\n\n## Pencil: none\n\n</details>\n"
+        self.run_hook(body, command="gh pr edit --body x")
         self.assertEqual(self.out, "")
 
     def test_another_owner_s_pr_is_not_checked(self):
