@@ -69,8 +69,9 @@ SKILL, AREAS, ORDERS = "skills/arete-check/SKILL.md", "skills/arete-check/areas.
 FULL_ID = re.compile(r"claude-[a-z]+-\d[\w.-]*")
 # --max-turns 1 with no tools: one answer, and nothing to act with.
 FLAGS = ["--setting-sources", "", "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1"]
-# Always the same folder: its path is in what Claude Code tells the reader.
-FOLDER = Path("/tmp/arete-corpus-reader")
+# Always the same folder: its path is in what Claude Code tells the reader, links
+# resolved, so a Mac (/tmp is a link there) and a Linux box pin different hashes.
+FOLDER = Path("/tmp/arete-corpus-reader").resolve()
 # A refusal is never handed to another model or asked again: that would be another reader.
 ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1"}
 # Settings in the caller's shell that would change a read without changing its hash.

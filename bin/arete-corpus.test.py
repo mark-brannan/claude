@@ -111,6 +111,7 @@ class AreteCorpusTest(unittest.TestCase):
         self.run_tool("A-01", "--times", "2", "--version", "named", out="o")
         a, b = self.handed()
         # Claude Code tells the reader its folder, so that is part of what was sent.
+        self.assertEqual(json.loads((self.dir / "o" / "run.json").read_text())["folder"], a["cwd"])
         self.assertEqual((a["argv"], a["in"], a["cwd"]), (b["argv"], b["in"], b["cwd"]))
         self.assertEqual(a["argv"][a["argv"].index("--system-prompt") + 1], (self.dir / "o" / "instructions.md").read_text())
 
