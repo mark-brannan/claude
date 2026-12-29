@@ -208,6 +208,13 @@
       "web_usd_per_call": 2,
       "web_turns": 12
     },
+    "arete_corpus": {
+      "source": "bin/arete-corpus's caps: money and clock for each read, money for a run (--max-usd says otherwise), and how many reads go at once; pencil",
+      "usd_per_read": 1,
+      "seconds_per_read": 900,
+      "usd_per_run": 5,
+      "at_once": 3
+    },
     "loop_back": {
       "source": "bin/loop-back's caps on its one call a step, seeds or week; all pencil. chars is how much the session reads: read-backs past it wait for the next seeds call, and a week's text is cut there, the cut said",
       "usd_per_call": 1,
