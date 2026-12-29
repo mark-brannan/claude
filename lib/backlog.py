@@ -6,11 +6,12 @@ it.
 
 The page (backlog_page.html) is one screen that narrows: what grind can run and
 what is blocked on the user first, then a list to filter, sort and group, then
-the item itself. page_items() is all it draws from: every card, and every open
+the item itself. page_items() is all it draws from: the cards, and every open
 issue and pull request no card on the page links, each in one lane named for
-who acts next. A link is never the title: each one is listed under its item with
-what it points at (a pull request, an issue, a named document, a session
-checkpoint), in the words the card's writer gave it.
+who acts next (_fold says which of a linked pair is shown). A link is never the
+title: each one is listed under its item with what it points at (a pull request,
+an issue, a named document, a session checkpoint), in the words the card's
+writer gave it.
 
 A price is a range because a worker session's cost is measured two ways that
 disagree: spend per merged PR, and what finished agent cards cost. A card
@@ -285,21 +286,28 @@ def _open_github(known):
     return out
 
 
+def _linked(cards, gh):
+    """{issue or PR id: {card id: card}}, by the links in each brief; a link
+    the brief gave no words to is named by the issue's title."""
+    by_id, out = {g["id"].lower(): g for g in gh}, {}
+    for c in cards:
+        for link in c["links"]:
+            m = _GH.match(link["url"])
+            g = by_id.get(f"{m.group(1)}/{m.group(2)}#{m.group(4)}".lower()) if m else None
+            if g:
+                out.setdefault(g["id"], {})[c["id"]] = c
+                if link["name"].endswith(f"#{g['number']}") and g["title"]:
+                    link["name"] += f": {g['title']}"
+    return out
+
+
 def _fold(cards, gh):
     """(cards, gh) with each piece of work in one of them: an issue or PR a
     card links is that card's, by its brief's links. Two exceptions keep live
     work and its price on the page: an issue only dead cards link stays, and
     they go; and where no card for it has a price, the first takes the
     issue's size. A parent is priced by its children."""
-    by_id, linking = {g["id"].lower(): g for g in gh}, {}
-    for c in cards:
-        for link in c["links"]:
-            m = _GH.match(link["url"])
-            g = by_id.get(f"{m.group(1)}/{m.group(2)}#{m.group(4)}".lower()) if m else None
-            if g:
-                linking.setdefault(g["id"], {})[c["id"]] = c
-                if link["name"].endswith(f"#{g['number']}") and g["title"]:
-                    link["name"] += f": {g['title']}"
+    linking = _linked(cards, gh)
     parents, gone, folded = {c["parent"] for c in cards}, set(), set()
     for g in gh:
         cs = linking.get(g["id"], {})
