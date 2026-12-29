@@ -7,6 +7,11 @@
 # delta, json_prose, narration, voice, headers, unique_ids, decision_verbs,
 # land_alone, config.
 #
+# Two more, bullet_length and item_width, are advisory: they read only the lines
+# the change added (under --tree --file, those not yet on origin's default
+# branch), print `advisory:` lines (warning annotations under --base in Actions)
+# and never set the exit code. SHAPE_IS_RED makes them findings.
+#
 # The `config` rule closes the obvious hole in that: the config is a file like
 # any other, so an agent that trips a limit can simply raise it in the same
 # commit. A change that weakens the guard -- a cap that rises, an exemption
@@ -70,6 +75,9 @@ DECISION_VERBS = ["ruled", "ruling", "decided", "approved"]
 DECISION_LINE = re.compile(r"^\s*[-*]\s+\d{4}-\d{2}-\d{2}\b")
 QUOTED = re.compile(r'"[^"]*"|“[^”]*”|`[^`]*`')
 MUST_BUDGET_FROM = 200
+# A list item or table cell past this, link syntax stripped, wraps on a laptop.
+ITEM_WIDTH = 110
+SHAPE_IS_RED = False
 # On a decisions line (in a decisions file) an issue or PR ref is the link the line must carry, so
 # it is provenance, not session narration.
 PROVENANCE_REFS = ("pr", "issue")
@@ -109,11 +117,109 @@ FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9'’./_-]*")
 CODE_SPAN_RE = re.compile(r"`[^`]*`")
+ITEM_RE = re.compile(r"^(\s*)([-*+]|\d{1,9}[.)])(?:\s+(.*))?$")
+RULE_RE = re.compile(r"^\s*([-*_])(?:\s*\1){2,}\s*$")
+CELL_SPLIT_RE = re.compile(r"(?<!\\)\|")
+# [text](url "title"), ![alt](url) and [text][ref] render as their text.
+LINK_RE = re.compile(r"!?\[((?:[^\[\]]|\[[^\[\]]*\])*)\]"
+                     r"(?:\((?:[^()]|\([^()]*\))*\)|\[[^\[\]]*\])")
 HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 
 class ConfigError(Exception):
     pass
+
+
+def shown_width(source_lines):
+    text = " ".join(" ".join(source_lines).split())
+    before = None
+    while text != before:  # a linked image is a link inside a link
+        before, text = text, LINK_RE.sub(r"\1", text)
+    return len(text)
+
+
+def markdown_lists(text):
+    """Every list and table body in `text`, each a list of items.
+
+    An item is {"line": its first line, "lines": every line it spans,
+    "parts": [[source, ...]]}: one part for a list item (its wrapped lines
+    joined by the caller, nested items excluded), one per cell for a table row.
+    Fences and front matter are skipped.
+    """
+    out, stack = [], []  # stack: the open lists, outermost first
+    src = text.split("\n")
+    fence, blank, table, start = None, False, None, 0
+    if src and src[0] == "---" and "---" in src[1:]:
+        start = src.index("---", 1) + 1
+
+    def close(indent):
+        while stack and stack[-1]["indent"] >= indent:
+            stack.pop()
+
+    for i in range(start, len(src)):
+        line, n = src[i], i + 1
+        s = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if fence:
+            if s and set(s) == {fence[0]} and len(s) >= len(fence):
+                fence = None
+            continue
+        if table is not None:
+            if "|" in s:
+                if s.startswith("|"):
+                    s = s[1:]
+                if s.endswith("|") and not s.endswith("\\|"):
+                    s = s[:-1]
+                table.append({"line": n, "lines": [n], "parts": [[c.strip()] for c in CELL_SPLIT_RE.split(s)]})
+                continue
+            table = None
+        m = FENCE_RE.match(line)
+        if m:
+            fence, blank = m.group(1), False
+            close(indent)
+            continue
+        if not s:
+            blank = True
+            continue
+        if _is_table_delimiter(s):
+            # The line above is the header row, not an item's continuation.
+            for lst in stack:
+                last = lst["items"][-1]
+                if i in last["lines"]:
+                    last["lines"].remove(i)
+                    last["parts"][0].pop()
+            close(indent)
+            table, blank = [], False
+            out.append(table)
+            continue
+        if HEADING_RE.match(line) or RULE_RE.match(line):
+            stack, blank = [], False
+            continue
+        m = ITEM_RE.match(line)
+        if m and (stack or indent < 4):
+            ordered = m.group(2)[0].isdigit()
+            close(indent + 1)
+            if stack and stack[-1]["indent"] == indent and stack[-1]["ordered"] != ordered:
+                stack.pop()
+            if not stack or stack[-1]["indent"] < indent:
+                stack.append({"indent": indent, "ordered": ordered, "items": []})
+                out.append(stack[-1]["items"])
+            stack[-1]["items"].append({"line": n, "lines": [n], "parts": [[m.group(3) or ""]]})
+            blank = False
+            continue
+        if not stack:
+            continue
+        if blank or s.startswith((">", "|")):
+            close(indent)
+        else:
+            while len(stack) > 1 and indent <= stack[-1]["indent"] and stack[-2]["indent"] < indent:
+                stack.pop()
+        blank = False
+        if stack and not s.startswith((">", "|")):
+            item = stack[-1]["items"][-1]
+            item["lines"].append(n)
+            item["parts"][0].append(s)
+    return [lst for lst in out if lst]
 
 
 # --- text ------------------------------------------------------------------
@@ -607,7 +713,7 @@ class Repo:
 
     def added_lines(self, *diff_args):
         """{path: [(lineno, text)]} of added lines in a unified diff."""
-        r = self.git("diff", "--no-color", "-U0", "--no-renames", *diff_args)
+        r = self.git("diff", "--no-color", "-U0", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/", *diff_args)
         out, path, lineno = {}, None, 0
         for line in r.stdout.split("\n"):
             if line.startswith("+++ "):
@@ -630,6 +736,7 @@ class Checker:
         self.rules, self.repo, self.config_rel, self.mode, self.base = rules, repo, config_rel, mode, base
         self.only, self.allow_relax = only, allow_relax
         self.findings = []
+        self.advisories = []
         self.info = []
         self._bad_json = set()
         self.full = mode in ("tree", "base") and only is None
@@ -681,8 +788,52 @@ class Checker:
             if r["land_alone"]:
                 self.check_land_alone(r["land_alone"])
             self.check_config()
+        if self.mode != "tree" or self.only is not None:
+            self.check_shape()
+        self.advisories.sort(key=lambda f: (f["file"], f["line"], f["rule"]))
         self.findings.sort(key=lambda f: (f["file"], f["line"] or 0, f["pointer"] or "", f["rule"]))
         return self.findings
+
+    def _new_lines(self):
+        """{path: {lineno}} of the markdown lines this change added."""
+        if self.only is None:
+            return {f: {n for n, _ in lines} for f, lines in self.repo.added_lines(*self.diff_args).items()}
+        if not self.repo.is_git:
+            return {}
+        ref = self.repo.git("merge-base", "origin/HEAD", "HEAD").stdout.strip() or "HEAD"
+        out = {}
+        for f in self.files:
+            if self.repo.git("ls-files", "--error-unmatch", "--", f).returncode != 0:
+                out[f] = set(range(1, line_count(self.read(f) or "") + 1))
+                continue
+            for lines in self.repo.added_lines(ref, "--relative", "--", f).values():
+                out[f] = {n for n, _ in lines}
+        return out
+
+    def check_shape(self):
+        """rules/writing.md's two countable limits, on added lines only."""
+        targets = (self.rules["voice"] or {}).get("targets", MD_TARGETS)
+        for f, new in sorted(self._new_lines().items()):
+            if not f.endswith(".md") or not matches(targets, f):
+                continue
+            text = self.read(f) if self.only is not None else self.repo.show(self.after_ref, f)
+            for items in markdown_lists(text or ""):
+                widths = [[shown_width(p) for p in item["parts"]] for item in items]
+                # "Already in that list": a list this change wrote whole has no neighbour to copy.
+                old = [sum(w) for item, w in zip(items, widths) if item["line"] not in new]
+                for item, w in zip(items, widths):
+                    if old and item["line"] in new and sum(w) > min(old):
+                        self.shape("bullet_length", f, item["line"],
+                                   f"{sum(w)} characters, longer than the shortest neighbour ({min(old)})")
+                    if max(w) > ITEM_WIDTH and new.intersection(item["lines"]):
+                        self.shape("item_width", f, item["line"],
+                                   f"{max(w)} characters in one item or cell (max {ITEM_WIDTH})")
+
+    def shape(self, rule, file, line, message):
+        if SHAPE_IS_RED:
+            self.add(rule, file, message, line=line)
+        else:
+            self.advisories.append({"rule": rule, "file": file, "line": line, "message": message})
 
     def check_lines(self, cfg):
         for file, max_ in cfg["files"].items():
@@ -980,6 +1131,14 @@ class Checker:
 
 # --- CLI -------------------------------------------------------------------------
 
+def format_advisory(f, annotate):
+    """A warning annotation puts the line on the PR; a plain one reads anywhere."""
+    if not annotate:
+        return f"{f['file']}:{f['line']}: {f['rule']}: advisory: {f['message']}"
+    path = f["file"].replace("%", "%25").replace(":", "%3A").replace(",", "%2C")
+    return f"::warning file={path},line={f['line']}::{f['rule']}: advisory: {f['message']}"
+
+
 def format_finding(f):
     loc = f["file"] or "(change)"
     if f["pointer"]:
@@ -1044,6 +1203,10 @@ def main(argv=None):
 
     for line in checker.info:
         print("prose-budget: " + line, file=sys.stderr)
+    annotate = bool(args.base) and os.environ.get("GITHUB_ACTIONS") == "true"
+    for a in checker.advisories:
+        # --json keeps stdout to the findings alone.
+        print(format_advisory(a, annotate), file=sys.stderr if args.json else sys.stdout)
     if args.json:
         print(json.dumps(findings, indent=2))
     else:

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """PostToolUse Edit|Write|MultiEdit: after a markdown or JSON file is written
 inside a repo that has a prose-budget config, run the tree rules on that
-one file and hand any findings back as additionalContext. Advisory only:
-it never blocks, and CI is the gate.
+one file and hand any findings and advisory lines back as additionalContext.
+Advisory only: it never blocks, and CI is the gate.
 
 Silent on the quiet path (no engine, no config, other file types, clean file
 under 2/3 of its cap): every line printed here is charged to the session.
@@ -24,6 +24,8 @@ HERE = os.path.dirname(os.path.realpath(__file__))
 # The engine reports a budgeted file's count as "lines: <file> 398/400".
 COUNT = re.compile(r"^prose-budget: lines: .* (\d+)/(\d+)$", re.M)
 BUDGET_LINE = re.compile(r"^prose-budget: [a-z_]*: ")
+ADVISORY = re.compile(r"^.+:\d+: [a-z_]+: advisory: ")
+ADVICE_SHOWN = 5
 
 
 def engine():
@@ -47,15 +49,22 @@ def main():
     m = COUNT.search(err)
     count = f"{m.group(1)}/{m.group(2)}" if m else ""
 
+    # Advisory lines never set the exit code, so they are read apart from the findings.
+    advice = [l for l in out.split("\n") if ADVISORY.match(l)]
+    out = "\n".join(l for l in out.split("\n") if not ADVISORY.match(l))
+    if len(advice) > ADVICE_SHOWN:  # a long new file would otherwise print hundreds
+        advice[ADVICE_SHOWN:] = [f"... and {len(advice) - ADVICE_SHOWN} more advisory lines"]
+
     if p.returncode in (1, 2):
         rest = "\n".join(l for l in err.split("\n") if not BUDGET_LINE.match(l)).rstrip("\n")
         head = f"prose-budget on {file}" + (f" ({count} lines):" if count else ":")
-        msg = "\n".join([head, out, rest, "Fix these before the push; CI fails on them."])
+        msg = "\n".join([head, out, rest, "Fix these before the push; CI fails on them.", *advice])
     elif p.returncode == 0:
         # A clean budgeted file speaks only past 2/3 of its cap.
-        if not m or int(m.group(1)) * 3 <= int(m.group(2)) * 2:
+        near = bool(m) and int(m.group(1)) * 3 > int(m.group(2)) * 2
+        if not near and not advice:
             return
-        msg = f"prose-budget: {file} {count} lines."
+        msg = "\n".join([f"prose-budget: {file} {count} lines." if near else f"prose-budget on {file}:", *advice])
     else:
         return
     text = "".join(l + "\n" for l in msg.split("\n") if l)
