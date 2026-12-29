@@ -63,9 +63,9 @@ order; the order is under Interfaces.
 ## 1. Read the Stop
 
 Reads `transcript_path`, `session_id` and `cwd` from the event; `cwd` defaults
-to the working directory. With no transcript, no session id or no
-`session_metrics.py`, it writes nothing. The metrics come from one
-`session_metrics.py` pass over the transcript; a failed parse never fails the Stop. As built, a failed parse,
+to the working directory. With no `jq`, no transcript, no session id or no
+`session_metrics.py`, it writes nothing. The metrics come from one `jq -s` over
+the transcript; a failed parse never fails the Stop. As built, a failed parse,
 empty metrics or a failed `mkdir` exits before every later job, the state commit
 included; whether that should hold is open (section 14).
 
