@@ -1904,3 +1904,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t022347z
 - back-translate: V4 and V5 see at most five of the statements that use this one, 12,000 characters in all back-translate: a new use of a statement is named on the page and does not make it read again back-translate: a gap report prints for holds and two readings, not for an unchecked flag Undo: raise users and users_chars in config.json; put the uses in the reading's sha; keep holds only ([#831](https://github.com/mark-brannan/claude/pull/831))
+
+### 20261229t141422z
+- work-item's decision-card report also names a missing evidence: (skills/card-write lists it; the source card named five fields), and prt decide writes it from the Decide line's link Undo: revert e3adfc37 ([#805](https://github.com/mark-brannan/claude/pull/805))
