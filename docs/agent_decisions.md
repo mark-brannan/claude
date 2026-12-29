@@ -1880,3 +1880,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t010206z
 - merge bake: a hook error's stage counts by its first word, so skip-file PATH is one kind merge bake: a state-push run that could not reach origin is not a failed run merge bake: two failed runs in a row fail it; the memo's any-failure-in-the-first-hour rule is left out merge bake: five days without 1,500 calls reads thin evidence, as OK Undo: revert the PR ([#820](https://github.com/mark-brannan/claude/pull/820))
+
+### 20261229t010239z
+- Backlog page: any link in a card's brief folds the issue into that card, a passing mention included Backlog page: an issue linked only by the user's own card, or one graded not an agent's, loses its agent price Backlog page: with --repo an issue folds only into cards that page shows Undo: revert the PR ([#821](https://github.com/mark-brannan/claude/pull/821))
