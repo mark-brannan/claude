@@ -1003,7 +1003,7 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
             break
         why_not = room_by(clock)
         if why_not:
-            r.hands.append(f"stopped starting entries: {why_not}")
+            r.hands.append(f"stopped starting entries, after waiting for room until the run's {caps['minutes_per_run']:g} minutes were up: {why_not}")
             break
         e.entry_text = texts[e.entry]
         e.private = private_of(e, cfg, names)
