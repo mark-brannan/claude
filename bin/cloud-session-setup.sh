@@ -149,6 +149,7 @@ lib/grades.py
 lib/view_server.py
 lib/secret_names.py
 lib/try_it.py
+bin/try-it
 lib/wording.py
 bin/view-server
 hooks/curia-roll.py
