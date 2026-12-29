@@ -1889,3 +1889,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t011306z
 - the Stop hook records a session on a machine without jq, since nothing in it runs jq now Undo: put the jq check back in stop-continuity.py main() ([#824](https://github.com/mark-brannan/claude/pull/824))
+
+### 20261229t011944z
+- A nit's fix is matched by line (within 10, at most 20 lines a nit), replacing the match by file Undo: change NEAR and PER_NIT in bin/pr-blockers ([#819](https://github.com/mark-brannan/claude/pull/819))
