@@ -1883,3 +1883,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t010239z
 - Backlog page: any link in a card's brief folds the issue into that card, a passing mention included Backlog page: an issue linked only by the user's own card, or one graded not an agent's, loses its agent price Backlog page: with --repo an issue folds only into cards that page shows Undo: revert the PR ([#821](https://github.com/mark-brannan/claude/pull/821))
+
+### 20261229t010557z
+- Nit-fix rule covers only CI's follow-up skip, not its per-PR cap A fix is matched to its nit by file, not by line or size pr-blockers --ci-review changes with prt, so the two agree Undo: widen FOLLOWUP; compare hunks in nit_fix; call ci_review in blockers ([#819](https://github.com/mark-brannan/claude/pull/819))
