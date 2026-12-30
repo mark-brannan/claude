@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """board-page serve [port] | ensure | stop | url
 
-A local, read-only web page of the user's open board cards (decisions and
-click work), curia and recent agent reports, at http://localhost:8741/.
-The server and the page live in lib/board_page.py.
+A local web page of the user's open board cards (decisions and click work),
+curia and recent agent reports, at http://localhost:8741/. A decision card is
+answered on it: the server and the page live in lib/board_page.py, the marks a
+card takes in lib/agora_page.py.
 
   serve [port]  run the server in the foreground
   ensure        start it detached unless it already answers, then print the URL
