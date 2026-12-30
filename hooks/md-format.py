@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """PreToolUse on Bash: before a `git commit`, wrap the Markdown that commit
-takes, with bin/md-format, in a repo that has .mdformat.toml.
+takes, with bin/md-format, in a repo that has .mdformat.toml. Where that repo
+also has bin/settings-order, a settings.json at its root that the commit takes
+is put in the one key order the same way.
 
 At commit and not after each edit: a rewrap moves line breaks, so the agent's
 next Edit, quoting what it just wrote, no longer matches the file.
@@ -65,14 +67,19 @@ def git_call(words, cwd):
     return (cwd, words[i], words[i + 1:]) if i < len(words) else None
 
 
+def takes(path):
+    """Is this file, relative to its repo's root, one a formatter here writes?"""
+    return path.endswith(".md") or path == "settings.json"
+
+
 def names(top, *args):
     """git's -z file list, as paths relative to top."""
-    return {p for p in gitrun.out("-C", top, *args, "-z").split("\0") if p.endswith(".md")}
+    return {p for p in gitrun.out("-C", top, *args, "-z").split("\0") if takes(p)}
 
 
 def about_to_stage(cwd, sub, args):
-    """The .md files (absolute) this `add` or `commit` stages beyond the index;
-    None when a path is a shell variable and there is changed Markdown it could name."""
+    """The files to format (absolute) this `add` or `commit` stages beyond the index;
+    None when a path is a shell variable and there is a changed one it could name."""
     paths, everything, tracked, skip, literal = [], False, False, False, False
     for a in args:
         if skip:
@@ -95,7 +102,7 @@ def about_to_stage(cwd, sub, args):
     where = paths if paths and not unknown else [":/"]
     listed = gitrun.out("-C", cwd, "ls-files", *kinds, "--full-name", "-z", "--", *where)
     top = gitrun.out("-C", cwd, "rev-parse", "--show-toplevel")
-    files = {os.path.join(top, p) for p in listed.split("\0") if p.endswith(".md")}
+    files = {os.path.join(top, p) for p in listed.split("\0") if takes(p)}
     return None if unknown and files else files
 
 
@@ -149,9 +156,8 @@ def digest(path):
         return hashlib.sha256(f.read()).digest()
 
 
-def formatter(top, files):
-    """Run bin/md-format on files; what went wrong, else None."""
-    tool = os.environ.get("MD_FORMAT") or os.path.join(HERE, "..", "bin", "md-format")
+def formatter(tool, top, files):
+    """Run a formatter on files; what went wrong, else None."""
     p = subprocess.Popen([sys.executable, tool, *files], cwd=top, stdin=subprocess.DEVNULL,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
@@ -167,25 +173,35 @@ def wrap(top, adding):
     """Format one repo's files; the lines to tell the agent."""
     staged = {os.path.join(top, p) for p in names(top, "diff", "--cached", "--name-only", "--diff-filter=ACMR")}
     dirty = {os.path.join(top, p) for p in names(top, "diff", "--name-only")}
+    settings = os.path.join(top, "settings.json")
+    if not os.path.isfile(os.path.join(top, "bin", "settings-order")):
+        staged, dirty, adding = staged - {settings}, dirty - {settings}, adding - {settings}
     partly = sorted((staged & dirty) - adding)
     files = sorted(f for f in (staged | adding) - set(partly) if os.path.isfile(f) and not os.path.islink(f))
     said = [f"md-format: {f} is partly staged, so it was not wrapped." for f in partly]
     if not files:
         return said
     before = {f: digest(f) for f in files}
-    wrong = formatter(top, files)
-    if wrong:
-        said.append(f"md-format: not wrapped, and CI will say so: {wrong}")
+    markdown = [f for f in files if f != settings]
+    md_tool = os.environ.get("MD_FORMAT") or os.path.join(HERE, "..", "bin", "md-format")
+    for name, tool, mine in (("md-format", md_tool, markdown),
+                             ("settings-order", os.path.join(HERE, "..", "bin", "settings-order"),
+                              [f for f in files if f == settings])):
+        wrong = formatter(tool, top, mine) if mine else None
+        if wrong:
+            said.append(f"{name}: not {'wrapped' if name == 'md-format' else 'reordered'}, and CI will say so: {wrong}")
     changed = [f for f in files if digest(f) != before[f]]
     restage = [f for f in changed if f in staged and f not in dirty]
     if restage:
         added = gitrun.run("-C", top, "add", "--", *restage)
         if added.returncode:
-            said.append("md-format: could not stage the wrapped files, so the commit takes them unwrapped: "
+            said.append("md-format: could not stage the formatted files, so the commit takes them as they were: "
                         + added.stderr.strip()[-600:])
-    if changed:
-        said.append("md-format rewrapped " + ", ".join(os.path.relpath(f, top) for f in changed)
-                    + f" in {top}; read a file again before editing it.")
+    rewrapped = [os.path.relpath(f, top) for f in changed if f != settings]
+    if rewrapped:
+        said.append("md-format rewrapped " + ", ".join(rewrapped) + f" in {top}; read a file again before editing it.")
+    if settings in changed:
+        said.append(f"settings-order reordered settings.json in {top}; read it again before editing it.")
     return said
 
 

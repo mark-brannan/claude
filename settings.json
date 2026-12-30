@@ -1,17 +1,16 @@
 {
   "env": {
-    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
-    "showThinkingSummaries": true,
-    "FORCE_AUTOUPDATE_PLUGINS": "1",
-    "CLAUDE_CODE_REPORT_FINDINGS": "1",
-    "PROSE_BUDGET": "/home/solace/.claude/bin/prose-budget",
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
-    "OTEL_METRICS_EXPORTER": "otlp",
+    "CLAUDE_CODE_REPORT_FINDINGS": "1",
+    "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+    "FORCE_AUTOUPDATE_PLUGINS": "1",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc",
     "OTEL_LOGS_EXPORTER": "otlp",
-    "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc"
+    "OTEL_METRICS_EXPORTER": "otlp",
+    "PROSE_BUDGET": "/home/solace/.claude/bin/prose-budget",
+    "showThinkingSummaries": true
   },
   "permissions": {
-    "defaultMode": "auto",
     "allow": [
       "mcp__ccd_pr__set_monitor",
       "Bash(systemctl --user list-timers *)",
@@ -87,6 +86,15 @@
       "Bash(gh run cancel *)",
       "Bash(~/home-automation/bridge/announce *)"
     ],
+    "deny": [
+      "Bash(git reset --hard:*)",
+      "Skill(mergify:mergify-stack)",
+      "Artifact",
+      "SearchPlugins",
+      "SuggestPluginInstall",
+      "SuggestSkills",
+      "ScheduleWakeup"
+    ],
     "ask": [
       "Bash(*AGENT_BOT_OFF=*)",
       "Bash(gh repo create:*)",
@@ -109,27 +117,11 @@
       "mcp__github__create_repository",
       "mcp__github__fork_repository"
     ],
-    "deny": [
-      "Bash(git reset --hard:*)",
-      "Skill(mergify:mergify-stack)",
-      "Artifact",
-      "SearchPlugins",
-      "SuggestPluginInstall",
-      "SuggestSkills",
-      "ScheduleWakeup"
-    ],
+    "defaultMode": "auto",
     "additionalDirectories": [
       "~/claude_prompts_scratch"
     ]
   },
-  "claudeMdExcludes": [
-    "/home/*/CLAUDE.md",
-    "/Users/*/CLAUDE.md",
-    "/root/CLAUDE.md",
-    "**/claude/CLAUDE.md",
-    "**/claude/.claude/worktrees/*/CLAUDE.md",
-    "**/grind-worktrees/claude/*/CLAUDE.md"
-  ],
   "disableClaudeAiConnectors": true,
   "deniedMcpServers": [
     {
@@ -629,18 +621,18 @@
           },
           {
             "type": "command",
-            "timeout": 5,
-            "command": "t=\"$HOME/home-automation/bridge/announce\"; [ -f \"$t\" ] && python3 \"$t\" cancel --quiet 2>/dev/null; true"
+            "command": "t=\"$HOME/home-automation/bridge/announce\"; [ -f \"$t\" ] && python3 \"$t\" cancel --quiet 2>/dev/null; true",
+            "timeout": 5
           },
           {
             "type": "command",
-            "timeout": 5,
-            "command": "h=\"$HOME/.claude/hooks/takeover-notice.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null; true"
+            "command": "h=\"$HOME/.claude/hooks/takeover-notice.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null; true",
+            "timeout": 5
           },
           {
             "type": "command",
-            "timeout": 30,
-            "command": "h=\"$HOME/.claude/hooks/pr-blockers-prompt.py\"; [ -f \"$h\" ] && python3 \"$h\"; true"
+            "command": "h=\"$HOME/.claude/hooks/pr-blockers-prompt.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "timeout": 30
           }
         ]
       },
@@ -703,27 +695,54 @@
   },
   "enabledPlugins": {
     "discord@claude-plugins-official": false,
-    "signalk-registry@sailingnaturali": false,
     "github@claude-plugins-official": true,
-    "security-guidance@claude-plugins-official": true,
+    "languette@languette": true,
     "mergify@claude-plugins-official": false,
-    "languette@languette": true
+    "security-guidance@claude-plugins-official": true,
+    "signalk-registry@sailingnaturali": false
   },
   "extraKnownMarketplaces": {
-    "sailingnaturali": {
-      "source": {
-        "source": "github",
-        "repo": "sailingnaturali/claude-skills"
-      }
-    },
     "languette": {
       "source": {
         "source": "github",
         "repo": "mark-brannan/languette"
       },
       "autoUpdate": true
+    },
+    "sailingnaturali": {
+      "source": {
+        "source": "github",
+        "repo": "sailingnaturali/claude-skills"
+      }
     }
   },
+  "pluginConfigs": {
+    "languette@languette": {
+      "options": {
+        "blocked_terms_file": "~/claude_prompts_scratch/blocked-terms.tsv",
+        "guard_review_threads": true,
+        "guard_worktrees": true,
+        "guard_worktrees_foreign": false,
+        "private_repos": "mark-brannan/claude_prompts_scratch",
+        "record_decisions": true,
+        "redacted_terms_file": "~/claude_prompts_scratch/redacted-terms.tsv",
+        "review_thread_logins": "mark-brannan-agent[bot]",
+        "signed_comments_signature": "🤖 .+ · [^ ]+ · {session}"
+      }
+    }
+  },
+  "claudeMdExcludes": [
+    "/home/*/CLAUDE.md",
+    "/Users/*/CLAUDE.md",
+    "/root/CLAUDE.md",
+    "**/claude/CLAUDE.md",
+    "**/claude/.claude/worktrees/*/CLAUDE.md",
+    "**/grind-worktrees/claude/*/CLAUDE.md"
+  ],
+  "theme": "auto",
+  "crossSessionInbound": "accept",
+  "inputNeededNotifEnabled": true,
+  "agentPushNotifEnabled": true,
   "autoMode": {
     "allow": [
       "$defaults",
@@ -731,24 +750,5 @@
       "Replying to review threads on a pull request in a mark-brannan repo (gh api POST to that PR's pulls/comments/<id>/replies, or the GitHub MCP review-thread reply tools) is allowed when the session is working that PR: it opened the PR, was started to work it, or the user asked it to address its review. Block it on a PR the session is not working. Resolving a thread goes through gh-resolve-thread; block a raw gh api graphql call that resolves one.",
       "Stopping a machine, job or process the user owns (a printer emergency stop, pause or cancel; a kill of a job or loop an agent session started), the andon cord, is always allowed when the user asked for a stop, in any words, which never waits. An agent pulls one unasked only past a cost bar: every pull is a high-cost event (a review of the pulling session's transcript and a post-mortem of the whole event), so it pulls unasked only when the harm it sees under way is serious enough to be worth that cost and it will answer for the call, wrong pulls included. Before an unasked pull, in its message text immediately before the pull call, it writes the harm it sees and why that harm is worth the pull's cost, so the review checks a claim made beforehand (RUNBOOK, Emergency: halt everything). Block an unasked pull whose stated harm is only that something might be risky, or that comes with no such written claim before it. The blessed path is `andon pull` (~/.claude/bin/andon), which halts agents and pauses what pauses, then names every cord a hard stop would end; the agent then asks the user whether to stop them, naming those cords, and runs `andon pull --hard` only on the user's yes; a raw call that only stops (curl POST to the user's printer's /printer/emergency_stop, /printer/print/cancel or /printer/print/pause; a kill of a pid the user named or an agent session started) is allowed too, since a stop must never wait. It never covers a start, resume, restart, firmware restart or reset: those need the user's word."
     ]
-  },
-  "theme": "auto",
-  "crossSessionInbound": "accept",
-  "inputNeededNotifEnabled": true,
-  "agentPushNotifEnabled": true,
-  "pluginConfigs": {
-    "languette@languette": {
-      "options": {
-        "redacted_terms_file": "~/claude_prompts_scratch/redacted-terms.tsv",
-        "blocked_terms_file": "~/claude_prompts_scratch/blocked-terms.tsv",
-        "private_repos": "mark-brannan/claude_prompts_scratch",
-        "guard_worktrees": true,
-        "guard_worktrees_foreign": false,
-        "guard_review_threads": true,
-        "review_thread_logins": "mark-brannan-agent[bot]",
-        "signed_comments_signature": "🤖 .+ · [^ ]+ · {session}",
-        "record_decisions": true
-      }
-    }
   }
 }
