@@ -145,6 +145,14 @@ class Brief(unittest.TestCase):
             "`gate` is expensive (open-ended, mid-flight, needs the user to reload\n"
             "context). Prefer front-loading questions; board the rest.\n"))
 
+    def test_the_hosts_reference_is_pointed_at_only_when_it_exists(self):
+        self.worklist("echo BOARD")
+        self.assertNotIn("Before any ssh", self.run_hook())
+        self.put("reference/fleet-hosts.md", "HOST-TABLE\n")
+        c = self.run_hook()
+        self.assertIn(f"Before any ssh, read `{self.sd / 'reference/fleet-hosts.md'}`", c)
+        self.assertNotIn("HOST-TABLE", c)
+
     # --- worklist missing, hung, failing, oversize ---
 
     def test_missing_worklist_is_named(self):
