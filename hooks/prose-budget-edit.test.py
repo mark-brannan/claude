@@ -76,6 +76,33 @@ class ProseBudgetEditTest(unittest.TestCase):
     def test_voice_word_in_a_docs_file(self):
         self.context(self.repo / "docs/x.md")
 
+    def test_advisory_lines_reach_a_clean_file(self):
+        f = self.repo / "docs/wide.md"
+        f.write_text("- " + "x" * 111 + "\n")
+        self.addCleanup(f.unlink)
+        ctx = self.context(f)
+        self.assertIn("docs/wide.md:1: item_width: advisory: ", ctx)
+        self.assertNotIn("CI fails", ctx)
+
+    def test_advisory_lines_are_capped(self):
+        f = self.repo / "docs/many.md"
+        f.write_text(("- " + "x" * 111 + "\n") * 8)
+        self.addCleanup(f.unlink)
+        ctx = self.context(f)
+        self.assertEqual(ctx.count(": advisory: "), 5)
+        self.assertIn("and 3 more", ctx)
+
+    def test_an_advisory_is_not_repeated_by_an_edit_elsewhere(self):
+        f = self.repo / "docs/edited.md"
+        wide = "- " + "x" * 111
+        f.write_text(wide + "\n  tail\n\ntext\n")
+        self.addCleanup(f.unlink)
+        edit = {"file_path": str(f), "old_string": "was", "new_string": "text"}
+        self.silent(f, tool_input=edit)
+        self.assertIn(": item_width: ", self.context(f, tool_input={**edit, "new_string": "tail"}))
+        self.assertIn(": item_width: ", self.context(f, tool_input={"file_path": str(f), "edits": [edit, {
+            "old_string": "was", "new_string": wide}]}))
+
     def test_clean_file_is_silent(self):
         self.silent(self.repo / "CLAUDE.md")
 

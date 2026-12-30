@@ -168,6 +168,8 @@ to_entries as $E
     gsub("(?i)(?<k>(api|access|auth|oauth|bearer|client|secret|private|refresh|session)[_-]?(key|token|secret)|_authtoken|passwo?r?d|passphrase|credential)(?<s>\\s*[:=]\\s*)[^\\s'\"]{6,}";
          "\(.k)\(.s)[redacted]")
     | gsub("(?i)\\b(?<b>bearer)\\s+[A-Za-z0-9._~+/=-]{16,}"; "\(.b) [redacted]")
+    | gsub("(?i)(?<k>\\bauthorization[\\\\\"']*\\s*[:=][\\s\\\\\"']*(?:basic|bearer|token)\\s+)(?:\\$\\([^)]{0,500}\\)|`[^`]*`|[^\\s\"'\\\\])+"; "\(.k)[redacted]")
+    | gsub("://[^\\s/?#\"'<>\\\\:]*:[^\\s/?#\"'<>\\\\]*@"; "://[redacted]@")
     | gsub("npm_[A-Za-z0-9]{30,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xox[baprs]-[A-Za-z0-9-]{10,}|sk-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|BEGIN [A-Z ]*PRIVATE KEY";
            "[redacted]");
 

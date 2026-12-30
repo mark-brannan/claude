@@ -217,8 +217,13 @@ def board_union(hook_dir=HOOK_DIR):
     item as a `- [ ] ` card under `## Needs ruling` (owner human-ruling,
     `### <repo name>` as the group, else `### global`), `## Human's`
     (human-click) or `## Claude's` (agent). "" when the store is empty."""
+    return _board(_item_rows(hook_dir))
+
+
+def _board(rows):
+    """board_union's text for these item rows."""
     r, h, a = [], [], []
-    for f in _item_rows(hook_dir):
+    for f in rows:
         f = f + [""] * (7 - len(f))
         g = re.sub(r"^.*/", "", f[5])
         if g in ("", "-"):
@@ -550,6 +555,38 @@ def push_lock(secs=PUSH_LOCK_SECS, repo=None):
             push_lock_release()
 
 
+PUSH_FAILS_NAME = "claude-state-push-failures.json"
+
+
+def push_failures(repo):
+    """The state pushes that failed in a row, up to the last one, from this
+    clone: {"count", "since" (epoch of the first), "why" (the last's reason)};
+    None when the last one landed. lib/needs_a_hand.py lists a long run."""
+    try:
+        with open(f"{repo}/.git/{PUSH_FAILS_NAME}", encoding="utf-8") as f:
+            rec = json.load(f)
+        return {"count": int(rec["count"]), "since": float(rec["since"]), "why": str(rec["why"])}
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def note_push(repo, failed=None):
+    """Record how a push of the state clone ended: failed is why it did not
+    land, None that it did or that nothing was left to push. In the git dir,
+    like the push stamp: another machine's failures are not this one's. Never
+    raises: the push matters more than its record."""
+    path = f"{repo}/.git/{PUSH_FAILS_NAME}"
+    try:
+        if failed is None:
+            if os.path.exists(path):
+                os.remove(path)
+            return
+        was = push_failures(repo) or {"count": 0, "since": time.time()}
+        atomic.write(path, json.dumps({"count": was["count"] + 1, "since": was["since"], "why": failed}) + "\n")
+    except OSError:
+        pass
+
+
 @contextlib.contextmanager
 def items_lock(repo, secs):
     """`with items_lock(repo, secs) as held:` -- no work item in repo's clone
@@ -846,7 +883,7 @@ def _record(kind, title, st, until, claim, model, effort, link, id_, up):
     return US.join((kind, title, st, until, claim, _mshort(model), _trim(effort), link, id_, up))
 
 
-def _card_record(up, b, held):
+def _card_record(up, b, held, item=""):
     b = re.sub(r"^[ \t]*(- \[[ xX]\] |- |[0-9]+\. )", "", b, count=1)
     if b.startswith("**"):
         t = b[2:]
@@ -865,7 +902,7 @@ def _card_record(up, b, held):
         m = re.search(r"https?://[^ )>]+", b)
         if m:
             link = m.group(0)
-    id_ = _cfield(b, "id") or link
+    id_ = item or link
     claim = held[link] if link in held else held.get(id_, "")
     return _record("card", _trim(title), "taken" if claim else "open", _cfield(b, "until"), claim,
                    _cfield(b, "model"), _cfield(b, "effort"), link, id_, up)
@@ -924,10 +961,12 @@ def work_records(paths=(), cards_text=None, claims=None):
     model, effort, until and link come from its hand-off body (the header's
     model stands in only when the body names none). A card's come from its
     own `model:`, `effort:`, `until:` fields and its `link:`, else its first
-    link; its id is its
-    `id:` field (else the link), and a live claim on either makes it `taken`,
-    claim being the holder's short session id. cards_text is `<updated>\\t<card
-    text>` lines (claude_cards' output), read first. claims is
+    link. Its id is its
+    item's filename, as claude_cards passes it, never anything the card text
+    says; a card given without one has its link for an id. A live claim on
+    either makes it `taken`, claim being the holder's short session id.
+    cards_text is `<updated>\\t<item id>\\t<card text>` lines (claude_cards'
+    output; the id column may be left out), read first. claims is
     work_claims_load's text; when None, $WORK_CLAIMS if set (even empty),
     else read here."""
     if not paths and cards_text is None:
@@ -939,7 +978,11 @@ def work_records(paths=(), cards_text=None, claims=None):
     for ln in (cards_text or "").split("\n"):
         if ln:
             up, _, b = ln.partition("\t") if "\t" in ln else ("", "", ln)
-            out.append(_card_record(up, b, held))
+            item, tab, rest = b.partition("\t")
+            if tab and ids.is_item_id(item):
+                out.append(_card_record(up, rest, held, item))
+            else:
+                out.append(_card_record(up, b, held))
     for pth in paths:
         r = _pickup_record(pth)
         if r is not None:
@@ -984,19 +1027,22 @@ def done_board(rows=None):
 
 
 def board_card(card_id):
-    """The items whose `id:` is card_id, as `<section>\\t<group>\\t<folded
-    card>` lines, the done queue included; None when there is none."""
+    """The item whose filename is card_id, as a `<section>\\t<group>\\t<folded
+    card>` line, the done queue included; None when there is none. Another
+    item whose text names that id is not it."""
     if not os.path.isdir(items_dir()):
         return None
-    want = re.compile(r"(^|[ (])id:[ \t]*" + re.escape(card_id) + r"([^0-9a-z]|$)")
     hits, txt, sec, grp = [], "", "", ""
 
     def flush():
         nonlocal txt
-        if txt and want.search(txt):
+        if txt:
             hits.append(f"{sec}\t{grp}\t{txt}")
         txt = ""
-    for ln in (board_union() + done_board()).split("\n"):
+
+    def own(rows):
+        return [r for r in rows if r[0] == card_id]
+    for ln in (_board(own(item_rows()[0])) + done_board(own(done_rows()[0]))).split("\n"):
         if ln.startswith("## "):
             flush()
             sec, grp = ln[3:], ""
@@ -1016,13 +1062,14 @@ def board_card(card_id):
 
 def claude_cards():
     """The pickup candidates: every agent-owned item that is ready or
-    claimed, one `<updated>\\t<card text>` per card. A ruling waits for the
-    user and click work is theirs; open and blocked items cannot be taken."""
+    claimed, one `<updated>\\t<item id>\\t<card text>` per card, the id from
+    the item's filename. A ruling waits for the user and click work is
+    theirs; open and blocked items cannot be taken."""
     out = []
     for f in item_rows()[0]:
         f = f + [""] * (7 - len(f))
         if f[1] == "agent" and f[2] in ("ready", "claimed"):
-            out.append(f"{f[4]}\t{f[6]}\n")
+            out.append(f"{f[4]}\t{f[0]}\t{f[6]}\n")
     return "".join(out)
 
 
