@@ -88,7 +88,7 @@ card_text() {
   cards=$(st claude_cards)
   n=$(printf '%s\n' "$cards" | WORK_CLAIMS="" st work_records --cards \
         | awk -F "$(printf '\037')" -v h="$1" '$8 == h || $9 == h { print NR; exit }')
-  [ -n "$n" ] && printf '%s\n' "$cards" | sed -n "${n}p" | cut -f2- | grep .
+  [ -n "$n" ] && printf '%s\n' "$cards" | sed -n "${n}p" | cut -f3- | grep .
 }
 
 # --- writes ------------------------------------------------------------------
