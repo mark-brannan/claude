@@ -1922,3 +1922,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t054141z
 - The chat-reply wording log keeps no reply text A session with CLAUDE_CODE_SESSION_ATTENDED=0 counts as unattended Secret-shaped values are removed before the wording rules read a reply reply-length's word counters live in lib/wording.py Undo: revert that part of the PR ([#836](https://github.com/mark-brannan/claude/pull/836))
+
+### 20261230t065710z
+- The board page takes answers to decision cards: the user's own words, and a default on a card linking a public issue or pull request, go on to an agent; any other default retires the card. Undo lasts until something touches the card Undo: revert the PR; the page is read-only again ([#841](https://github.com/mark-brannan/claude/pull/841))
