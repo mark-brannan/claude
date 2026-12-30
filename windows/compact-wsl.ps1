@@ -2,6 +2,8 @@
 #   compact-wsl.ps1            compact now (asks for admin; shuts WSL down)
 #   compact-wsl.ps1 -DryRun    show the disk files and stop
 #   compact-wsl.ps1 -Register  also install the on-demand task "CompactWSL"
+# Docker Desktop is closed too, and not started again: its disk file is
+# compacted as well. Containers stop with it.
 # Log: %LOCALAPPDATA%\compact-wsl.log
 param([switch]$DryRun, [switch]$Register, [switch]$Task)
 $ErrorActionPreference = 'Stop'
@@ -39,7 +41,17 @@ try {
   $before = (Get-PSDrive C).Free
   Say ("C: has {0:N1} GB free before." -f ($before / 1GB))
   $dd = @(Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue)
-  if ($dd) { Say 'Closing Docker Desktop.'; $dd | Stop-Process -Force; Start-Sleep 5 }
+  if ($dd) {
+    Say 'Closing Docker Desktop. It is not started again afterwards.'
+    $cli = Join-Path $env:ProgramFiles 'Docker\Docker\DockerCli.exe'
+    if (Test-Path $cli) { Start-Process $cli -ArgumentList '-Shutdown' -WindowStyle Hidden }
+    foreach ($i in 1..60) {
+      if (-not (Test-Path $cli) -or -not (Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue)) { break }
+      Start-Sleep 1
+    }
+    $left = @(Get-Process 'Docker Desktop' -ErrorAction SilentlyContinue)
+    if ($left) { Say '  it did not quit when asked; ending it.'; $left | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep 5 }
+  }
   Say 'Trimming free space inside WSL.'
   $ErrorActionPreference = 'Continue'
   & wsl.exe -u root -- fstrim -v / 2>&1 | ForEach-Object { Say "  $_" }

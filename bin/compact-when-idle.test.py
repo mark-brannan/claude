@@ -61,6 +61,11 @@ with tempfile.TemporaryDirectory() as S:
     with open(os.path.join(proc, "9", "cmdline"), "wb") as f:
         f.write(b"python3\0/h/bin/grind-watch\0driver\0")
     r = run("--check"); check(r.returncode == 1 and "grind-watch 9" in r.stdout, "a driver's watch holds it", r)
+    with open(os.path.join(proc, "9", "cmdline"), "wb") as f:
+        f.write(b"python3\0/h/.local/bin/cron-jobs\0run\0state-push\0")
+    r = run("--check"); check(r.returncode == 0, "a scheduled job is not somebody working", r)
+    stub(); r = run("--quiet-minutes", "0", "--max-hours", "0.0001")
+    check(r.returncode == 4 and "/Run" not in ran(), "but the shutdown waits for it", r)
     os.remove(os.path.join(proc, "9", "cmdline"))
     stub(1); r = run("--quiet-minutes", "0"); check(r.returncode == 2 and ran() == ["/Query"], "task missing", r)
     small = os.path.join(S, "small"); open(small, "w").close(); stub()

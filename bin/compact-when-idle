@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """compact-when-idle [--quiet-minutes N] [--min-gb N] [--max-hours N] [--check]
 
-Waits until nothing is running in this WSL distro, then starts the Windows
+Waits until no Claude session or batch is working in this WSL distro, then starts the Windows
 task CompactWSL, which shuts WSL down and compacts its disk file, so space
 freed in here goes back to C:. The shutdown ends this wait too: one start,
 one compaction. Install the task once with windows/compact-wsl.ps1 -Register.
 
-Nothing is running when, for --quiet-minutes in a row (default 10):
+Nobody is working when, for --quiet-minutes in a row (default 10):
   - no live session in ~/.claude/sessions is anything but `idle` (busy,
     waiting on a dialog, in a shell, or without a status all count as running);
   - no grind-watch process is alive (a batch or its driver).
+Then it waits for a moment with no scheduled job (cron-jobs) and no git
+command running, since jobs here start every minute. Nothing else is seen: a
+build or an editor in a plain terminal is cut off, and so is a job that
+starts in the seconds before the shutdown.
 
 --check prints what is running now and exits 0 when idle, 1 when not.
 Exits 3 when the disk file holds under --min-gb (default 20) of free space,
@@ -47,14 +51,22 @@ def running():
         if (row.get("status") != "idle" and started
                 and state._proc_start(row["pid"], PROC) == str(started)):
             out.append(f"session {str(row.get('sessionId'))[:8]} {row.get('status') or 'no status'} in {row.get('cwd')}")
+    out += processes(b"grind-watch")
+    return out
+
+
+def processes(*names):
+    """One line per process whose program, or script, has one of these names."""
+    out = []
     for path in glob.glob(os.path.join(PROC, "[0-9]*", "cmdline")):
         try:
             with open(path, "rb") as f:
                 argv = f.read().split(b"\0")
         except OSError:
             continue
-        if any(os.path.basename(a) == b"grind-watch" for a in argv[:3]):
-            out.append(f"grind-watch {os.path.basename(os.path.dirname(path))}")
+        hit = next((b for b in map(os.path.basename, argv[:3]) if b in names), None)
+        if hit:
+            out.append(f"{hit.decode()} {os.path.basename(os.path.dirname(path))}")
     return out
 
 
@@ -103,6 +115,9 @@ def main():
         else:
             quiet = quiet or time.monotonic()
             if time.monotonic() - quiet >= args.quiet_minutes * 60:
+                if processes(b"cron-jobs", b"git"):
+                    time.sleep(min(INTERVAL, 2))
+                    continue
                 r = task("/Run")
                 print(f"{time.strftime('%F %T')} idle; started CompactWSL" if not r.returncode
                       else f"could not start CompactWSL: {r.stderr.strip()}", flush=True)
