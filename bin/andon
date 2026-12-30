@@ -35,10 +35,14 @@
 # `andon pull` exits 0 only when the mark stands, there is at least one cord
 # and every cord confirmed its pause, or with `--hard` its stop; 1 otherwise,
 # each failure named. No cord, a link whose target is missing and a cord that
-# cannot run are failures, never nothing to do. A cord that fails the trust check (ours, executable, writable by no one else) is
-# named and counted as not confirmed, never skipped. A cord gets CORD_TIMEOUT
-# seconds a verb. `<cord> status` prints one line; status gives each that long,
-# and exits 1 when there is no cord or any cord's status fails.
+# cannot run are failures, never nothing to do. A cord that fails the trust
+# check (ours, executable, writable by no one else) is named and counted as not
+# confirmed, never skipped. A cord gets CORD_TIMEOUT seconds a verb.
+#
+# `<cord> status` prints one line and exits 0 when it could read its thing,
+# whatever state that is in; any other exit counts as a failed cord. `andon
+# status` gives each CORD_TIMEOUT, and exits 1 when there is no cord or any
+# cord failed.
 #
 # reset is the user's: the allow rule in settings.json covers `andon`,
 # `andon pull`, `andon pull --hard` and `andon status`, never reset, and the
