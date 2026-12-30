@@ -117,7 +117,7 @@ from the rulings to date:
   a head the bot skipped has had no round. A fresh fixer, spawned on `sonnet`,
   works the comments to `/pickup` §6; the review stays on the tier CI picks,
   whatever the fixer ran on. A round is one review and one fixer pass; three
-  rounds at most. A PR past the third, or one a fixer labels `fixup-hard`, is
+  rounds at most. A PR past the third, or one a fixer marks `fixup-hard`, is
   parked on an agora card and the driver moves on. The cap (pencil, 2026-10-23)
   and the park (pencil, 2026-10-24) are short-term: what a PR past the cap
   should do is open, and it is never an andon pull.

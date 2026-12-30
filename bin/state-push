@@ -72,6 +72,7 @@ def push(budget):
     SR = state.state_repo()
     os.chdir(SR)
     if not ahead():
+        state.note_push(SR)  # pushed some other way, by hand say: failures before it are over
         return 0
     hook.set_deadline(budget)
     # A Stop that holds the lock may push; wait a third of the budget at most.
