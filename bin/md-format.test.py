@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """bin/md-format with the real pinned formatter; those tests skip where uv is
-missing, and the markdown CI job installs it. The pipx test uses a stand-in.
+missing, and CI's tool-tests job installs it. The pipx test uses a stand-in.
 
     python3 bin/md-format.test.py
 """
