@@ -406,6 +406,16 @@
         "hooks": [
           {
             "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/reply-wording.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "timeout": 30,
+            "statusMessage": "Checking the reply's length and wording"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "h=\"$HOME/.claude/hooks/refusal-log.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
             "timeout": 30,
             "statusMessage": "Logging any API refusal this turn met"

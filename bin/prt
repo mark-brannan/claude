@@ -65,7 +65,8 @@
 #       is missing or malformed refuses the run (exit 2). --dry-run writes
 #       nothing.
 #       A new run (no --run) first closes the card prt made for each PR that
-#       has since merged or closed, in any repo: its brief still opens
+#       has since merged or closed, in any repo, or with <ref>s only for the
+#       PRs named, so no other card is read: its brief still opens
 #       `Triage <the PR>` or `Unstick <the PR>`, the PR is its home, and no
 #       live session holds it. A PR that reopens needs its card reopened
 #       (status=ready).
@@ -77,7 +78,8 @@
 #       other PR is left out of the plan.
 #   --left: of that scope, only the PRs with an open review thread whose
 #       last word is the CI fixer's hand-off ("Left for the author", "Not
-#       taken by the fixer"). The fixer never returns to a thread it has
+#       taken by the fixer", or "Deferred" on a thread it failed to
+#       resolve). The fixer never returns to a thread it has
 #       replied to, so these wait on a run: bin/prt-sweep starts one on a
 #       schedule. Such a PR is planned like any other; the state column
 #       says how many threads were left. A PR whose threads could not be
@@ -104,6 +106,14 @@
 #                                         no live claim holds, then prune
 #   prt release <o/r#n> <sid>             drop the claim of an agent that
 #                                         never ran
+#   prt fixup-hard <o/r#n> "<why>" | --clear
+#       a fixer that gave up says so: a red commit status, `fixup-hard`, on
+#       the PR's head, as the agent App, with why in at most 140 characters.
+#       While it is red the `merge` label does not queue the PR: the shared
+#       .mergify.yml auto-merges only with no failing check. The queue's own
+#       rule asks for ci-gate / gate alone, so a PR queued by hand still
+#       merges. A push leaves the status behind; --clear turns it green where
+#       the fix needed no push.
 #   prt cost <agent-id|transcript>        an agent's measured spend, with its sub-agents'
 #   prt spent <o/r#n> <agent-id|transcript> --run <id>
 #       log that spend on the PR's work item (made if it has none), the
@@ -418,6 +428,9 @@ SAFETY_BY_REPO = {"languette": r"^languette/"}
 # no look at its pictures is owed and none reaches the
 # user. Why: searoom's docs/decisions.md.
 GOLDENS_OPTOUT = {"searoom": r"^screenshots/goldens/"}
+# The commit status a fixer that gave up sets on the head it stopped at. A
+# push leaves it behind with the old head.
+HARD = "fixup-hard"
 # A red check whose remedy is a label only the user puts on: the mixed-loops
 # guard, called directly or through a reusable workflow.
 LABEL_GUARDS = re.compile(r"^check failing: (?:.+ / )?(mixed-loops)\b")
@@ -650,7 +663,8 @@ PR_FIELDS = """
           last: comments(last: 1) { nodes { body author { login } } } } }
         reviewRequests(first: 50) { nodes { requestedReviewer { ... on User { login } } } }
         latestOpinionatedReviews(first: 20) { totalCount nodes { state commit { oid } author { login __typename } } }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
+        commits(last: 1) { nodes { commit { statusCheckRollup { state }
+          status { context(name: "fixup-hard") { state } } } } }"""
 QUERY = """query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 10, after: $after) {
@@ -713,6 +727,12 @@ def rest_rollup(repo, sha):
     return ghrest.rest_rollup(_gh_out, repo, sha)
 
 
+def rest_hard(repo, sha):
+    """The commit's fixup-hard status in GraphQL's shape, or None."""
+    got = rest(f"repos/{repo}/commits/{sha}/status?per_page=100").get("statuses") or []
+    return next(({"state": s["state"].upper()} for s in got if s["context"] == HARD), None)
+
+
 def rest_pr(repo, number):
     pr = rest(f"repos/{repo}/pulls/{number}")
     if pr["mergeable"] is None:  # GitHub is still computing it after a push: one retry
@@ -753,7 +773,8 @@ def rest_pr(repo, number):
         "latestOpinionatedReviews": {"totalCount": len(latest), "nodes": [
             {"state": r["state"], "author": ghrest.actor(r["user"]), "commit": {"oid": r.get("commit_id")}}
             for r in latest.values()]},
-        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": rest_rollup(repo, head["sha"])}}}]},
+        "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": rest_rollup(repo, head["sha"])},
+                                          "status": {"context": rest_hard(repo, head["sha"])}}}]},
     }
 
 
@@ -880,8 +901,9 @@ ROUND_DEFAULTS = {"pr_spent_usd": 0.0, "pr_budget_usd": None, "last_push": False
 # The CI fixer's hand-off, as its reply words it (mark-brannan/.github,
 # actions/easy-fixes/fixer.py, report()): a thread it replied to and left
 # open. It never takes a thread that has a reply, so while this is the
-# thread's last word nobody is working it.
-FIXER_LEFT = re.compile(r"\A\s*🤖 (?:Left for the author|Not taken by the fixer):.*^🤖 claude-fixer\b", re.S | re.M)
+# thread's last word nobody is working it. A deferred nit's thread is resolved
+# with the reply, so an open one is a resolve that failed.
+FIXER_LEFT = re.compile(r"\A\s*🤖 (?:Left for the author|Not taken by the fixer|Deferred):.*^🤖 claude-fixer\b", re.S | re.M)
 
 
 FIXER_LOGIN = "github-actions"  # the workflow token, which the fixer replies under
@@ -915,7 +937,9 @@ def facts(repo, pr):
                 if r["state"] == "APPROVED" and not is_bot(r["author"])
                 and ((r["author"] or {}).get("login") or "").lower() == owner
                 and (r["author"] or {}).get("login") not in agents]
-    rollup = ((pr["commits"]["nodes"] or [{}])[0].get("commit") or {}).get("statusCheckRollup") or {}
+    commit = (pr["commits"]["nodes"] or [{}])[0].get("commit") or {}
+    rollup = commit.get("statusCheckRollup") or {}
+    hard = ((commit.get("status") or {}).get("context") or {}).get("state") in ("FAILURE", "ERROR")
     ci = {"SUCCESS": "green", "FAILURE": "red", "ERROR": "red", "PENDING": "pending",
           "EXPECTED": "pending", None: "no checks"}.get(rollup.get("state"), "unread")
     pencils = pencil_lines(pr["body"])
@@ -960,7 +984,7 @@ def facts(repo, pr):
          "owner_yes": False, "yes_stale": "",
          "asked": any(((n.get("requestedReviewer") or {}).get("login") or "").lower() == owner
                       for n in (pr.get("reviewRequests") or {}).get("nodes") or []),
-         "labels": sorted(labels), "behind": None, "draft": pr["isDraft"],
+         "labels": sorted(labels), "hard": hard, "behind": None, "draft": pr["isDraft"],
          "fork": pr["isCrossRepository"], "author": login, "bot_author": bot_author,
          "release": release,
          "dependency": bot_author and not release and (
@@ -976,7 +1000,7 @@ def facts(repo, pr):
                     != len(conn["nodes"])]}
     # The review score: how much a reviewer's eyes are worth here. Conflict
     # and red CI are not in it; they put the PR in the fixer-first band.
-    f["fix_first"] = f["conflicting"] or ci == "red"
+    f["fix_first"] = f["conflicting"] or (ci == "red" and not hard)
     f["score"] = (min(3, f["lines"] // 150) + (f["files"] > 5)
                   + 3 * any(n in GOVERNING for n in desk)
                   + 2 * bool(f["safety"])
@@ -991,7 +1015,7 @@ def facts(repo, pr):
 def fixer_model(f):
     """Sonnet where the fix is mechanical; Opus where it writes governing prose or
     weighs a reviewer's design point on a large change (docs/decisions.md, fixer models)."""
-    if "fixup-hard" in f["labels"]:
+    if f["hard"]:
         return "opus"
     if f["governing"] and f["bot_threads"] > f["judgment_threads"]:
         return "opus"
@@ -1024,7 +1048,7 @@ def unread_facts(repo, pr, err):
          "threads_unread": True, "changes_requested": [], **ROUND_DEFAULTS,
          "human_asks": [], "asks_here": [], "pencils": 0, "depends_on": [], "desk": ["files unread"], "governing": [],
          "safety": [], "goldens_read": False, "goldens_only": False, "base_oid": "", "approved_at": [], "owner_yes": False, "yes_stale": "",
-         "labels": [], "behind": None, "draft": False, "fork": False, "author": "",
+         "labels": [], "hard": False, "behind": None, "draft": False, "fork": False, "author": "",
          "bot_author": False, "release": False, "dependency": False, "auto_merge": "", "claims": [],
          "blockers": [], "cards": [], "rounds": 0, "retries": 0,
          "unread": [f"the PR ({type(err).__name__}: {err})"], "fix_first": False, "score": 0,
@@ -1496,9 +1520,12 @@ def unattended(f, um, said_yes=False):
 def fix_work(f):
     """What a fixer can move: its actions, in the order a fixer takes them."""
     lines = f["blockers"] or []
-    failing = [l for l in lines if l.startswith("check failing:") and not LABEL_GUARDS.match(l)]
+    # A fixer's own give-up is a red status too: the retry is its fix, never a log to read.
+    failing = [l for l in lines if l.startswith("check failing:") and not LABEL_GUARDS.match(l)
+               and not l.startswith(f"check failing: {HARD} ")]
     return ((["resolve conflicts"] if f["conflicting"] else [])
-            + (["fix checks"] if failing or (f["ci"] == "red" and not any(LABEL_GUARDS.match(l) for l in lines)) else [])
+            + (["fix checks"] if failing or (f["ci"] == "red" and not f["hard"]
+                                             and not any(LABEL_GUARDS.match(l) for l in lines)) else [])
             + (["answer bot threads"] if thread_work(f) else [])
             + ([f"answer {f['human_threads']} thread(s) from a person"] if f["human_threads"] else [])
             + (["make the changes " + ", ".join(f["asks_here"]) + " asked for"] if f["asks_here"] else [])
@@ -1586,8 +1613,8 @@ def owned_step(f, um):
         return "wait", "day", ", ".join(work) + "; its contributor's to do"
     if work and f["bot_author"]:
         return "wait", "queue", ", ".join(work) + "; the bot regenerates its branch, so a fix goes on the base"
-    hard = "fixup-hard" in f["labels"]
-    left = ", ".join(work) or "take the fixup-hard label off once it is clear"
+    hard = f["hard"]
+    left = ", ".join(work) or "clear the fixup-hard status once it is clear"
     if hard and f["retries"]:
         return "park", "queue", f"fixup-hard: the retry on the stronger model gave up too; left: {left}"
     if hard or work:
@@ -1698,7 +1725,7 @@ def estimate(f, means, factor):
     scale = factor if f["model"] == "opus" else 1.0
     if n >= 3:
         return round(mean, 2)  # a mean of this model's own spends needs no price factor
-    fix = f["conflicting"] or f["ci"] == "red" or f["bot_threads"] > 0
+    fix = f["conflicting"] or (f["ci"] == "red" and not f["hard"]) or f["bot_threads"] > 0
     return round((REVIEW_USD + (FIX_USD if fix else 0)) * scale, 2)
 
 
@@ -1826,9 +1853,10 @@ def triage_cards():
     return out
 
 
-def close_triage_cards(dry, pool):
-    """Close the Triage and Unstick cards of PRs that have merged or closed. Returns (what
-    it closed, what failed) as lines; a failure costs only its own card."""
+def close_triage_cards(dry, pool, refs=()):
+    """Close the Triage and Unstick cards of PRs that have merged or closed, of the PRs
+    in `refs` alone when any are named: each card looked at costs one REST read. Returns
+    (what it closed, what failed) as lines; a failure costs only its own card."""
     def read(card):
         repo, _, n = card[1].partition("#")
         try:
@@ -1838,7 +1866,9 @@ def close_triage_cards(dry, pool):
             return e
 
     global _board
-    cards, did, failed = triage_cards(), [], []
+    named = {r.lower() for r in refs}  # GitHub names are case-blind
+    cards = [c for c in triage_cards() if not named or c[1].lower() in named]
+    did, failed = [], []
     ended = [(c, how) for c, how in zip(cards, pool.map(read, cards)) if how]
     if not ended:
         return did, failed
@@ -2181,7 +2211,7 @@ def plan(args):
     # Claim reads, pr-blockers and compares are each a network call per PR:
     # read them side by side.
     pool = ThreadPoolExecutor(8)
-    closed, unclosed = ([], []) if o["run"] else close_triage_cards(dry, pool)
+    closed, unclosed = ([], []) if o["run"] else close_triage_cards(dry, pool, o["refs"])
     prs, spent_usd = assess(repos, o["refs"], run, um, pr_budget, pool, o["left"])
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
@@ -2306,7 +2336,7 @@ def launch(run, work, pool):
             f["item"], f["item_was"] = ensure_item(f, f["repo"])
             work_item("log", f["item"], "prt", "estimate", f"usd={f['est_usd']:.2f}",
                       f"score={f['score']}", f"run={run}",
-                      *(["retry=fixup-hard"] if "fixup-hard" in f["labels"] else []),
+                      *(["retry=fixup-hard"] if f["hard"] else []),
                       *([f"push={f['push']}"] if f["push"] else []))
         except Exception as e:
             # A store error must not leave the claim held for an hour: release it
@@ -2504,6 +2534,32 @@ def release(args):
     if p.returncode != 0:
         refuse(f"card-release: {(p.stderr.strip().splitlines() or ['failed'])[-1]}")
     print(f"released {args[0]} ({args[1][:8]})")
+    return 0
+
+
+def fixup_hard(args):
+    clear = "--clear" in args
+    args = [a for a in args if a != "--clear"]
+    if len(args) != (1 if clear else 2) or not args[-1].strip():
+        die('fixup-hard takes <o/r#n> "<why>", or <o/r#n> --clear')
+    owner, name, n = parse_ref(args[0])
+    repo = f"{owner}/{name}"
+    pr = rest(f"repos/{repo}/pulls/{n}")
+    if pr["state"] != "open":
+        refuse(f"{args[0]} is not an open pull request")
+    sha = pr["head"]["sha"]
+    was = (rest_hard(repo, sha) or {}).get("state")
+    if clear and was not in ("FAILURE", "ERROR"):
+        print(f"no {HARD} status on {args[0]} at {sha[:8]}")
+        return 0
+    why = "Cleared" if clear else " ".join(args[1].split())
+    if len(why) > 140:  # GitHub's limit
+        refuse(f"the why is {len(why)} characters; a commit status holds 140, the PR comment holds the rest")
+    p = as_agent("api", "-X", "POST", f"repos/{repo}/statuses/{sha}", "-f", f"state={'success' if clear else 'failure'}",
+                 "-f", f"context={HARD}", "-f", f"description={why}", "--silent", check=False)
+    if p.returncode != 0:
+        refuse(f"no {HARD} status set on {args[0]}: {(p.stderr.strip().splitlines() or ['failed'])[-1]}")
+    print(f"{'cleared' if clear else 'set'} {HARD} on {args[0]} at {sha[:8]}")
     return 0
 
 
@@ -2818,6 +2874,8 @@ def main(argv):
         return clean(argv[1:])
     if cmd == "release":
         return release(argv[1:])
+    if cmd == "fixup-hard":
+        return fixup_hard(argv[1:])
     return plan(argv)
 
 
