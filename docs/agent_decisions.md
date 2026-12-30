@@ -1919,3 +1919,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t053218z
 - Queued #828 at 353d6cdb for merge on a small risk call, batch 179860606336cb8b3fd78e: the two prose checks are advisory only and the review is clean on that head. Undo: revert the PR ([#828](https://github.com/mark-brannan/claude/pull/828))
+
+### 20261230t054141z
+- The chat-reply wording log keeps no reply text A session with CLAUDE_CODE_SESSION_ATTENDED=0 counts as unattended Secret-shaped values are removed before the wording rules read a reply reply-length's word counters live in lib/wording.py Undo: revert that part of the PR ([#836](https://github.com/mark-brannan/claude/pull/836))
