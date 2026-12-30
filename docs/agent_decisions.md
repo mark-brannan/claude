@@ -1916,3 +1916,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t052455z
 - Host pointer goes in the SessionStart brief, not the standing orders; table lives at state/global/reference/fleet-hosts.md Undo: revert the PR ([#835](https://github.com/mark-brannan/claude/pull/835))
+
+### 20261230t053218z
+- Queued #828 at 353d6cdb for merge on a small risk call, batch 179860606336cb8b3fd78e: the two prose checks are advisory only and the review is clean on that head. Undo: revert the PR ([#828](https://github.com/mark-brannan/claude/pull/828))
