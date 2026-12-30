@@ -228,6 +228,14 @@ class ReapTest(unittest.TestCase):
                 r = self.run_tool(me=self.ME)
                 self.assertEqual((r.returncode, self.calls()), (0, []), r.stderr)
 
+    def test_the_newest_driver_is_read_by_time_and_only_from_facts(self):
+        self.batch(self.RELAYED[0], "note=quoting " + self.RELAYED[1], "talk of " + self.RELAYED[1])
+        p = self.items / (self.parent + ".md")
+        p.write_text(p.read_text() + "2026-11-06T09:00:00Z aaaaaaaa %s\n" % self.RELAYED[1])
+        self.fake([self.driver()])
+        r = self.run_tool(me=self.ME)
+        self.assertEqual((r.returncode, self.calls()), (0, []), r.stderr)
+
     def test_a_question_that_cannot_be_written_keeps_the_driver(self):
         self.batch(*self.RELAYED)
         self.fake([self.driver()])
