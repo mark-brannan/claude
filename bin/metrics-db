@@ -15,7 +15,7 @@
 #   ~/.local/state/languette/decisions.jsonl{,.1}  one row per guard that denied or
 #                                 asked; the record rotates, the table keeps -> languette_verdicts
 #   commits.jsonl                 commits by session and branch        -> commits
-#   items/*.md                    the board: one row per status line   -> item_events
+#   items/*.md                    the board: one row per status or owner line   -> item_events
 #   items/*.md + transcripts      your cards' est: against their closing session -> card_est
 #   items/*.md                    agent cards' dollar estimate and logged actual -> agent_est
 #                                 allocation=/actual= lines            -> item_money; views card_cost, batch_cost
@@ -398,9 +398,11 @@ def load_items(cx, sd):
             for mm in MONEY_RE.finditer(m.group(3)):
                 money.append((item_id, m.group(1), mm.group(1), float(mm.group(2))))
             kv = dict(kv.split("=", 1) for kv in m.group(3).split() if "=" in kv)
-            if "status" not in kv:
+            # a line that moves only the owner counts too; its status stays null
+            if "status" not in kv and "owner" not in kv:
                 continue
-            rows.append((item_id, m.group(1), m.group(2), kv.get("status", "").strip("`,"),
+            status = kv["status"].strip("`,") if "status" in kv else None
+            rows.append((item_id, m.group(1), m.group(2), status,
                 kv.get("owner"), kv.get("repo"), kv.get("parent"), kv.get("model"), kv.get("effort"),
                 kv.get("home"), title))
     cx.execute("delete from item_money")
