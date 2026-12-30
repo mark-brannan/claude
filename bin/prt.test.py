@@ -17,6 +17,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -416,6 +417,27 @@ class PrtTest(PrtBase):
         for why, i in kept.items():
             self.assertEqual((items / f"{i}.md").read_text(), before[f"{i}.md"], why)
         self.assertEqual(run()["cards_closed"], [], "closed once")
+
+    def test_05c_named_prs_read_only_their_own_triage_cards(self):
+        """Each card looked at is a REST read, out of an hourly budget every agent here shares."""
+        items, add = self.triage_store("named")
+        own = add(1, "closed", merged=True)
+        add(2, "closed", merged=True), add(3, "open", brief="Unstick {url}: parked"), add(4, "open")
+        for name in ("z", "Z"):  # the stub's fixtures are case-bound, GitHub's names are not
+            (self.T / "stub" / f"graphql-{name}.json").write_text(page([]))
+        calls = self.T / "stub" / "calls"
+
+        def run(*args):
+            calls.write_text("")
+            out = json.loads(self.prt(*args, "--dry-run", "--json", env={"WORK_ITEM_DIR": str(items)}))
+            read = sorted(int(n) for n in re.findall(r"repos/o/z/pulls/(\d+)\b", calls.read_text()))
+            return [l.split()[1] for l in out["cards_closed"]], read
+        self.assertEqual(run("o/z#9"), ([], []), "a named PR with no card reads none")
+        # Named in another case, or by URL: still its own card, and that one read.
+        for ref in ("o/z#1", "O/Z#1", "https://github.com/o/z/pull/1"):
+            self.assertEqual(run(ref), ([own], [1]), ref)
+        closed, read = run("--repo", "o/z")
+        self.assertEqual((len(closed), read), (2, [1, 2, 3, 4]), "with no PR named, every card is read")
 
     def test_06_decide_makes_one_ruling_card(self):
         line = (f"- **direction** · Ship it? default: yes · undo: a revert · risk: none much · "
