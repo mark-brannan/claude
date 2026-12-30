@@ -98,17 +98,16 @@ from the rulings to date:
   `cost_usd`, or `~/.claude/bin/spend --by pr` once the PR is in the metrics.
   Running over is reported, never a reason to stop. One report comes mid-batch
   whatever else has been shown (2026-11-10), at the first of: the first three
-  workers ended, or the sixth sub-agent about to start, workers and fixers
-  counted together; PRs need not have landed. It is the cost table with Est.,
-  Actual and Status for every child, then two lines: actual over estimate for
-  the children whose workers have ended, as a ratio; and the batch total if that
-  ratio holds for the rest, marked a projection. The driver prints it whole in
-  its own session, since the user cannot open a state-repo path, writes it
-  beside the proposal as `<date>-midpoint-<parent-id>.md` and logs
-  `midpoint=<path>` on the parent. The sixth sub-agent does not start before it
-  is printed. It is a report, never a gate: the batch carries on after it. The
-  walk logs the batch's actual on the parent the same way, `actual=<n>usd`. An
-  actual nobody measured is logged `actual=unmeasured`, never a typed guess;
+  workers ended, or the sixth sub-agent started, workers and fixers counted
+  together; PRs need not have landed. It is the cost table with Est., Actual and
+  Status for every child, then two lines: actual over estimate for the children
+  whose workers have ended, as a ratio; and the batch total if that ratio holds
+  for the rest, marked a projection. The driver prints it whole in its own
+  session, since the user cannot open a state-repo path, writes it beside the
+  proposal as `<date>-midpoint-<parent-id>.md` and logs `midpoint=<path>` on the
+  parent. It is a report, never a gate: no sub-agent waits for it. The walk logs
+  the batch's actual on the parent the same way, `actual=<n>usd`. An actual
+  nobody measured is logged `actual=unmeasured`, never a typed guess;
   `python3 ~/.claude/lib/agent_est.py actual <id>` prints the sessions' share.
 - **Reviews,** after the PR opens, as the human cycle runs (2026-10-23). The
   worker builds, tests, gets the gates green, posts the PR, sees CI green and
