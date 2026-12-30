@@ -343,8 +343,8 @@ legend and key on the page: the series is coloured by what it is, never by its
 position in the chart. Today: fable orange, opus blue, sonnet green, haiku
 amber, other grey; max (p100) orange, p99.9 red, p99 purple, p95 green, p90
 blue, avg dark grey, p25 teal, p10 grey; not finished red, deferred amber, fixed
-or rejected green, handed to the owner grey, wording not recognised purple. The table is `COLOR` in
-`bin/metrics-dashboard`.
+or rejected green, handed to the owner grey, wording not recognised purple. The
+table is `COLOR` in `bin/metrics-dashboard`.
 
 ## Open for ruling
 
