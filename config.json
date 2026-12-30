@@ -22,9 +22,13 @@
     "enabled": true
   },
   "wording": {
-    "source": "lib/wording.py runs these; pencil, a trial that is measured and adjusted. The rules are those whose samples were true in a trial of 25 Vale rules on 2026-12-24. requests false turns off the check bin/work-item makes on a brief owned human-ruling; pr_bodies false turns off the report hooks/pr-head-line.py makes on a PR body, which runs no Vale rule. In a rule, vale is Vale's own definition (https://docs.vale.sh/checks), why and rewrite are what a report prints, and \"on\": false leaves the rule out",
+    "source": "lib/wording.py runs these; pencil, a trial that is measured and adjusted. The rules are those whose samples were true in a trial of 25 Vale rules on 2026-12-24. requests false turns off the check bin/work-item makes on a brief owned human-ruling; pr_bodies false turns off the report hooks/pr-head-line.py makes on a PR body, which runs no Vale rule; replies false turns off hooks/reply-wording.py, which logs every chat reply and has one written again, once, in reply_ask_words words or fewer, when it is over reply_over_words (bullets counted, tables and code not) or has reply_matches matches. In a rule, vale is Vale's own definition (https://docs.vale.sh/checks), why and rewrite are what a report prints, and \"on\": false leaves the rule out",
     "requests": true,
     "pr_bodies": true,
+    "replies": true,
+    "reply_over_words": 300,
+    "reply_matches": 5,
+    "reply_ask_words": 150,
     "timeout_seconds": 5,
     "rules": {
       "ThisFollowedByVerb": {

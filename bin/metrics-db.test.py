@@ -524,6 +524,38 @@ class TypingTest(FixtureTest):
         self.assertEqual(self.fx.q("select count(*) from typing"), [(0,)])
 
 
+class SdkSessionsTest(FixtureTest):
+    def transcript(self, name, entry, prompt, day="2026-10-05"):
+        rows = [{"type": "queue-operation", "timestamp": f"{day}T01:00:00Z"},
+                {"type": "user", "entrypoint": entry, "cwd": "/w", "timestamp": f"{day}T01:00:01Z",
+                 "message": {"role": "user", "content": prompt}}]
+        p = self.fx.projects / "-fixture-cwd" / f"{name}.jsonl"
+        p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return p
+
+    def test_only_sdk_sessions_count_grouped_by_what_started_them(self):
+        self.transcript("a", "sdk-cli", "Grade answer 1.\nmore")
+        self.transcript("b", "sdk-cli", "Grade answer 22.\nother")
+        self.transcript("c", "sdk-cli", "<command-message>x</command-message> <command-name>/x</command-name>")
+        self.transcript("d", "sdk-py", "<system-reminder>\nnoise\n</system-reminder>\nReview this change")
+        self.transcript("e", "claude-desktop", "typed by a person")
+        sub = self.fx.projects / "-fixture-cwd" / "a" / "subagents"
+        sub.mkdir(parents=True)
+        self.transcript("a/subagents/agent-1", "sdk-cli", "a sub-agent's prompt")
+        self.build("--quiet")
+        self.assertEqual(self.fx.q("select * from sdk_starts order by entrypoint, started_by"), [
+            ("2026-10-05", "sdk-cli", "/x", 1), ("2026-10-05", "sdk-cli", "Grade answer N.", 2),
+            ("2026-10-05", "sdk-py", "Review this change", 1)])
+
+    def test_a_session_outlives_its_transcript_and_is_never_counted_twice(self):
+        p = self.transcript("a", "sdk-cli", "Reply with: ok")
+        self.build("--quiet")
+        self.build("--quiet")
+        p.unlink()
+        self.build("--quiet")
+        self.assertEqual(self.fx.q("select session_id, started_by from sdk_sessions"), [("a", "Reply with: ok")])
+
+
 class TypingCacheTest(FixtureTest):
     """The cache is keyed by transcript path: two files can carry one session id."""
 
