@@ -299,7 +299,8 @@ open ruling card I have already answered.
 
 - **Everything you post is signed** as an agent's, closing with
   `🤖 <model> · <effort> · <first 8 hex of the session id>`: the App's name says
-  an agent wrote it, the last line says which.
+  an agent wrote it, the last line says which. A post under my login also opens
+  with `🤖 `, so no one reads an agent's line as mine.
 
 - **A sub-agent sent at a PR is told** to reply on and resolve each thread it
   fixes, by id, and to report the ids.
