@@ -1910,3 +1910,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t050411z
 - settings.json key order is the one Claude Code writes, not alphabetical Undo: revert the PR ([#833](https://github.com/mark-brannan/claude/pull/833))
+
+### 20261230t050956z
+- andon status exits 1 on no cord or any non-zero cord status, as pull does on no cord Undo: revert the PR ([#832](https://github.com/mark-brannan/claude/pull/832))
