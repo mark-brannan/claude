@@ -69,10 +69,13 @@ LINES_META = ("required", "must_budget", "pending")
 HEADROOM_PCT = 20
 # A decisions line is a statement: the date, the statement, the link. It
 # carries no deciding verb outside quotes or inline code, where a line may
-# cite a source's words. Only dated list items are decision lines, so a
-# file's header may say whose the lines are.
+# cite a source's words. A decision line is a list item that opens with a date
+# or sits under a heading that carries one, its wrapped lines and sub-items
+# included; a file's header may say whose the lines are.
 DECISION_VERBS = ["ruled", "ruling", "decided", "approved"]
 DECISION_LINE = re.compile(r"^\s*[-*]\s+\d{4}-\d{2}-\d{2}\b")
+DATED_HEADING = re.compile(r"^#{1,6}\s.*\b\d{4}-\d{2}-\d{2}\b")
+LIST_ITEM = re.compile(r"^(\s*)[-*]\s")
 QUOTED = re.compile(r'"[^"]*"|“[^”]*”|`[^`]*`')
 MUST_BUDGET_FROM = 200
 # A list item or table cell past this, link syntax stripped, wraps on a laptop.
@@ -223,6 +226,30 @@ def markdown_lists(text):
 
 
 # --- text ------------------------------------------------------------------
+
+def decision_items(text):
+    """(first line number, text) of each decisions list item, wrapped lines and sub-items included."""
+    items, block, indent, dated_heading, blank = [], None, 0, False, False
+    for n, line in enumerate(text.split("\n"), 1):
+        item = LIST_ITEM.match(line)
+        if block is not None:
+            if not line.strip():
+                blank = True
+                block.append(line)
+                continue
+            deeper = len(line) - len(line.lstrip()) > indent
+            if deeper or not (blank or item or line.startswith("#")):
+                blank = False
+                block.append(line)
+                continue
+            block = None
+        if line.startswith("#"):
+            dated_heading = bool(DATED_HEADING.match(line))
+        elif item and (dated_heading or DECISION_LINE.match(line)):
+            block, indent, blank = [line], len(item.group(1)), False
+            items.append((n, block))
+    return [(n, "\n".join(lines)) for n, lines in items]
+
 
 def line_count(text):
     if not text:
@@ -1040,12 +1067,13 @@ class Checker:
     def check_decision_verbs(self, cfg):
         rx = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in cfg["words"]) + r")\b", re.I)
         for f in self.targets(cfg["targets"]):
-            for lineno, line in enumerate((self.read(f) or "").split("\n"), 1):
-                if not DECISION_LINE.match(line):
-                    continue
-                for m in rx.finditer(QUOTED.sub("", line)):
-                    self.add("decision_verbs", f, f'"{m.group(0)}" on a decisions line; a decision is a '
-                             "statement, so drop the deciding verb or quote the source", line=lineno)
+            for start, item in decision_items(self.read(f) or ""):
+                # A quote may wrap, so it is cut from the whole item; its line breaks stay for the count.
+                bare = QUOTED.sub(lambda q: "\n" * q.group(0).count("\n"), item)
+                for lineno, line in enumerate(bare.split("\n"), start):
+                    for m in rx.finditer(line):
+                        self.add("decision_verbs", f, f'"{m.group(0)}" on a decisions line; a decision is a '
+                                 "statement, so drop the deciding verb or quote the source", line=lineno)
 
     def check_delta(self, cfg):
         exempt = tuple(self.rules["sections"]["exempt"]) if self.rules["sections"] else ("Where things are",)

@@ -965,6 +965,26 @@ class DecisionVerbsTest(RepoCase):
                 "- 2026-09-23 \u2014 a plain statement ([#1](x)).\n")
         self.assertEqual(self.hits(text), [])
 
+    def test_wrapped_lines_and_sub_items_of_a_dated_item_count(self):
+        text = ("- 2026-09-22 \u2014 base rule last,\n"
+                "  as approved in review.\n"
+                "\n"
+                "  - a sub-item, decided\n"
+                "\n"
+                "A paragraph after the list may say ruled.\n")
+        self.assertEqual(self.hits(text), [(2, "approved"), (4, "decided")])
+
+    def test_items_under_a_dated_heading_count(self):
+        text = ("## Approved guards: 2026-12-12\n\n"
+                "- A guard the maintainer\n  approved.\n\n"
+                "## Undated\n\n"
+                "- approved\n")
+        self.assertEqual(self.hits(text), [(4, "approved")])
+
+    def test_a_quote_may_wrap(self):
+        text = '- 2026-09-22: "it was\n  decided", then ruled\n'
+        self.assertEqual(self.hits(text), [(2, "ruled")])
+
     def test_off_unless_configured_and_targets_override(self):
         self.config({})
         self.write("docs/decisions.md", "- 2026-09-22 ruled\n")

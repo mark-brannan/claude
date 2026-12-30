@@ -160,8 +160,16 @@ jobs:
       pull-requests: write
     uses: mark-brannan/.github/.github/workflows/complexity.yml@main
 
+  # No deciding verb on a line of docs/decisions.md (docs/budgets.json turns
+  # on that one rule of bin/prose-budget, fetched from main). Cost per push: one
+  # job, two sparse checkouts, seconds.
+  prose-budget:
+    permissions:
+      contents: read
+    uses: mark-brannan/.github/.github/workflows/prose-budget.yml@main
+
   ci-gate:
-    needs: [shellcheck, seeded, tool-tests, features, languette-options, markdown, nonempty, pr-title]
+    needs: [shellcheck, seeded, tool-tests, features, languette-options, markdown, nonempty, pr-title, prose-budget]
     if: always()
     permissions: {}
     uses: mark-brannan/.github/.github/workflows/ci-gate.yml@main
