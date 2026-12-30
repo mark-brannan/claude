@@ -142,6 +142,7 @@ lib/pr_record.py
 lib/needs_a_hand.py
 lib/stalls.py
 lib/board_page.py
+lib/agora_page.py
 lib/pr_attention.py
 lib/backlog.py
 lib/backlog_page.html
