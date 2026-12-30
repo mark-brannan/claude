@@ -66,10 +66,21 @@ with tempfile.TemporaryDirectory() as S:
     r = run("--check"); check(r.returncode == 0, "a scheduled job is not somebody working", r)
     stub(); r = run("--quiet-minutes", "0", "--max-hours", "0.0001")
     check(r.returncode == 4 and "/Run" not in ran(), "but the shutdown waits for it", r)
+    with open(os.path.join(proc, "9", "cmdline"), "wb") as f:
+        f.write(b"git\0fsmonitor--daemon\0run\0")
+    stub(); r = run("--quiet-minutes", "0", COMPACT_JOB_WAIT="0.2")
+    check(r.returncode == 0 and "/Run" in ran(), "a git daemon does not block it for good", r)
     os.remove(os.path.join(proc, "9", "cmdline"))
     stub(1); r = run("--quiet-minutes", "0"); check(r.returncode == 2 and ran() == ["/Query"], "task missing", r)
     small = os.path.join(S, "small"); open(small, "w").close(); stub()
     r = run("--quiet-minutes", "0", COMPACT_DISKS=small)
     check(r.returncode == 3 and not ran(), "little to gain", r)
+    big = os.path.join(S, "big"); st = os.statvfs("/")
+    with open(big, "w") as f:
+        f.truncate((st.f_blocks - st.f_bfree) * st.f_frsize + 60 * 2**30)
+    with open(fake, "w") as f:  # the gain is gone by the time it is idle
+        f.write(f'#!/bin/sh\necho "$1" >> {calls}\n[ "$1" = /Query ] && : > {big}\nexit 0\n')
+    r = run("--quiet-minutes", "0", COMPACT_DISKS=big)
+    check(r.returncode == 3 and ran() == ["/Query"], "the gain is measured again before the shutdown", r)
 print(f"compact-when-idle: {'FAIL' if fails else 'ok'} ({fails} failure(s))")
 sys.exit(1 if fails else 0)

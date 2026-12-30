@@ -10,13 +10,14 @@ Nobody is working when, for --quiet-minutes in a row (default 10):
   - no live session in ~/.claude/sessions is anything but `idle` (busy,
     waiting on a dialog, in a shell, or without a status all count as running);
   - no grind-watch process is alive (a batch or its driver).
-Then it waits for a moment with no scheduled job (cron-jobs) and no git
-command running, since jobs here start every minute. Nothing else is seen: a
+Then it waits, five minutes at most, for a moment with no scheduled job
+(cron-jobs) and no git command running, since jobs here start every minute. Nothing else is seen: a
 build or an editor in a plain terminal is cut off, and so is a job that
 starts in the seconds before the shutdown.
 
 --check prints what is running now and exits 0 when idle, 1 when not.
-Exits 3 when the disk file holds under --min-gb (default 20) of free space,
+Exits 3 when the disk file holds under --min-gb (default 20) of free space
+(checked at the start and again before the shutdown),
 4 when --max-hours (default 48) pass first, 2 when the task is missing.
 """
 import argparse
@@ -40,6 +41,7 @@ SESSIONS = os.environ.get("CLAUDE_SESSIONS_DIR", os.path.expanduser("~/.claude/s
 SCHTASKS = os.environ.get("COMPACT_SCHTASKS", "/mnt/c/Windows/System32/schtasks.exe")
 DISKS = os.environ.get("COMPACT_DISKS", "/mnt/c/Users/*/AppData/Local/wsl/*/ext4.vhdx")
 INTERVAL = float(os.environ.get("COMPACT_INTERVAL", "60"))
+JOB_WAIT = float(os.environ.get("COMPACT_JOB_WAIT", "300"))
 
 
 def running():
@@ -79,6 +81,17 @@ def slack_gb():
     return (os.path.getsize(files[0]) - (st.f_blocks - st.f_bfree) * st.f_frsize) / 2**30
 
 
+def worth_it(min_gb):
+    slack = slack_gb()
+    if slack is None:
+        print(f"not one disk file matches {DISKS}; skipping the --min-gb check", file=sys.stderr)
+        return True
+    if slack < min_gb:
+        print(f"only {slack:.0f} GB to gain; not worth a shutdown")
+        return False
+    return True
+
+
 def task(*args):
     try:
         return subprocess.run([SCHTASKS, *args, "/TN", "CompactWSL"], capture_output=True,
@@ -98,11 +111,7 @@ def main():
         busy = running()
         print("\n".join(busy) or "idle")
         return 1 if busy else 0
-    slack = slack_gb()
-    if slack is None:
-        print(f"not one disk file matches {DISKS}; skipping the --min-gb check", file=sys.stderr)
-    elif slack < args.min_gb:
-        print(f"only {slack:.0f} GB to gain; not worth a shutdown")
+    if not worth_it(args.min_gb):
         return 3
     q = task("/Query")
     if q.returncode:
@@ -115,9 +124,13 @@ def main():
         else:
             quiet = quiet or time.monotonic()
             if time.monotonic() - quiet >= args.quiet_minutes * 60:
-                if processes(b"cron-jobs", b"git"):
+                # Bounded: a git daemon (fsmonitor) never ends.
+                if (processes(b"cron-jobs", b"git")
+                        and time.monotonic() - quiet < args.quiet_minutes * 60 + JOB_WAIT):
                     time.sleep(min(INTERVAL, 2))
                     continue
+                if not worth_it(args.min_gb):  # hours may have passed since the first look
+                    return 3
                 r = task("/Run")
                 print(f"{time.strftime('%F %T')} idle; started CompactWSL" if not r.returncode
                       else f"could not start CompactWSL: {r.stderr.strip()}", flush=True)
