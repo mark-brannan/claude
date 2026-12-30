@@ -76,7 +76,7 @@ DECISION_VERBS = ["ruled", "ruling", "decided", "approved"]
 DECISION_LINE = re.compile(r"^\s*[-*]\s+\d{4}-\d{2}-\d{2}\b")
 DATED_HEADING = re.compile(r"^#{1,6}\s.*\b\d{4}-\d{2}-\d{2}\b")
 LIST_ITEM = re.compile(r"^(\s*)[-*]\s")
-QUOTED = re.compile(r'"[^"]*"|“[^”]*”|`[^`]*`')
+QUOTED = re.compile(r'"[^"]*"|“[^”]*”|`[^`]*`|\]\([^)]*\)')
 MUST_BUDGET_FROM = 200
 # A list item or table cell past this, link syntax stripped, wraps on a laptop.
 ITEM_WIDTH = 110
@@ -230,6 +230,7 @@ def markdown_lists(text):
 def decision_items(text):
     """(first line number, text) of each decisions list item, wrapped lines and sub-items included."""
     items, block, indent, dated_heading, blank = [], None, 0, False, False
+    headings = []
     for n, line in enumerate(text.split("\n"), 1):
         item = LIST_ITEM.match(line)
         if block is not None:
@@ -244,7 +245,9 @@ def decision_items(text):
                 continue
             block = None
         if line.startswith("#"):
-            dated_heading = bool(DATED_HEADING.match(line))
+            level = len(line) - len(line.lstrip("#"))
+            headings = [h for h in headings if h[0] < level] + [(level, bool(DATED_HEADING.match(line)))]
+            dated_heading = any(d for _, d in headings)
         elif item and (dated_heading or DECISION_LINE.match(line)):
             block, indent, blank = [line], len(item.group(1)), False
             items.append((n, block))
