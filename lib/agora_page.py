@@ -103,7 +103,7 @@ class Marks:
                 "story": next((f"agora/briefs/{b}" for b in briefs if Path(root, "agora/briefs", b).is_file()), ""),
                 "open": fact["owner"] == "human-ruling" and status in ("open", "ready"),
                 "why_not": f"held by session {held}" if held else f"{status}, owner {fact['owner']}",
-                "repo": "" if fact["repo"] == "-" else fact["repo"], "last": log.strip().splitlines()[-1]}
+                "repo": "" if fact["repo"] == "-" else fact["repo"], "last": (log.strip().splitlines() or [""])[-1]}
 
     # -------------------------------------------------------------- marking
     def mark(self, item_id, outcome, words, seen):
@@ -169,7 +169,10 @@ class Marks:
                     self.note(card, "not recorded on the card; the answer above does not stand")
                 except (Refused, OSError):
                     pass  # do not mask the original error
-            self.run("work-item", "release", card["id"])
+            try:
+                self.run("work-item", "release", card["id"])
+            except Refused:
+                pass  # do not mask the original error
             raise Refused(f"the card is still open: {e}") from e
         return {"said": "Recorded. An agent acts on it next." if todo else "Recorded. The card is done.", "link": link}
 
@@ -195,7 +198,7 @@ class Marks:
 
     def undo(self, card, words):
         """`seen` already proved nothing was logged since; the last line must be this server's own."""
-        if card["last"].split()[1] != self.sid[:8] or card["open"]:
+        if card["last"].split()[1:2] != [self.sid[:8]] or card["open"]:
             raise Refused("there is no mark of this page's to take back")
         self.item("log", card["id"], "status=ready", "owner=human-ruling", "taken back by the user on the board page")
         if "deferred at the agora" not in card["last"]:
