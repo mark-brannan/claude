@@ -880,7 +880,7 @@ the account with `PR_LABEL_AUDIT_OWNER=<owner>`. Three flags, combinable:
 | `--pr owner/repo#n` | The same report for one pull request, text or `--json`. Drafts print a note on stderr and nothing else |
 | `--refresh` | The one write: posts `@mergifyio refresh` on every PR in the two "label disagrees with reality" sections below. Skips a PR whose last comment is already that, from this account, within 24h |
 
-It prints up to six diagnostic sections, each with its own fix, and then
+It prints up to seven diagnostic sections, each with its own fix, and then
 `## Your turn` with the pull requests that really are yours:
 
 | Section | What to do |

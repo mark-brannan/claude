@@ -107,7 +107,9 @@
 #   prt fixup-hard <o/r#n> "<why>" | --clear
 #       a fixer that gave up says so: a red commit status, `fixup-hard`, on
 #       the PR's head, as the agent App, with why in at most 140 characters.
-#       It holds that head out of the merge queue. A push leaves it behind;
+#       It shows as a red check on the PR page and steers the model pick and
+#       the park in `prt`; it does not keep the head out of the merge queue
+#       (the queue rule requires only ci-gate / gate). A push leaves it behind;
 #       --clear turns it green where the fix needed no push.
 #   prt cost <agent-id|transcript>        an agent's measured spend, with its sub-agents'
 #   prt spent <o/r#n> <agent-id|transcript> --run <id>
