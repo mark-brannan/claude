@@ -98,6 +98,7 @@ jobs:
       # Cost per push: one 14 MB release download, about 2 s.
       - run: bin/vale-install
       # bin/md-format.test.py skips its real-formatter tests without uv.
+      # Cost per push: one pipx install of uv, a few seconds (estimated).
       - run: pipx install uv==0.13.6
       # Four at a time: one at a time the Python suites alone took 89s. Every
       # suite runs whatever fails, and bin/run-suites says how a red is named.
@@ -134,7 +135,8 @@ jobs:
         run: python3 bin/languette-options-check
 
   # Every tracked .md is what mdformat would write (.mdformat.toml); the shared
-  # workflow runs this PR's own bin/md-format.
+  # workflow runs this repo's bin/md-format. Cost per push: one job, under a
+  # minute (estimated).
   markdown:
     permissions:
       contents: read
