@@ -5,6 +5,14 @@ the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2026-12-30 — the skills, hooks and rules here (current thinking): they stay
+  folders in this one repo, with no split into plugins for now, because a plugin
+  cannot carry the standing orders, the rules files or most settings, so this
+  repo and its cloud setup would remain beside any plugin
+  ([October findings](https://github.com/mark-brannan/claude_prompts_scratch/blob/bd6f5ac75c7485b1dbc4ae61ca21fd0e1b872f84/state/global/curia/dotfiles-split/inputs/2026-10-03-bin-tooling-and-plugin-inventory.md),
+  [config sync, alternatives](config-sync-strategy.md#8-alternatives-considered),
+  [dotfiles#358](https://github.com/mark-brannan/dotfiles/issues/358)).
+
 - 2026-12-26 — a grind order has one budget over every machine that works it, in
   place of a share set per machine, because each machine prices only its own
   transcripts, so what a driver on another machine spent went uncounted
