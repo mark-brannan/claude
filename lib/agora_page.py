@@ -220,7 +220,10 @@ class Marks:
         """One line in the day's agora log for the card's project; its link."""
         project = re.sub(r"[^\w.-]", "-", self.group(card["repo"]))
         rel = f"state/global/log/{dt.date.today()}-agora-{project}.md"
-        path = Path(state.state_dir()).parent.parent / rel
+        repo = state.state_repo()
+        if not repo:
+            raise Refused("no state repo on this machine")
+        path = Path(repo) / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         head = "" if path.exists() else f"# Agora, {project}, {dt.date.today()}\n\n"
         with open(path, "a", encoding="utf-8") as fh:
