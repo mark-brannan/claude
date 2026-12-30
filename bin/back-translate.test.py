@@ -2,6 +2,7 @@
 # Tests for back-translate. Run: python3 bin/back-translate.test.py
 # A fake claude stands in for the model and a fake lake for Lean, so no call
 # leaves the machine. LeanTest runs the real Lean, and is skipped without one.
+import gzip
 import importlib.machinery
 import importlib.util
 import io
@@ -15,6 +16,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 ENGINE = Path(__file__).resolve().parent / "back-translate"
@@ -404,6 +406,49 @@ class RunTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("usage limit", out)
         self.assertFalse((self.root / "back-translation").exists())
+
+    def proof(self):
+        """A made-up published proof, read as config.json's grh-lean would be."""
+        src, atlas = self.root.parent / "src", self.root.parent / "atlas"
+        (src / "src").mkdir(parents=True)
+        (src / "src/Book.lean").write_text(LEAN.replace("theorem three", "variable (k : Nat) -- HIDDEN\ntheorem three"))
+        (atlas / "data").mkdir(parents=True)
+        with gzip.open(atlas / "data/declarations.json.gz", "wt") as f:
+            json.dump({"IsEven": {"module": "Book", "line": 3, "step": "a", "uses": []},
+                       "three": {"module": "Book", "line": 6, "step": "a", "uses": ["IsEven"]}}, f)
+        at = {"repo": "someone/book", "commit": "c" * 40, "src": "src", "index_repo": "someone/atlas", "index_commit": "d" * 40, "keep": "state/kept"}
+        real = bt.config.get
+        for target, new in ((bt.lean_source.config, {"get": lambda key, *a: {"proofs": {"book": at}, "proofs.book": at, "proofs.book.keep": at["keep"]}.get(
+                key) or real(key, *a)}), (bt.lean_source, {"fetched": lambda repo, commit: src if repo == "someone/book" else atlas})):
+            patch = mock.patch.multiple(target, **new)
+            patch.start()
+            self.addCleanup(patch.stop)
+        bt.proof_named.cache_clear()
+        self.addCleanup(bt.proof_named.cache_clear)
+
+    def test_a_published_statement_is_read_from_source_without_lean(self):
+        self.proof()
+        (self.root / "lakefile.toml").unlink()
+        code, out, _ = self.run_main("book:Book:three")
+        self.assertEqual(code, 0)
+        one, two, _ = self.handed()
+        for shown in ("theorem three : IsEven 3", "variable (k : Nat)", "n % 2 ≤ 1", "Lean did not run"):
+            self.assertIn(shown, one["in"])
+        self.assertNotIn("by decide", one["in"])
+        for intent in ("SECRET", "Even numbers", "says the book", "made-up", "HIDDEN"):
+            self.assertNotIn(intent, one["in"])
+            self.assertIn(intent, two["in"])
+        self.assertIn(f"https://github.com/someone/book/blob/{'c' * 40}/src/Book.lean#L9", out)
+        self.assertIn("not from what Lean made of it", out)
+        self.assertIn("its proof is not checked here", out)
+        (row,) = [json.loads(ln) for ln in (self.state / "state/kept/Book_three.jsonl").read_text().splitlines()]
+        self.assertEqual((row["target"], row["commit"]), ("book:Book:three", "c" * 40))
+
+    def test_a_published_statement_that_is_not_there_is_named(self):
+        self.proof()
+        code, out, _ = self.run_main("book:Book:nope")
+        self.assertEqual((code, self.handed()), (1, []))
+        self.assertIn("no declaration nope in Book", out)
 
     def test_usage(self):
         for args in (["three"], ["Book:"], ["Book:three", "Book:four", "--claim", "x"], ["Book:three", "--claim", "/no/such"]):
