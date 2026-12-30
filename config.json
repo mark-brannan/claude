@@ -22,8 +22,9 @@
     "enabled": true
   },
   "wording": {
-    "source": "lib/wording.py runs these; pencil, a trial that is measured and adjusted. The rules are those whose samples were true in a trial of 25 Vale rules on 2026-12-24. requests false turns off the check bin/work-item makes on a brief owned human-ruling. In a rule, vale is Vale's own definition (https://docs.vale.sh/checks), why and rewrite are what a report prints, and \"on\": false leaves the rule out",
+    "source": "lib/wording.py runs these; pencil, a trial that is measured and adjusted. The rules are those whose samples were true in a trial of 25 Vale rules on 2026-12-24. requests false turns off the check bin/work-item makes on a brief owned human-ruling; pr_bodies false turns off the report hooks/pr-head-line.py makes on a PR body, which runs no Vale rule. In a rule, vale is Vale's own definition (https://docs.vale.sh/checks), why and rewrite are what a report prints, and \"on\": false leaves the rule out",
     "requests": true,
+    "pr_bodies": true,
     "timeout_seconds": 5,
     "rules": {
       "ThisFollowedByVerb": {
@@ -88,7 +89,7 @@
   },
   "limits": {
     "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
-    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "back_translate_check.usd_per_call", "back_translate_check.seconds_per_call", "back_translate_check.flags","prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns", "prose_to_lean.usd_per_call", "prose_to_lean.seconds_per_call", "prose_to_lean.build_fixes", "prose_to_lean.repairs", "prose_to_lean.build_seconds", "prose_to_lean.screen_seconds", "prose_to_lean.refuto_search_seconds", "prose_to_lean.refuto_wall_seconds", "prose_to_lean.refuto_jobs", "paced_run.usd_per_run", "paced_run.usd_per_day", "paced_run.usd_per_entry", "paced_run.minutes_per_run", "paced_run.seconds_per_entry", "paced_run.seconds_per_check", "loop_back.usd_per_call", "loop_back.seconds_per_call", "loop_back.chars", "nit_sweep.usd_per_repo", "nit_sweep.seconds_per_repo", "nit_sweep.nits_per_repo"],
+    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "back_translate.rests_chars", "back_translate_check.usd_per_call", "back_translate_check.seconds_per_call", "back_translate_check.flags","prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns", "prose_to_lean.usd_per_call", "prose_to_lean.seconds_per_call", "prose_to_lean.build_fixes", "prose_to_lean.repairs", "prose_to_lean.build_seconds", "prose_to_lean.screen_seconds", "prose_to_lean.refuto_search_seconds", "prose_to_lean.refuto_wall_seconds", "prose_to_lean.refuto_jobs", "paced_run.usd_per_run", "paced_run.usd_per_day", "paced_run.usd_per_entry", "paced_run.minutes_per_run", "paced_run.seconds_per_entry", "paced_run.seconds_per_check", "loop_back.usd_per_call", "loop_back.seconds_per_call", "loop_back.chars", "nit_sweep.usd_per_repo", "nit_sweep.seconds_per_repo", "nit_sweep.nits_per_repo"],
     "orchestrate": {
       "budget_usd": 60,
       "pr_cap": 0,
@@ -152,10 +153,11 @@
       "lowering_marks": 3
     },
     "back_translate": {
-      "source": "bin/back-translate's caps: money and clock for each of its two calls a statement, and the longest Lean file handed whole to the second; pencil",
+      "source": "bin/back-translate's caps: money and clock for each of its two calls a statement, the longest Lean file handed whole to the second, and how much of the definitions under a statement read from source is shown; pencil",
       "usd_per_call": 1,
       "seconds_per_call": 600,
-      "file_chars": 40000
+      "file_chars": 40000,
+      "rests_chars": 40000
     },
     "back_translate_check": {
       "source": "bin/back-translate's caps on its second check of a flag, one call a flag: money and clock for each, and how many flags of one reading are checked; the rest are printed unchecked; pencil, set over 48 measured calls of $0.02 to $0.09 and 3 to 18 s",
@@ -206,6 +208,13 @@
       "web_usd_per_call": 2,
       "web_turns": 12
     },
+    "arete_corpus": {
+      "source": "bin/arete-corpus's caps: money and clock for each read, money for a run (--max-usd says otherwise), and how many reads go at once; pencil",
+      "usd_per_read": 1,
+      "seconds_per_read": 900,
+      "usd_per_run": 5,
+      "at_once": 3
+    },
     "loop_back": {
       "source": "bin/loop-back's caps on its one call a step, seeds or week; all pencil. chars is how much the session reads: read-backs past it wait for the next seeds call, and a week's text is cut there, the cut said",
       "usd_per_call": 1,
@@ -245,6 +254,12 @@
   "records": {
     "source": "what bin/statement-record keeps a record of, by name. repo is a git checkout of Lean packages and refuto_runs the folder its check script leaves Refuto's run records in, both on this machine; prose, read, dir and an optional back_translation are inside the state repo: the folders whose prose-check findings count, the folder of readings, the folder the record is kept in, and the folder bin/back-translate keeps its readings in when not each package's own",
     "complexity": {"repo": "~/complexity", "refuto_runs": "~/.cache/complexity-checks/runs", "prose": ["state/complexity/seeds", "state/complexity/queue/entries"], "read": "state/complexity/read", "dir": "state/complexity/record"}
+  },
+  "proofs": {
+    "source": "the published proofs bin/back-translate and bin/next-statement read one statement at a time from source text, by name, never built and never run: repo is the Lean at a commit and src its source root; index_repo holds, at index_commit, an index of the declarations and the register of reviews, in the Riemann Proof Atlas's layout; keep is the state-repo folder the readings go in; skip lists modules next-statement passes over",
+    "grh-lean": {"repo": "lsernau/grh-lean", "commit": "72fead102f663d5c7a407964a13dc0cf9d977207", "src": "grh/src",
+             "index_repo": "ahmadhassant/riemann-proof-atlas", "index_commit": "ece5284d4fb8b399877ccb276fbf02176e030b0b",
+             "keep": "state/complexity/back-translation/grh-lean", "skip": ["New.Reduction.Zeros.Criterion"]}
   },
   "dashboards": {
     "source": "what bin/project-dashboard writes a page for, by name. queue is a key of queues and record a key of records; seeds and out are inside the state repo: the folder a new seed goes in, and the Markdown file the page is written to",
