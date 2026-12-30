@@ -459,7 +459,7 @@ class Proof:
                 "hole_in_meaning": any(re.search(r"\bsorry\b", x["text"]) for x in [
                     {"text": statement(d["text"]) if d["kind"] in PROVED else d["text"]}, *(u for _, _, u in self.beneath(name))]),
                 "outside": True,
-                "from_source": {"commit": self.at["commit"], "module": module, "atlas": self.at["index_repo"], "left": left, "unnamed": sorted(self.direct(name, d)[1]),
+                "from_source": {"commit": self.at["commit"], "module": module, "left": left, "unnamed": sorted(self.direct(name, d)[1]),
                                 "url": f"https://github.com/{self.at['repo']}/blob/{self.at['commit']}/{where}#L{d['first']}"}}
 
     # ------------------------------------------------------- what to read next

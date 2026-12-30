@@ -515,7 +515,7 @@ def section(got, rows, sha, stored):
     if flags:
         out.append(box("CAUTION", "A reader's suspicions, not proofs, each put to a second check unless it says unchecked.", flags, now, sha))
     dropped = len(now.get("dropped") or ())
-    gone = [(r, f) for r in reversed(rows) for f in r.get("dropped") or ()] if got.get("outside") else []
+    gone = [(r, f) for r in reversed(rows) if r["sha"] == sha for f in r.get("dropped") or ()] if got.get("outside") else []
     if gone:
         out.append(("" if flags else "No flag stands.\n\n") + box(
             "NOTE", "Dropped by the second check, which found no fault however the words are taken. Its reasons:", gone, now, sha))
