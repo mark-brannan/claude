@@ -418,19 +418,71 @@ class WorkItemTest(unittest.TestCase):
         self.assertEqual(fact(item, "status"), "done", "a refused closed changed nothing")
 
     def test_10b_one_quoted_argument_is_no_way_round(self):
-        # the fold reads every whitespace word of a log line, so the refusals do too
+        # several facts in one argument are facts, so the refusals read them all
         item = ok(A, "create", "--id", "1700000210077c62eb", "--brief", LINK, "Quoted")
         ok(A, "log", item, "status=ready")
         ok(A, "claim", item)
-        for line in ("note status=done", "status=done evidence=", "why: status=done evidence="):
+        for line in ("x=1 status=done", "status=done evidence=", "status=done merged by hand"):
             self.assertEqual(run(A, "log", item, line).returncode, 1,
                              f"[{line}] as one argument is done with no evidence")
         self.assertEqual(fact(item, "status"), "claimed", "no refused line changed the status")
-        ok(A, "log", item, "note status=done evidence=" + LINK)
-        for line in ("note status=closed", "status=Closed", "x=1 status=closed"):
+        ok(A, "log", item, "x=1 status=done evidence=" + LINK)
+        for line in ("status=closed by hand", "status=Closed", "x=1 status=closed"):
             self.assertNotEqual(run(A, "log", item, line).returncode, 0,
                                 f"[{line}] as one argument is closed, which only the sweep writes")
         self.assertEqual(fact(item, "status"), "done", "no refused line changed the status")
+
+    def test_10e_text_never_sets_a_fact(self):
+        item = ok(A, "create", "--id", "1700000211077c62eb", "--brief", LINK, "Text")
+        ok(A, "claim", item)
+        keep = ("status", "holder", "owner", "repo", "parent", "model", "effort", "home", "until", "driver")
+        was = {k: fact(item, k) for k in keep}
+        for args in (
+                ("child=4", "outcome=left", "pr=o/r#1", "still status=ready for the driver to close"),
+                ("child=4 outcome=left pr=o/r#1 still status=ready for the driver",),
+                ("child=4", "why quotes status=done evidence=" + LINK),
+                ("status=claimed", "note=not yet status=done"),
+                ("note=still status=ready",),
+                ("why=still status=ready for the driver",),
+                ("the sweep writes status=closed",),
+                ("its card is owner=human-ruling, or owner=nobody",),
+                ("to release: log x parent=1700000000077c62eb driver=workflow",),
+                ("left; it runs model=opus effort=high repo=o/r home=o/r#9 until=2027-01-01",),
+                ("it reads (status=done), `status=done` and \"status=done\"",)):
+            p = run(A, "log", item, *args)
+            self.assertEqual(p.returncode, 0, f"{args}: {p.stderr}")
+            self.assertTrue(p.stderr, f"{args}: the caller is told")
+            self.assertEqual({k: fact(item, k) for k in keep}, was, args)
+            # bin/metrics-db, lib/agent_est.py and lib/handoff.py read the line with patterns
+            self.assertNotRegex((self.dir / f"{item}.md").read_text(), r"\bstatus=(done|ready)\b", args)
+        self.assertEqual(run(A, "log", item, "status=done", "no evidence=link yet").returncode, 1,
+                         "evidence= in text is no evidence")
+        url = "see https://example.com/?a=1&status=open and /x?status=open"
+        self.assertEqual(run(A, "log", item, url).stderr, "", "a URL's query is no fact word")
+        self.assertIn(url, (self.dir / f"{item}.md").read_text())
+
+    def test_10f_facts_passed_any_way_still_count(self):
+        item = ok(A, "create", "--id", "1700000212077c62eb", "--brief", LINK, "Facts")
+        for args, want in (
+                (("status=ready released the stale claim",), {"status": "ready"}),
+                (("stop", "made=stop", "home=o/r#1", "driver=workflow"), {"home": "o/r#1", "driver": "workflow"}),
+                (("pr=o/r#2 driver=-",), {"driver": "-"}),
+                (("owner=human-click", "needs evidence: a photo"), {"owner": "human-click"}),
+                (("text first", "owner=agent"), {"owner": "agent"}),
+                (("status=claimed",), {"status": "claimed"}),
+                (("status=done", "evidence=" + LINK, "note=merged; the card said status=ready"), {"status": "done"}),
+                (("status=ready",), {"status": "ready"}),
+                (("status=claimed",), {"status": "claimed"}),
+                (("status=done evidence=a/walk.md; ready: 1700000000077c62eb",), {"status": "done"})):
+            ok(A, "log", item, *args)
+            f = facts(item)
+            self.assertEqual({k: f[k] for k in want}, want, args)
+
+    def test_10g_a_line_already_in_a_log_folds_as_it_did(self):
+        item = ok(A, "create", "--id", "1700000213077c62eb", "--brief", LINK, "Old line")
+        with open(self.dir / f"{item}.md", "a") as fh:
+            fh.write("2099-01-01T00:00:00Z 077c62eb deferred: to the end of the line status=blocked\n")
+        self.assertEqual(fact(item, "status"), "blocked")
 
     def test_10c_any_line_break_is_no_way_round(self):
         # the fold reads with splitlines(), which breaks on more than "\n"
@@ -714,6 +766,20 @@ class ChildLeaseTest(unittest.TestCase):
         r = self.wi("two", B, "lease", "--fetch", batch)
         self.assertRegex(r.stdout, r"^live 077c62eb ", "--fetch reads origin's tip: " + r.stderr)
 
+    def test_07f_a_childs_end_never_drops_the_parents_lease(self):
+        # the line that moved a batch parent to ready while its driver ran
+        batch = "1700000105077c62eb"
+        self.wi("one", A, "create", "--id", batch, "--brief", LINK, "Batch")
+        self.wi("one", A, "log", batch, "driver=workflow")
+        self.assertEqual(0, self.wi("one", A, "claim", batch).returncode)
+        r = self.wi("one", A, "log", batch, "child=3", "outcome=left", "pr=o/r#1",
+                    "the carried card, which is still status=ready for the driver to close")
+        self.assertEqual(0, r.returncode, r.stderr)
+        self.assertRegex(self.on_origin(batch) or "", r"^077c62eb ", "the lease stays")
+        f = dict(l.split("=", 1) for l in self.wi("one", A, "fold", batch).stdout.splitlines())
+        self.assertEqual(("claimed", "077c62eb"), (f["status"], f["holder"]))
+        self.wi("one", A, "release", batch)
+
     def test_07c_a_batch_parent_with_no_lease_file_has_not_let_go(self):
         # claimed before parents were leased: driver= but no LEASE, a minute-old log
         item = "1700000104077c62eb"
@@ -795,10 +861,60 @@ class ChildLeaseTest(unittest.TestCase):
 
 
 
+class FieldsTest(unittest.TestCase):
+    """What a request lacks is named after the write, and never refuses it."""
+    ID = "1700000950077c62eb"
+    FULL = f"Which? {LINK} default: a undo: b until: 2027-01-01 risk: c evidence: e judgment: risk est: 2 min"
+
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.T = Path(t.name)
+
+    def wi(self, *args):
+        p = subprocess.run([sys.executable, str(WI), *args], capture_output=True, text=True,
+                           env={**os.environ, "HOME": str(self.T), "CLAUDE_CODE_SESSION_ID": A,
+                                "WORK_ITEM_DIR": str(self.T / "items")})
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p
+
+    def said(self, brief, owner="human-ruling"):
+        p = self.wi("create", "--id", self.ID, "--owner", owner, "--brief", brief, "Ask")
+        self.assertEqual(p.stdout, self.ID + "\n", "stdout is the id alone")
+        self.assertIn(brief, (self.T / f"items/{self.ID}.md").read_text(), "written whatever it lacks")
+        return p.stderr
+
+    def test_a_full_decision_card_is_quiet(self):
+        self.assertNotIn("lacks", self.said(self.FULL))
+
+    def test_a_bare_decision_card_lacks_all_but_the_link(self):
+        self.assertIn("lacks default:, undo:, until:, risk:, evidence:, judgment:, est: <n> min|h (", self.said(f"Which? {LINK}"))
+
+    def test_a_click_card_needs_only_an_estimate_with_a_unit(self):
+        self.assertIn("lacks est: <n> min|h (", self.said(f"Click it {LINK} why you: learn est: 18", "human-click"))
+
+    def test_an_agent_card_is_not_read(self):
+        self.assertEqual(self.said(f"Do it {LINK}", "agent"), "")
+
+    def test_a_rewrite_that_drops_the_link_is_named(self):
+        self.said(self.FULL)
+        self.assertIn("lacks a link (", self.wi("brief", self.ID, self.FULL.replace(LINK, "x")).stderr)
+
+    def test_a_logged_until_counts(self):
+        self.said(self.FULL)
+        self.wi("log", self.ID, "until=2027-02-01")
+        self.assertNotIn("lacks", self.wi("brief", self.ID, self.FULL.replace("until: 2027-01-01 ", "")).stderr)
+
+    def test_a_tentative_adr_is_read_by_its_own_fields(self):
+        said = self.said(f"Adopt? {LINK} kind: tentative ADR until: 2027-01-01 judgment: direction est: 5 min")
+        self.assertIn("lacks settle:, repos: (", said)
+
+
 class WordingTest(unittest.TestCase):
     """The report on a request's wording: printed after the item is written,
     and never a reason the item is not. Vale is a stub that matches one word."""
     ID = "1700000900077c62eb"
+    ASKED = f"{LINK} default: a undo: b until: c risk: d evidence: e judgment: risk est: 1 min"
     STUB = """#!/usr/bin/env python3
 import json, sys
 text = sys.stdin.read()
@@ -843,45 +959,45 @@ print(json.dumps({"stdin.md": [hit] if at >= 0 else []}))
         return self.T / "layer"
 
     def test_a_match_is_printed_and_the_item_is_written(self):
-        p = self.request(f"It is likely off. {LINK}")
+        p = self.request(f"It is likely off. {self.ASKED}")
         self.assertEqual(p.stdout, self.ID + "\n", "stdout is the id alone")
         self.assertIn('"likely"', p.stderr)
-        self.assertIn(f"It is likely off. {LINK}", (self.T / f"items/{self.ID}.md").read_text())
+        self.assertIn(f"It is likely off. {self.ASKED}", (self.T / f"items/{self.ID}.md").read_text())
 
     def test_a_rewrite_logs_both_versions(self):
-        self.request(f"It is likely off.\n\nSecond part. {LINK}")
-        p = self.wi("brief", self.ID, "--points", "3", f"It is off. {LINK}")
+        self.request(f"It is likely off.\n\nSecond part. {self.ASKED}")
+        p = self.wi("brief", self.ID, "--points", "3", f"It is off. {self.ASKED}")
         self.assertEqual(p.stderr, "", "nothing matched, nothing said")
-        self.wi("brief", self.ID, f"It is on. {LINK}")
+        self.wi("brief", self.ID, f"It is on. {self.ASKED}")
         one, two, three = self.rows()
         self.assertEqual([m["text"] for m in one["matches"]], ["likely"])
         self.assertIsNone(one["before"])
-        self.assertEqual((two["before"], two["after"], two["matches"]), (one["after"], f"It is off. {LINK}", []))
+        self.assertEqual((two["before"], two["after"], two["matches"]), (one["after"], f"It is off. {self.ASKED}", []))
         self.assertEqual(three["before"], two["after"], "the points line is no part of the text")
         self.assertEqual({(r["ref"], r["session_id"]) for r in self.rows()}, {(self.ID, A)})
 
     def test_only_a_request_is_checked(self):
-        self.assertEqual(self.request(f"It is likely off. {LINK}", owner="agent").stderr, "")
-        self.wi("brief", self.ID, f"It is likely on. {LINK}")
+        self.assertEqual(self.request(f"It is likely off. {self.ASKED}", owner="agent").stderr, "")
+        self.wi("brief", self.ID, f"It is likely on. {self.ASKED}")
         self.wi("log", self.ID, "owner=human-ruling")
         self.assertEqual(self.rows(), [])
-        self.assertIn("likely", self.wi("brief", self.ID, f"It is likely on. {LINK}").stderr, "now it is one")
+        self.assertIn("likely", self.wi("brief", self.ID, f"It is likely on. {self.ASKED}").stderr, "now it is one")
 
     def test_a_replayed_create_is_logged_once(self):
-        self.request(f"It is likely off. {LINK}")
-        self.request(f"It is likely off. {LINK}")
+        self.request(f"It is likely off. {self.ASKED}")
+        self.request(f"It is likely off. {self.ASKED}")
         self.assertEqual(len(self.rows()), 1)
 
     def test_a_vale_that_fails_is_quiet_and_in_the_log(self):
         self.stub("#!/bin/sh\nexit 2\n")
-        p = self.request(f"It is likely off. {LINK}")
+        p = self.request(f"It is likely off. {self.ASKED}")
         self.assertEqual((p.stdout, p.stderr), (self.ID + "\n", ""))
         self.assertIn("exited 2", self.rows()[0]["error"])
         self.assertTrue((self.T / f"items/{self.ID}.md").is_file())
 
     def test_a_check_that_cannot_run_never_fails_the_write(self):
         (self.copy() / "lib/wording.py").write_text("raise RuntimeError('broken')\n")
-        self.assertIn("broken", self.request(f"It is likely off. {LINK}").stderr)
+        self.assertIn("broken", self.request(f"It is likely off. {self.ASKED}").stderr)
         self.assertTrue((self.T / f"items/{self.ID}.md").is_file())
 
     def test_config_turns_it_off(self):
@@ -889,7 +1005,7 @@ print(json.dumps({"stdin.md": [hit] if at >= 0 else []}))
         cfg = json.loads(f.read_text())
         cfg["wording"]["requests"] = False
         f.write_text(json.dumps(cfg))
-        self.assertEqual(self.request(f"It is likely off. {LINK}").stderr, "")
+        self.assertEqual(self.request(f"It is likely off. {self.ASKED}").stderr, "")
         self.assertEqual(self.rows(), [])
 
 

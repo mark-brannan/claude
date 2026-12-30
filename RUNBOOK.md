@@ -66,6 +66,7 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
   `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]`
   (its header says what it cannot see)
 - [Pick up what the CI fixer left](#pick-up-what-the-ci-fixer-left)
+- [Sweep up the nits merged PRs left](#sweep-up-the-nits-merged-prs-left)
 - [Audit the `awaiting-human` label](#audit-the-awaiting-human-label)
 - [Find out which session holds a branch](#find-out-which-session-holds-a-branch)
 - [Re-sign a PR's commits by hand](#re-sign-a-prs-commits-by-hand)
@@ -527,6 +528,8 @@ One list of what needs a hand on this machine; a session start counts it, the
 
 A job item's detail is in that job's log, `~/.local/state/jobs/NAME.log`.
 First-seen dates live in `~/.local/state/needs-a-hand/items.json`.
+`state repo: N pushes in a row failed` lists from the third failure and clears
+itself when a push lands; run `~/.claude/bin/state-push` to try one now.
 
 Verify: after the fix, the item is gone from the next run; an empty list prints
 `needs a hand: nothing` and exits 0.
@@ -840,6 +843,21 @@ pull requests, and only when one of them has work an agent can do.
 It worked when the session named `prt sweep <time>` shows in Desktop or at
 https://claude.ai/code and the next `prt --left --dry-run` lists fewer. Its
 spend is under `limits.prt` in `config.json`.
+
+## Sweep up the nits merged PRs left
+
+Resolve any `[nit]` thread to unblock a pull request, with or without a reply:
+once it merges, the sweep finds the nit, fixes it if it still holds, and opens a
+pull request that goes through normal review. To have one left alone, reply
+`Dropped:` and why.
+
+```bash
+~/.claude/bin/nit-sweep --list          # what is waiting, per repo; changes nothing
+~/.claude/bin/nit-sweep searoom         # fix one repo's; no name is every repo
+```
+
+It worked when the pull requests it prints are open and the next `--list` shows
+that repo with none to fix. Its caps are `limits.nit_sweep` in `config.json`.
 
 ## Audit the `awaiting-human` label
 

@@ -39,6 +39,7 @@ import importlib.util
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -65,6 +66,8 @@ config, state, when = record.config, record.state, record.when
 CARD = re.compile(r"\b1[78]\d{8}[0-9a-f]{6,12}\b")
 ISSUE = re.compile(r"(?:https://github\.com/|\b)?(?:([\w.-]+)/)?([\w.-]+)?(?:#|/issues/)(\d+)\b")
 PICTURES = 16
+# Where a repo is unpacked: on the disk, since /tmp is often held in memory.
+DISK = "/var/tmp"
 READS = ("Read", "Grep", "Glob", "Bash(gh pr view:*)", "Bash(gh pr diff:*)", "Bash(gh issue view:*)", "Bash(gh search:*)")
 
 
@@ -144,17 +147,20 @@ def prompt(full):
 
 
 def unpacked(repo, sha, into):
-    """The repo at that commit, as files: no git, so nothing to write back."""
-    # a 548 MB tarball took 87 s alone on the line; three side by side share it, about 260 s
-    got = record.gh("api", f"repos/{repo}/tarball/{sha}", raw=True, timeout=300)
-    if got is None:
-        raise RuntimeError(f"{repo} at {sha[:7]} could not be read")
-    with tarfile.open(fileobj=io.BytesIO(got)) as t:
-        for m in t:  # plain files under one top folder: a link or a path that leaves it is not unpacked
-            _, _, path = m.name.partition("/")
-            if m.isfile() and path and ".." not in path.split("/"):
-                (into / path).parent.mkdir(parents=True, exist_ok=True)
-                (into / path).write_bytes(t.extractfile(m).read())
+    """The repo at that commit, as files: no git, so nothing to write back.
+    The tarball goes through a file on DISK, never memory: one can be 548 MB."""
+    with tempfile.TemporaryFile(dir=DISK) as got:
+        # that one took 87 s alone on the line; three side by side share it, about 260 s
+        if record.gh("api", f"repos/{repo}/tarball/{sha}", into=got, timeout=300) is None:
+            raise RuntimeError(f"{repo} at {sha[:7]} could not be read")
+        got.seek(0)
+        with tarfile.open(fileobj=got) as t:
+            for m in t:  # plain files under one top folder: a link or a path that leaves it is not unpacked
+                _, _, path = m.name.partition("/")
+                if m.isfile() and path and ".." not in path.split("/"):
+                    (into / path).parent.mkdir(parents=True, exist_ok=True)
+                    with open(into / path, "wb") as out:
+                        shutil.copyfileobj(t.extractfile(m), out)
 
 
 def ask(ref, content, full, session, f):
@@ -164,7 +170,7 @@ def ask(ref, content, full, session, f):
     if not full:
         got, usd, _, _ = record.ask(ref, content, prompt(False), "pr-judge", lim["usd_first"], [*means, "--tools", ""])
         return got, usd
-    with tempfile.TemporaryDirectory() as d:
+    with tempfile.TemporaryDirectory(dir=DISK) as d:
         for name, sha in (("head", f["head_oid"]), ("base", f["base_oid"])):
             unpacked(f["repo"], sha, Path(d) / name)
         root = state.state_dir_or_none()

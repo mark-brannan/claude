@@ -428,6 +428,7 @@ class PrtTest(PrtBase):
         self.assertIn("status=ready", text)
         self.assertIn(f"until: {REPO}#6 merges", text)
         self.assertIn("judgment: direction", text)
+        self.assertIn(f"evidence: [thread](https://github.com/{REPO}/pull/6#discussion_r1)", text)
         self.assertEqual(text.splitlines()[0].lstrip("# "), "Ship it?", "the title is the question, never the ref")
         self.prt("decide", f"{REPO}#6", "-", stdin="- **taste** · x? default: a · undo: b · risk: c",
                  code=1)

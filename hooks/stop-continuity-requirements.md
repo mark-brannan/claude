@@ -421,7 +421,7 @@ asserts each. A Given with `or` is two fixtures sharing the Then.
 | 13.6 | local, the push fails | Stop | verdict unchanged; the next Stop in the window does not retry |
 | 13.7 | an untracked file at a path the pull brings in | Stop | set aside, pulled, put back as a local change |
 | 13.8 | files a killed run left set aside | Stop | put back where the path is still absent after the pull, else dropped |
-| 14.1 | a session with no item, on a PR no open item is homed at | first Stop | one new item; its first log line `status=open` from this session |
+| 14.1 | a session with no item, on a PR no item is homed at | first Stop | one new item; its first log line `status=open` from this session |
 | 14.2 | 14.1 | a later Stop that writes | it writes the same item; no second item is minted |
 | 14.3 | a session that claimed an item with `work-item claim` | Stop | that item gets this session's line; nothing minted |
 | 14.4 | a minted item, no hand-off | any Stop | no `status=ready` line from the hook |
