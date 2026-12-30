@@ -212,7 +212,7 @@ class CloneSyncTest(unittest.TestCase):
         self.assertEqual(git(self.top, "show", f"{ref}:a.txt").stdout, "mine\n")
         self.assertIn(ref, out["systemMessage"])
 
-    def test_keep_policy_names_an_untracked_file_upstream_adds(self):
+    def test_keep_and_mine_policies_name_an_untracked_file_upstream_adds(self):
         for p in ("keep", "mine"):
             with self.subTest(policy=p):
                 self.policy(p)

@@ -204,7 +204,7 @@ if __name__ == "__main__":
 
 def node(n, paths=("bin/x",), labels=(), threads=(), body="", mergeable="MERGEABLE", ci="SUCCESS",
          lines=10, repo=REPO, auto=None, thread_total=None, draft=False, author=None, head=None,
-         reviews=(), label_total=None, review_total=None, asked=()):
+         reviews=(), label_total=None, review_total=None, asked=(), hard=False):
     """Build a GraphQL pull-request fixture with configurable triage signals.
     A thread is an author, or (author, first comment body)."""
     threads = [t if isinstance(t, tuple) else (t, "") for t in threads]
@@ -225,7 +225,8 @@ def node(n, paths=("bin/x",), labels=(), threads=(), body="", mergeable="MERGEAB
             "latestOpinionatedReviews": {"totalCount": len(reviews) if review_total is None else review_total,
                                          "nodes": [{"state": r[0], "author": r[1], "commit": {
                 "oid": r[2] if len(r) > 2 else f"{n:040d}"}} for r in reviews]},
-            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": ci}}}]}}
+            "commits": {"nodes": [{"commit": {"statusCheckRollup": {"state": "FAILURE" if hard else ci},
+                                              "status": {"context": {"state": "FAILURE"} if hard else None}}}]}}
 
 
 BOT = {"login": "coderabbitai", "__typename": "Bot"}
@@ -267,7 +268,7 @@ PRS = [
     node(12, draft=True),
     node(13, labels=("autorelease: pending",), author=ACTIONS, head="release-please--branches--main"),
     node(14, labels=("dependencies",), author=DEPENDABOT),
-    node(15, labels=("fixup-hard",), lines=14),
+    node(15, hard=True, lines=14),
     node(16, paths=("skills/x/decided.md",)),
     node(17, paths=("CLAUDE.md",), labels=("merge",)),
     node(18, threads=((CLAUDE, "🤖 [should] [judgment] which way?"),)),
@@ -321,7 +322,11 @@ def rest_fixtures(stub, repo, nodes):
             c = t["comments"]["nodes"][0]
             put(f"comment-{k * 100 + i}", {"html_url": c["url"], "body": c["body"], "user": user(c["author"])})
         state = n["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"]
-        put(f"commits-{name}-{sha}-check-runs", {"check_runs": rollup[state]})
+        hard = n["commits"]["nodes"][0]["commit"]["status"]["context"]
+        put(f"commits-{name}-{sha}-check-runs", {"check_runs": rollup["SUCCESS" if hard else state]})
+        if hard:
+            put(f"commits-{name}-{sha}-status", {"state": "failure", "statuses": [
+                {"context": "fixup-hard", "state": "failure"}]})
 
 
 def page(nodes):

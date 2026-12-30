@@ -20,6 +20,8 @@
 # The base is read by its oid, never its branch name.
 # A reviewing notice with no review job that ran is no verdict; a full GraphQL
 # connection is read over REST; a wait reads workflow edits once per head.
+# A failure whose rerun passed under another name is named when it is what
+# Mergify's queue check waits on, and only then; REST prints the same line.
 # `gh` is a stub serving fixtures.
 import base64
 import json
@@ -67,6 +69,9 @@ elif a[:2] == ["api", "graphql"]:
         sys.stderr.write("gh: API rate limit exceeded for user ID 1 (HTTP 403)\n")
         sys.exit(1)
     q = next((x for x in a if x.startswith("query=")), "")
+    if "checkType:ALL" in q:
+        print(open(d + "/leftovers.json").read())
+        sys.exit(0)
     if "checkSuites" in q or "annotations" in q:  # RUNS gives each run an id; NOTICES reads notices by it
         reply = json.load(open(d + "/runs.json"))
         suites = ((reply["data"]["repository"]["object"] or {}).get("checkSuites") or {}).get("nodes") or []
@@ -150,6 +155,15 @@ def head_runs(*runs, callers=((REVIEW_YML, CALLS_REVIEW), (".github/workflows/ci
     tree = {"entries": [{"path": p, "object": {"text": t}} for p, t in callers]} if callers else None
     return json.dumps({"data": {"repository": {"callers": tree, "object": {"checkSuites": {
         "pageInfo": {"hasNextPage": more}, "nodes": suites}}}}})
+
+
+def conditions(failures=" ", group=" ", bot=" "):
+    """Mergify's queue check summary, as read off mark-brannan/claude#754 while it was held."""
+    return ("### Queue entry conditions\n\n"
+            f"- [ ] all of [\U0001F6A6 Auto-merge conditions]:\n  - [{group}] any of:\n"
+            f"    - [{bot}] `author=dependabot[bot]`\n    - [ ] all of:\n"
+            f"      - [{failures}] `#check-failure=0`\n      - [X] `-label=blocked`\n      - [X] `label=merge`\n"
+            "  - [X] `-draft`\n- [X] `-closed` [\U0001F4CC queue requirement]\n")
 
 
 def thread(resolved=False, outdated=False, path="a.py", line=7, login="rev", body="rename this\nplease"):
@@ -259,6 +273,68 @@ class Test(unittest.TestCase):
         self.assertIn("check pending: slow", out, "a queued rerun with no start time is never dropped")
         self.assertNotIn("churn", out, "the rerun passed, so the earlier failure no longer blocks")
         self.assertIn("check failing: lint", out, "a later failure still blocks")
+
+    def test_a_failed_gate_carries_the_cause_its_passing_neighbour_names(self):
+        def run(name, done):
+            return {"name": name, "status": "COMPLETED", "conclusion": done}
+        for told, want in (("SUCCESS", "check failing: ci-gate / gate (failure), not green: tests (a.test.py: test_sum); fix:"),
+                           ("FAILURE", "check failing: ci-gate / gate (failure); fix:")):  # it has its own line then
+            v = view(checks=[run("ci-gate / gate", "FAILURE"), run("ci-gate / not green: tests (a.test.py: test_sum)", told)])
+            code, out = self.run_tool(v, page(commit("a")))
+            self.assertEqual(code, 1)
+            self.assertIn(want, out)
+
+    LEFT = "ci-gate / not green: lint"
+
+    def leftover(self, summary, failed=(LEFT, "ci-gate / gate"), more=(), full=False):
+        """A head whose red gate was rerun green: GitHub lists only the green names."""
+        def suite(names=(), queue=()):
+            return {"failed": {"pageInfo": {"hasNextPage": False}, "nodes": [{"name": n} for n in names]},
+                    "queue": {"nodes": [{"summary": x} for x in queue]}}
+        (self.T / "gh.log").write_text("")
+        (self.T / "leftovers.json").write_text(json.dumps({"data": {"repository": {"object": {"checkSuites": {
+            "pageInfo": {"hasNextPage": full}, "nodes": [suite(failed), suite(queue=[summary])]}}}}}))
+        checks = [{"name": n, "status": "COMPLETED", "conclusion": c} for n, c in (
+            ("ci-gate / gate", "SUCCESS"), ("ci-gate / green", "SUCCESS"), ("Mergify Merge Queue", "NEUTRAL"))]
+        return view(checks=[*checks, *more])
+
+    def test_a_failure_rerun_green_under_another_name_is_named_when_it_holds_the_queue(self):
+        code, out = self.run_tool(self.leftover(conditions()), page(commit("a")))
+        self.assertEqual((code, len(out.splitlines())), (1, 1), out)
+        self.assertIn(f"leftover failed check: {self.LEFT};", out)
+        self.assertIn("push a new head commit", out)
+
+    def test_a_leftover_failure_the_queue_does_not_wait_on_is_no_blocker(self):
+        for why, summary in (("the condition is met", conditions(failures="X")),
+                             ("a met group excuses it", conditions(group="X", bot="X")),
+                             ("the queue has no such condition", "- [ ] `label=merge`\n"), ("no summary", None)):
+            with self.subTest(why):
+                self.assertEqual(self.run_tool(self.leftover(summary), page(commit("a"))), (0, ""))
+
+    def test_a_failure_replaced_under_its_own_name_is_no_leftover(self):
+        v = self.leftover(conditions(), failed=("ci-gate / gate",))
+        self.assertEqual(self.run_tool(v, page(commit("a"))), (0, ""))
+
+    def test_leftovers_are_not_read_while_a_listed_check_explains_the_hold(self):
+        for more in ({"name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"},
+                     {"name": "lint", "status": "QUEUED", "conclusion": ""}):
+            code, out = self.run_tool(self.leftover(conditions(), more=[more]), page(commit("a")))
+            self.assertEqual((code, len(out.splitlines())), (1, 1), out)
+            self.assertNotIn("leftover", out)
+            self.assertNotIn("checkType:ALL", (self.T / "gh.log").read_text())
+
+    def test_leftovers_over_rest_print_the_same_line(self):
+        """A full GraphQL connection may hide the leftover, so it is read over REST, newest queue check first."""
+        want = self.run_tool(self.leftover(conditions()), page(commit("a")))
+        v = self.leftover("", full=True)
+        run = [{"name": n, "conclusion": c, "started_at": at, "output": {"summary": x}} for n, c, at, x in (
+            ("ci-gate / green", "success", "2026-01-01T00:00:04Z", None), (self.LEFT, "failure", "2026-01-01T00:00:01Z", None),
+            ("Mergify Merge Queue", "neutral", "2026-01-01T00:00:05Z", conditions()),
+            ("Mergify Merge Queue", "neutral", "2026-01-01T00:00:02Z", conditions(failures="X")))]
+        (self.T / "view.json").write_text(json.dumps(v))
+        (self.T / "rest.json").write_text(json.dumps({f"repos/o/r/commits/{HEAD}/check-runs": {"check_runs": run}}))
+        p = subprocess.run([sys.executable, str(TOOL), "o/r#5"], capture_output=True, text=True, env=self.env)
+        self.assertEqual((p.returncode, p.stdout), want, p.stderr)
 
     def test_only_behind_is_clean(self):
         # The fixup contract (pickup skill, section 6): a branch merely behind
