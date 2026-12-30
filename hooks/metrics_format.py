@@ -42,8 +42,7 @@ def fmt_usd(cost):
     noise; "<$0.01" for a cost that rounds to no cents, so a priced session
     never reads as free. Empty when the cache carries no number, so a cache
     from before the field drops it rather than printing "$None".
-    Rounds half away from zero, as jq's `round` does: the `usd` def in
-    lib-metrics-fmt.jq must print the same bytes."""
+    Rounds half away from zero."""
     if isinstance(cost, bool) or not isinstance(cost, (int, float)):
         return ""
     if cost <= 0:

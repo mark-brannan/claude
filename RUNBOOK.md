@@ -340,8 +340,9 @@ installed.
 
 ## Change what the metrics readouts show
 
-Two readouts print session metrics: the **statusline row**, always on, and the
-**event block**, shown at a question, a git event and session end. Each has its
+Two readouts print session metrics: the **event block**, shown at every prompt,
+tool call and Stop, and the **statusline**, always on under the prompt in a
+terminal: the same block, pinned, then a **row** of what it lacks. Each has its
 own home: edit `lib-metrics-fmt.jq` for the row, `metrics_format.py` and
 `metrics-live.py` for the block. An edit to the jq changes nothing in the block.
 
@@ -349,7 +350,7 @@ own home: edit `lib-metrics-fmt.jq` for the row, `metrics_format.py` and
 | -- | -- |
 | `session-metrics.jq` | the measurement — tokens, turns, decisions, time |
 | `metrics-live.py` | writes the cache; prints the event block, up to four lines (`block()` sets their order) |
-| `statusline-metrics.py` | prints the one-line statusline row |
+| `statusline-metrics.py` | prints the statusline: the block, then the row, on two lines where one would be cut |
 | `lib-metrics-fmt.jq` | **the statusline row**: its fields and their order |
 | `metrics_format.py` | **the event block's text fields**: dollars, tokens, the turn and sessions count, git state |
 
@@ -367,11 +368,8 @@ friction record lands within 30 transcript entries after it
 `totals.junk`, `totals.junk_rate` and `totals.junk_by_day` (by session start
 date). Test: `python3 hooks/metrics-junk.test.py`.
 
-The row's fields are `env`, `cost`, `usd`, `dec`, `fric`, `blk`, `time`, `turns`
-and `work` (plus `split`, unused). The block's last line is the turn, the
-sessions typed in this hour, and git state; the row shows turns and tool calls
-instead. Where both files define a field (`usd`, `turns`, `work`),
-`metrics_format.test.py` holds the two to the same text.
+The row's fields are `env`, `dec`, `fric`, `time` and `tools` (plus `split`,
+unused).
 
 **Hooks load from `$HOME/.claude/hooks/`, not from a clone.** Edit the file
 under `$HOME`, or copy it there afterwards — a change made only in another
@@ -388,7 +386,7 @@ metrics-preview.sh --fields
 
 It runs the real scripts — not a copy of their jq — against your newest
 transcript, and prints: the compile check, the two paths that must stay silent,
-the event block for all three event types, the statusline row, each field with
+the event block for all three event types, the statusline, each row field with
 its width, and a column ruler. Exit status is non-zero if any check fails, so it
 also works as a pre-commit or CI step:
 

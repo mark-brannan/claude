@@ -20,7 +20,7 @@
 #             `prompt` (the model would read it) and a non-git Bash command
 #             (the jq pass is too expensive to run after `ls`)
 #   block     the event block, up to four lines, once per event type
-#   row       the statusline row
+#   row       the statusline: the pinned block, then its row
 #   friction  session-metrics.jq's friction counts against the two fixtures
 #             in .claude/hooks/fixtures/ -- see the spec that number is
 #             calibrated against: the state repo's state/global/log/
@@ -135,8 +135,8 @@ done
 # --- row -------------------------------------------------------------------
 say ""
 say "--- statusline-metrics.py"
-row=$(jq -nc --arg sid "$sid" --arg cwd "$PWD" \
-        '{session_id:$sid, cwd:$cwd, model:{display_name:"Opus 5"}}' \
+row=$(jq -nc --arg tp "$tp" --arg sid "$sid" --arg cwd "$PWD" \
+        '{transcript_path:$tp, session_id:$sid, cwd:$cwd, model:{display_name:"Opus 5"}}' \
       | python3 "$HOOKS/statusline-metrics.py" 2>&1)
 case "$row" in
   ""|*"warming up"*|*"⛁ —"*) fail "statusline fell back to: ${row:-<empty>}" ;;
@@ -234,11 +234,8 @@ if [ -n "$FIELDS" ]; then
   say ""
   say "--- fields (name, width, |value|)"
   jq -r -L "$HOOKS" 'include "lib-metrics-fmt";
-    [ {n:"env",  v:env},  {n:"cost",  v:cost},  {n:"usd", v:(usd // "(no cost_usd)")},
-      {n:"time", v:time},
-      {n:"dec",  v:dec},  {n:"turns", v:turns},
-      {n:"work", v:(work // "(empty on a clean tree)")},
-      {n:"split",v:split} ]
+    [ {n:"env",  v:env},  {n:"dec",  v:dec},  {n:"fric", v:(fric // "(no friction)")},
+      {n:"time", v:time}, {n:"tools", v:tools}, {n:"split",v:split} ]
     | .[] | "  \(.n + "        "[0:(6 - (.n | length))])"
           + "\((.v | length | tostring) + "   "[0:(4 - (.v | length | tostring | length))])"
           + "|\(.v)|"' "$F"

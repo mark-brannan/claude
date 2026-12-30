@@ -38,6 +38,8 @@ class StatuslineTest(unittest.TestCase):
         self.state = self.home / "claude_prompts_scratch"
         (self.state / ".git").mkdir(parents=True)
         self.live = self.state / "state/global/metrics/live"
+        self.tp = self.home / "t.jsonl"
+        self.tp.write_text("")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -53,6 +55,9 @@ class StatuslineTest(unittest.TestCase):
         cmd = ["bash", str(HOOK)] if HOOK.suffix == ".sh" else [sys.executable, str(HOOK)]
         raw = ev if isinstance(ev, str) else json.dumps(ev)
         return subprocess.run(cmd, input=raw.encode(), capture_output=True, env=self.env, cwd=str(self.home))
+
+    def ev(self, sid, **more):
+        return {"session_id": sid, "transcript_path": str(self.tp), "cwd": str(self.home), **more}
 
     def out(self, ev):
         p = self.run_hook(ev)
@@ -73,18 +78,62 @@ class StatuslineTest(unittest.TestCase):
     def test_no_cache_no_model(self):
         self.assertEqual(self.out({"session_id": "abcd1"}), "⛁ warming up")
 
-    def test_cache_renders_row(self):
-        self.cache("abcd2", CACHE)
-        got = self.out({"session_id": "abcd2", "model": {"display_name": "Opus"}})
-        self.assertEqual(got, "Opus  ◆ claude@claude/some-very-lo… 12k/150k ⚖ 3[1/1/1] ⚡ 0[0/0/0] "
-                              " ⏱25m⟳ 1h01 ⇢ 7 ⚙ 40 ⎇ 1c2~\n")
+    def rows(self, sid, cols=None, model="Opus"):
+        self.env.pop("COLUMNS", None)
+        if cols:
+            self.env["COLUMNS"] = str(cols)
+        return self.out(self.ev(sid, model={"display_name": model})).splitlines()
 
-    def test_unpushed_and_blocked_and_question(self):
-        self.cache("abcd3", dict(CACHE, unpushed=2, last_event="question", blocked={"total": 4}))
-        got = self.out({"session_id": "abcd3"})
+    def test_block_then_row(self):
+        self.cache("abcd2", dict(CACHE, cost_usd=2.39, blocked={"total": 4}))
+        got = self.rows("abcd2", 120)
+        self.assertRegex(got[0], r"^\S+ \$\u2007\u20072\.39 ⛁ \u200712k/150k ⏱0h00 ")
+        self.assertEqual(got[1:], [
+            "⚖⚖⚖(x3) ⛔⛔⛔(x4)",
+            "turn 7 · 0 sessions this hour ⎇ 1c2~",
+            "Opus  ◆ claude@claude/some-very-lo…  ⚖ 3[1/1/1] ⚡ 0[0/0/0]  ⏱25m⟳ 1h01 ⚙ 40"])
+
+    def test_block_is_the_event_blocks_own(self):
+        """The same bytes the tool-call notice shows, from the same cache."""
+        now = str(int(time.time()))
+        self.env.update(METRICS_NOW=now)
+        raw = json.dumps(self.ev("abcd8", hook_event_name="PostToolUse")).encode()
+        p = subprocess.run([sys.executable, str(HOOK.parent / "metrics-live.py"), "posttooluse", "0", "show"],
+                           input=raw, capture_output=True, env=self.env, cwd=str(self.home))
+        block = json.loads(p.stdout)["systemMessage"].splitlines()
+        self.assertEqual(self.rows("abcd8", 120)[:-1], block)
+
+    def test_statusline_spends_no_crossing(self):
+        self.cache("abcd9", dict(CACHE, context_peak=400000))
+        self.rows("abcd9")
+        self.assertEqual([f.name for f in self.live.rglob("*") if f.is_file()], ["abcd9.json"])
+
+    def test_row_breaks_where_one_line_would_be_cut(self):
+        self.cache("abcda", CACHE)
+        line = self.rows("abcda", 200)[-1]
+        # ⚖ ⏱ ⚙ ⚡ count two columns each; Claude Code keeps four.
+        fits = len(line) + 4 + 4
+        self.assertEqual(self.rows("abcda", fits)[-1], line)
+        self.assertEqual(self.rows("abcda", fits - 1)[-2:],
+                         ["Opus  ◆ claude@claude/some-very-lo…", "⚖ 3[1/1/1] ⚡ 0[0/0/0]  ⏱25m⟳ 1h01 ⚙ 40"])
+
+    def test_no_or_bad_columns_reads_as_80(self):
+        self.cache("abcdb", dict(CACHE, repo="a-repository-with-a-long-name"))
+        want = self.rows("abcdb", 80)
+        self.assertEqual(self.rows("abcdb"), want)
+        self.assertEqual(self.rows("abcdb", "wide"), want)
+        self.assertEqual(len(want), 5)
+
+    def test_unpushed_and_question(self):
+        self.cache("abcd3", dict(CACHE, unpushed=2, last_event="question"))
+        got = self.out(self.ev("abcd3"))
         self.assertIn("⚖ 3+1?[1/1/1]", got)
-        self.assertIn("⛔ 4", got)
         self.assertIn("⎇ 1c2~2↑unpushed  ← not safe to kill", got)
+
+    def test_no_block_shows_the_marker_and_the_row(self):
+        self.cache("abcdc", CACHE)
+        got = self.out({"session_id": "abcdc"}).splitlines()
+        self.assertEqual((got[0], got[1][:2]), ("⛁ —", "◆ "))
 
     def test_old_cache_without_fields_warms_up(self):
         self.cache("abcd4", {"repo": "r", "branch": "b"})
@@ -98,8 +147,9 @@ class StatuslineTest(unittest.TestCase):
         c = dict(CACHE, commits=0, dirty=0)
         del c["elapsed_seconds"]
         self.cache("abcd6", c)
-        got = self.out({"session_id": "abcd6"})
-        self.assertEqual(got, "◆ claude@claude/some-very-lo… 12k/150k ⚖ 3[1/1/1] ⚡ 0[0/0/0] ⇢ 7 ⚙ 40\n")
+        got = self.out(self.ev("abcd6")).splitlines()
+        self.assertEqual(got[-2:], ["turn 7 · 0 sessions this hour",
+                                    "◆ claude@claude/some-very-lo…  ⚖ 3[1/1/1] ⚡ 0[0/0/0] ⚙ 40"])
 
 
 if __name__ == "__main__":
