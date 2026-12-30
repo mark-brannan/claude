@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+T = os.path.join(os.path.dirname(os.path.realpath(__file__)), "compact-when-idle")
+fails = 0
+with tempfile.TemporaryDirectory() as S:
+    proc, sess, calls = (os.path.join(S, n) for n in ("proc", "sess", "calls"))
+    os.makedirs(proc); os.makedirs(sess)
+    fake = os.path.join(S, "schtasks")
+    ENV = dict(os.environ, CLAUDE_PROC_ROOT=proc, CLAUDE_SESSIONS_DIR=sess, COMPACT_SCHTASKS=fake,
+               COMPACT_DISKS=os.path.join(S, "none"), COMPACT_INTERVAL="0.05")
+
+    def stub(rc=0):
+        with open(fake, "w") as f:
+            f.write(f'#!/bin/sh\necho "$1" >> {calls}\nexit {rc}\n')
+        os.chmod(fake, 0o755)
+        if os.path.exists(calls):
+            os.remove(calls)
+
+    def ran():
+        return open(calls).read().split() if os.path.exists(calls) else []
+
+    def session(pid, status, live=True, start="77"):
+        with open(os.path.join(sess, f"{pid}.json"), "w") as f:
+            json.dump({"pid": pid, "sessionId": f"s{pid}", "status": status, "cwd": "/x", "procStart": "77"}, f)
+        if live:
+            os.makedirs(os.path.join(proc, str(pid)), exist_ok=True)
+            with open(os.path.join(proc, str(pid), "stat"), "w") as f:
+                f.write(f"{pid} (a ) b) S " + "0 " * 18 + f"{start} 0 0\n")
+
+    def run(*a, **env):
+        return subprocess.run([sys.executable, T, *a], env=dict(ENV, **env), capture_output=True, text=True, timeout=20)
+
+    def check(ok, what, r):
+        global fails
+        if not ok:
+            fails += 1
+            print(f"FAIL {what}: {r.returncode} {r.stdout}{r.stderr}")
+
+    stub()
+    session(1, "idle"); session(2, "busy", live=False)
+    r = run("--check"); check(r.returncode == 0, "idle, and a dead busy session", r)
+    r = run("--quiet-minutes", "0.002")
+    check(r.returncode == 0 and ran() == ["/Query", "/Run"], "idle starts the task once", r)
+    for status in ("busy", "waiting", "shell", None):
+        session(3, status); stub()
+        r = run("--quiet-minutes", "0", "--max-hours", "0.0001")
+        check(r.returncode == 4 and "/Run" not in ran(), f"{status} holds it", r)
+    session(3, None, start="99")
+    r = run("--check"); check(r.returncode == 0, "a record whose pid was reused", r)
+    session(3, "idle")
+    os.makedirs(os.path.join(proc, "9"))
+    with open(os.path.join(proc, "9", "cmdline"), "wb") as f:
+        f.write(b"python3\0/h/bin/grind-watch\0driver\0")
+    r = run("--check"); check(r.returncode == 1 and "grind-watch 9" in r.stdout, "a driver's watch holds it", r)
+    os.remove(os.path.join(proc, "9", "cmdline"))
+    stub(1); r = run("--quiet-minutes", "0"); check(r.returncode == 2 and ran() == ["/Query"], "task missing", r)
+    small = os.path.join(S, "small"); open(small, "w").close(); stub()
+    r = run("--quiet-minutes", "0", COMPACT_DISKS=small)
+    check(r.returncode == 3 and not ran(), "little to gain", r)
+print(f"compact-when-idle: {'FAIL' if fails else 'ok'} ({fails} failure(s))")
+sys.exit(1 if fails else 0)

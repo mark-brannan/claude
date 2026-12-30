@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""compact-when-idle [--quiet-minutes N] [--min-gb N] [--max-hours N] [--check]
+
+Waits until nothing is running in this WSL distro, then starts the Windows
+task CompactWSL, which shuts WSL down and compacts its disk file, so space
+freed in here goes back to C:. The shutdown ends this wait too: one start,
+one compaction. Install the task once with windows/compact-wsl.ps1 -Register.
+
+Nothing is running when, for --quiet-minutes in a row (default 10):
+  - no live session in ~/.claude/sessions is anything but `idle` (busy,
+    waiting on a dialog, in a shell, or without a status all count as running);
+  - no grind-watch process is alive (a batch or its driver).
+
+--check prints what is running now and exits 0 when idle, 1 when not.
+Exits 3 when the disk file holds under --min-gb (default 20) of free space,
+4 when --max-hours (default 48) pass first, 2 when the task is missing.
+"""
+import argparse
+import glob
+import json
+import os
+import subprocess
+import sys
+import time
+
+PROC = os.environ.get("CLAUDE_PROC_ROOT", "/proc")
+SESSIONS = os.environ.get("CLAUDE_SESSIONS_DIR", os.path.expanduser("~/.claude/sessions"))
+SCHTASKS = os.environ.get("COMPACT_SCHTASKS", "/mnt/c/Windows/System32/schtasks.exe")
+DISKS = os.environ.get("COMPACT_DISKS", "/mnt/c/Users/*/AppData/Local/wsl/*/ext4.vhdx")
+INTERVAL = float(os.environ.get("COMPACT_INTERVAL", "60"))
+
+
+def alive(pid, start):
+    """Whether pid is still the process the record was written for. Records
+    outlive a restart, and the pid then belongs to something else."""
+    try:
+        with open(os.path.join(PROC, str(pid), "stat")) as f:
+            now = f.read().rpartition(")")[2].split()[19]  # field 22, starttime
+    except FileNotFoundError:
+        return False
+    except (OSError, IndexError):
+        return True
+    return start is None or str(start) == now
+
+
+def running():
+    """One line per thing that should not be cut off."""
+    out = []
+    for path in glob.glob(os.path.join(SESSIONS, "*.json")):
+        try:
+            with open(path) as f:
+                row = json.load(f)
+            pid, status = int(row["pid"]), row.get("status")
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, KeyError, TypeError):
+            out.append(f"unreadable session record {os.path.basename(path)}")
+            continue
+        if status != "idle" and alive(pid, row.get("procStart")):
+            out.append(f"session {str(row.get('sessionId'))[:8]} {status or 'no status'} in {row.get('cwd')}")
+    for path in glob.glob(os.path.join(PROC, "[0-9]*", "cmdline")):
+        try:
+            with open(path, "rb") as f:
+                argv = f.read().split(b"\0")
+        except OSError:
+            continue
+        if any(os.path.basename(a) == b"grind-watch" for a in argv[:3]):
+            out.append(f"grind-watch {os.path.basename(os.path.dirname(path))}")
+    return out
+
+
+def slack_gb():
+    """Disk file size less what is used inside, or None when not one file."""
+    files = glob.glob(DISKS)
+    if len(files) != 1:
+        return None
+    st = os.statvfs("/")
+    return (os.path.getsize(files[0]) - (st.f_blocks - st.f_bfree) * st.f_frsize) / 2**30
+
+
+def task(*args):
+    try:
+        return subprocess.run([SCHTASKS, *args, "/TN", "CompactWSL"], capture_output=True,
+                              text=True, errors="replace", timeout=60, cwd="/")
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return subprocess.CompletedProcess(args, 1, "", str(e))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--quiet-minutes", type=float, default=10)
+    ap.add_argument("--min-gb", type=float, default=20)
+    ap.add_argument("--max-hours", type=float, default=48)
+    ap.add_argument("--check", action="store_true")
+    args = ap.parse_args()
+    if args.check:
+        busy = running()
+        print("\n".join(busy) or "idle")
+        return 1 if busy else 0
+    slack = slack_gb()
+    if slack is not None and slack < args.min_gb:
+        print(f"only {slack:.0f} GB to gain; not worth a shutdown")
+        return 3
+    q = task("/Query")
+    if q.returncode:
+        print(f"no Windows task CompactWSL ({q.stderr.strip()}); run windows/compact-wsl.ps1 -Register", file=sys.stderr)
+        return 2
+    end, quiet = time.monotonic() + args.max_hours * 3600, None
+    while time.monotonic() < end:
+        if running():
+            quiet = None
+        else:
+            quiet = quiet or time.monotonic()
+            if time.monotonic() - quiet >= args.quiet_minutes * 60:
+                r = task("/Run")
+                print(f"{time.strftime('%F %T')} idle; started CompactWSL" if not r.returncode
+                      else f"could not start CompactWSL: {r.stderr.strip()}", flush=True)
+                return r.returncode
+        time.sleep(INTERVAL)
+    print("never idle long enough")
+    return 4
+
+
+if __name__ == "__main__":
+    sys.exit(main())
