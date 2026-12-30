@@ -46,6 +46,7 @@ W, H, ML, MR, MT, MB = 560, 170, 44, 36, 10, 26
 
 # One colour per model and per session stat, wherever the name appears (spec: Colours). Values are palette slots: 1 blue, 2 orange, 3 green, 4 amber, 5 grey, 6 dark grey, 7 red, 8 purple, 9 teal.
 COLOR = {"fable": 2, "opus": 1, "sonnet": 3, "haiku": 4, "other": 5, "game": 8,
+         "not finished": 7, "deferred": 4, "fixed or rejected": 3, "handed to the owner": 5, "wording not recognised": 8,
          "max": 2, "p99.9": 7, "p99": 8, "p95": 3, "p90": 1, "avg": 6, "p25": 9, "p10": 5}
 def slot(name, i): return COLOR.get(name, i + 1)
 
@@ -374,6 +375,57 @@ def quota_figs(q, today):
                    [(r["k"].replace("T", " ") + "h", label(r["who"], r["resource"]), callers(r), fmt(round(r["p"])),
                      f"{100 * r['p'] / cap[(r['who'], r['resource'])]:.0f}%") for r in hot], labels=3),
     ], peak
+
+def fixer_figs(q, dkeys, today):
+    """What the CI fixer did not finish: (tiles, figures, note, count) where count(lo, hi) is the
+    threads it failed on those days, None before its first. Meaning: the spec."""
+    rows = q("select substr(at, 1, 10) d, kind, outcome, cause from fixer_threads")
+    if not rows:
+        return [], [], "No reply of the CI fixer's has been read yet; metrics-db --github reads them.", lambda lo, hi: None
+    first = min(r["d"] for r in rows)
+    def count(lo, hi, *outcomes, **having):
+        if hi < first: return None
+        return sum(1 for r in rows if lo <= r["d"] <= hi and (not outcomes or r["outcome"] in outcomes)
+                   and all(r[k] == v for k, v in having.items()))
+    share = lambda lo, hi, out: round(100.0 * count(lo, hi, out) / count(lo, hi), 1) if count(lo, hi) else None
+    NAMES = [("not finished", ("failed",)), ("deferred", ("deferred",)), ("fixed or rejected", ("fixed", "rejected")),
+             ("handed to the owner", ("owner",)), ("wording not recognised", ("unknown",))]
+    seen = {r["outcome"] for r in rows}
+    ago = lambda n: (today - dt.timedelta(days=n)).isoformat()
+    now, prior, ever = (ago(6), ago(0)), (ago(13), ago(7)), (first, ago(0))
+    dk = [d for d in dkeys if d >= first]
+    wk = mondays(dt.date.fromisoformat(first), today)
+    end = lambda w: (dt.date.fromisoformat(w) + dt.timedelta(days=6)).isoformat()
+    weekly = lambda *out, **having: {w: count(w, end(w), *out, **having) for w in wk}
+    causes = sorted({r["cause"] for r in rows if r["outcome"] == "failed"},
+                    key=lambda c: (c == "other", -count(*now, "failed", cause=c), -count(*ever, "failed", cause=c), c))
+    named = [c for c in causes if c != "other"][:4]
+    rest = {w: (count(w, end(w), "failed") or 0) - sum(count(w, end(w), "failed", cause=c) or 0 for c in named) for w in wk}
+    KINDS = [("[nit]", "nit"), ("[should]", "should"), ("other", "other")]
+    figs = [
+        bars("Threads the CI fixer did not finish, and those it deferred, per day; target 0", dk,
+             [(n, {d: count(d, d, *out) for d in dk}) for n, out in NAMES if out[0] in ("failed", "deferred") or out[0] == "unknown" and "unknown" in seen]),
+        lines("Share of the threads it answered, weekly; target 0", wk, [(n, {w: share(w, end(w), out) for w in wk}) for n, out in (("not finished", "failed"), ("deferred", "deferred"))], every=2, unit="%"),
+        bars("Threads it answered per week, by what became of them", wk, [(n, weekly(*out)) for n, out in NAMES if out[0] in ("failed", "deferred", "fixed") or out[0] in seen], every=2),
+        bars("Threads not finished per week, by the finding's tag", wk, [(n, weekly("failed", kind=k)) for n, k in KINDS], every=2),
+        bars("Threads not finished per week, by reason: the last 7 days' top four", wk, [(c, weekly("failed", cause=c)) for c in named] + [("other", rest)], every=2),
+        table_card("Why it did not finish them", ["reason", "last 7 days", "of them [nit]", "[should]", "other", "the 7 before", f"since {first}"],
+                   [[c, count(*now, "failed", cause=c)] + [count(*now, "failed", cause=c, kind=k) for _, k in KINDS]
+                    + [fmt(count(*prior, "failed", cause=c)), count(*ever, "failed", cause=c)] for c in causes]
+                   + [["all", count(*now, "failed")] + [count(*now, "failed", kind=k) for _, k in KINDS] + [fmt(count(*prior, "failed")), count(*ever, "failed")]]),
+    ]
+    others = lambda days: None if days[1] < first else count(*days, "failed") - count(*days, "failed", kind="nit")
+    tiles = [tile("threads the CI fixer did not finish, 7d; target 0", count(*now, "failed"), count(*prior, "failed")),
+             tile("of those, on a [nit]", count(*now, "failed", kind="nit"), count(*prior, "failed", kind="nit")),
+             tile("of those, on any other finding", others(now), others(prior)),
+             tile("of the threads it answered, not finished, 7d", share(*now, "failed"), share(*prior, "failed"), unit="%"),
+             tile("threads it deferred, 7d", count(*now, "deferred"), count(*prior, "deferred"), good=None)]
+    unread = (q("select value from meta where key = 'fixer_unread'") or [{"value": ""}])[0]["value"]
+    note = ("Each review thread the CI fixer answered counts once, by its last reply there, on the day (UTC) of that reply. Not finished is a reply that opens Left for the author, "
+            "Not taken by the fixer or Not landed yet, which leaves the thread open for someone else, or Deferred on a thread still open when last read. Deferred and resolved is its own count, so failures cannot reach zero by being renamed; "
+            "a wording this page does not know is shown as such. Reasons are the fixer's fixed wordings, then a keyword reading of what its agent wrote. "
+            "Its answers to top-level comments are not threads and are left out." + (f" Not read at the last refresh, so counts may be short: {unread}." if unread else ""))
+    return tiles, figs, note, lambda lo, hi: count(lo, hi, "failed")
 
 class RepoSizes:
     """What metrics-db measured of the standard repos, by repo and moment: "0" to "28" days ago, or a week's Monday for its end."""
@@ -894,6 +946,8 @@ def build(db, out, ndays):
     tiles += [("api", t) for t in quota_tiles]
     stall_tiles, stall_charts = stall_figs(q, dkeys)
     tiles += [("friction", t) for t in stall_tiles]
+    fixer_tiles, fixer_charts, fixer_note, fixer_failed = fixer_figs(q, dkeys, today)
+    tiles += [("work", t) for t in fixer_tiles]
     repo_tiles, repo_charts, repo_note = repo_figs(q)
     tiles += [("repos", t) for t in repo_tiles]
 
@@ -915,6 +969,7 @@ def build(db, out, ndays):
         kpi("Decision load", "decisions per hour at the desk, games left out, 7d", desk.windows(desk.per_hour(desk.decisions)), "friction", good=None, nd=2),
         kpi("Waiting on you", "board cards owned by you, today", over(waiting), "friction", nd=0),
         kpi("What lands", "PRs merged, 7d", over(merged_in), "work", good=None, nd=0),
+        kpi("CI fixer", "review threads it did not finish, 7d; target 0", over(fixer_failed), "work", nd=0),
         kpi("Cost", "API-equivalent $, 7d", over(lambda lo, hi: dsum(S7 % "sum(cost_usd)", lo, hi)), "cost", nd=0),
         kpi("GitHub API", "highest share of an hourly budget, 7d", over(quota_peak), "api", "%", nd=0),
     ]
@@ -991,6 +1046,7 @@ def build(db, out, ndays):
             lines("Commits per prompt, weekly", wkeys, [("commits/prompt", per_prompt("cm", 1, 2))], every=4),
         ],
         "ci": ci_figs,
+        "fixer": fixer_charts,
         "api": quota_charts,
         "repos": repo_charts,
         "cost": model_charts + [
@@ -1035,6 +1091,7 @@ def build(db, out, ndays):
         "agent": "A touch is one typed prompt. A PR's touches are the prompts typed into every session that committed on its branch. Words per merged PR divides all words typed in the week by the PRs merged in it.",
         "cost": cost_note + "Dollars are the Stop hook's estimate at API list price, pricing each session's four token counts per model (hooks/session-metrics.jq): a weight for comparing sessions, models and weeks, not a bill. A sub-agent's spend lands on its own model. Cold context and context per turn are split by session length, because a one-shot fixer and a long sitting are different work and their mean says nothing about either. Cold context is the share of context tokens written to the cache instead of re-read from it; a write is priced far above a re-read, and a gap past the cache window makes the next turn cold for the whole context. A merged PR's dollars are those of the sessions that committed on its branch, each session's figure split evenly across the branches it committed on; PRs with no session are left out of the mean.",
         "ci": ci_note,
+        "fixer": fixer_note,
         "repos": repo_note,
         "api": ("GitHub gives each identity an hourly budget, one for REST and one for GraphQL; you and the agent App each have both, and every machine "
                 "and session shares them. The readings are GitHub's own (github-meter, every five minutes). Who spent it is an estimate: the points "
@@ -1045,9 +1102,9 @@ def build(db, out, ndays):
     notes["desk"] = ("The radar sees you at the desk whichever computer you use. Keys are ActivityWatch's, from every app on the computers "
                      "that export them. A day runs 8am to 8am, so a late night stays whole.")
     titles = {"desk": "At the desk", "open": "Open work", "sessions": "Sessions", "friction": "Friction", "stalls": "Stalled at a dialog", "decisions": "Decisions", "flow": "Decision flow",
-              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks", "api": "GitHub API budgets", "repos": "Repos"}
+              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks", "fixer": "CI fixer", "api": "GitHub API budgets", "repos": "Repos"}
     layout = {"time": ["desk", "sessions", "typing", "input", "estimates", "agent_estimates"], "friction": ["friction", "stalls", "decisions", "flow"],
-              "work": ["open", "agent"], "cost": ["cost", "ci"], "api": ["api"], "repos": ["repos"]}
+              "work": ["open", "fixer", "agent"], "cost": ["cost", "ci"], "api": ["api"], "repos": ["repos"]}
     figs["cost"].insert(0, lanes.window_html(db, model_name))
     section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid{" big" if k in ("desk", "repos") else ""}">{"".join(figs[k])}</div>'
     win = lanes.window_html(db, model_name)

@@ -150,5 +150,41 @@ class RealVale(unittest.TestCase):
         self.assertEqual(wording.check("Ein — Satz. " + long)[0]["text"], "Größe “naïve” → one two the red barn …")
 
 
+class PrBody(unittest.TestCase):
+    """pr_body() runs no Vale, so these run with none installed."""
+
+    def rules(self, body):
+        return [m["rule"] for m in wording.pr_body(body)]
+
+    def test_a_whole_body_has_no_match(self):
+        body = "Nothing needed from you.\r\n\r\n<details>\r\n\r\n## Pencil: none\r\n\r\n</details>\r\n"
+        self.assertEqual(self.rules(body), [])
+
+    def test_a_first_line_that_asks_passes(self):
+        for first in ("It needs a yes to the wording.", "This waits for a yes on the picture.",
+                      "Your call: two options.", "<!-- bot -->\nNothing is needed.",
+                      "Unknown: its storm thresholds were never checked.",
+                      "**Rule:** the standing orders now drop nits, for agents."):
+            with self.subTest(first):
+                self.assertNotIn("FirstLineSilent", self.rules(first))
+
+    def test_a_heading_or_story_first_line_is_reported(self):
+        for body in ("## Why\n\nYou need this.", "The first page now answers what time costs.", ""):
+            with self.subTest(body):
+                self.assertIn("FirstLineSilent", self.rules(body))
+
+    def test_a_quoted_pencil_heading_is_no_list(self):
+        self.assertIn("NoPencilList", self.rules("Nothing.\n\n```\n## Pencil: none\n```\n"))
+
+    def test_a_list_outside_the_fold_is_reported(self):
+        for body in ("Nothing.\n\n## Pencil: none\n",
+                     "Nothing.\n\n<details>\n\nx\n\n</details>\n\n## Pencil: none\n"):
+            with self.subTest(body):
+                self.assertEqual(self.rules(body), ["PencilNotFolded"])
+
+    def test_the_report_quotes_the_first_line(self):
+        line, _ = wording.pr_report(wording.pr_body("## Why"))
+        self.assertIn('"## Why"', line)
+
 if __name__ == "__main__":
     unittest.main()
