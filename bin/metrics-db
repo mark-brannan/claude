@@ -1030,7 +1030,7 @@ def main():
     report = {"sessions": load_sessions(cx, sd), **load_streams(cx, sd), "item_events": load_items(cx, sd),
               "card_est": load_card_est(cx, sd, a.projects), "agent_est": load_agent_est(cx, sd),
               "session_pr": load_session_pr(cx, sd), "sdk_sessions": load_sdk_sessions(cx, a.projects),
-"stalls": load_stalls(cx, sd, a.projects),
+              "stalls": load_stalls(cx, sd, a.projects),
               "decision_flow": load_decision_flow(cx, sd, clone_roots(os.environ.get("HOME", "")), fetch=a.github)}
     cx.commit()
     if not a.no_typing:
