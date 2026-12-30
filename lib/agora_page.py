@@ -127,7 +127,8 @@ class Marks:
                 self.save(f"state/global/items/{item_id}.md")
         if outcome == "confer":
             done = self.start(card)  # off the lock: it can take minutes, and the card has moved past a second click
-            self.save(f"state/global/items/{item_id}.md")
+            with self.lock:
+                self.save(f"state/global/items/{item_id}.md")
         now = self.card(item_id)["seen"]
         return {"link": "", **done, "undo": "" if outcome in ("undo", "confer") else now, "at": now.split()[0]}
 
