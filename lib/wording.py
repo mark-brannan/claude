@@ -23,8 +23,9 @@ checked nothing has no matches and an `error`: "vale is not installed". It
 prints nothing; the error is traced once a session (lib/hooktrace.py), where
 self-check and needs-a-hand show it.
 
-A chat reply's row keeps no text of the reply: `matches`, `words` (split_text's
-first count) and `ref`, the transcript on the machine that wrote it. The reply
+A chat reply's row keeps none of the reply but the words its matches quote:
+`matches`, `words` (split_text's first count) and `ref`, the transcript on
+the machine that wrote it. The reply
 is the last assistant text there whose time, cut to the second, is not after
 `ts`. `sent_back` says hooks/reply-wording.py asked for a rewrite, and `again`
 that this Stop followed a block, so the row after a `sent_back` one is its
