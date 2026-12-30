@@ -121,8 +121,10 @@ class Marks:
                 raise Refused("the card changed since you opened it; close it and open it again")
             if outcome != "undo" and not card["open"]:
                 raise Refused(f"this card is not waiting on you: {card['why_not']}")
-            done = getattr(self, outcome)(card, words)
-            self.save(f"state/global/items/{item_id}.md")
+            try:
+                done = getattr(self, outcome)(card, words)
+            finally:  # a refused mark may have written part of itself; the push carries it
+                self.save(f"state/global/items/{item_id}.md")
             now = self.card(item_id)["seen"]
             undo = done.pop("can_undo", outcome != "undo")
         return {"link": "", **done, "undo": now if undo else "", "at": now.split()[0]}
