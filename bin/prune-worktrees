@@ -345,7 +345,10 @@ def prune_repo(repo, args, cwds, me, tally, say):
         why = landed.reason(sha, branch)
         if not why and args.archive_days and touched < stale:
             ref = archive(repo, path, sha) if args.delete else "refs/archive/worktrees/"
-            why = ref and f"unlanded, untouched for {args.archive_days:g}d, commits kept in {ref}"
+            if not ref:
+                say(f"{label}: keep {name} -- could not save {sha[:12]} under refs/archive/worktrees/", err=True)
+                tally["kept"] += 1; tally["errors"] += 1; continue
+            why = f"unlanded, untouched for {args.archive_days:g}d, commits kept in {ref}"
         if not why:
             n = git(repo, "rev-list", "--count", sha, "--not", "--remotes").stdout.strip()
             keep(f"unlanded: {n} commit(s) on {branch or 'detached HEAD'} not on any remote")
