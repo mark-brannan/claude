@@ -132,7 +132,8 @@ class PrtTest(PrtBase):
                 t["last"] = {"nodes": [{"body": body, "author": who}]}
             return {**pr, "url": f"https://github.com/o/z/pull/{n}"}
         left = "🤖 Left for the author: needs a test in another file." + sign
-        nodes = [ending(91, left, "🤖 Not taken by the fixer: a deletion." + sign, "🤖 Fixed in abc1234 (agent edit)." + sign),
+        nodes = [ending(91, left, "🤖 Not taken by the fixer: a deletion." + sign, "🤖 Fixed in abc1234 (agent edit)." + sign,
+                        "🤖 Deferred: needs a test in another file." + sign),  # its thread stayed open: the resolve failed
                  ending(92, "🤖 Rejected by the fixer: moot. No change made." + sign, "[should] x"),
                  # answered since, a person quoting the words, and the words with no fixer signature
                  ending(93, "Done in abc1234.", "> 🤖 Left for the author: x." + sign, "🤖 Left for the author: x.",
@@ -140,11 +141,11 @@ class PrtTest(PrtBase):
                         (HUMAN, left), ({"login": "stranger"}, left), (None, left))]
         (self.T / "stub" / "graphql-z.json").write_text(page(nodes))
         every = self.plan("--repo", "o/z", "--dry-run")
-        self.assertEqual({n: f["fixer_left"] for n, f in every.items()}, {91: 2, 92: 0, 93: 0})
+        self.assertEqual({n: f["fixer_left"] for n, f in every.items()}, {91: 3, 92: 0, 93: 0})
         got = self.plan("--repo", "o/z", "--left", "--dry-run")
         self.assertEqual(sorted(got), [91])
         self.assertEqual(got[91], every[91])
-        self.assertIn("2 left by the CI fixer", self.prt("--repo", "o/z", "--left", "--dry-run"))
+        self.assertIn("3 left by the CI fixer", self.prt("--repo", "o/z", "--left", "--dry-run"))
         # a PR whose threads were not all read may hold one: it stays in
         nodes[1]["reviewThreads"]["totalCount"] = 101
         (self.T / "stub" / "graphql-z.json").write_text(page(nodes))
@@ -855,7 +856,7 @@ class PrtTest(PrtBase):
         self.assertEqual((plain["score"], plain["fix_first"]), (0, False))
         red = of("o/r", ci="FAILURE", mergeable="CONFLICTING")
         self.assertEqual((red["score"], red["fix_first"]), (0, True))
-        hard = of("o/r", labels=("fixup-hard",))
+        hard = of("o/r", hard=True)
         self.assertEqual((hard["score"], hard["model"]), (0, "opus"))
         guards = ("languette/guards/x.py",)
         self.assertEqual(of("o/languette", paths=guards)["score"], 2)

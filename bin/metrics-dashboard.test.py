@@ -80,12 +80,23 @@ class DashboardFixture(unittest.TestCase):
         # Re-owned: the agent's until day 3, then the user's, with a status-only line in between.
         (sd / "items" / "card-two.md").write_text(
             f"# Re-owned card\n\n## Log\n{day(5)} abcd1234 status=open owner=agent\n"
-            f"{day(4)} abcd1234 status=claimed\n{day(3)} abcd1234 status=open owner=human-ruling\n")
+            f"{day(4)} abcd1234 status=claimed\n{day(3)} abcd1234 status=ready owner=human-ruling\n")
+        (sd / "items" / "card-blocked.md").write_text(
+            f"# Blocked card\n\n## Log\n{day(5)} abcd1234 status=ready owner=human-ruling\n"
+            f"{day(2)} abcd1234 status=blocked\n")
         # A ruling answered at an agora: the sitting two days ago names it, and it opens and closes that
         # day, so it is never waiting at a day's end and the backlog counts above stay as they are.
         (sd / "items" / "1788912201d654192b.md").write_text(
             f"# Agora card\n\n## Log\n{day(2)[:10]}T09:00:00Z abcd1234 status=open owner=human-ruling repo=acme/widgets\n"
             f"{day(2)} abcd1234 status=done\n")
+        # Re-routed by a line that names only the owner: the agent's, though still ready.
+        (sd / "items" / "card-rerouted.md").write_text(
+            f"# Rerouted card\n\n## Log\n{day(5)} abcd1234 status=ready owner=human-ruling\n"
+            f"{day(2)} abcd1234 owner=agent rerouted\n")
+        # Finished as the agent's, then passed to the user by an owner-only line: nobody answered a ruling.
+        (sd / "items" / "card-done-rerouted.md").write_text(
+            f"# Done then rerouted\n\n## Log\n{day(2)} abcd1234 status=done owner=agent\n"
+            f"{day(2)} abcd1234 owner=human-ruling\n")
         # Timed cards, opened and done the same day so no backlog count moves: one named in its closing
         # session 20 minutes before done (no input data, so the window counts whole), one the user timed,
         # one whose est: has no unit and is left out.
@@ -154,6 +165,11 @@ class DashboardFixture(unittest.TestCase):
                        [(f"d{n}", day(1), f"guard-g{n % 6}") for n in range(12)])
         cx.executemany("insert into dialogs_now values (?, 'alpha', ?, ?, ?)",
                        [("stuck-one", day(1), "guard-<b>x", 0), ("asks-one", day(1), "no rule", 1)])
+        # The CI fixer: this week two threads not finished, one deferred, one fixed, one in a new wording; one not finished before.
+        cx.executemany("insert into fixer_threads values (?, 'acme/widgets', 2, ?, ?, 'x', 1, ?, ?)", [
+            ("u1", day(1), "nit", "failed", "round <b>cap"), ("u2", day(2), "should", "failed", "other"), ("u3", day(1), "nit", "deferred", "other"),
+            ("u4", day(3), "nit", "fixed", "other"), ("u5", day(1), "nit", "unknown", "other"), ("u6", day(9), "other", "failed", "round <b>cap")])
+        cx.execute("insert or replace into meta values ('fixer_unread', 'acme/<i>big')")
         # One heavy caller, one light, and spend nothing here made.
         cx.executemany("insert into gh_quota values (?, 'app', 'graphql', ?, 6550)", [(day(1), 5895), (day(2), 100)])
         cx.executemany("insert into gh_quota_use values (?, 'app', 'graphql', ?, ?, ?)",
@@ -190,6 +206,17 @@ class DashboardFixture(unittest.TestCase):
         self.assertEqual(self.tile("children, scaled: bias, actual ÷ est"), "estimates on target")  # only the scaled card: 1 ÷ 1
         self.assertIn("brief-child title", self.page)
         self.assertNotIn("guess-child title", self.page)  # unmeasured cards are counted, not listed
+
+    def test_the_fixers_failures_are_counted_apart_from_what_it_deferred(self):
+        self.assertEqual(self.tile("threads the CI fixer did not finish, 7d; target 0"), "2")
+        self.assertEqual(self.tile("of the threads it answered, not finished, 7d"), "40%")  # of five: deferred and unknown stay in
+        self.assertEqual(self.tile("threads it deferred, 7d"), "1")
+        self.assertEqual((self.tile("of those, on a [nit]"), self.tile("of those, on any other finding")), ("1", "1"))
+        self.assertEqual(self.kpi("review threads it did not finish, 7d; target 0")[:2], ("work", "2"))
+        self.assertIn(f"{day(1)[:10]}\nnot finished: 1\ndeferred: 1\nwording not recognised: 1\ntotal: 3", self.page)
+        row = "<td>round &lt;b&gt;cap</td>" + "".join(f"<td class=num>{n}</td>" for n in (1, 1, 0, 0, 1, 2))
+        self.assertIn(row, self.page)
+        self.assertIn("counts may be short: acme/&lt;i&gt;big.", self.page)
 
     def test_stalls_count_what_a_person_answered(self):
         self.assertEqual(self.tile("dialogs answered by hand, 7d"), "3")
@@ -314,11 +341,14 @@ class RenderTest(DashboardFixture):
     def test_a_card_is_counted_under_its_owner_of_the_day_not_its_first_owner(self):
         d = lambda n: (TODAY - dt.timedelta(days=n)).isoformat()
         # Today both cards are the user's; the re-owned one has left the agent's queue.
-        self.assertEqual(self.tile("rulings waiting"), "2")
-        self.assertIn(f"{d(0)}\nhuman-ruling: 2\nhuman-click: 0", self.page)
-        self.assertIn(f"{d(0)}\nagent queue: 0", self.page)
-        # While it was the agent's (a claimed line between keeps the owner), it was not the user's.
-        self.assertIn(f"{d(4)}\nhuman-ruling: 1\nhuman-click: 0", self.page)
+        # Only a ready card waits: the open card-one and the blocked card-blocked are not counted.
+        self.assertEqual(self.tile("rulings waiting"), "1")
+        self.assertIn(f"{d(0)}\nhuman-ruling: 1\nhuman-click: 0", self.page)
+        # card-rerouted left by an owner-only line, so it is the agent's one card today.
+        self.assertIn(f"{d(0)}\nagent queue: 1", self.page)
+        # While it was the agent's (a claimed line between keeps the owner), it was not the user's:
+        # the rulings then are card-blocked and card-rerouted, ready until blocked or re-routed.
+        self.assertIn(f"{d(4)}\nhuman-ruling: 2\nhuman-click: 0", self.page)
         self.assertIn(f"{d(4)}\nagent queue: 1", self.page)
 
     def test_days_under_the_tile_windows_do_not_crash(self):

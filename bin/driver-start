@@ -42,7 +42,8 @@
 # make one from here, so `claude auth status` here says. When neither can say,
 # the session's first turn is read before anything is claimed, and one asking
 # for a login is stopped. None of this sees whether gh is logged in there.
-# First it stops this box's finished background sessions
+# First it stops this box's finished background sessions, and takes blocked
+# drivers whose batch has moved on off the list, their questions carded
 # (bin/reap-idle-sessions), so their memory is room. Refused (exit 1), with
 # the numbers, when lib/memfloor.py's refusal() finds no room: RAM plus swap,
 # free RAM, memory pressure or the CPU backstop. A relay, or a lapsed driver's
@@ -305,7 +306,8 @@ def require_memory(room=True):
 
 
 def reap_idle():
-    """Stop this box's finished background sessions first (bin/reap-idle-sessions),
+    """Stop this box's finished background sessions, and drivers their batch has
+    moved on from, first (bin/reap-idle-sessions),
     so their memory counts as room; its lines pass through, and a failure
     starts the driver anyway."""
     tool = os.path.join(os.path.dirname(os.path.realpath(__file__)), "reap-idle-sessions")
