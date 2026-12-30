@@ -69,6 +69,7 @@ class Marks:
         self.default_of, self.group = default_of, group
         self.lock, self.saving = threading.Lock(), threading.Lock()
         self.paths, self.unsaved, self.pushed_at = set(), "", 0.0
+        self.starting = set()  # cards whose confer session is on its way up
 
     # -------------------------------------------------------------- reading
     def run(self, tool, *args, timeout=150):
@@ -101,8 +102,9 @@ class Marks:
         return {"id": item_id, "title": fact["title"], "brief": brief, "default": self.default_of(brief, 10 ** 6),
                 "pencil": pencil(log), "seen": f"{fact['updated']} {len(log.splitlines())}",
                 "story": next((f"agora/briefs/{b}" for b in briefs if Path(root, "agora/briefs", b).is_file()), ""),
-                "open": fact["owner"] == "human-ruling" and status in ("open", "ready"),
-                "why_not": f"held by session {held}" if held else f"{status}, owner {fact['owner']}",
+                "open": fact["owner"] == "human-ruling" and status in ("open", "ready") and item_id not in self.starting,
+                "why_not": "its confer session is starting" if item_id in self.starting else
+                f"held by session {held}" if held else f"{status}, owner {fact['owner']}",
                 "repo": "" if fact["repo"] == "-" else fact["repo"], "last": (log.strip().splitlines() or [""])[-1]}
 
     # -------------------------------------------------------------- marking
@@ -125,10 +127,13 @@ class Marks:
                 done = getattr(self, outcome)(card, words)
             finally:  # a refused mark may have written part of itself; the push carries it
                 self.save(f"state/global/items/{item_id}.md")
-        if outcome == "confer":
-            done = self.start(card)  # off the lock: it can take minutes, and the card has moved past a second click
-            with self.lock:
-                self.save(f"state/global/items/{item_id}.md")
+        if outcome == "confer":  # off the lock: a session can take minutes to start
+            try:
+                done = self.start(card)
+            finally:
+                with self.lock:
+                    self.starting.discard(item_id)
+                    self.save(f"state/global/items/{item_id}.md")
         now = self.card(item_id)["seen"]
         return {"link": "", **done, "undo": "" if outcome in ("undo", "confer") else now, "at": now.split()[0]}
 
@@ -190,6 +195,7 @@ class Marks:
         self.item("log", card["id"], f"confer={dt.date.today()}")
         if words:
             self.item("log", card["id"], f"confer opening: {words}")
+        self.starting.add(card["id"])
 
     def start(self, card):
         r = self.run("confer-start", "--cwd", state.state_repo() or str(Path.home()), "--wait", "20",

@@ -241,8 +241,9 @@ class DeferConferUndo(Scene):
         self.addCleanup(go.set)
         self.assertTrue(starting.wait(60))
         self.do(other, "default")
-        with self.assertRaises(ap.Refused):  # a second click on the same card starts nothing
-            self.do(slow, "confer", seen=seen)
+        for stale_or_fresh in (seen, None):  # a second click on the same card, reloaded or not, starts nothing
+            with self.assertRaises(ap.Refused):
+                self.do(slow, "confer", seen=stale_or_fresh)
         self.assertEqual(self.fact(other)["status"], "done")
 
     def test_undo_reopens_after_each_kind_of_mark(self):
