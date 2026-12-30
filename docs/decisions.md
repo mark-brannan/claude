@@ -9,7 +9,8 @@ maintainer's words.
   folders in this one repo, with no split into plugins for now, because a plugin
   cannot carry the standing orders, the rules files or most settings, so this
   repo and its cloud setup would remain beside any plugin
-  ([October findings](https://github.com/mark-brannan/claude_prompts_scratch/blob/bd6f5ac75c7485b1dbc4ae61ca21fd0e1b872f84/state/global/curia/dotfiles-split/inputs/2026-10-03-bin-tooling-and-plugin-inventory.md),
+  ([the maintainer's earlier words, 2026-10-03](https://github.com/mark-brannan/claude_prompts_scratch/blob/fe6477c1f8283021a612d868c8e966c599104051/state/global/curia/dotfiles-split/roll.md#20261003t030503z),
+  [October findings](https://github.com/mark-brannan/claude_prompts_scratch/blob/bd6f5ac75c7485b1dbc4ae61ca21fd0e1b872f84/state/global/curia/dotfiles-split/inputs/2026-10-03-bin-tooling-and-plugin-inventory.md),
   [config sync, alternatives](config-sync-strategy.md#8-alternatives-considered),
   [dotfiles#358](https://github.com/mark-brannan/dotfiles/issues/358)).
 
