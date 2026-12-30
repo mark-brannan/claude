@@ -17,11 +17,19 @@ Exits 3 when the disk file holds under --min-gb (default 20) of free space,
 """
 import argparse
 import glob
-import json
 import os
 import subprocess
 import sys
 import time
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+try:
+    import state  # noqa: E402
+except ImportError as e:
+    print(f"compact-when-idle: lib/ not usable: {e} (looked beside the tool and in ~/.claude/lib)", file=sys.stderr)
+    sys.exit(2)
 
 PROC = os.environ.get("CLAUDE_PROC_ROOT", "/proc")
 SESSIONS = os.environ.get("CLAUDE_SESSIONS_DIR", os.path.expanduser("~/.claude/sessions"))
@@ -30,34 +38,15 @@ DISKS = os.environ.get("COMPACT_DISKS", "/mnt/c/Users/*/AppData/Local/wsl/*/ext4
 INTERVAL = float(os.environ.get("COMPACT_INTERVAL", "60"))
 
 
-def alive(pid, start):
-    """Whether pid is still the process the record was written for. Records
-    outlive a restart, and the pid then belongs to something else."""
-    try:
-        with open(os.path.join(PROC, str(pid), "stat")) as f:
-            now = f.read().rpartition(")")[2].split()[19]  # field 22, starttime
-    except FileNotFoundError:
-        return False
-    except (OSError, IndexError):
-        return True
-    return start is None or str(start) == now
-
-
 def running():
     """One line per thing that should not be cut off."""
     out = []
-    for path in glob.glob(os.path.join(SESSIONS, "*.json")):
-        try:
-            with open(path) as f:
-                row = json.load(f)
-            pid, status = int(row["pid"]), row.get("status")
-        except FileNotFoundError:
-            continue
-        except (OSError, ValueError, KeyError, TypeError):
-            out.append(f"unreadable session record {os.path.basename(path)}")
-            continue
-        if status != "idle" and alive(pid, row.get("procStart")):
-            out.append(f"session {str(row.get('sessionId'))[:8]} {status or 'no status'} in {row.get('cwd')}")
+    for row in state._registry(SESSIONS):
+        # A record outlives a restart, and its pid may then be another process.
+        started = row.get("procStart")
+        if (row.get("status") != "idle" and started
+                and state._proc_start(row["pid"], PROC) == str(started)):
+            out.append(f"session {str(row.get('sessionId'))[:8]} {row.get('status') or 'no status'} in {row.get('cwd')}")
     for path in glob.glob(os.path.join(PROC, "[0-9]*", "cmdline")):
         try:
             with open(path, "rb") as f:
@@ -98,7 +87,9 @@ def main():
         print("\n".join(busy) or "idle")
         return 1 if busy else 0
     slack = slack_gb()
-    if slack is not None and slack < args.min_gb:
+    if slack is None:
+        print(f"not one disk file matches {DISKS}; skipping the --min-gb check", file=sys.stderr)
+    elif slack < args.min_gb:
         print(f"only {slack:.0f} GB to gain; not worth a shutdown")
         return 3
     q = task("/Query")

@@ -46,13 +46,17 @@ with tempfile.TemporaryDirectory() as S:
     r = run("--check"); check(r.returncode == 0, "idle, and a dead busy session", r)
     r = run("--quiet-minutes", "0.002")
     check(r.returncode == 0 and ran() == ["/Query", "/Run"], "idle starts the task once", r)
+    check("skipping the --min-gb check" in r.stderr, "says when it cannot tell the gain", r)
     for status in ("busy", "waiting", "shell", None):
         session(3, status); stub()
         r = run("--quiet-minutes", "0", "--max-hours", "0.0001")
         check(r.returncode == 4 and "/Run" not in ran(), f"{status} holds it", r)
     session(3, None, start="99")
     r = run("--check"); check(r.returncode == 0, "a record whose pid was reused", r)
+    with open(os.path.join(sess, "torn.json"), "w") as f:
+        f.write('{"pid": 3, "sta')
     session(3, "idle")
+    r = run("--check"); check(r.returncode == 0, "a torn record is skipped", r)
     os.makedirs(os.path.join(proc, "9"))
     with open(os.path.join(proc, "9", "cmdline"), "wb") as f:
         f.write(b"python3\0/h/bin/grind-watch\0driver\0")

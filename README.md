@@ -39,6 +39,7 @@ The hooks need Python 3.11 or later.
 | `bin/` | `~/.claude/bin/` | when a hook, skill or person calls a tool |
 | `lib/` | `~/.claude/lib/` | imported by `bin/` and `hooks/` |
 | `prose/` | `~/.claude/prose/` | never; `bin/prose-accept` reads it, by hand or on dispatch |
+| `windows/` | `~/.claude/windows/` | never; `compact-wsl.ps1` runs on the Windows host, by hand or as the on-demand task `CompactWSL` that `-Register` installs |
 | `dashboards/` | `~/.claude/dashboards/` | when the telemetry stack's Grafana reads `$CLAUDE_CHECKOUT` |
 
 Pull requests here meet the same bar as dotfiles: one required check
