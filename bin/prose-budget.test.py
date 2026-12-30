@@ -154,6 +154,82 @@ class RepoCase(unittest.TestCase):
         return sorted(f["rule"] for f in self.findings(*args))
 
 
+class ShapeTest(RepoCase):
+    """bullet_length and item_width: advisory, added lines only."""
+
+    LONG = "x" * 111
+
+    def setUp(self):
+        super().setUp()
+        self.config({})
+        self.write("README.md", f"# T\n\n- short one\n- {self.LONG}\n\n| a | b |\n|---|---|\n| one | two |\n")
+        self.commit("README.md", ".prose-budgets.json")
+        self.git("checkout", "-qb", "work")
+
+    def advice(self, *args, actions=False):
+        env = {**os.environ, "GITHUB_ACTIONS": "true" if actions else ""}
+        r = subprocess.run([sys.executable, str(ENGINE), *(args or ("--base", "main"))], cwd=self.root, env=env,
+                           capture_output=True, text=True)
+        return r.returncode, [l for l in r.stdout.splitlines() if ": advisory: " in l]
+
+    def append(self, text, after="- short one\n"):
+        p = self.root / "README.md"
+        p.write_text(p.read_text().replace(after, after + text))
+
+    def test_a_longer_bullet_is_advised_and_never_fails(self):
+        self.append("- a rather longer bullet\n")
+        self.commit("README.md")
+        self.assertEqual(self.advice(), (0, ["README.md:4: bullet_length: advisory: 22 characters, "
+                                             "longer than the shortest neighbour (9)"]))
+
+    def test_untouched_lines_and_a_shorter_bullet_are_silent(self):
+        self.append("- tiny\n")
+        self.commit("README.md")
+        self.assertEqual(self.advice(), (0, []))
+
+    def test_width_counts_wrapped_lines_and_strips_links(self):
+        url = "https://example.com/" + "p" * 200
+        self.append(f"- [ok]({url})\n")
+        self.commit("README.md")
+        self.assertEqual(self.advice(), (0, []))
+        self.write("docs/new.md", "- " + "y" * 60 + "\n  " + "z" * 60 + "\n")
+        self.commit("docs/new.md")
+        self.assertEqual(self.advice()[1], ["docs/new.md:1: item_width: advisory: 121 characters in one item "
+                                            "or cell (max 110)"])
+
+    def test_a_longer_table_row_and_a_wide_cell(self):
+        self.append(f"| {self.LONG} | two |\n", after="| one | two |\n")
+        self.commit("README.md")
+        self.assertEqual([l.split(": ")[1] for l in self.advice()[1]], ["bullet_length", "item_width"])
+
+    def test_annotation_form_in_actions(self):
+        self.append("- a rather longer bullet\n")
+        self.commit("README.md")
+        r = subprocess.run([sys.executable, str(ENGINE), "--base", "main"], cwd=self.root, capture_output=True,
+                           text=True, env={**os.environ, "GITHUB_ACTIONS": "true"})
+        self.assertIn("::warning file=README.md,line=4::bullet_length: advisory: ", r.stdout)
+
+    def test_one_file_reads_the_uncommitted_lines_and_a_new_file(self):
+        self.append("- a rather longer bullet\n")
+        self.assertEqual(len(self.advice("--tree", "--file", "README.md")[1]), 1)
+        self.write("docs/new.md", f"- {self.LONG}\n")
+        self.assertEqual(len(self.advice("--tree", "--file", "docs/new.md")[1]), 1)
+        self.assertEqual(self.advice("--tree"), (0, []))
+
+    def test_the_flag_makes_them_red(self):
+        self.append("- a rather longer bullet\n")
+        self.commit("README.md")
+        checker = pb.Checker(pb.parse_config({}), pb.Repo(str(self.root)), None, "base", "main")
+        was, pb.SHAPE_IS_RED = pb.SHAPE_IS_RED, True
+        self.addCleanup(setattr, pb, "SHAPE_IS_RED", was)
+        self.assertIn("bullet_length", [f["rule"] for f in checker.run()])
+
+    def test_lists_split_on_fences_headings_and_kind(self):
+        text = "- a\n  - nested\n- b\n\n- c\n\n```\n- code\n```\n## H\n- d\n1. e\n"
+        self.assertEqual([[i["line"] for i in lst] for lst in pb.markdown_lists(text)],
+                         [[1, 3, 5], [2], [11], [12]])
+
+
 class CliTest(RepoCase):
     def test_no_config_is_a_noop(self):
         code, out, _ = self.cli("--tree")

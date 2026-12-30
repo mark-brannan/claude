@@ -62,6 +62,84 @@ class Redact(unittest.TestCase):
         self.assertEqual(redact("done\\nsk-" + "a1b2" * 6), "done\\n[redacted]")
         self.assertEqual(redact("the task-management-system-design-notes"), "the task-management-system-design-notes")
 
+    def test_a_user_and_password_given_to_curl(self):
+        pw = "hunter" + "22"
+        for text, want in (("curl -u me:%s https://a.example", "curl -u [redacted] https://a.example"),
+                           ("curl -sSu 'me:my %s' x", "curl -sSu [redacted] x"),
+                           ("curl -ume:%s x", "curl -u[redacted] x"),
+                           ("curl --user=\"me:%s\" x", "curl --user=[redacted] x"),
+                           ("curl -x p --proxy-user me:%s x", "curl -x p --proxy-user [redacted] x"),
+                           ("curl -s \\\n  -u me:%s \\\n  x", "curl -s \\\n  -u [redacted] \\\n  x"),
+                           ('["curl", "-u", "me:%s", "x"]', '["curl", "-u", [redacted] "x"]'),
+                           ("curl -u \"me:%s", "curl -u [redacted]"),
+                           ('curl -d "one\ntwo" -u me:%s x', 'curl -d "one\ntwo" -u [redacted] x'),
+                           ("curl -d \"it's\" -u me:%s x", "curl -d \"it's\" -u [redacted] x"),
+                           ("curl -4u me:%s x", "curl -4u [redacted] x"), ("curl -#u me:%s x", "curl -#u [redacted] x"),
+                           ('{"command": "curl -u \\"me:open %s\\" x"}', '{"command": "curl -u [redacted] x"}'),
+                           ('{"command": "curl -u \\"me:a\\\\\\"b %s\\" x"}', '{"command": "curl -u [redacted] x"}'),
+                           ("curl -u 'me:it'\\''s %s' x", "curl -u [redacted] x"),
+                           ('curl -u "me":"my %s" x', "curl -u [redacted] x"),
+                           ('{"command": "curl -u me:%s", "about": "a b"}', '{"command": "curl -u [redacted]", "about": "a b"}'),
+                           ('"sh -c \\"curl -u me:%s\\" x"', '"sh -c \\"curl -u [redacted]\\" x"'),
+                           ('sh -c "curl -u me:%s" && echo "a b"', 'sh -c "curl -u [redacted]" && echo "a b"')):
+            with self.subTest(want):
+                self.assertEqual(redact(text % pw), want)
+
+    def test_where_the_quoting_round_a_curl_user_is_unclear_more_goes(self):
+        pw = "hunter" + "22"
+        for text in ('curl -u me:ab"cd %s"', "curl -u $'me:%s'", "curl -u $'me:it\\'s %s'", 'curl -u $"me:%s"', 'curl -u me:ab\\"%s',
+                     "curl -u me:ab\\'%s", 'sh -c "curl -u me:ab"%s', 'sh -c "curl -u me:"\'a %s\'', 'sh -c "curl "-u" me:%s"',
+                     '"curl" -u me:ab"cd %s"', "sh -c 'curl -u me:it'\\''s %s'", 'sh -c "cd x && curl -u me:%s" && echo "a b"'):
+            with self.subTest(text):
+                self.assertNotIn(pw, redact(text % pw))
+
+    def test_what_only_looks_like_a_curl_user_stays(self):
+        for text in ("curl -u me https://a.example", "docker run -u 1000:1000 img", "curl x | sort -u -t: -k1",
+                     "curl x && date -u +%H:%M", "curl x && date -u '+%H:%M'", "curl --user-agent 'a: b' x",
+                     "curl -XPUT -o out https://a.example:8080/b", "curl x\ndocker run -u 1000:1000 img"):
+            with self.subTest(text):
+                self.assertEqual(redact(text), text)
+
+    def test_a_user_and_password_in_a_url(self):
+        pw = "hunter" + "22"
+        for text, want in (("git clone https://me:%s@a.example/b.git", "git clone https://[redacted]@a.example/b.git"),
+                           ("postgres://me:%s@db:5432/x", "postgres://[redacted]@db:5432/x"),
+                           ("redis://:%s@db", "redis://[redacted]@db"),
+                           ("postgres://me@corp.example:%s@db/x", "postgres://[redacted]@db/x"),
+                           ("https://me:p@%s@a.example", "https://[redacted]@a.example")):
+            with self.subTest(want):
+                self.assertEqual(redact(text % pw), want)
+        for text in ("ssh://git@a.example/b.git", "ssh://git@a.example:22/b.git", "http://a.example:8080/@scope/pkg", "http://a.example:80 me@b.example"):
+            with self.subTest(text):
+                self.assertEqual(redact(text), text)
+
+    def test_an_authorization_header(self):
+        value = "bWU6aHVu" + "dGVyMjI="
+        for text, want in (("Authorization: Basic %s", "Authorization: Basic [redacted]"),
+                           ("curl -H 'authorization: bearer %s' x", "curl -H 'authorization: bearer [redacted]' x"),
+                           ('{"Authorization": "Basic %s"}', '{"Authorization": "Basic [redacted]"}'),
+                           ('{\\"Proxy-Authorization\\": \\"Basic %s\\"}', '{\\"Proxy-Authorization\\": \\"Basic [redacted]\\"}')):
+            for v in (value, value[:8]):
+                with self.subTest(want, length=len(v)):
+                    self.assertEqual(redact(text % v), want)
+        self.assertEqual(redact("a basic authorization check"), "a basic authorization check")
+
+    def test_long_runs_that_almost_match_do_not_hang(self):
+        n = 100_000
+        for text in ("curl " * n, "curl " + "-u " * n, "curl -" + "u" * n, "curl -u" + " " * n, "curl -u " + "\"'" * n,
+                     "curl -u " + "\\" * n, 'curl "-u' + '", ' * n, "curl -u\"," + " " * n, "curl -" + "a" * n, "curl " + "\\\n" * n, "curl " + "\"'" * n, "curl '" + '\\"' * n,
+                     "curl -u " + '\\"' * n, "curl -u " + "\\\\\\\"" * n, "curl -u " + ":" * n, '"curl ' + '\\"' * n, '\\"curl ' + "\\\\\\\"" * n,
+                     '"curl" ' * n, "curl " + "$'" * n,
+                     "://" * n, "://a:" * n, "://" + ":" * n, "://a:" + "b" * n, "authorization" * n,
+                     "authorization" + " " * n, "authorization:" + "\\\"" * n, "authorization: basic" + " " * n,
+                     "authorization: basic " + "$(" * n, "authorization: basic " + "`a" * n):
+            with self.subTest(text[:24]):
+                start = time.monotonic()
+                for rx, rep in [pair for pair in redaction.EXTRA
+                                if any(w in pair[0].pattern for w in ("authorization", "://", "curl"))]:
+                    rx.sub(rep, text)
+                self.assertLess(time.monotonic() - start, 5)
+
     def test_carriage_returns_after_curl_do_not_hang(self):
         text = "curl " + "\r" * 3000
         start = time.monotonic()
@@ -109,6 +187,13 @@ class OlderPython(unittest.TestCase):
                          "got += map(redaction.redact, texts[1:])\nassert redaction._worker.pid == pid\n"
                          "assert got[0] == 'it is [redacted]\\nand a second line', got[0]\nassert got[1:] == texts[1:]")
         self.assertEqual((r.returncode, r.stderr), (0, ""))
+
+    def test_a_dead_worker_is_left_with_its_stdin_closed(self):
+        worker = subprocess.Popen(["true"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        worker.wait()
+        self.addCleanup(worker.stdout.close)
+        self.assertIsNone(redaction.ask(worker, "text"))
+        self.assertTrue(worker.stdin.closed)
 
     def test_with_none_newer_it_raises_and_never_hands_the_text_back(self):
         self.python("python3.10")

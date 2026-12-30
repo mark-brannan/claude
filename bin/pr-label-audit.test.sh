@@ -117,7 +117,7 @@ for r in ${GH_LABEL_FAIL:-}; do
   case "$*" in *"/$r/labels"*) echo "gh: Not Found" >&2; exit 1 ;; esac
 done
 case "$*" in
-  */alpha/labels*) echo awaiting-human; echo bug; echo fixup-hard; exit 0 ;;
+  */alpha/labels*) echo awaiting-human; echo bug; exit 0 ;;
   */labels*)       echo bug; exit 0 ;;
 esac
 # `gh api user -q .login`: the account `--refresh` posts as.
@@ -268,8 +268,7 @@ eq 'no gh: exit 1' 1 "$RC"
 has 'no gh: names the tool' 'pr-label-audit: gh is required'
 
 # --- --json: one row per PR, mapped 1:1 onto the human section headings ----------------
-# repo `nolabel` still lacks both labels here (fixup-hard is added back to its
-# label list where a test needs it defined instead).
+# repo `nolabel` lacks the label here.
 runargs() { OUT=$(sh "$AUDIT" "$@" 2>&1); RC=$?; }
 # How many recorded `gh pr comment` calls match a pattern -- 0 when none, or
 # when nothing was recorded at all. (`grep -c` prints 0 AND exits 1 on no
@@ -296,8 +295,7 @@ eq 'labelled + red maps to stale-label (one row, not two)' 'stale-label' "$(row 
 eq 'no gate maps to no-gate' 'no-gate' "$(row 'alpha#4' | jq -r .section)"
 eq 'green + unlabelled + repo missing the label maps to no-label-repo' 'no-label-repo' "$(row 'nolabel#1' | jq -r .section)"
 eq 'exactly one JSON row per PR' 1 "$(printf '%s\n' "$OUT" | jq -c 'select(has("number"))' | grep -c 'alpha#3\|"number":3')"
-has '--json also carries the repo-level fixup-hard fact' 'repos_missing_fixup_hard'
-eq 'nolabel is missing fixup-hard' 'nolabel' "$(printf '%s\n' "$OUT" | jq -r 'select(has("repos_missing_fixup_hard")) | .repos_missing_fixup_hard[]' | grep -x nolabel)"
+has '--json also carries the repo-level red-base fact' 'repos_base_red'
 eq 'each row carries mergeable' 'MERGEABLE' "$(row 'alpha#1' | jq -r .mergeable)"
 eq 'and its labels array' '["awaiting-human"]' "$(row 'alpha#1' | jq -c .labels)"
 
@@ -316,8 +314,8 @@ runargs --pr mark-brannan/colregs#193 --json
 eq '--pr --json exits 0' 0 "$RC"
 eq '--pr --json is a single object, addressable with plain jq .field' \
   'CONFLICTING' "$(printf '%s\n' "$OUT" | jq -r 'select(has("number")) | .mergeable')"
-eq '--pr --json has no repos_missing_fixup_hard line -- it is a fleet-wide fact, out of scope for one PR' \
-  '' "$(printf '%s\n' "$OUT" | jq -r 'select(has("repos_missing_fixup_hard"))')"
+eq '--pr --json has no repos_base_red line -- it is a fleet-wide fact, out of scope for one PR' \
+  '' "$(printf '%s\n' "$OUT" | jq -r 'select(has("repos_base_red"))')"
 eq '--pr --json carries the head commit date, not the API-deprecated pushedDate' \
   '2026-01-01T00:00:00Z' "$(printf '%s\n' "$OUT" | jq -r 'select(has("number")) | .head_committed_at')"
 

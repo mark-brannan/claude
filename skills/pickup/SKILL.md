@@ -111,11 +111,14 @@ grows fastest.
 - **Relay at about 100k context.** The context line the session hook adds at the
   first rung is the signal. The driver writes the plan state to the parent's log
   with `work-item log` (children and their PRs, rounds spent, what is parked,
-  the next step), then runs `~/.claude/bin/driver-start --relay <parent-id>`,
-  which releases the parent, starts a successor and logs its session; the old
-  driver then ends. Only the session holding the parent can relay; it keeps the
-  batch's name. The successor reads the parent card and its log and nothing
-  else.
+  the next step, and each question still open for the user, worded to be read
+  cold), then runs `~/.claude/bin/driver-start --relay <parent-id>`, which
+  releases the parent, starts a successor and logs its session; the old driver
+  then ends. Its last message asks nothing and has no `Your call`: it names the
+  successor, which now owns those questions and asks them, since a session that
+  ends on a question is listed as needing input for good. Only the session
+  holding the parent can relay; it keeps the batch's name. The successor reads
+  the parent card and its log and nothing else.
 - **A winding-down driver adds no work.** From the moment the driver says it is
   winding down or wants a hand-off, it starts no new child and no new sub-agent
   for a notice, and resumes none. A running child finishes, its own fix rounds
@@ -318,9 +321,10 @@ paraphrase it into a second version that can drift from this one.
    parent logging `lane=gated`, keeps the user's merge, since they said so for
    that PR.
 
-   After **one honest attempt**, or about **$1 of spend**, stop instead: label
-   the PR `fixup-hard`, leave exactly one comment saying what was tried, why it
-   is hard and what it cost, and end. That comment is the entire handover — a
+   After **one honest attempt**, or about **$1 of spend**, stop instead: run
+   `~/.claude/bin/prt fixup-hard <ref> "<why>"`, which puts a red commit status
+   on the PR's head, leave exactly one comment saying what was tried, why it is
+   hard and what it cost, and end. That comment is the entire handover — a
    human, or a bigger session, reads it and nothing else. Giving up loudly and
    cheaply is the wanted outcome, not a failure.
 

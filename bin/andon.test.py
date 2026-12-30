@@ -12,8 +12,9 @@
 # that fails the trust check is named, never run and never skipped; a mark
 # that cannot be written still lets every cord run, and its snapshot is
 # printed; a second pull keeps the first mark; with no cords the mark still
-# stands; status reads the mark and each cord; reset clears the mark. Cords
-# are stub scripts.
+# stands and pull and status exit 1, as they do for a link whose target is
+# missing or a cord that cannot run; status reads the mark and each cord; reset
+# clears the mark. Cords are stub scripts.
 import os
 import pty
 import subprocess
@@ -157,9 +158,43 @@ class Andon(unittest.TestCase):
         self.run_("pull")
         self.assertEqual((self.tmp / "state/pulled").read_text(), "2000-01-01T00:00:00+0000 solace /first\n")
 
-    def test_no_cords_still_marks(self):
-        self.run_("pull")
+    def test_no_cords_marks_and_fails(self):
+        for args in (("pull",), ("pull", "--hard"), ("status",)):
+            r = self.run_(*args)
+            self.assertEqual(r.returncode, 1, (args, r.stdout))
         self.assertTrue((self.tmp / "state/pulled").exists())
+
+    def test_one_good_cord_passes(self):
+        self.cord("printer", "echo ok")
+        for args in (("pull",), ("pull", "--hard"), ("status",)):
+            r = self.run_(*args)
+            self.assertEqual(r.returncode, 0, (args, r.stdout))
+
+    def test_a_missing_or_unrunnable_cord_fails_beside_a_good_one(self):
+        def dangling(p):
+            p.symlink_to(self.tmp / "gone")
+
+        def no_interpreter(p):
+            p.write_text("#!/no/such/interpreter\n")
+            p.chmod(0o755)
+
+        def failing_status(p):
+            p.write_text('#!/bin/sh\n[ "$1" = status ] && exit 127\nexit 0\n')
+            p.chmod(0o755)
+
+        self.cord("good", "echo ok")
+        broken = self.cords / "broken"
+        for make, args in (
+            (dangling, ("pull",)),
+            (dangling, ("status",)),
+            (no_interpreter, ("pull",)),
+            (no_interpreter, ("status",)),
+            (failing_status, ("status",)),
+        ):
+            broken.unlink(missing_ok=True)
+            make(broken)
+            r = self.run_(*args)
+            self.assertEqual(r.returncode, 1, (make.__name__, args, r.stdout))
 
     def test_status_and_reset(self):
         self.cord("printer", "echo printer ready")

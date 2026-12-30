@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""new-words: print the words a diff adds to prose that the repo did not have.
+
+Usage: new-words [-C <repo>] <base> [<head>]     (head defaults to HEAD)
+
+The diff read is base...head. Prose is the added lines of Markdown and text
+files, outside fenced blocks and code spans, and the added comments and
+docstrings of code. Tests are left out.
+
+A word is new when neither it nor a plain inflection of it is anywhere in the
+tree at the merge base, file names included. A hyphenated compound is new when
+the compound itself is, whatever its parts. A term in the head's
+docs/jargon.md is defined, so it is not reported.
+
+  compound  a new hyphenated compound: the likely coinage
+  word      a new single word
+
+Not found: an ordinary word the repo already uses, given a new meaning.
+
+It reports and never blocks: exit 0 whatever it finds, 2 on usage or a git
+failure.
+"""
+import io
+import re
+import subprocess
+import sys
+import tokenize
+
+JARGON = "docs/jargon.md"
+TEXT_EXT = (".md", ".markdown", ".txt")
+HASH_EXT = (".sh", ".bash", ".jq", ".yml", ".yaml", ".toml")
+SLASH_EXT = (".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".css", ".lean")
+TEST = re.compile(r"(^|/)(tests?/|test_[^/]*$)|\.(test|examples)\.[^/]*$")
+WORD = re.compile(r"[A-Za-z]+(?:['\u2019-][A-Za-z]+)*")
+# Not prose: code spans, link targets, URLs, and anything shaped like a path,
+# a file name, an identifier, a flag or a variable.
+NOT_PROSE = re.compile(
+    r"(`+).*?\1|\]\([^)]*\)|\b[a-z]+://\S+|\S*(?:[_/\\@=$~{}]|\w\.\w)\S*|(?<![\w-])--?\w\S*")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def git(repo, *args):
+    out = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", *args],
+                         capture_output=True)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.decode("utf-8", "replace").strip())
+    return out.stdout.decode("utf-8", "replace")
+
+
+def forms(word):
+    """A word and the stems a plain inflection could have come from."""
+    out = {word}
+    for end, puts in (("'s", ("",)), ("ies", ("y",)), ("es", ("",)), ("s", ("",)),
+                      ("ied", ("y",)), ("ed", ("", "e")), ("ing", ("", "e")),
+                      ("er", ("", "e")), ("ly", ("",))):
+        if word.endswith(end) and len(word) - len(end) >= 3:
+            stem = word[:-len(end)]
+            out.update(stem + put for put in puts)
+            if end in ("ed", "ing", "er") and stem[-1] == stem[-2]:
+                out.add(stem[:-1])
+    return out
+
+
+def words(text):
+    return [w.lower().replace("\u2019", "'").removesuffix("'s") for w in WORD.findall(text)]
+
+
+def vocabulary(text):
+    """Every form of every word, compounds whole and in parts."""
+    seen = set()
+    for word in set(words(text.replace("_", " "))):
+        for part in (word, *word.split("-")):
+            seen |= forms(part)
+    return seen
+
+
+def markdown_prose(lines):
+    """{line number: text} outside fenced code."""
+    out, fence = {}, None
+    for n, line in enumerate(lines, 1):
+        m = FENCE.match(line)
+        if fence:
+            if m and m.group(1).startswith(fence) and not line[m.end():].strip():
+                fence = None
+        elif m:
+            fence = m.group(1)
+        else:
+            out[n] = line
+    return out
+
+
+def python_prose(source):
+    """{line number: text} of comments and of strings that stand as statements."""
+    out, start = {}, True
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            if tok.type == tokenize.COMMENT:
+                if not (tok.start[0] == 1 and tok.string.startswith("#!")):
+                    out[tok.start[0]] = tok.string.lstrip("#")
+                continue
+            if tok.type == tokenize.STRING and start:
+                for i, line in enumerate(tok.string.split("\n")):
+                    out[tok.start[0] + i] = line
+            if tok.type != tokenize.NL:
+                start = tok.type in (tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT,
+                                     tokenize.ENCODING)
+    except (tokenize.TokenError, SyntaxError):
+        pass  # what was read before the fault still counts
+    return out
+
+
+def prose(path, source):
+    """{line number: text} for the lines of this file a person reads as writing."""
+    lines = source.split("\n")
+    first = lines[0] if lines[0].startswith("#!") else ""
+    if path.endswith(TEXT_EXT):
+        return markdown_prose(lines)
+    if path.endswith(".py") or "python" in first:
+        return python_prose(source)
+    if path.endswith(HASH_EXT) or first:
+        marks = ("#",)
+    elif path.endswith(SLASH_EXT):
+        marks = ("//", "/*", "* ", "--")
+    else:
+        return {}
+    return {n: line.strip().lstrip("#!/*- ") for n, line in enumerate(lines, 1)
+            if line.strip().startswith(marks) and not (n == 1 and first)}
+
+
+def added_lines(repo, base, head):
+    """{path: line numbers the diff adds}."""
+    diff = git(repo, "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+               "-U0", "-M", base, head)
+    out, path, header = {}, None, False
+    for line in diff.split("\n"):
+        if line.startswith("diff --git "):
+            path, header = None, True
+        elif header and line.startswith("+++ "):
+            target = line[4:].rstrip("\t")
+            path = target[2:] if target.startswith("b/") else None
+        elif line.startswith("@@ "):
+            header = False
+            m = re.match(r"@@ \S+ \+(\d+)(?:,(\d+))? @@", line)
+            if m and path:
+                start, count = int(m.group(1)), int(m.group(2) or 1)
+                out.setdefault(path, set()).update(range(start, start + count))
+    return out
+
+
+def defined_terms(repo, head):
+    """Every form of the terms in the first column of the head's jargon table."""
+    if not git(repo, "ls-tree", "--name-only", head, "--", JARGON).strip():
+        return set()
+    out = set()
+    for line in git(repo, "show", f"{head}:{JARGON}").split("\n"):
+        if line.startswith("|"):
+            for word in words(line.split("|")[1]):
+                out |= forms(word)
+    return out
+
+
+def new_words(repo, base, head):
+    """[(kind, word, path, line)] at each word's first use, in diff order."""
+    base = git(repo, "merge-base", base, head).strip()
+    known = vocabulary(git(repo, "grep", "-I", "-h", "-e", "", base)
+                       + git(repo, "ls-tree", "-r", "--name-only", base).replace("/", " ").replace(".", " "))
+    defined = defined_terms(repo, head)
+    found = {}
+    for path, numbers in added_lines(repo, base, head).items():
+        if TEST.search(path):
+            continue
+        text = prose(path, git(repo, "show", f"{head}:{path}"))
+        for n in sorted(numbers & set(text)):
+            for word in words(NOT_PROSE.sub(" ", text[n])):
+                have = forms(word)
+                if len(word) < 3 or "'" in word or have & known or have & defined or have & found.keys():
+                    continue
+                found[word] = ("compound" if "-" in word else "word", word, path, n)
+    return list(found.values())
+
+
+def main(argv):
+    repo = "."
+    if argv[:1] == ["-C"] and len(argv) > 1:
+        repo, argv = argv[1], argv[2:]
+    if not 1 <= len(argv) <= 2 or argv[0].startswith("-"):
+        sys.stderr.write(__doc__)
+        return 2
+    try:
+        found = new_words(repo, argv[0], argv[1] if len(argv) == 2 else "HEAD")
+    except RuntimeError as e:
+        sys.stderr.write(f"new-words: {e}\n")
+        return 2
+    print(f"new words: {len(found)}")
+    width = max((len(w) for _, w, _, _ in found), default=0)
+    for kind, word, path, n in sorted(found, key=lambda f: f[0]):
+        print(f"{kind:8}  {word:{width}}  {path}:{n}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
