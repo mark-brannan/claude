@@ -108,17 +108,17 @@ that triggered the PR through its root-cause analysis, may be offered as a plain
 `[blocker]`.
 
 **Easy.** A finding you judge easy and unambiguous carries a second tag,
-`[easy]`, right after the first: `🤖 [nit] [easy] <what is wrong>`. Easy is a
-nit, typo, name, a missing "try it", or any fix the finding states in full as
-one suggestion fence or one body pair, about ten lines or fewer, that needs no
-new test. Never `[easy]` on a `[blocker]`, a Judgment line or a reversal, nor on
-a title or label fix: the fixer edits the files and the PR body, nothing else,
-so the tag only queues the thread for its decline. Where the fix replaces whole
+`[easy]`, right after the first: `[nit] [easy] <what is wrong>`. Easy is a nit,
+typo, name, a missing "try it", or any fix the finding states in full as one
+suggestion fence or one body pair, about ten lines or fewer, that needs no new
+test. Never `[easy]` on a `[blocker]`, a Judgment line or a reversal, nor on a
+title or label fix: the fixer edits the files and the PR body, nothing else, so
+the tag only queues the thread for its decline. Where the fix replaces whole
 lines of the file, the comment is an inline thread on those lines and carries a
 suggestion fence holding the replacement, before the signature:
 
 ````
-🤖 [nit] [easy] "Where thing are": missing s.
+[nit] [easy] "Where thing are": missing s.
 ```suggestion
 ## Where things are
 ```
@@ -129,7 +129,7 @@ Where the fix is to the PR body, the comment carries a pair of fences instead,
 the text in the body now and the text to put in its place:
 
 ````
-🤖 [nit] [easy] The Try it command misspells the tool.
+[nit] [easy] The Try it command misspells the tool.
 ```body-old
 `~/.claude/bin/self-chek` (one table, ~1 s, measured)
 ```
@@ -231,7 +231,7 @@ that fits:
    issue under its bar.
 5. **Decide.** Nothing above fit, and you can name which of the five kinds of
    judgment it is. Post it as a PR thread first, tagged `[judgment]` right after
-   the first tag (`🤖 [should] [judgment] <the question>`); the tag is how
+   the first tag (`[should] [judgment] <the question>`); the tag is how
    `bin/review-subset` finds it, and the thread is its home and stays open until
    I answer. A bot thread that lands here stays open the same way.
 

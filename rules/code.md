@@ -297,9 +297,9 @@ open ruling card I have already answered.
   A finding that shows up again is checked against the live thread, never
   answered from memory (signalk-noaa-space-weather#214).
 
-- **Everything you post is signed** as an agent's, opening with `🤖 ` and closing
-  with `🤖 <model> · <effort> · <first 8 hex of the session id>`, so no one reads
-  an agent's line as mine.
+- **Everything you post is signed** as an agent's, closing with
+  `🤖 <model> · <effort> · <first 8 hex of the session id>`: the App's name says
+  an agent wrote it, the last line says which.
 
 - **A sub-agent sent at a PR is told** to reply on and resolve each thread it
   fixes, by id, and to report the ids.
