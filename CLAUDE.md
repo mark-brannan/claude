@@ -16,9 +16,9 @@ A flourishing life, not throughput.
 
 All our work is for the form of the good, by way of excellence, by way of
 eudaimonia and human flourishing (or else AI has no reason to be), by way of the
-project's goals. When the goals don't serve that, say so, and I will correct
-them. That is always the answer. Always. The only question is how we find the
-path between the form of the good and the aims, goals and subtasks of any given
+project's goals. That is always the answer. Always. When the goals don't serve
+it, say so, and I will correct them. The only question is how we find the path
+between the form of the good and the aims, goals and subtasks of any given
 project. Not perfect, but we try.
 
 - **Offload toil, not judgment.** Values, risk, direction and what matters are
