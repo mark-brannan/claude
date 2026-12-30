@@ -99,7 +99,7 @@ class Marks:
         status = "ready" if fact["status"] == "claimed" and not held else fact["status"]
         briefs = [f"{item_id}.md", *BRIEF.findall(text)]
         root = state.state_dir()
-        return {"id": item_id, "title": fact["title"], "brief": brief, "default": self.default_of(brief, 10 ** 6),
+        return {"id": item_id, "title": fact["title"], "brief": brief, "default": one_line(self.default_of(brief, 10 ** 6)),
                 "pencil": pencil(log), "seen": f"{fact['updated']} {len(log.splitlines())}",
                 "story": next((f"agora/briefs/{b}" for b in briefs if Path(root, "agora/briefs", b).is_file()), ""),
                 "open": fact["owner"] == "human-ruling" and status in ("open", "ready") and item_id not in self.starting,

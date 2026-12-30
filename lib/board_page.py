@@ -52,8 +52,8 @@ _TITLE = re.compile(r"\*\*(.+?)\*\*")
 _LINK = re.compile(r"\]\((https?://[^)\s]+)\)")
 _EST = re.compile(r"\best:\s*(~?[0-9.]+\s*(?:min|h|hr|hours?)\b)")
 _DEFAULT = re.compile(r"(?i)\*{0,2}\bdefault\*{0,2}:\*{0,2}\s*")
-_FIELD_END = re.compile(r"(?i)[\s(;,.*]+\*{0,2}(undo|until|risk|judgment|settle|repos?|kind|why you|why this|id|est)"
-                        r"\*{0,2}:")
+_FIELD_END = re.compile(r"(?i)[\s(;,.*]+\*{0,2}(undo|until|risk|judgment|settle|repos?|kind|why you|why this|id|est"
+                        r"|instead|evidence|brief)\*{0,2}:")
 _MDLINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 

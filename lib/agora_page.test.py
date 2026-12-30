@@ -98,6 +98,18 @@ class Answers(Scene):
         self.assertEqual((f["status"], f["owner"]), ("ready", "agent"))
         self.assertIn("keep it", self.log())
 
+    def test_a_default_stops_at_the_next_field_and_is_one_line(self):
+        link = "Rename it? [issue](https://github.com/o/r/issues/4) default: "
+        for rest in ("instead: rename it", "evidence: the log", "Brief: state/x.md"):
+            i = self.new(f"{link}keep it, for now\n{rest}")
+            self.do(i, "default")
+            self.assertEqual(self.fact(i)["owner"], "agent")
+            self.assertIn('board page: "keep it, for now"', self.item("show", i))
+        i = self.new(f"{link}keep it,\nfor a year\nundo: rename")
+        self.do(i, "default")
+        self.assertIn('board page: "keep it, for a year"', self.item("show", i))
+        self.assertNotIn("does not stand", self.log())
+
     def test_words_are_kept_whole_and_go_to_an_agent(self):
         i = self.new()
         said = 'No. "Green", and status=done owner=human-click is not a fact'
