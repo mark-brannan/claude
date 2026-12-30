@@ -103,7 +103,7 @@ class Marks:
                 "story": next((f"agora/briefs/{b}" for b in briefs if Path(root, "agora/briefs", b).is_file()), ""),
                 "open": fact["owner"] == "human-ruling" and status in ("open", "ready"),
                 "why_not": f"held by session {held}" if held else f"{status}, owner {fact['owner']}",
-                "repo": "" if fact["repo"] == "-" else fact["repo"], "last": log.strip().splitlines()[-1]}
+                "repo": "" if fact["repo"] == "-" else fact["repo"], "last": (log.strip().splitlines() or [""])[-1]}
 
     # -------------------------------------------------------------- marking
     def mark(self, item_id, outcome, words, seen):
@@ -125,9 +125,11 @@ class Marks:
                 done = getattr(self, outcome)(card, words)
             finally:  # a refused mark may have written part of itself; the push carries it
                 self.save(f"state/global/items/{item_id}.md")
-            now = self.card(item_id)["seen"]
-            undo = done.pop("can_undo", outcome != "undo")
-        return {"link": "", **done, "undo": now if undo else "", "at": now.split()[0]}
+        if outcome == "confer":
+            done = self.start(card)  # off the lock: it can take minutes, and the card has moved past a second click
+            self.save(f"state/global/items/{item_id}.md")
+        now = self.card(item_id)["seen"]
+        return {"link": "", **done, "undo": "" if outcome in ("undo", "confer") else now, "at": now.split()[0]}
 
     def default(self, card, words):
         if not card["default"]:
@@ -169,7 +171,10 @@ class Marks:
                     self.note(card, "not recorded on the card; the answer above does not stand")
                 except (Refused, OSError):
                     pass  # do not mask the original error
-            self.run("work-item", "release", card["id"])
+            try:
+                self.run("work-item", "release", card["id"])
+            except Refused:
+                pass  # do not mask the original error
             raise Refused(f"the card is still open: {e}") from e
         return {"said": "Recorded. An agent acts on it next." if todo else "Recorded. The card is done.", "link": link}
 
@@ -184,6 +189,8 @@ class Marks:
         self.item("log", card["id"], f"confer={dt.date.today()}")
         if words:
             self.item("log", card["id"], f"confer opening: {words}")
+
+    def start(self, card):
         r = self.run("confer-start", "--cwd", state.state_repo() or str(Path.home()), "--wait", "20",
                      "--title", card["title"][:60], card["id"])
         if "confer started:" not in r.stdout:
@@ -191,11 +198,11 @@ class Marks:
         link = re.search(r"https://claude\.ai/code/\S+", r.stdout)
         said = "A confer session has started." + ("" if link else " Find it in Claude Desktop's session list.")
         return {"said": said + (f" {one_line(r.stderr)}" if r.returncode else ""),
-                "link": link[0] if link else "", "can_undo": False}
+                "link": link[0] if link else ""}
 
     def undo(self, card, words):
         """`seen` already proved nothing was logged since; the last line must be this server's own."""
-        if card["last"].split()[1] != self.sid[:8] or card["open"]:
+        if card["last"].split()[1:2] != [self.sid[:8]] or card["open"]:
             raise Refused("there is no mark of this page's to take back")
         self.item("log", card["id"], "status=ready", "owner=human-ruling", "taken back by the user on the board page")
         if "deferred at the agora" not in card["last"]:

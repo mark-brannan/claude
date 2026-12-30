@@ -171,7 +171,6 @@ class Refusals(Scene):
         self.assertEqual((self.fact(i)["status"], self.fact(i)["owner"]), ("ready", "human-ruling"))
         self.assertIn(f"state/global/items/{i}.md", self.marks.paths)  # what it did write is pushed
 
-
     def test_an_answer_the_card_did_not_take_is_withdrawn_from_the_log(self):
         real = self.marks.item
 
@@ -223,6 +222,28 @@ class DeferConferUndo(Scene):
         with self.assertRaisesRegex(ap.Refused, "no room"):
             self.do(i, "confer")
         self.assertTrue(self.marks.card(i)["open"])
+
+    def test_other_cards_are_answered_while_a_confer_starts(self):
+        slow, other = self.new(), self.new()
+        self.confer("confer started: x")
+        stub, starting, go = self.marks.run, threading.Event(), threading.Event()
+
+        def run(tool, *args, **kw):
+            if tool == "confer-start":
+                starting.set()
+                go.wait(60)
+            return stub(tool, *args, **kw)
+        self.marks.run = run
+        seen = self.marks.card(slow)["seen"]
+        t = threading.Thread(target=self.do, args=(slow, "confer", "", seen))
+        t.start()
+        self.addCleanup(t.join)
+        self.addCleanup(go.set)
+        self.assertTrue(starting.wait(60))
+        self.do(other, "default")
+        with self.assertRaises(ap.Refused):  # a second click on the same card starts nothing
+            self.do(slow, "confer", seen=seen)
+        self.assertEqual(self.fact(other)["status"], "done")
 
     def test_undo_reopens_after_each_kind_of_mark(self):
         for brief, outcome, words in ((PRIVATE, "default", ""), (PUBLIC, "words", "no"), (PRIVATE, "defer", "")):
