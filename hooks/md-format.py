@@ -102,7 +102,8 @@ def about_to_stage(cwd, sub, args):
     where = paths if paths and not unknown else [":/"]
     listed = gitrun.out("-C", cwd, "ls-files", *kinds, "--full-name", "-z", "--", *where)
     top = gitrun.out("-C", cwd, "rev-parse", "--show-toplevel")
-    files = {os.path.join(top, p) for p in listed.split("\0") if takes(p)}
+    opted = os.path.isfile(os.path.join(top, "bin", "settings-order"))
+    files = {os.path.join(top, p) for p in listed.split("\0") if takes(p) and (opted or p != "settings.json")}
     return None if unknown and files else files
 
 
@@ -178,7 +179,8 @@ def wrap(top, adding):
         staged, dirty, adding = staged - {settings}, dirty - {settings}, adding - {settings}
     partly = sorted((staged & dirty) - adding)
     files = sorted(f for f in (staged | adding) - set(partly) if os.path.isfile(f) and not os.path.islink(f))
-    said = [f"md-format: {f} is partly staged, so it was not wrapped." for f in partly]
+    said = [f"settings-order: {f} is partly staged, so it was not reordered." if f == settings
+            else f"md-format: {f} is partly staged, so it was not wrapped." for f in partly]
     if not files:
         return said
     before = {f: digest(f) for f in files}
