@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+# next-statement -- name the next statement of a published proof to read, for
+# bin/back-translate.
+#
+#   next-statement <proof> [--step <s>]... [-n <count>] [--keep <dir>]
+#
+# <proof> is a key of config.json `proofs`. One line a statement on stdout,
+# <proof>:<Module>:<Name>, which is a target back-translate takes; why it is next
+# goes to stderr:
+#
+#   grh-lean:Lib.Analytic.Landau:New.IsPolar.landau
+#   next-statement: theorem, 1 project definition beneath, its file has 1 approval
+#
+# The order: the files the proof's index says are out for review with under two
+# approvals; in them definitions before theorems, then the fewest project
+# definitions beneath, then the file's name and the place in it. Left out: a
+# statement with a reading in the readings folder (--keep, as back-translate's),
+# the modules the config skips, and names Lean generates. --step keeps to steps of
+# the proof as the index names them (landau, shared, single-lift ...). The
+# approvals are those of the index's pinned commit, not today's.
+#
+# Exit 0 one was named; 1 none is left, or the proof could not be read; 2 usage.
+# Deps: git, the first time. Python stdlib.
+import argparse
+import os
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import config  # noqa: E402
+import lean_source  # noqa: E402
+
+NAME = "next-statement"
+
+
+def many(n, what):
+    return f"{n} {what}{'' if n == 1 else 's'}"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="Name the next statement of a published proof to read.")
+    ap.add_argument("proof", choices=lean_source.names())
+    ap.add_argument("--step", action="append", default=[], help="only statements in this step of the proof; may be given again")
+    ap.add_argument("-n", type=int, default=1, help="how many to name (default 1)")
+    ap.add_argument("--keep", type=Path, help="the folder readings are kept in (default the proof's in config.json)")
+    a = ap.parse_args(argv)
+    if a.n < 1:
+        ap.error("-n is at least 1")
+    try:
+        keep, proof = a.keep or lean_source.kept_in(a.proof), lean_source.Proof(a.proof)
+        known = {row["step"] for row in proof.index.values()}
+        if odd := sorted(set(a.step) - known):
+            ap.error(f"no step {', '.join(odd)}; the steps are {', '.join(sorted(known))}")
+        queue = proof.queue(a.step, lambda module, name: lean_source.reading(keep, f"{module}:{name}").exists())
+    except lean_source.Missing as e:
+        print(f"{NAME}: {e}", file=sys.stderr)
+        return 1
+    for name, module, kind, beneath, approvals in queue[:a.n]:
+        print(f"{a.proof}:{module}:{name}", flush=True)
+        print(f"{NAME}: {kind}, {many(beneath, 'project definition')} beneath, its file has {many(approvals, 'approval')}", file=sys.stderr)
+    if not queue:
+        print(f"{NAME}: nothing left to read", file=sys.stderr)
+    return 0 if queue else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except config.ConfigError as e:
+        sys.exit(f"{NAME}: {e}")

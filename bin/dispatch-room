@@ -65,12 +65,9 @@ def main(argv):
     except ValueError:
         return usage()
     deadline = time.monotonic() + (WAIT_S if timeout is None else timeout)
-    while True:
-        why, line = memfloor.check(record=True)
-        if not why or not wait or time.monotonic() + every > deadline:
-            print(line)
-            return 1 if why else 0
-        time.sleep(every)
+    why, line = memfloor.wait(deadline, every, record=True) if wait else memfloor.check(record=True)
+    print(line)
+    return 1 if why else 0
 
 
 if __name__ == "__main__":

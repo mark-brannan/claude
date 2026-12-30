@@ -39,8 +39,8 @@
 #      price and no proposed run, at usd_per_entry, the most a session may spend
 #   3. gives each one headless session with tools (prompt: lib/paced_run.md) in
 #      this tool's own worktree of the clone, capped at usd_per_entry and what
-#      is left, and stops starting them after minutes_per_run, when the
-#      machine has no room (lib/memfloor.py), or after a session that exited
+#      is left, and stops starting them after minutes_per_run (a machine with no
+#      room, lib/memfloor.py, is waited for until then), or after a session that exited
 #      by itself before its first event, whose stderr its line quotes, since
 #      what stopped it (a login, a flag, a limit) would stop the next one too.
 #      A session cannot publish: it
@@ -140,6 +140,7 @@ KINDS = ("breadth", "depth", "unranked", "rank")
 CAPS = ("usd_per_run", "usd_per_day", "usd_per_entry", "every_hours", "minutes_per_run", "seconds_per_entry",
         "seconds_per_check")
 NEEDS_A_HAND = 10
+ROOM_EVERY_S = 30  # between two looks for room on the machine
 # What opens a comment's line, dropped before a name wrapped over lines is searched for.
 COMMENT = re.compile(r"^\s*(?:<!--|/-[-!]?|--|//+!?|/\*+|\*+|#+|;+|%+)")
 # A private name of fewer letters and digits than this is found only as a word (see pattern()).
@@ -990,9 +991,9 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         if time.monotonic() > clock:
             r.hands.append(f"stopped starting entries after {caps['minutes_per_run']:g} minutes")
             break
-        why_not = memfloor.refusal()
+        why_not, _ = memfloor.wait(clock, ROOM_EVERY_S, record=True)
         if why_not:
-            r.hands.append(f"stopped starting entries: {why_not}")
+            r.hands.append(f"stopped starting entries, after waiting for room until the run's {caps['minutes_per_run']:g} minutes were up: {why_not}")
             break
         e.entry_text = texts[e.entry]
         e.private = private_of(e, cfg, names)

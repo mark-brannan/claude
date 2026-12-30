@@ -528,6 +528,8 @@ One list of what needs a hand on this machine; a session start counts it, the
 
 A job item's detail is in that job's log, `~/.local/state/jobs/NAME.log`.
 First-seen dates live in `~/.local/state/needs-a-hand/items.json`.
+`state repo: N pushes in a row failed` lists from the third failure and clears
+itself when a push lands; run `~/.claude/bin/state-push` to try one now.
 
 Verify: after the fix, the item is gone from the next run; an empty list prints
 `needs a hand: nothing` and exits 0.

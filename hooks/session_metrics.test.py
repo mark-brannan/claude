@@ -367,6 +367,23 @@ class ScriptDrivenTest(unittest.TestCase):
         self.assertEqual(friction(*sdk_prompt(self.GRADER), reply(), notification), 1)
 
 
+class ExcerptRedactionTest(unittest.TestCase):
+    def question(self, text):
+        return derive([enqueue("go"), reply(text), enqueue("yes")])["decisions"][0]["question"]
+
+    def test_a_url_password_leaves_a_decision_excerpt(self):
+        pw = "hunter" + "22"
+        self.assertEqual(self.question("Connect to postgres://me:%s@db/x?" % pw),
+                         "Connect to postgres://[redacted]@db/x?")
+
+    def test_an_authorization_header_leaves_a_decision_excerpt(self):
+        value = "bWU6aHVu" + "dGVyMjI="
+        for text, want in (("Send Authorization: Basic %s now?", "Send Authorization: Basic [redacted] now?"),
+                           ('Send {"Authorization": "token %s"} now?', 'Send {"Authorization": "token [redacted]"} now?')):
+            with self.subTest(want):
+                self.assertEqual(self.question(text % value), want)
+
+
 class ToolEchoTest(unittest.TestCase):
     """A line a tool printed is a paste only if it was printed before the turn."""
 
