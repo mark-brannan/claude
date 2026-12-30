@@ -38,8 +38,8 @@ EOF
 ```
 
 `<clone>` is the state clone, never a worktree:
-`python3 ~/.claude/lib/state.py state_dir` prints `<clone>/state/global`.
-It launches nothing; the next sitting starts when the user types `/curia <id>`.
+`python3 ~/.claude/lib/state.py state_dir` prints `<clone>/state/global`. It
+launches nothing; the next sitting starts when the user types `/curia <id>`.
 
 **After Closing step 5, release the branch:**
 `~/.claude/hooks/claim-stamp.py release -C . --scan $CLAUDE_CODE_SESSION_ID` (a
