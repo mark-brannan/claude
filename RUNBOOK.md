@@ -254,9 +254,9 @@ Every agent on this machine frozen and every cord linked here pulled, from any
 terminal:
 
 ```bash
-~/.claude/bin/andon pull           # freeze: pause, snapshot, name what runs on, offer the hard stop; exit 1: a cord runs on
+~/.claude/bin/andon pull           # freeze: pause, snapshot, name what runs on, offer the hard stop; exit 1: a cord runs on, or none is linked
 ~/.claude/bin/andon pull --hard    # the same, then every cord stopped for real; exit 1: stop those by hand
-~/.claude/bin/andon                # pulled or not, and what each cord sees
+~/.claude/bin/andon                # pulled or not, and what each cord sees; exit 1: a cord is broken, or none is linked
 ~/.claude/bin/andon reset          # yours alone: agents and machines may start again
 ```
 
