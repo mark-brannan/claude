@@ -70,6 +70,8 @@
       "Bash(delete-remote-branches *)",
       "Bash(pickup-list handoff *)",
       "Bash(~/.claude/bin/gh-resolve-thread *)",
+      "Bash(~/.claude/bin/vale-install)",
+      "Bash(vale-install)",
       "Bash(~/.claude/bin/andon)",
       "Bash(~/.claude/bin/andon pull)",
       "Bash(~/.claude/bin/andon pull --hard)",
@@ -397,6 +399,16 @@
             "command": "h=\"$HOME/.claude/hooks/demo-line-gate.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
             "timeout": 30,
             "statusMessage": "Checking any PR demo line is the exact Try it line"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/reply-wording.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "timeout": 30,
+            "statusMessage": "Checking the reply's length and wording"
           }
         ]
       },

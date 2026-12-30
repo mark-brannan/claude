@@ -61,11 +61,12 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
 - Count the week's fixer commits and signed rejections across the vended repos:
   `~/.claude/bin/fixer-audit` (`--write` files it under the state repo's
   `reports/`; `--json` for machines)
-- Count a run's human touches per merged PR, the agent's logged GitHub writes
+- Count a run's human touches per merged PR, the agent's writes that ran as you
   subtracted:
   `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]`
   (its header says what it cannot see)
 - [Pick up what the CI fixer left](#pick-up-what-the-ci-fixer-left)
+- [Sweep up the nits merged PRs left](#sweep-up-the-nits-merged-prs-left)
 - [Audit the `awaiting-human` label](#audit-the-awaiting-human-label)
 - [Find out which session holds a branch](#find-out-which-session-holds-a-branch)
 - [Re-sign a PR's commits by hand](#re-sign-a-prs-commits-by-hand)
@@ -253,9 +254,9 @@ Every agent on this machine frozen and every cord linked here pulled, from any
 terminal:
 
 ```bash
-~/.claude/bin/andon pull           # freeze: pause, snapshot, name what runs on, offer the hard stop; exit 1: a cord runs on
+~/.claude/bin/andon pull           # freeze: pause, snapshot, name what runs on, offer the hard stop; exit 1: a cord runs on, or none is linked
 ~/.claude/bin/andon pull --hard    # the same, then every cord stopped for real; exit 1: stop those by hand
-~/.claude/bin/andon                # pulled or not, and what each cord sees
+~/.claude/bin/andon                # pulled or not, and what each cord sees; exit 1: a cord is broken, or none is linked
 ~/.claude/bin/andon reset          # yours alone: agents and machines may start again
 ```
 
@@ -527,6 +528,8 @@ One list of what needs a hand on this machine; a session start counts it, the
 
 A job item's detail is in that job's log, `~/.local/state/jobs/NAME.log`.
 First-seen dates live in `~/.local/state/needs-a-hand/items.json`.
+`state repo: N pushes in a row failed` lists from the third failure and clears
+itself when a push lands; run `~/.claude/bin/state-push` to try one now.
 
 Verify: after the fix, the item is gone from the next run; an empty list prints
 `needs a hand: nothing` and exits 0.
@@ -841,6 +844,21 @@ It worked when the session named `prt sweep <time>` shows in Desktop or at
 https://claude.ai/code and the next `prt --left --dry-run` lists fewer. Its
 spend is under `limits.prt` in `config.json`.
 
+## Sweep up the nits merged PRs left
+
+Resolve any `[nit]` thread to unblock a pull request, with or without a reply:
+once it merges, the sweep finds the nit, fixes it if it still holds, and opens a
+pull request that goes through normal review. To have one left alone, reply
+`Dropped:` and why.
+
+```bash
+~/.claude/bin/nit-sweep --list          # what is waiting, per repo; changes nothing
+~/.claude/bin/nit-sweep searoom         # fix one repo's; no name is every repo
+```
+
+It worked when the pull requests it prints are open and the next `--list` shows
+that repo with none to fix. Its caps are `limits.nit_sweep` in `config.json`.
+
 ## Audit the `awaiting-human` label
 
 The search above only finds pull requests the label *reached*. Two silent
@@ -858,7 +876,7 @@ the account with `PR_LABEL_AUDIT_OWNER=<owner>`. Three flags, combinable:
 
 | Flag | What it does |
 | -- | -- |
-| `--json` | One JSON object per open PR (mergeable, labels, head sha, unresolved threads, failing checks, and the `section` it fell in), then one `repos_missing_fixup_hard` object. With `--pr` that fleet-wide object is omitted |
+| `--json` | One JSON object per open PR (mergeable, labels, head sha, unresolved threads, failing checks, and the `section` it fell in), then one `repos_base_red` object. With `--pr` that fleet-wide object is omitted |
 | `--pr owner/repo#n` | The same report for one pull request, text or `--json`. Drafts print a note on stderr and nothing else |
 | `--refresh` | The one write: posts `@mergifyio refresh` on every PR in the two "label disagrees with reality" sections below. Skips a PR whose last comment is already that, from this account, within 24h |
 
@@ -869,7 +887,6 @@ It prints up to seven diagnostic sections, each with its own fix, and then
 | -- | -- |
 | Repositories whose labels could not be read | The lookup failed — neither confirmed missing nor present. Re-run; if it persists, `gh auth status`, or the repo was renamed/archived. Do **not** create the label on the strength of this |
 | Repositories that do not define the label | `gh label create awaiting-human -R mark-brannan/<repo> -d "Green and thread-free: it is your turn"` — the command is in the output |
-| Repositories that do not define `fixup-hard` | Same failure, different rule: a fixer session that gives up has nowhere to say so. The `gh label create` command is in the output |
 | No `ci-gate / gate` check | Adopt the reusable ci-gate workflow, or accept that those PRs are manual |
 | Gated, unlabelled | Hand each to a session to finish; nothing updates them meanwhile |
 | Green and thread-free but NOT labelled | Re-run with `--refresh` first. If it stays, the Mergify rule itself is broken — read `mark-brannan/.github`'s `.mergify.yml` |

@@ -17,6 +17,7 @@
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -417,6 +418,27 @@ class PrtTest(PrtBase):
             self.assertEqual((items / f"{i}.md").read_text(), before[f"{i}.md"], why)
         self.assertEqual(run()["cards_closed"], [], "closed once")
 
+    def test_05c_named_prs_read_only_their_own_triage_cards(self):
+        """Each card looked at is a REST read, out of an hourly budget every agent here shares."""
+        items, add = self.triage_store("named")
+        own = add(1, "closed", merged=True)
+        add(2, "closed", merged=True), add(3, "open", brief="Unstick {url}: parked"), add(4, "open")
+        for name in ("z", "Z"):  # the stub's fixtures are case-bound, GitHub's names are not
+            (self.T / "stub" / f"graphql-{name}.json").write_text(page([]))
+        calls = self.T / "stub" / "calls"
+
+        def run(*args):
+            calls.write_text("")
+            out = json.loads(self.prt(*args, "--dry-run", "--json", env={"WORK_ITEM_DIR": str(items)}))
+            read = sorted(int(n) for n in re.findall(r"repos/o/z/pulls/(\d+)\b", calls.read_text()))
+            return [l.split()[1] for l in out["cards_closed"]], read
+        self.assertEqual(run("o/z#9"), ([], []), "a named PR with no card reads none")
+        # Named in another case, or by URL: still its own card, and that one read.
+        for ref in ("o/z#1", "O/Z#1", "https://github.com/o/z/pull/1"):
+            self.assertEqual(run(ref), ([own], [1]), ref)
+        closed, read = run("--repo", "o/z")
+        self.assertEqual((len(closed), read), (2, [1, 2, 3, 4]), "with no PR named, every card is read")
+
     def test_06_decide_makes_one_ruling_card(self):
         line = (f"- **direction** · Ship it? default: yes · undo: a revert · risk: none much · "
                 f"[thread](https://github.com/{REPO}/pull/6#discussion_r1)\n")
@@ -428,6 +450,7 @@ class PrtTest(PrtBase):
         self.assertIn("status=ready", text)
         self.assertIn(f"until: {REPO}#6 merges", text)
         self.assertIn("judgment: direction", text)
+        self.assertIn(f"evidence: [thread](https://github.com/{REPO}/pull/6#discussion_r1)", text)
         self.assertEqual(text.splitlines()[0].lstrip("# "), "Ship it?", "the title is the question, never the ref")
         self.prt("decide", f"{REPO}#6", "-", stdin="- **taste** · x? default: a · undo: b · risk: c",
                  code=1)
@@ -832,7 +855,7 @@ class PrtTest(PrtBase):
         self.assertEqual((plain["score"], plain["fix_first"]), (0, False))
         red = of("o/r", ci="FAILURE", mergeable="CONFLICTING")
         self.assertEqual((red["score"], red["fix_first"]), (0, True))
-        hard = of("o/r", labels=("fixup-hard",))
+        hard = of("o/r", hard=True)
         self.assertEqual((hard["score"], hard["model"]), (0, "opus"))
         guards = ("languette/guards/x.py",)
         self.assertEqual(of("o/languette", paths=guards)["score"], 2)
