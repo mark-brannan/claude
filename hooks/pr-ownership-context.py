@@ -90,8 +90,8 @@ PR_READ = re.compile(
 API_CALL = re.compile(rf"gh(-agent)?{SP}+api{SP}.*?(?P<what>pulls|graphql|reviewThreads)", re.M)
 API_METHOD = re.compile(r"\s(?:-X|--method)[\s=]?['\"]?(\w+)")
 API_FIELDS = re.compile(r"\s(-[fF]|--field|--raw-field|--input)")  # fields make gh api a POST
-# A query in a file, on stdin or in a shell variable cannot be seen, so it counts as a mutation.
-MUTATION = re.compile(r"query=['\"]?\s*(mutation\b|[@$])|\s--input")
+# A query in a file, on stdin, in a shell variable or behind a `#` comment cannot be seen, so it counts as a mutation.
+MUTATION = re.compile(r"query=['\"]?\s*(mutation\b|[@$#])|\s--input")
 MCP_READ = re.compile(r"^(get|list|search)_|_read$")
 MCP_TOOL = re.compile(r"^mcp__.*github.*__", re.S)
 MCP_PR = re.compile(r"pull_request|review", re.I)
