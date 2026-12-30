@@ -21,7 +21,8 @@ below reads one of those places and turns what it finds into items:
            had no one watching and what the refused requests cost; and one
            when the oldest refusal no digest has reported is a week old
            (REFUSAL_DIGEST_DAYS), to paste `refusal-digest` into a report
-  state    rescue/* branches in the state repo's clone
+  state    rescue/* branches in the state repo's clone; three or more state
+           pushes in a row that failed (PUSH_FAILS), one item per outage
   clones   refs/clone-sync/* backups and stashes in config's clone_sync.clones
   github   (opt-in: network) failing workflows on each listed repo's default
            branch, and open security alert counts
@@ -72,6 +73,7 @@ LINES_PER_JOB = 20        # exit-10 causes listed per job before one "and N more
 HOOK_WINDOW = 86400
 DIALOG_FLOOR = 5 * 60     # seconds a permission dialog may sit unanswered
 REFUSAL_DIGEST_DAYS = 7   # days the oldest unreported refusal waits before the digest is due
+PUSH_FAILS = 3            # state pushes failed in a row before they are an item
 DIALOG_SECS = 3           # seconds the transcript join may take
 GH_TIMEOUT = 30           # seconds per gh call
 GH_WORKERS = 6
@@ -445,6 +447,25 @@ def state_items(repo, gt=GIT_TIMEOUT):
     return [item("state", "state repo", what, key="rescue", since=oldest, dated=True)]
 
 
+def push_items(repo):
+    """One item while the last PUSH_FAILS or more state pushes, the Stop
+    hook's and bin/state-push's together, all failed. One outage is one id
+    (it carries its start), a later one a new id."""
+    rec = state.push_failures(repo) if repo else None
+    if not rec or rec["count"] < PUSH_FAILS:
+        return []
+    return [item("state", "state repo", f"{rec['count']} pushes in a row failed: {rec['why']}",
+                 key=f"pushes:{int(rec['since'])}", scope="state:push", since=rec["since"], dated=True)]
+
+
+def _one_push_alert(found):
+    """found without the state-push job's own exit 1, which says only that
+    its push failed, when push_items already lists the outage."""
+    if not any(i["scope"] == "state:push" and not i["broken"] for i in found):
+        return found
+    return [i for i in found if (i["scope"], i["text"]) != ("jobs:state-push", "failed (exit 1)")]
+
+
 # ------------------------------------------------------------------- clones
 def clone_paths(home, cfg=None):
     if cfg is None:
@@ -630,10 +651,12 @@ def collect(home=None, now=None, github=False, run=gh, cfg=None, host=None, gt=G
              + _guard(lambda: dialog_items(state.state_dir(), now), "dialogs", "permission dialogs")
              + _guard(lambda: refusal_items(state.state_dir(), now), "refusals", "API refusals")
              + _guard(lambda: state_items(state.state_repo(), gt), "state", "state repo")
+             + _guard(lambda: push_items(state.state_repo()), "state", "state pushes", "state:push")
              + _guard(lambda: clone_items(home, cfg, gt), "clones", "clone backups"))
     if github:
         ran.add("github")
         found += _guard(lambda: github_items(home, run), "github", "github")
+    found = _one_push_alert(found)
     _suffix(found)
     return found, ran
 

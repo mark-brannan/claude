@@ -135,6 +135,40 @@ class Backlog(unittest.TestCase):
                          {"o/r#1": ("Issue", "Graded", "ready", 20, ""), "o/r#2": ("Pull request", "New", "ungraded", 0, "draft")})
         self.assertEqual(got["o/r#2"]["links"][0]["url"], "https://github.com/o/r/pull/2")
 
+    def fold(self, rows, known, *gh):
+        """The page's items by id, after folding; gh is (number, grade, sessions)."""
+        b = self.board(rows, known)
+        gh = [{**self.known(g, s, "from the issue"), "id": f"O/r#{n}", "repo": "O/r", "number": n, "kind": "issue",
+               "title": f"Issue {n}", "made": "", "draft": False} for n, g, s in gh]
+        b.cards, b.github = backlog._fold(b.cards, gh)
+        return {i["id"]: i for i in backlog.page_items(b, NOW)}
+
+    LINK = "**T**: do it ([%s](https://github.com/o/r/issues/%d#issuecomment-1))"
+
+    def test_an_issue_a_card_links_is_that_card_and_is_priced_once(self):
+        got = self.fold([self.agent("a1", self.LINK % ("issue", 1)), self.agent("a2", self.LINK % ("issue", 1))],
+                        {"a1": self.known("green", 2), "a2": self.known("green")}, (1, "green", 3), (2, "green", 1))
+        self.assertEqual({k: v["hi"] for k, v in got.items()}, {"a1": 20, "a2": 0, "O/r#2": 10})
+        self.assertEqual(got["a1"]["links"][0]["name"], "r#1: Issue 1")
+
+    def test_a_card_with_no_price_takes_the_issues_size_once(self):
+        rows = [self.agent("a1", self.LINK % ("issue", 1)), self.agent("a2", self.LINK % ("issue", 1))]
+        self.assertEqual({k: v["hi"] for k, v in self.fold(rows, {}, (1, "green", 3)).items()}, {"a1": 30, "a2": 0})
+
+    def test_a_parent_does_not_take_the_issues_size_over_its_childrens(self):
+        cards = backlog.parse([self.agent("a1", self.LINK % ("issue", 1)), self.agent("a2", "**U**: Estimate $4")])
+        cards[1]["parent"] = "a1"
+        gh = [{**self.known("green", 3), "id": "o/r#1", "number": 1, "title": "I"}]
+        cards, gh = backlog._fold(cards, gh)
+        self.assertEqual(([c["sessions"] for c in cards], gh), ([None, None], []))
+
+    def test_live_work_only_a_dead_card_links_is_shown_as_the_issue(self):
+        rows = [self.agent("a1", self.LINK % ("issue", 1))]
+        self.assertEqual(list(self.fold(rows, {"a1": self.known("dead")}, (1, "green", 1))), ["O/r#1"])
+        self.assertEqual(list(self.fold(rows, {"a1": self.known("dead")}, (1, "dead", None))), ["a1"])
+        both = self.agent("a1", self.LINK % ("issue", 1) + " " + self.LINK % ("issue", 2))
+        self.assertEqual(list(self.fold([both], {"a1": self.known("dead")}, (1, "green", 1), (2, "dead", None))), ["O/r#1", "O/r#2"])
+
     def agent(self, i, title="**T**", updated="2026-12-10T00:00:00Z"):
         return [i, "agent", "ready", "", updated, "o/r", title]
 

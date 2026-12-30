@@ -29,6 +29,8 @@
 #                                 and one row per typed prompt, with its timestamp -> typed_prompts
 #                                 and when each prompt the user sent went out, one
 #                                 sent while the agent worked included -> sent_prompts
+#   ~/.claude/projects/*/*.jsonl  the sessions the SDK ran, by what each
+#                                 opened with (this machine's)          -> sdk_sessions; view sdk_starts
 #   transcript-archive/typed/*.jsonl the same prompts, archived nightly by every
 #                                 machine: a session with no transcript here (another
 #                                 machine's, or a deleted one) is counted from this
@@ -176,6 +178,11 @@ create index if not exists typed_prompts_path on typed_prompts(path);
 create table if not exists sent_prompts(path text, session_id text, line int, ts text);
 create index if not exists sent_prompts_path on sent_prompts(path);
 create index if not exists sent_prompts_session on sent_prompts(session_id, line);
+create table if not exists sdk_sessions(session_id text primary key, ts text, cwd text, entrypoint text,
+  started_by text);
+create view if not exists sdk_starts as
+  select substr(ts, 1, 10) as day, entrypoint, coalesce(started_by, '(no prompt)') as started_by, count(*) as sessions
+  from sdk_sessions group by 1, 2, 3;
 create table if not exists gh_repos(repo text primary key, topics text, archived int, private int);
 create table if not exists gh_items(repo text, number int, kind text, created_at text, closed_at text,
   merged_at text, state text, draft int, head_ref text, author text, title text,
@@ -678,6 +685,59 @@ def load_typing(cx, projects, sd):
     cx.executemany("delete from sent_prompts where path = ?", gone)
     return scanned, len(paths), len(archived)
 
+REMINDERS = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+COMMAND_NAME = re.compile(r"<command-name>([^<]*)</command-name>")
+
+def started_by(text):
+    """What started a session, from its opening prompt: the slash command, else the
+    first line with its numbers as N, so that one script's runs group together."""
+    cmd = COMMAND_NAME.search(text)
+    if cmd:
+        return cmd.group(1).strip()
+    lines = REMINDERS.sub("", text).strip().splitlines()
+    return re.sub(r"\d+", "N", " ".join(lines[0].split()))[:60] if lines else None
+
+def session_opening(f):
+    """(entrypoint, timestamp, cwd, started_by) of a transcript, read only as far
+    as they are known; an interactive one is left at its entrypoint."""
+    entry = ts = cwd = start = None
+    for line in f:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        entry, ts, cwd = entry or d.get("entrypoint"), ts or d.get("timestamp"), cwd or d.get("cwd")
+        if entry and not str(entry).startswith("sdk-"):
+            break
+        if d.get("type") == "user" and not d.get("isMeta") and not d.get("isSidechain"):
+            c = (d.get("message") or {}).get("content")
+            if isinstance(c, list):
+                c = "\n".join(b.get("text") or "" for b in c if isinstance(b, dict) and b.get("type") == "text")
+            start = started_by(c) if isinstance(c, str) else None
+            if entry and start:
+                break
+    return entry, ts, cwd, start
+
+def load_sdk_sessions(cx, projects):
+    """A row per transcript here whose entrypoint is the SDK's (`claude -p` is
+    sdk-cli, the Python SDK sdk-py); sub-agent files sit a level down and are not
+    sessions. Rows are kept across runs: transcripts are pruned."""
+    done = {r[0] for r in cx.execute("select session_id from sdk_sessions where started_by is not null")}
+    for p in glob.glob(os.path.join(projects, "*", "*.jsonl")):
+        sid = os.path.basename(p)[:-6]
+        if sid in done:
+            continue
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                entry, ts, cwd, start = session_opening(f)
+        except OSError:
+            continue
+        if str(entry).startswith("sdk-"):
+            cx.execute("insert or replace into sdk_sessions values (?,?,?,?,?)", (sid, ts, cwd, entry, start))
+    return cx.execute("select count(*) from sdk_sessions").fetchone()[0]
+
 def load_input(cx, sd):
     """Every host's per-minute files, reloaded whole: a month is ~40k rows
     per host and loads in well under a second."""
@@ -1034,7 +1094,8 @@ def main():
         cx.commit()
     report = {"sessions": load_sessions(cx, sd), **load_streams(cx, sd), "item_events": load_items(cx, sd),
               "card_est": load_card_est(cx, sd, a.projects), "agent_est": load_agent_est(cx, sd),
-              "session_pr": load_session_pr(cx, sd), "stalls": load_stalls(cx, sd, a.projects),
+              "session_pr": load_session_pr(cx, sd), "sdk_sessions": load_sdk_sessions(cx, a.projects),
+              "stalls": load_stalls(cx, sd, a.projects),
               "decision_flow": load_decision_flow(cx, sd, clone_roots(os.environ.get("HOME", "")), fetch=a.github)}
     cx.commit()
     if not a.no_typing:

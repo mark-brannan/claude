@@ -65,7 +65,8 @@
 #       is missing or malformed refuses the run (exit 2). --dry-run writes
 #       nothing.
 #       A new run (no --run) first closes the card prt made for each PR that
-#       has since merged or closed, in any repo: its brief still opens
+#       has since merged or closed, in any repo, or with <ref>s only for the
+#       PRs named, so no other card is read: its brief still opens
 #       `Triage <the PR>` or `Unstick <the PR>`, the PR is its home, and no
 #       live session holds it. A PR that reopens needs its card reopened
 #       (status=ready).
@@ -1828,9 +1829,10 @@ def triage_cards():
     return out
 
 
-def close_triage_cards(dry, pool):
-    """Close the Triage and Unstick cards of PRs that have merged or closed. Returns (what
-    it closed, what failed) as lines; a failure costs only its own card."""
+def close_triage_cards(dry, pool, refs=()):
+    """Close the Triage and Unstick cards of PRs that have merged or closed, of the PRs
+    in `refs` alone when any are named: each card looked at costs one REST read. Returns
+    (what it closed, what failed) as lines; a failure costs only its own card."""
     def read(card):
         repo, _, n = card[1].partition("#")
         try:
@@ -1840,7 +1842,9 @@ def close_triage_cards(dry, pool):
             return e
 
     global _board
-    cards, did, failed = triage_cards(), [], []
+    named = {r.lower() for r in refs}  # GitHub names are case-blind
+    cards = [c for c in triage_cards() if not named or c[1].lower() in named]
+    did, failed = [], []
     ended = [(c, how) for c, how in zip(cards, pool.map(read, cards)) if how]
     if not ended:
         return did, failed
@@ -2183,7 +2187,7 @@ def plan(args):
     # Claim reads, pr-blockers and compares are each a network call per PR:
     # read them side by side.
     pool = ThreadPoolExecutor(8)
-    closed, unclosed = ([], []) if o["run"] else close_triage_cards(dry, pool)
+    closed, unclosed = ([], []) if o["run"] else close_triage_cards(dry, pool, o["refs"])
     prs, spent_usd = assess(repos, o["refs"], run, um, pr_budget, pool, o["left"])
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
@@ -2599,8 +2603,9 @@ def decide(args):
             print(f"{c[0]} (exists)")
             return 0
     # The card is found by the PR's own link: a line that links a picture or an issue gets it too.
+    # evidence: follows est:, so the Backlog page, which knows no such label, does not read it into risk:.
     brief = (f"{q} ([{label}]({url}){'' if links(pr_url, f'{q} {url}') else beside}) default: {field['default']} undo: {field['undo']} "
-             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind}\n")
+             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind} est: 2 min (agent guess) evidence: [{label}]({url})\n")
     i = new_id()
     work_item("create", "--id", i, "--owner", "human-ruling", "--repo", f"{owner}/{name}",
               "--brief", "-", q[:70], stdin=brief)

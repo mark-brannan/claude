@@ -23,6 +23,8 @@
 #   3. The snapshot: right after its pause, each cord's `<cord> status` line,
 #      with the mark and the pause results, goes to a file under
 #      ~/.local/state/andon/snapshots/, printed instead when it can't be written.
+#      `<cord> status` exits 0 when it could read its thing, whatever state that
+#      is in; any other exit counts as a failed cord.
 #   4. The hard stop: every cord run as `<cord> stop`, which stops its thing for
 #      real (a printer's emergency stop, its watcher killed); exit 0 means it
 #      confirmed. `--hard` does it; a pull at a terminal asks, y/N; a pull
@@ -32,11 +34,17 @@
 # A repo adds a cord by linking its script there; a new machine gets a new
 # cord, never a change here.
 #
-# `andon pull` exits 0 only when the mark stands and every cord confirmed its
-# pause, or with `--hard` its stop; 1 otherwise, each failure named. A cord
-# that fails the trust check (ours, executable, writable by no one else) is
-# named and counted as not confirmed, never skipped. A cord gets CORD_TIMEOUT
-# seconds a verb. `<cord> status` prints one line; status gives each that long.
+# `andon pull` exits 0 only when the mark stands, there is at least one cord
+# and every cord confirmed its pause, or with `--hard` its stop; 1 otherwise,
+# each failure named. No cord, a link whose target is missing and a cord that
+# cannot run are failures, never nothing to do. A cord that fails the trust
+# check (ours, executable, writable by no one else) is named and counted as not
+# confirmed, never skipped. A cord gets CORD_TIMEOUT seconds a verb.
+#
+# `<cord> status` prints one line and exits 0 when it could read its thing,
+# whatever state that is in; any other exit counts as a failed cord. `andon
+# status` gives each CORD_TIMEOUT, and exits 1 when there is no cord or any
+# cord failed.
 #
 # reset is the user's: the allow rule in settings.json covers `andon`,
 # `andon pull`, `andon pull --hard` and `andon status`, never reset, and the
@@ -154,8 +162,8 @@ def pull(stop=False):
         marked = False
         print(f"ANDON MARK NOT WRITTEN ({e}): agents are NOT halted; pulling the cords anyway.")
     if not cords():
-        print(f"  no cords in {CORDS}: no machine was paused or stopped")
-        return 0 if marked else 1
+        print(f"  NO CORD in {CORDS}: no machine was paused or stopped")
+        return 1
     print("Freeze: pausing what pauses for free; what can't runs on.", flush=True)
     shot = [f"mark: {mark_line() if marked else 'not written'}"]
     running, frozen = [], []
@@ -186,9 +194,14 @@ def status():
     else:
         print("running: cord not pulled")
     sys.stdout.flush()
+    if not cords():
+        print(f"  NO CORD in {CORDS}: a pull would stop no machine")
+        return 1
+    bad = 0
     for name, rc, line in each("status"):
-        print(f"  {name:12} {line}", flush=True)
-    return 0
+        bad += rc != 0
+        print(f"  {name:12} {'' if rc == 0 else 'FAILED  '}{line}", flush=True)
+    return 1 if bad else 0
 
 
 def reset():
