@@ -36,12 +36,14 @@
 # but for a driver whose batch has moved on, which nothing else ever marks
 # finished:
 #   - relayed: the batch card's log names a later `driver_session=` than this
-#     one, and it has been idle MINUTES. Its open question (the job file's
-#     `needs`) is logged on the batch card, which the later driver reads.
+#     one, and it has been idle MINUTES.
 #   - batch done: the batch card is done, and it has been idle
 #     limits.dispatch.retire_done_after_min (default a day, so a question just
-#     asked can be answered where it was asked). Its question goes on a new
-#     agent card, which checks whether it still stands.
+#     asked can be answered where it was asked).
+# Idle is read from the job file when the transcript has been cleaned up. Its
+# open question (the job file's `needs`) goes on a new agent card, which checks
+# whether it still stands: a later driver reads the batch card only as it
+# starts, so a note there alone could be read by nobody.
 # The question is written first; when that fails the driver is left as it was.
 # A `question_from=<id>` line on the batch card says it was moved, so a second
 # run moves it once. A driver whose process still has work in flight is left.
@@ -58,6 +60,7 @@
 # arguments. For tests: $CLAUDE_PROC names a faked /proc, $CLAUDE_PROJECTS_DIR
 # the transcripts' directory, $CLAUDE_JOBS_DIR the job files'.
 import argparse
+import datetime
 import glob
 import json
 import os
@@ -77,7 +80,6 @@ DEFAULT_DONE_AFTER_MIN = 1440.0
 HERE = os.path.dirname(os.path.realpath(__file__))
 WORK_ITEM = os.path.join(HERE, "work-item")
 CARD_ID = os.path.join(HERE, "card-id")
-ITEM_URL = "https://github.com/mark-brannan/claude_prompts_scratch/blob/main/state/global/items/%s.md"
 
 
 def minutes(key, default):
@@ -160,6 +162,23 @@ def busy(row, job):
     return bool(row.get("pid") and (flight.get("tasks") or flight.get("queued")))
 
 
+def item_url(item):
+    """The card's page in the state repo config.json names."""
+    return "https://github.com/%s/blob/main/state/global/items/%s.md" % (config.get("state_repo.github"), item)
+
+
+def blocked_since(row, job):
+    """When a blocked session last did anything, epoch seconds, or None: its
+    transcript, or its job file's own time once the transcript is gone."""
+    active = last_active(row.get("sessionId") or "")
+    if active is not None:
+        return active
+    try:
+        return datetime.datetime.fromisoformat(str(job.get("updatedAt")).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 def work_item(*args):
     """work-item's stdout, or None with a stderr line when it fails."""
     r = subprocess.run([WORK_ITEM, *args], text=True, capture_output=True)
@@ -202,7 +221,7 @@ def moved_on(row):
     return None
 
 
-def move_question(row, parent, text, why, needs):
+def move_question(row, parent, text, needs):
     """Write the driver's open question where the next reader looks. Where it
     went, in words, or None when it could not be written."""
     if not needs:
@@ -210,24 +229,22 @@ def move_question(row, parent, text, why, needs):
     if re.search(r"\bquestion_from=%s\b" % row["id"], text):
         return "question already moved"
     note = "question_from=%s" % row["id"]
-    if why == "relayed":
-        done = work_item("log", parent, note, "note=its driver ended asking: " + needs)
-        return "question to its batch card" if done is not None else None
     r = subprocess.run([CARD_ID, "new"], text=True, capture_output=True)
     card = r.stdout.strip()
     if r.returncode or not card:
         sys.stderr.write("reap-idle-sessions: card-id new: %s\n" % r.stderr.strip())
         return None
-    brief = ("Check whether this question still stands: a driver ended on it and its batch is done. "
+    brief = ("Check whether this question still stands: a driver ended on it and its batch went on without it. "
              "Settled by a PR, a card or later work: close this card with that link. Still open: put it "
              "to the user on a card of its own.\n\nThe question, in the driver's words: %s\n\n"
              "Batch card: %s\nThe conversation: claude --resume %s\nModel: sonnet · Effort: low"
-             % (needs, ITEM_URL % parent, row.get("sessionId") or row["id"]))
+             % (needs, item_url(parent), row.get("sessionId") or row["id"]))
     if work_item("create", "--id", card, "--model", "sonnet", "--effort", "low", "--brief", brief,
                  "Is a finished driver's last question still open? (%s)" % row["id"]) is None:
         return None
-    if work_item("log", card, "status=ready") is None or work_item("log", parent, note, "question_card=" + card) is None:
+    if work_item("log", parent, note, "question_card=" + card) is None:
         return None
+    work_item("log", card, "status=ready")  # a failure is said, and leaves the card open, still listed
     return "question to card " + card
 
 
@@ -240,7 +257,7 @@ def retire(row, moved, dry):
     if dry:
         print("would retire %s; %s)" % (what, "asks: " + needs if needs else "no question"))
         return True
-    where = move_question(row, parent, text, why, needs)
+    where = move_question(row, parent, text, needs)
     if where is None:
         return False
     verb = "stop" if row.get("pid") else "rm"
@@ -260,10 +277,11 @@ def pick_blocked(rows, after_s, done_after_s, now, me):
     for row in rows:
         if row.get("kind") != "background" or row.get("state") != "blocked" or not row.get("id"):
             continue
-        active = last_active(row.get("sessionId") or "")
-        idle = None if active is None else now - active
+        job = job_file(row)
+        since = blocked_since(row, job)
+        idle = None if since is None else now - since
         moved = None
-        if idle is not None and idle >= after_s and row.get("sessionId") != me and not busy(row, job_file(row)):
+        if idle is not None and idle >= after_s and row.get("sessionId") != me and not busy(row, job):
             moved = moved_on(row)
         if moved and (moved[2] == "relayed" or idle >= done_after_s):
             out.append((row, moved))

@@ -182,14 +182,25 @@ class ReapTest(unittest.TestCase):
     RELAYED = ("driver_session=bbbb0001-0000-0000-0000-000000000000", "driver_session=cccc0001-0000-0000-0000-000000000000")
     ME = "deadbeef-0000-0000-0000-000000000000"
 
-    def test_a_relayed_blocked_driver_leaves_its_question_on_the_batch_card(self):
+    def test_a_relayed_blocked_drivers_question_goes_on_a_card(self):
         self.batch(*self.RELAYED)
         self.fake([self.driver()])
         r = self.run_tool(me=self.ME)
         self.assertEqual((r.returncode, self.calls()), (0, ["stop bbbb0001"]), r.stderr)
         self.assertIn("question_from=bbbb0001", self.parent_text())
-        self.assertIn("merge x/y#1?", self.parent_text())
-        self.assertEqual(self.new_cards(), [])
+        self.assertIn("merge x/y#1?", self.new_cards()[0])
+
+    def test_one_whose_transcript_is_gone_is_judged_by_its_job_file(self):
+        self.batch(*self.RELAYED)
+        rows = [self.driver(), self.driver(id="cccc0009")]
+        rows[1]["name"] = rows[0]["name"]
+        for p in self.projects.rglob("*.jsonl"):
+            p.unlink()
+        job = self.tmp / "jobs" / "bbbb0001" / "state.json"
+        job.write_text(json.dumps({"needs": "", "updatedAt": "2026-11-06T18:33:11.487Z"}))
+        self.fake(rows)
+        r = self.run_tool(me=self.ME)
+        self.assertEqual((r.returncode, self.calls()), (0, ["stop bbbb0001"]), r.stderr)
 
     def test_one_whose_process_is_gone_is_removed_not_stopped(self):
         self.batch(*self.RELAYED)
