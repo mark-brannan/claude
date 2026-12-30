@@ -6,7 +6,7 @@ task CompactWSL, which shuts WSL down and compacts its disk file, so space
 freed in here goes back to C:. The shutdown ends this wait too: one start,
 one compaction. Install the task once with windows/compact-wsl.ps1 -Register.
 
-Nobody is working when, for --quiet-minutes in a row (default 10):
+Nobody is working when, for --quiet-minutes in a row (default 60):
   - no live session in ~/.claude/sessions is anything but `idle` (busy,
     waiting on a dialog, in a shell, or without a status all count as running);
   - no grind-watch process is alive (a batch or its driver).
@@ -16,8 +16,9 @@ build or an editor in a plain terminal is cut off, and so is a job that
 starts in the seconds before the shutdown.
 
 --check prints what is running now and exits 0 when idle, 1 when not.
-Exits 3 when the disk file holds under --min-gb (default 20) of free space
-(checked at the start and again before the shutdown),
+Exits 3 when the disk file holds under --min-gb (default 100) of free space
+(checked at the start and again before the shutdown; about 55 GB of it stayed
+behind after a compaction, so the gain is smaller),
 4 when --max-hours (default 48) pass first, 2 when the task is missing.
 """
 import argparse
@@ -87,7 +88,7 @@ def worth_it(min_gb):
         print(f"not one disk file matches {DISKS}; skipping the --min-gb check", file=sys.stderr)
         return True
     if slack < min_gb:
-        print(f"only {slack:.0f} GB to gain; not worth a shutdown")
+        print(f"only {slack:.0f} GB free in the disk file; not worth a shutdown")
         return False
     return True
 
@@ -102,8 +103,8 @@ def task(*args):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--quiet-minutes", type=float, default=10)
-    ap.add_argument("--min-gb", type=float, default=20)
+    ap.add_argument("--quiet-minutes", type=float, default=60)
+    ap.add_argument("--min-gb", type=float, default=100)
     ap.add_argument("--max-hours", type=float, default=48)
     ap.add_argument("--check", action="store_true")
     args = ap.parse_args()

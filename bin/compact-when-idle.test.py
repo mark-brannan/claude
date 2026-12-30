@@ -77,7 +77,7 @@ with tempfile.TemporaryDirectory() as S:
     check(r.returncode == 3 and not ran(), "little to gain", r)
     big = os.path.join(S, "big"); st = os.statvfs("/")
     with open(big, "w") as f:
-        f.truncate((st.f_blocks - st.f_bfree) * st.f_frsize + 60 * 2**30)
+        f.truncate((st.f_blocks - st.f_bfree) * st.f_frsize + 160 * 2**30)
     with open(fake, "w") as f:  # the gain is gone by the time it is idle
         f.write(f'#!/bin/sh\necho "$1" >> {calls}\n[ "$1" = /Query ] && : > {big}\nexit 0\n')
     r = run("--quiet-minutes", "0", COMPACT_DISKS=big)
