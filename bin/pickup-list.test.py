@@ -241,6 +241,18 @@ class Handoff(unittest.TestCase):
         item = self.handoff(A)
         self.assertIn(TEXT, self.pl(B, "show", item).stdout)
 
+    def test_a_brief_that_lists_other_card_ids_is_taken_by_its_own_id(self):
+        other = self.make(A, "ready")
+        item = self.make(A, "ready", brief="Drive these, by item number and card id:\n"
+                                           "- 8 · %s · waits on nothing, id: %s\nplan: https://example.invalid/plan" % (other, other))
+        listed = self.pl(B, "--all").stdout.split()
+        self.assertEqual((listed.count(item), listed.count(other)), (1, 1), "each is listed under its own id")
+        r = self.pl(B, "take", item)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.fold(item)["status"], self.fold(other)["status"]), ("claimed", "ready"))
+        card = self.run_as(B, sys.executable, str(HERE.parent / "lib/state.py"), "board_card", other).stdout
+        self.assertEqual(len(card.splitlines()), 1, "the driver card that names the id is not a hit")
+
 
 if __name__ == "__main__":
     unittest.main()

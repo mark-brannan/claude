@@ -147,15 +147,11 @@ class Fires(Base):
             ("gh-agent pr comment", "gh-agent pr comment 12 --body ok"),
             ("gh-agent api graphql", "~/.claude/bin/gh-agent api graphql -f query='mutation{x}'"),
             ("gh-resolve-thread", "gh-resolve-thread PRRT_abc"),
-            ("mergify stack push", "mergify stack push"),
-            ("mergify stack checkout", "mergify stack checkout NAME"),
-            ("mergify stack sync", "mergify stack sync"),
             ("mergify queue add", "mergify queue add"),
             ("mergify merge", "mergify merge 12"),
             ("git push", "git push origin HEAD"),
             ("git push -u after &&", "git fetch origin && git push -u origin HEAD"),
             ("yadm push", "yadm push"),
-            ("mergify after &&", "git push && mergify stack push"),
             ("mergify after pipe", "echo x | mergify queue add"),
             ("gh pr inside sh -c", "sh -c 'gh pr close 5 -R o/r'"),
             ("real call beside prose", "cat <<EOF\ngh pr view 9 -R x/y\nEOF\ngh pr comment 7 -R o/r --body ok"),
@@ -257,7 +253,6 @@ class Records(Base):
             ("gh pr checkout", "gh pr checkout 25"),
             ("gh api pulls", "gh api repos/o/r/pulls/25/comments"),
             ("gh-resolve-thread", "gh-resolve-thread PRRT_abc"),
-            ("mergify stack push", "mergify stack push"),
             ("git push", "git push -u origin HEAD"),
         ]
         for i, (desc, cmd) in enumerate(cases):
@@ -334,7 +329,7 @@ class Records(Base):
         self.run_hook(bash("sp", 'git -C "$wt" push', cwd=str(parent), **sub))
         self.assertEqual(self.record("sp", "b1"), [])
         self.run_hook(bash("sp", f"git -C {own} push", cwd=str(parent), **sub))
-        self.run_hook(bash("sp", "mergify stack push", cwd=str(parent), **sub))
+        self.run_hook(bash("sp", "git push", cwd=str(parent), **sub))
         self.assertEqual(self.record("sp", "b1"), [f"cwd\t{own}", f"cwd\t{parent}"])
         self.assertEqual(self.record("sp"), [])  # and nothing lands on the parent
 

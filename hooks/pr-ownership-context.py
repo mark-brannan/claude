@@ -16,9 +16,8 @@ Also, on every matching Bash call, records the checkout the agent works in
 
 Matches a PR-shaped call:
   - Bash: `gh pr ...`, or `gh api ...` naming pulls / graphql / reviewThreads; `gh-agent` the same
-  - Bash: `mergify stack push/checkout/sync`, `mergify queue ...`, or
-    `mergify merge ...` -- the mergify CLI plugin creates and merges PRs
-    without ever calling gh.
+  - Bash: `mergify queue ...` or `mergify merge ...` -- the mergify CLI
+    plugin creates and merges PRs without ever calling gh.
   - Bash: `git push` or `yadm push`, global options such as `-C <dir>`
     allowed before `push` -- a session that only pushes a PR branch never
     reads a source file, so code.md never loaded for it.
@@ -80,11 +79,10 @@ GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--supe
 BASH_MATCH = re.compile(
     rf"(^|{NOT_WORD}|/)gh(-agent)?{SP}+(pr({SP}|$)|api{SP}.*(pulls|graphql|reviewThreads))"
     rf"|(^|{NOT_WORD})gh-resolve-thread({SP}|$)"
-    rf"|(^|[;&|(`]){SP}*mergify{SP}+(stack{SP}+(push|checkout|sync)({SP}|$)|(queue|merge)({SP}|$))"
+    rf"|(^|[;&|(`]){SP}*mergify{SP}+(queue|merge)({SP}|$)"
     rf"|(^|[;&|(`]){SP}*(git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push({SP}|$)", re.M)
 # A call that pushes a branch: what a sub-agent sharing its parent's checkout still owns.
-PUSH = re.compile(rf"(^|[;&|(`]){SP}*((git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push|mergify{SP}+stack{SP}+(push|sync))"
-                  rf"({SP}|$)", re.M)
+PUSH = re.compile(rf"(^|[;&|(`]){SP}*(git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push({SP}|$)", re.M)
 # What a matching call may do and still be only a read.
 PR_READ = re.compile(
     rf"gh(-agent)?{SP}+pr({SP}+(-R|--repo)[ =]\S+)*{SP}+(view|list|diff|checks|status|([\w-]+{SP}+)?--help)(?={SP}|$)"
