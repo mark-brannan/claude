@@ -1913,3 +1913,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t050956z
 - andon status exits 1 on no cord or any non-zero cord status, as pull does on no cord Undo: revert the PR ([#832](https://github.com/mark-brannan/claude/pull/832))
+
+### 20261230t052455z
+- Host pointer goes in the SessionStart brief, not the standing orders; table lives at state/global/reference/fleet-hosts.md Undo: revert the PR ([#835](https://github.com/mark-brannan/claude/pull/835))
