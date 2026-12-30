@@ -274,6 +274,16 @@ class Test(unittest.TestCase):
         self.assertNotIn("churn", out, "the rerun passed, so the earlier failure no longer blocks")
         self.assertIn("check failing: lint", out, "a later failure still blocks")
 
+    def test_a_failed_gate_carries_the_cause_its_passing_neighbour_names(self):
+        def run(name, done):
+            return {"name": name, "status": "COMPLETED", "conclusion": done}
+        for told, want in (("SUCCESS", "check failing: ci-gate / gate (failure), not green: tests (a.test.py: test_sum); fix:"),
+                           ("FAILURE", "check failing: ci-gate / gate (failure); fix:")):  # it has its own line then
+            v = view(checks=[run("ci-gate / gate", "FAILURE"), run("ci-gate / not green: tests (a.test.py: test_sum)", told)])
+            code, out = self.run_tool(v, page(commit("a")))
+            self.assertEqual(code, 1)
+            self.assertIn(want, out)
+
     LEFT = "ci-gate / not green: lint"
 
     def leftover(self, summary, failed=(LEFT, "ci-gate / gate"), more=(), full=False):

@@ -222,6 +222,15 @@ def job_named(r, job):
     return name == job or name.endswith(f"/ {job}")
 
 
+def gate_cause(name, checks):
+    """What a failed `<caller> / gate` found: the shared ci-gate says it in the name of a passing check beside it."""
+    caller, _, job = name.rpartition(" / ")
+    told = f"{caller} / not green: "
+    causes = [r["name"][len(told):] for r in checks if job == "gate" and (r.get("name") or "").startswith(told)
+              and r.get("conclusion") == "SUCCESS"]
+    return f", not green: {oneline(causes[-1], 200)}" if causes else ""
+
+
 def fixers(t, head):
     """True when the thread is the fixer's to answer: claude[bot]'s [easy] finding on this head, unanswered."""
     comments = t["comments"]
@@ -527,7 +536,8 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
         if is_pending(r):
             out.append(f"check pending: {name}; fix: wait for it, or read why it hangs")
         elif done in FAILED:
-            out.append(f"check failing: {name} ({done.lower()}); fix: read its log and repair the cause")
+            out.append(f"check failing: {name} ({done.lower()}){gate_cause(name, checks)}; "
+                       "fix: read its log and repair the cause")
     if not any(is_pending(r) or (r.get("conclusion") or r.get("state")) in FAILED for r in checks):
         out += leftovers(owner, repo, pr["headRefOid"], checks)
     if state == "UNKNOWN" or pr["mergeable"] == "UNKNOWN":
