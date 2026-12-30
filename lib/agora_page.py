@@ -121,8 +121,10 @@ class Marks:
                 raise Refused("the card changed since you opened it; close it and open it again")
             if outcome != "undo" and not card["open"]:
                 raise Refused(f"this card is not waiting on you: {card['why_not']}")
-            done = getattr(self, outcome)(card, words)
-            self.save(f"state/global/items/{item_id}.md")
+            try:
+                done = getattr(self, outcome)(card, words)
+            finally:  # a refused mark may have written part of itself; the push carries it
+                self.save(f"state/global/items/{item_id}.md")
             now = self.card(item_id)["seen"]
             undo = done.pop("can_undo", outcome != "undo")
         return {"link": "", **done, "undo": now if undo else "", "at": now.split()[0]}
@@ -152,6 +154,7 @@ class Marks:
     def answer(self, card, how, text, todo):
         """Record an answer, then retire the card or, with todo, hand it on."""
         self.item("claim", card["id"])
+        link = ""
         try:
             link = self.note(card, f'the user {how} on the board page: "{text}"')
             if todo:
@@ -160,7 +163,12 @@ class Marks:
             else:
                 self.item("log", card["id"], "status=done", f"evidence={link}", f"the user {how} on the board page")
         except (Refused, OSError) as e:
-            self.run("work-item", "release", card["id"])
+            try:
+                if link:  # the log has the answer and the card has not
+                    self.note(card, "not recorded on the card; the answer above does not stand")
+                self.run("work-item", "release", card["id"])
+            except (Refused, OSError):
+                pass  # the first failure is the one to say; a claim left behind lapses
             raise Refused(f"the card is still open: {e}") from e
         return {"said": "Recorded. An agent acts on it next." if todo else "Recorded. The card is done.", "link": link}
 
@@ -178,7 +186,6 @@ class Marks:
         r = self.run("confer-start", "--cwd", state.state_repo() or str(Path.home()), "--wait", "20",
                      "--title", card["title"][:60], card["id"])
         if "confer started:" not in r.stdout:
-            self.save(f"state/global/items/{card['id']}.md")  # the user's opening words are on the card
             raise Refused(f"no session started, and the card stays with you: {one_line(r.stderr)[-300:]}")
         link = re.search(r"https://claude\.ai/code/\S+", r.stdout)
         said = "A confer session has started." + ("" if link else " Find it in Claude Desktop's session list.")

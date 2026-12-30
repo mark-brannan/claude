@@ -169,6 +169,25 @@ class Refusals(Scene):
         with self.assertRaises(ap.Refused):
             self.do(i, "default")
         self.assertEqual((self.fact(i)["status"], self.fact(i)["owner"]), ("ready", "human-ruling"))
+        self.assertIn(f"state/global/items/{i}.md", self.marks.paths)  # what it did write is pushed
+
+
+    def test_an_answer_the_card_did_not_take_is_withdrawn_from_the_log(self):
+        real = self.marks.item
+
+        def item(*args):
+            if "status=done" in args or "status=ready" in args:
+                raise ap.Refused("disk full")
+            return real(*args)
+        for brief in (PRIVATE, PUBLIC):
+            with self.subTest(brief=brief):
+                i = self.new(brief)
+                self.marks.item = item
+                with self.assertRaisesRegex(ap.Refused, "disk full"):
+                    self.do(i, "default")
+                self.marks.item = real
+                self.assertIn("does not stand", self.log().splitlines()[-1])
+                self.assertTrue(self.marks.card(i)["open"])
 
 
 class DeferConferUndo(Scene):
