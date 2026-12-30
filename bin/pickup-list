@@ -195,10 +195,11 @@ while [ $# -gt 0 ]; do
 done
 
 # --- PRs a fixer gave up on, first and always ---------------------------------
-# A `fixup-hard` PR has had its cheap attempt spent and a human is otherwise
-# its next reader, which outranks any item. One search, in pr-label-audit's
-# shape and under its owner setting so the two cannot drift; review bots post
-# after the fixer's handover comment, so the last human comment is shown.
+# A PR whose head carries a red `fixup-hard` commit status (`prt fixup-hard`)
+# has had its cheap attempt spent and a human is otherwise its next reader,
+# which outranks any item. One search, under pr-label-audit's owner setting:
+# search cannot name a status, so it asks for the failing PRs and keeps the
+# ones with this one. The status's own line says why the fixer gave up.
 # Cached an hour. --brief is the SessionStart path and its five seconds are
 # already spent: it renders the cache and a detached --_refresh, which does
 # only the search, refills it for the next brief. Printing nothing is always
@@ -206,10 +207,13 @@ done
 run_t() { if command -v timeout >/dev/null 2>&1; then timeout 5 "$@"; else "$@"; fi; }
 hard_cache=${XDG_CACHE_HOME:-$HOME/.cache}/pickup-list/fixup-hard; mkdir -p "${hard_cache%/*}" 2>/dev/null
 fetch_hard() { run_t gh api graphql \
-    -f q="is:pr is:open archived:false user:${PR_LABEL_AUDIT_OWNER:-mark-brannan} label:fixup-hard" \
-    -f query='query($q:String!){search(query:$q,type:ISSUE,first:20){nodes{... on PullRequest{
-      number url title repository{nameWithOwner} comments(last:10){nodes{author{__typename} body}}}}}}' \
-    --jq '.data.search.nodes[] | "  - \(.repository.nameWithOwner)#\(.number) [hard] \(.title)\n    \(.url)\n    \(([.comments.nodes[] | select(.author.__typename != "Bot")] | last | .body // "no comment from the fixer") | split("\n")[0])"' \
+    -f q="is:pr is:open archived:false user:${PR_LABEL_AUDIT_OWNER:-mark-brannan} status:failure" \
+    -f query='query($q:String!){search(query:$q,type:ISSUE,first:100){nodes{... on PullRequest{
+      number url title repository{nameWithOwner}
+      commits(last:1){nodes{commit{status{context(name:"fixup-hard"){state description}}}}}}}}}' \
+    --jq '.data.search.nodes[] | .commits.nodes[0].commit.status.context as $hard
+      | select($hard.state == "FAILURE" or $hard.state == "ERROR")
+      | "  - \(.repository.nameWithOwner)#\(.number) [hard] \(.title)\n    \(.url)\n    \($hard.description // "no reason given")"' \
     > "$hard_cache.tmp.$$" 2>/dev/null && mv -f "$hard_cache.tmp.$$" "$hard_cache" || rm -f "$hard_cache.tmp.$$"; }
 [ "$refresh" = 1 ] && { fetch_hard; exit 0; }
 if [ -z "$(find "$hard_cache" -mmin -60 2>/dev/null)" ] && command -v gh >/dev/null 2>&1; then
