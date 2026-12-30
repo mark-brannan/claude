@@ -298,6 +298,16 @@ def prune_metadata(repo, label, args, tally, say):
             git(repo, "worktree", "unlock", p)
 
 
+def say_archived(repo, label, say):
+    """How many archive refs the repo holds and the age of the oldest commit
+    among them, so what was set aside is not forgotten."""
+    dates = [int(d) for d in git(repo, "for-each-ref", "--format=%(committerdate:unix)",
+                                 "refs/archive/worktrees/").stdout.split()]
+    if dates:
+        days = (datetime.datetime.now().timestamp() - min(dates)) / 86400
+        say(f"{label}: {len(dates)} archived ref(s) under refs/archive/worktrees/, oldest commit {days:.0f}d")
+
+
 def prune_repo(repo, args, cwds, me, tally, say):
     label = os.path.relpath(repo, HOME)
     fresh = True
@@ -343,7 +353,9 @@ def prune_repo(repo, args, cwds, me, tally, say):
             n = len(st.stdout.splitlines())
             keep(f"dirty ({n} path(s))"); tally["dirty"].append(f"{label}: {name}"); continue
         why = landed.reason(sha, branch)
+        saved = False
         if not why and args.archive_days and touched < stale:
+            saved = True
             ref = archive(repo, path, sha) if args.delete else "refs/archive/worktrees/"
             if not ref:
                 say(f"{label}: keep {name} -- could not save {sha[:12]} under refs/archive/worktrees/", err=True)
@@ -372,10 +384,12 @@ def prune_repo(repo, args, cwds, me, tally, say):
                 tally["errors"] += 1; continue
         say(f"{label}: {'removed' if args.delete else 'would remove'} {name} ({why})  undo: {undo}")
         tally["removed"] += 1
+        tally["archived"] += saved
+    say_archived(repo, label, say)
 
 
 def new_tally():
-    return {"removed": 0, "kept": 0, "metadata": 0, "errors": 0, "dirty": [], "unlanded": []}
+    return {"removed": 0, "archived": 0, "kept": 0, "metadata": 0, "errors": 0, "dirty": [], "unlanded": []}
 
 
 def sweep(repo, args, cwds, me):
@@ -471,7 +485,7 @@ def main():
         prune_plugins(args)
 
     verb = "removed" if args.delete else "would remove"
-    print(f"{verb} {tally['removed']} worktree(s), kept {tally['kept']} "
+    print(f"{verb} {tally['removed']} worktree(s) ({tally['archived']} archived first), kept {tally['kept']} "
           f"({len(tally['dirty'])} dirty, {len(tally['unlanded'])} unlanded), "
           f"{tally['metadata']} stale metadata, across {len(repos)} repo(s)")
     if not args.delete and tally["removed"]:
