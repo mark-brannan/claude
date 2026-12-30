@@ -32,8 +32,7 @@ class ReplyWordingTest(unittest.TestCase):
         (repo / ".git").mkdir(parents=True)
         self.state = repo / "state/global"
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE")}
-        self.env.update(HOME=t.name, CLAUDE_STATE_REPO=str(repo), CLAUDE_CODE_ENTRYPOINT="claude-desktop",
-                        CLAUDE_CODE_SESSION_ATTENDED="1")
+        self.env.update(HOME=t.name, CLAUDE_STATE_REPO=str(repo), CLAUDE_CODE_SESSION_ATTENDED="1")
         self.hook = ROOT / "hooks/reply-wording.py"
         self.vale(0)
 
@@ -102,7 +101,7 @@ class ReplyWordingTest(unittest.TestCase):
         self.assertIn("words or fewer", self.stop(LONG))
 
     def test_sessions_nobody_reads_are_left_alone(self):
-        for env, ev in (({"CLAUDE_CODE_ENTRYPOINT": "sdk-cli"}, {}), ({"CLAUDE_CODE_SESSION_ATTENDED": "0"}, {}),
+        for env, ev in (({"CLAUDE_CODE_SESSION_ATTENDED": "0"}, {}), ({"CLAUDE_CODE_SESSION_ATTENDED": ""}, {}),
                         ({}, {"agent_id": "a1"})):
             with self.subTest(env=env, ev=ev):
                 self.assertEqual(self.stop(LONG, env=env, **ev), "")

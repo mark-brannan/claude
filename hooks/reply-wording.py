@@ -32,10 +32,10 @@ REASON = (
 )
 
 
-def unattended():
-    """No person reads this session's chat: claude -p, the SDK, a background session."""
-    env = os.environ
-    return env.get("CLAUDE_CODE_ENTRYPOINT", "").startswith("sdk-") or env.get("CLAUDE_CODE_SESSION_ATTENDED") == "0"
+def attended():
+    """Does a person read this session's chat? Not claude -p, a background
+    session or a CI job: those have 0 or nothing here, as bin/worklist reads it."""
+    return os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") == "1"
 
 
 def stamp_of(path, sid):
@@ -62,7 +62,7 @@ def main():
     text, sid = ev.get("last_assistant_message"), ev.get("session_id")
     if not isinstance(text, str) or not text.strip() or not isinstance(sid, str) or not sid:
         return
-    if ev.get("agent_id") or unattended():
+    if ev.get("agent_id") or not attended():
         return
     import config  # lib/, on sys.path once lib_state is imported
     import wording
