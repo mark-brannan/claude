@@ -23,6 +23,8 @@
 #   3. The snapshot: right after its pause, each cord's `<cord> status` line,
 #      with the mark and the pause results, goes to a file under
 #      ~/.local/state/andon/snapshots/, printed instead when it can't be written.
+#      `<cord> status` exits 0 when it could read its thing, whatever state that
+#      is in; any other exit counts as a failed cord.
 #   4. The hard stop: every cord run as `<cord> stop`, which stops its thing for
 #      real (a printer's emergency stop, its watcher killed); exit 0 means it
 #      confirmed. `--hard` does it; a pull at a terminal asks, y/N; a pull
