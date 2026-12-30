@@ -491,8 +491,9 @@ carries its undo. `prune-wip-refs --help` has the rules.
 
 A daily scheduled job (dotfiles' `~/.config/jobs`, installed by
 `~/.local/bin/cron-jobs install`) removes every clean worktree whose commits are
-on a remote, across all repos under `$HOME`, and drops plugin entries for
-directories that are gone.
+on a remote, or on none for three days (its HEAD is saved under
+`refs/archive/worktrees/` first), across all repos under `$HOME`, and drops
+plugin entries for directories that are gone.
 
 By hand: `prune-worktrees` previews, `prune-worktrees --delete` acts; each
 removal line carries its undo.
