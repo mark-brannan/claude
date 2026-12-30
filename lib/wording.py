@@ -22,6 +22,17 @@ session as the other metrics are, a text with no match included:
 checked nothing has no matches and an `error`: "vale is not installed". It
 prints nothing; the error is traced once a session (lib/hooktrace.py), where
 self-check and needs-a-hand show it.
+
+A chat reply's row keeps no text of the reply: `matches`, `words` (split_text's
+first count) and `ref`, the transcript on the machine that wrote it. The reply
+is the last assistant text there whose time, cut to the second, is not after
+`ts`. `sent_back` says hooks/reply-wording.py asked for a rewrite, and `again`
+that this Stop followed a block, so the row after a `sent_back` one is its
+rewrite:
+
+  {"ts":"2026-12-29T07:00:00Z","session_id":"...","kind":"reply",
+   "ref":"/home/me/.claude/projects/p/s.jsonl","words":412,"again":false,
+   "curia":false,"sent_back":true,"matches":[...]}
 """
 import json
 import os
@@ -32,6 +43,7 @@ import tempfile
 
 import config
 import hooktrace
+import redaction
 import state
 import when
 
@@ -139,6 +151,26 @@ def report(matches):
             + f': {on[m["rule"]]["why"]}; {on[m["rule"]]["rewrite"]}' for m in matches]
 
 
+def words(text):
+    return len(re.findall(r"[A-Za-z0-9][\w'’./#:-]*", text))
+
+
+def split_text(text):
+    """Return (prose_words, table_words, code_words); a bullet is prose."""
+    prose, table, code = [], [], []
+    inblock = False
+    for line in text.splitlines():
+        if line.strip().startswith("```"):
+            inblock = not inblock
+        elif inblock:
+            code.append(line)
+        elif line.lstrip().startswith("|"):
+            table.append(line)
+        else:
+            prose.append(line)
+    return words("\n".join(prose)), words("\n".join(table)), words("\n".join(code))
+
+
 def pr_body(body):
     """What a script can see missing from a PR body (rules/code.md, PR
     ownership), as [{rule, text}]. No Vale: these read the body's shape."""
@@ -177,10 +209,34 @@ def check_and_log(state_dir, sid, kind, ref, before, after):
     Vale missing or failing is an `error` in the row and no matches."""
     row = {"ts": when.stamp(), "session_id": sid, "kind": kind, "ref": ref,
            "before": before, "after": after, "matches": []}
-    try:
-        row["matches"] = check(after)
-    except Exception as e:  # noqa: BLE001 -- any failure is a row, never the caller's
-        row["error"] = str(e) if isinstance(e, Unchecked) else f"{type(e).__name__}: {e}"
-        hooktrace.trace("wording", "check", e, session_id=sid, once=True, state_dir=str(state_dir))
+    check_into(row, state_dir, after)
     state.append_row(os.path.join(str(state_dir), "metrics", "wording"), sid, row)
     return row["matches"]
+
+
+def check_into(row, state_dir, text):
+    """Put check()'s matches in row, or its failure as `error`, traced."""
+    try:
+        row["matches"] = check(text)
+    except Exception as e:  # noqa: BLE001 -- any failure is a row, never the caller's
+        row["error"] = str(e) if isinstance(e, Unchecked) else f"{type(e).__name__}: {e}"
+        hooktrace.trace("wording", "check", e, session_id=row["session_id"], once=True, state_dir=str(state_dir))
+
+
+def reply_and_log(state_dir, sid, transcript, text, again=False, curia=False):
+    """Check a chat reply and write its row, which holds none of its text but
+    the matches, secret-shaped values taken out. Returns the row when the reply
+    is to be written again, else None: never on `again`, and in a curia sitting
+    never for its length."""
+    row = {"ts": when.stamp(), "session_id": sid, "kind": "reply", "ref": transcript,
+           "words": split_text(text)[0], "again": again, "curia": curia, "sent_back": False, "matches": []}
+    try:
+        safe = redaction.redact(text)
+    except redaction.Unavailable:
+        safe = None
+    check_into(row, state_dir, text if safe is None else safe)
+    long = row["words"] > config.get("wording.reply_over_words") and not curia
+    row["sent_back"] = not again and (long or len(row["matches"]) >= config.get("wording.reply_matches"))
+    kept = row if safe is not None else {**row, "matches": [{"rule": m["rule"]} for m in row["matches"]]}
+    state.append_row(os.path.join(str(state_dir), "metrics", "wording"), sid, kept)
+    return row if row["sent_back"] else None
