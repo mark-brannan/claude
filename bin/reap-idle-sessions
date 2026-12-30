@@ -49,7 +49,8 @@
 # run moves it once. A driver whose process still has work in flight is left.
 # `claude stop` ends one with a live process; one whose process has already
 # gone is taken off the list with `claude rm`, since stop works on live ones
-# only. Both keep the conversation; rm refuses when a worktree has unsaved work.
+# only. Both keep the conversation, but rm also deletes the session's worktree,
+# and the notes git ignores with it: one whose worktree is still there is left.
 #
 #   stopped 7648a28b, Driver 17973380448561ba58: portolani 2026-12-15 relay 1 (done, 312 MB)
 #   retired d5dd64a7, Driver 179396527389d2522f (batch done; question to card 179862908279dcb0441a2b)
@@ -204,6 +205,14 @@ def logged_drivers(text):
     return out
 
 
+def keeps_worktree(row, job):
+    """Whether taking the session off the list could delete a worktree: its
+    process has gone, so it goes by `claude rm`, and its worktree is on disk."""
+    cwd = str(job.get("cwd") or row.get("cwd") or "")
+    paths = [str(job.get("worktreePath") or ""), cwd if "/worktrees/" in cwd else ""]
+    return not row.get("pid") and any(p and os.path.isdir(p) for p in paths)
+
+
 def moved_on(row):
     """(batch card id, its text, "relayed" or "batch done") for a driver whose
     batch has gone on without it, else None. Relayed is read from the card's
@@ -281,7 +290,8 @@ def pick_blocked(rows, after_s, done_after_s, now, me):
         since = blocked_since(row, job)
         idle = None if since is None else now - since
         moved = None
-        if idle is not None and idle >= after_s and row.get("sessionId") != me and not busy(row, job):
+        if idle is not None and idle >= after_s and row.get("sessionId") != me \
+                and not busy(row, job) and not keeps_worktree(row, job):
             moved = moved_on(row)
         if moved and (moved[2] == "relayed" or idle >= done_after_s):
             out.append((row, moved))

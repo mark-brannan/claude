@@ -208,6 +208,15 @@ class ReapTest(unittest.TestCase):
         r = self.run_tool(me=self.ME)
         self.assertEqual((r.returncode, self.calls()), (0, ["rm bbbb0001"]), r.stderr)
 
+    def test_one_whose_worktree_is_still_there_is_left(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver(pid=None)])
+        job = self.tmp / "jobs" / "bbbb0001" / "state.json"
+        for path, calls in ((self.tmp, []), (self.tmp / "gone", ["rm bbbb0001"])):
+            job.write_text(json.dumps({"needs": "", "worktreePath": str(path)}))
+            r = self.run_tool(me=self.ME)
+            self.assertEqual((r.returncode, self.calls()), (0, calls), r.stderr)
+
     def test_a_done_batch_puts_the_question_on_a_new_card_once(self):
         self.batch(self.RELAYED[0], "status=done evidence=https://example.com")
         self.fake([self.driver(idle=1500)], stop_rc=3)
