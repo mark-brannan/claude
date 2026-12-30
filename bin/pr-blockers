@@ -401,7 +401,9 @@ def every_failure(owner, repo, sha):
     try:
         reply = json.loads(gh("api", "graphql", "-f", f"query={LEFTOVERS}", "-f", f"o={owner}", "-f", f"r={repo}",
                               "-f", f"oid={sha}"))["data"]["repository"]
-        suites = (reply["object"] or {})["checkSuites"]
+        if not reply["object"]:  # the head moved between reads; the next tick reads the new one
+            return [], ""
+        suites = reply["object"]["checkSuites"]
         if suites["pageInfo"]["hasNextPage"] or any(s["failed"]["pageInfo"]["hasNextPage"] for s in suites["nodes"]):
             raise NoGraphQL()  # a full connection may hide the leftover; the REST route pages everything
         return ([r["name"] for s in suites["nodes"] for r in s["failed"]["nodes"]],
