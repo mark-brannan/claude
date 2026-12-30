@@ -576,6 +576,12 @@ contents listing per repo plus one fetch per workflow file whose blob sha is not
 in `metrics/dashboard/workflow-verdicts.json`; warm, one call per repo. Exit
 status is unchanged.
 
+`--github` also reads the CI fixer's review-thread replies, with
+`bin/fixer-audit`'s code, into table `fixer_threads`: the "CI fixer" section on
+the Work landed tab. Only repos whose pull requests changed since the last run
+are read. A new database fills over about three runs, and until then the page
+names the repos still unread.
+
 A scheduled job in dotfiles' `~/.config/jobs` rebuilds both every four hours,
 and it is the only scheduled harvest of the CI artifacts before they expire.
 `~/.local/bin/cron-jobs install` puts it on a machine.
