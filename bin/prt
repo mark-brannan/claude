@@ -997,7 +997,7 @@ def facts(repo, pr):
                     != len(conn["nodes"])]}
     # The review score: how much a reviewer's eyes are worth here. Conflict
     # and red CI are not in it; they put the PR in the fixer-first band.
-    f["fix_first"] = f["conflicting"] or ci == "red"
+    f["fix_first"] = f["conflicting"] or (ci == "red" and not hard)
     f["score"] = (min(3, f["lines"] // 150) + (f["files"] > 5)
                   + 3 * any(n in GOVERNING for n in desk)
                   + 2 * bool(f["safety"])
@@ -1722,7 +1722,7 @@ def estimate(f, means, factor):
     scale = factor if f["model"] == "opus" else 1.0
     if n >= 3:
         return round(mean, 2)  # a mean of this model's own spends needs no price factor
-    fix = f["conflicting"] or f["ci"] == "red" or f["bot_threads"] > 0
+    fix = f["conflicting"] or (f["ci"] == "red" and not f["hard"]) or f["bot_threads"] > 0
     return round((REVIEW_USD + (FIX_USD if fix else 0)) * scale, 2)
 
 
