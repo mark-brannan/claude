@@ -154,21 +154,22 @@ class Marks:
     def answer(self, card, how, text, todo):
         """Record an answer, then retire the card or, with todo, hand it on."""
         self.item("claim", card["id"])
-        link = ""
+        noted = False
         try:
             link = self.note(card, f'the user {how} on the board page: "{text}"')
+            noted = True
             if todo:
                 self.item("log", card["id"], f"evidence={link}", f'the user {how} on the board page: "{text}"')
                 self.item("log", card["id"], "status=ready", "owner=agent", f"answered: {todo}")
             else:
                 self.item("log", card["id"], "status=done", f"evidence={link}", f"the user {how} on the board page")
         except (Refused, OSError) as e:
-            try:
-                if link:  # the log has the answer and the card has not
+            if noted:
+                try:
                     self.note(card, "not recorded on the card; the answer above does not stand")
-                self.run("work-item", "release", card["id"])
-            except (Refused, OSError):
-                pass  # the first failure is the one to say; a claim left behind lapses
+                except (Refused, OSError):
+                    pass  # do not mask the original error
+            self.run("work-item", "release", card["id"])
             raise Refused(f"the card is still open: {e}") from e
         return {"said": "Recorded. An agent acts on it next." if todo else "Recorded. The card is done.", "link": link}
 
