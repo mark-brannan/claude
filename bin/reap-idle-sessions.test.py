@@ -6,9 +6,10 @@
 # (a driver, Remote Control or not; a spare-claimed session that is no
 # hand-off), and not this one is stopped; one started long ago but active a
 # minute ago, one with no transcript, a hand-off or another --remote-control
-# session, a blocked or
+# session, a
 # working one, an interactive one, or one with no process is never touched;
-# a blocked one is counted; --dry-run stops nothing; a failed stop exits 1;
+# a blocked one is counted, and retired only when it is a driver whose batch
+# card names a later driver or is done, its question written down first; --dry-run stops nothing; a failed stop exits 1;
 # a `claude` that cannot be read exits 0 with one stderr line. `claude` is a
 # fake on PATH that logs its arguments.
 import json
@@ -46,6 +47,10 @@ class ReapTest(unittest.TestCase):
         self.process(4242, "claude bg-spare --bg-spare /tmp/cc-daemon-1000/x/spare/y.claim.sock")
         self.projects = self.tmp / "projects"
         self.log = self.tmp / "calls"
+        self.state = self.tmp / "state-repo"
+        self.items = self.state / "state" / "global" / "items"
+        self.items.mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(self.state)], check=True)
 
     def process(self, pid, args):
         d = self.tmp / "proc" / str(pid)
@@ -67,13 +72,14 @@ class ReapTest(unittest.TestCase):
         script = self.tmp / "bin" / "claude"
         script.write_text(
             "#!/bin/sh\necho \"$*\" >> %s\n"
-            "case $1 in agents) cat %s; exit %d ;; stop) exit %d ;; esac\n"
+            "case $1 in agents) cat %s; exit %d ;; stop|rm) exit %d ;; esac\n"
             % (self.log, self.tmp / "rows.json", agents_rc, stop_rc))
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
 
     def run_tool(self, *args, me="me-session"):
         env = dict(os.environ, PATH="%s:%s" % (self.tmp / "bin", os.environ["PATH"]),
                    CLAUDE_PROC=str(self.tmp / "proc"), CLAUDE_PROJECTS_DIR=str(self.projects),
+                   CLAUDE_JOBS_DIR=str(self.tmp / "jobs"), CLAUDE_STATE_REPO=str(self.state),
                    CLAUDE_CODE_SESSION_ID=me)
         return subprocess.run([sys.executable, TOOL, "--after", "30", *args], capture_output=True, text=True, env=env)
 
@@ -148,6 +154,97 @@ class ReapTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertIn("claude agents --json failed", r.stderr)
         self.assertEqual(self.stops(), [])
+
+    # A blocked driver whose batch has moved on.
+
+    def batch(self, *log):
+        self.parent = "1793965273abcdef01"
+        (self.items / (self.parent + ".md")).write_text(
+            "# Batch\n\n## Brief\nhttps://example.com\n\n## Log\n"
+            "2026-11-06T10:00:00Z aaaaaaaa status=open owner=agent repo=- parent=- model=- effort=-\n"
+            + "".join("2026-11-06T10:0%d:00Z aaaaaaaa %s\n" % (i + 1, w) for i, w in enumerate(log)))
+
+    def driver(self, id="bbbb0001", idle=90, pid=4242, needs="merge x/y#1?", flight=0):
+        d = self.tmp / "jobs" / id
+        d.mkdir(parents=True)
+        (d / "state.json").write_text(json.dumps({"needs": needs, "inFlight": {"tasks": flight, "queued": 0}}))
+        return self.transcript(row(id, "blocked", pid=pid, name="Driver %s: batch 2026-11-06" % self.parent), idle)
+
+    def calls(self):
+        return [c for c in (self.log.read_text().splitlines() if self.log.exists() else []) if c[:2] in ("st", "rm")]
+
+    def parent_text(self):
+        return (self.items / (self.parent + ".md")).read_text()
+
+    def new_cards(self):
+        return [p.read_text() for p in self.items.glob("*.md") if p.stem != self.parent]
+
+    RELAYED = ("driver_session=bbbb0001-0000-0000-0000-000000000000", "driver_session=cccc0001-0000-0000-0000-000000000000")
+    ME = "deadbeef-0000-0000-0000-000000000000"
+
+    def test_a_relayed_blocked_driver_leaves_its_question_on_the_batch_card(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver()])
+        r = self.run_tool(me=self.ME)
+        self.assertEqual((r.returncode, self.calls()), (0, ["stop bbbb0001"]), r.stderr)
+        self.assertIn("question_from=bbbb0001", self.parent_text())
+        self.assertIn("merge x/y#1?", self.parent_text())
+        self.assertEqual(self.new_cards(), [])
+
+    def test_one_whose_process_is_gone_is_removed_not_stopped(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver(pid=None)])
+        r = self.run_tool(me=self.ME)
+        self.assertEqual((r.returncode, self.calls()), (0, ["rm bbbb0001"]), r.stderr)
+
+    def test_a_done_batch_puts_the_question_on_a_new_card_once(self):
+        self.batch(self.RELAYED[0], "status=done evidence=https://example.com")
+        self.fake([self.driver(idle=1500)], stop_rc=3)
+        r = self.run_tool(me=self.ME)
+        self.assertEqual(r.returncode, 1, "the stop failed")
+        self.assertEqual(self.run_tool(me=self.ME).returncode, 1)
+        cards = self.new_cards()
+        self.assertEqual(len(cards), 1, "a second run moves it once")
+        self.assertIn("merge x/y#1?", cards[0])
+        self.assertIn("status=ready", cards[0])
+        self.assertIn("question_from=bbbb0001", self.parent_text())
+
+    def test_a_done_batchs_fresh_question_waits_a_day(self):
+        self.batch(self.RELAYED[0], "status=done evidence=https://example.com")
+        self.fake([self.driver(idle=90)])
+        r = self.run_tool(me=self.ME)
+        self.assertEqual((r.returncode, self.calls()), (0, []), r.stderr)
+        self.assertIn("1 session blocked on input left running", r.stdout)
+
+    def test_blocked_drivers_still_in_charge_are_left(self):
+        for name, log, kw in (("the newest driver", self.RELAYED[:1], {}),
+                              ("one the log does not name", self.RELAYED[1:], {}),
+                              ("one with work in flight", self.RELAYED, {"flight": 1}),
+                              ("one active a minute ago", self.RELAYED, {"idle": 1})):
+            with self.subTest(name):
+                subprocess.run(["rm", "-rf", str(self.tmp / "jobs")])
+                self.batch(*log)
+                self.fake([self.driver(**kw)])
+                r = self.run_tool(me=self.ME)
+                self.assertEqual((r.returncode, self.calls()), (0, []), r.stderr)
+
+    def test_a_question_that_cannot_be_written_keeps_the_driver(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver()])
+        os.chmod(self.items / (self.parent + ".md"), 0o444)
+        os.chmod(self.items, 0o555)
+        self.addCleanup(os.chmod, self.items, 0o755)
+        r = self.run_tool(me=self.ME)
+        self.assertEqual((r.returncode, self.calls()), (1, []), r.stdout)
+
+    def test_dry_run_moves_no_question(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver()])
+        before = self.parent_text()
+        r = self.run_tool("--dry-run", me=self.ME)
+        self.assertEqual((r.returncode, self.calls(), self.parent_text()), (0, [], before), r.stderr)
+        self.assertIn("would retire bbbb0001", r.stdout)
+        self.assertIn("asks: merge x/y#1?", r.stdout)
 
 
 if __name__ == "__main__":

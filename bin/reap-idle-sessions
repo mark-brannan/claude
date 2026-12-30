@@ -28,21 +28,40 @@
 # the user may drive from a phone or a browser between replies. A session
 # claimed from a warm spare shows only `bg-spare` in its command line and,
 # unless named a hand-off, is judged by idle time alone. A session that is
-# working, or blocked on a question or a permission, is never touched, only
-# counted. The parked spare itself, the one the service keeps warm for the
+# working is never touched. The parked spare itself, the one the service keeps warm for the
 # next start, is not listed and not touched; the service drops it on its own
 # under low memory.
 #
+# A session blocked on a question or a permission is left alone and counted,
+# but for a driver whose batch has moved on, which nothing else ever marks
+# finished:
+#   - relayed: the batch card's log names a later `driver_session=` than this
+#     one, and it has been idle MINUTES. Its open question (the job file's
+#     `needs`) is logged on the batch card, which the later driver reads.
+#   - batch done: the batch card is done, and it has been idle
+#     limits.dispatch.retire_done_after_min (default a day, so a question just
+#     asked can be answered where it was asked). Its question goes on a new
+#     agent card, which checks whether it still stands.
+# The question is written first; when that fails the driver is left as it was.
+# A `question_from=<id>` line on the batch card says it was moved, so a second
+# run moves it once. A driver whose process still has work in flight is left.
+# `claude stop` ends one with a live process; one whose process has already
+# gone is taken off the list with `claude rm`, since stop works on live ones
+# only. Both keep the conversation; rm refuses when a worktree has unsaved work.
+#
 #   stopped 7648a28b, Driver 17973380448561ba58: portolani 2026-12-15 relay 1 (done, 312 MB)
+#   retired d5dd64a7, Driver 179396527389d2522f (batch done; question to card 179862908279dcb0441a2b)
 #   reaped 1 finished background session, ~312 MB; 2 sessions blocked on input left running
 #
 # Exit 0, also when there is nothing to stop or `claude` cannot be run (one
-# stderr line); 1 when a stop failed; 2 on bad arguments. $CLAUDE_PROC names
-# a faked /proc and $CLAUDE_PROJECTS_DIR the transcripts' directory, for tests.
+# stderr line); 1 when a stop, a removal or a question's move failed; 2 on bad
+# arguments. For tests: $CLAUDE_PROC names a faked /proc, $CLAUDE_PROJECTS_DIR
+# the transcripts' directory, $CLAUDE_JOBS_DIR the job files'.
 import argparse
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -54,14 +73,19 @@ import config  # noqa: E402
 
 FINISHED = ("done", "failed")
 DEFAULT_AFTER_MIN = 30.0
+DEFAULT_DONE_AFTER_MIN = 1440.0
+HERE = os.path.dirname(os.path.realpath(__file__))
+WORK_ITEM = os.path.join(HERE, "work-item")
+CARD_ID = os.path.join(HERE, "card-id")
+ITEM_URL = "https://github.com/mark-brannan/claude_prompts_scratch/blob/main/state/global/items/%s.md"
 
 
-def after_min():
+def minutes(key, default):
     try:
-        v = config.get("limits.dispatch.reap_idle_after_min")
+        v = config.get("limits.dispatch." + key)
     except config.ConfigError:
-        return DEFAULT_AFTER_MIN
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else DEFAULT_AFTER_MIN
+        return default
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
 
 
 def rss_mb(pid):
@@ -119,15 +143,128 @@ def sessions():
     return rows
 
 
+def job_file(row):
+    """The session's job file, or {} when it cannot be read."""
+    d = os.environ.get("CLAUDE_JOBS_DIR") or os.path.expanduser("~/.claude/jobs")
+    try:
+        with open(os.path.join(d, row["id"], "state.json"), encoding="utf-8") as f:
+            job = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return job if isinstance(job, dict) else {}
+
+
+def busy(row, job):
+    """Whether a live process still has work in flight; a dead one's count is stale."""
+    flight = job.get("inFlight") or {}
+    return bool(row.get("pid") and (flight.get("tasks") or flight.get("queued")))
+
+
+def work_item(*args):
+    """work-item's stdout, or None with a stderr line when it fails."""
+    r = subprocess.run([WORK_ITEM, *args], text=True, capture_output=True)
+    if r.returncode:
+        sys.stderr.write("reap-idle-sessions: work-item %s: %s\n"
+                         % (" ".join(args[:2]), r.stderr.strip() or "exit %d" % r.returncode))
+        return None
+    return r.stdout
+
+
+def moved_on(row):
+    """(batch card id, its text, "relayed" or "batch done") for a driver whose
+    batch has gone on without it, else None. Relayed is read from the card's
+    log alone: a driver the log does not name is never taken for an old one."""
+    m = re.match(r"Driver ([0-9a-f]+)\b", row.get("name") or "")
+    text = work_item("show", m.group(1)) if m else None
+    fold = work_item("fold", m.group(1)) if text else None
+    if not fold:
+        return None
+    if re.search(r"^status=(done|closed)$", fold, re.M):
+        return m.group(1), text, "batch done"
+    drivers = [d[:8] for d in re.findall(r"\bdriver_session=(\S+)", text)]
+    if row["id"] in drivers and drivers[-1] != row["id"]:
+        return m.group(1), text, "relayed"
+    return None
+
+
+def move_question(row, parent, text, why, needs):
+    """Write the driver's open question where the next reader looks. Where it
+    went, in words, or None when it could not be written."""
+    if not needs:
+        return "no question"
+    if re.search(r"\bquestion_from=%s\b" % row["id"], text):
+        return "question already moved"
+    note = "question_from=%s" % row["id"]
+    if why == "relayed":
+        done = work_item("log", parent, note, "note=its driver ended asking: " + needs)
+        return "question to its batch card" if done is not None else None
+    r = subprocess.run([CARD_ID, "new"], text=True, capture_output=True)
+    card = r.stdout.strip()
+    if r.returncode or not card:
+        sys.stderr.write("reap-idle-sessions: card-id new: %s\n" % r.stderr.strip())
+        return None
+    brief = ("Check whether this question still stands: a driver ended on it and its batch is done. "
+             "Settled by a PR, a card or later work: close this card with that link. Still open: put it "
+             "to the user on a card of its own.\n\nThe question, in the driver's words: %s\n\n"
+             "Batch card: %s\nThe conversation: claude --resume %s\nModel: sonnet · Effort: low"
+             % (needs, ITEM_URL % parent, row.get("sessionId") or row["id"]))
+    if work_item("create", "--id", card, "--model", "sonnet", "--effort", "low", "--brief", brief,
+                 "Is a finished driver's last question still open? (%s)" % row["id"]) is None:
+        return None
+    if work_item("log", card, "status=ready") is None or work_item("log", parent, note, "question_card=" + card) is None:
+        return None
+    return "question to card " + card
+
+
+def retire(row, moved, dry):
+    """Move a moved-on driver's question, then take the driver off the list.
+    True when done (or, dry, when it would be)."""
+    parent, text, why = moved
+    needs = " ".join(str(job_file(row).get("needs") or "").split())
+    what = "%s, %s (%s" % (row["id"], row.get("name"), why)
+    if dry:
+        print("would retire %s; %s)" % (what, "asks: " + needs if needs else "no question"))
+        return True
+    where = move_question(row, parent, text, why, needs)
+    if where is None:
+        return False
+    verb = "stop" if row.get("pid") else "rm"
+    r = subprocess.run(["claude", verb, row["id"]], text=True, capture_output=True)
+    if r.returncode:
+        sys.stderr.write("reap-idle-sessions: claude %s %s failed: %s\n"
+                         % (verb, row["id"], r.stderr.strip() or "exit %d" % r.returncode))
+        return False
+    print("retired %s; %s)" % (what, where))
+    return True
+
+
+def pick_blocked(rows, after_s, done_after_s, now, me):
+    """(to retire as (row, moved), left count): blocked drivers whose batch has
+    moved on, idle long enough, with nothing in flight (header)."""
+    out, left = [], 0
+    for row in rows:
+        if row.get("kind") != "background" or row.get("state") != "blocked" or not row.get("id"):
+            continue
+        active = last_active(row.get("sessionId") or "")
+        idle = None if active is None else now - active
+        moved = None
+        if idle is not None and idle >= after_s and row.get("sessionId") != me and not busy(row, job_file(row)):
+            moved = moved_on(row)
+        if moved and (moved[2] == "relayed" or idle >= done_after_s):
+            out.append((row, moved))
+        else:
+            left += bool(row.get("pid"))
+    return out, left
+
+
 def pick(rows, after_s, now, me):
-    """(to stop, blocked count): finished background rows with a live process,
-    idle long enough, launched by the batch (header), and not this session."""
-    stop, blocked = [], 0
+    """The finished background rows to stop: with a live process, idle long
+    enough, launched by the batch (header), and not this session."""
+    stop = []
     for row in rows:
         if row.get("kind") != "background" or not row.get("pid") or not row.get("id"):
             continue
         if row.get("state") not in FINISHED:
-            blocked += row.get("state") == "blocked"
             continue
         if me and row.get("sessionId") == me:
             continue
@@ -137,7 +274,7 @@ def pick(rows, after_s, now, me):
         if active is None or now - active < after_s:
             continue
         stop.append(row)
-    return stop, blocked
+    return stop
 
 
 def plural(n, word):
@@ -152,9 +289,13 @@ def main(argv):
     rows = sessions()
     if rows is None:
         return 0
-    after = a.after if a.after is not None else after_min()
-    stop, blocked = pick(rows, after * 60, time.time(), os.environ.get("CLAUDE_CODE_SESSION_ID"))
-    freed, failed, done = 0, 0, 0
+    after = 60 * (a.after if a.after is not None else minutes("reap_idle_after_min", DEFAULT_AFTER_MIN))
+    done_after = max(after, 60 * minutes("retire_done_after_min", DEFAULT_DONE_AFTER_MIN))
+    now, me = time.time(), os.environ.get("CLAUDE_CODE_SESSION_ID")
+    stop = pick(rows, after, now, me)
+    old, blocked = pick_blocked(rows, after, done_after, now, me)
+    failed = sum(not retire(row, moved, a.dry_run) for row, moved in old)
+    freed, done = 0, 0
     for row in stop:
         mb = rss_mb(row["pid"])
         what = "%s, %s (%s, %s)" % (row["id"], row.get("name") or "unnamed", row["state"],
