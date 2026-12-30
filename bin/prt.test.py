@@ -833,7 +833,7 @@ class PrtTest(PrtBase):
         self.assertEqual((plain["score"], plain["fix_first"]), (0, False))
         red = of("o/r", ci="FAILURE", mergeable="CONFLICTING")
         self.assertEqual((red["score"], red["fix_first"]), (0, True))
-        hard = of("o/r", labels=("fixup-hard",))
+        hard = of("o/r", hard=True)
         self.assertEqual((hard["score"], hard["model"]), (0, "opus"))
         guards = ("languette/guards/x.py",)
         self.assertEqual(of("o/languette", paths=guards)["score"], 2)
