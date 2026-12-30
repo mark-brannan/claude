@@ -1937,3 +1937,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t080341z
 - the fixup-hard commit status is failure, not pending Undo: one word in fixup_hard() in bin/prt ([#845](https://github.com/mark-brannan/claude/pull/845))
+
+### 20261230t114401z
+- A scoping batch's mid-batch cost report is due once the sixth worker or fixer has started, and no sub-agent waits for it. Undo: restore "The sixth sub-agent does not start before it is printed" ([#808](https://github.com/mark-brannan/claude/pull/808))
