@@ -174,6 +174,7 @@ hooks/takeover-notice.py
 hooks/scratch-mirror.py
 hooks/npm-publish-auth.py
 hooks/no-prose-gate.py
+hooks/reply-wording.py
 hooks/demo-line-gate.py
 hooks/no-unsigned-push.py
 hooks/andon-halt.py
