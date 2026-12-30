@@ -1934,3 +1934,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t073154z
 - Dropping the opening mark is governing text only, no tool changes before the user's yes; the review bot's sentence keeping the mark on posts under the user's login is taken into the draft, with the draft without it shown in the body; no closing keyword for claude#226 while tools still add or read the mark Undo: delete the rule's second sentence; close claude#226 by hand on the yes ([#843](https://github.com/mark-brannan/claude/pull/843))
+
+### 20261230t080341z
+- the fixup-hard commit status is failure, not pending Undo: one word in fixup_hard() in bin/prt ([#845](https://github.com/mark-brannan/claude/pull/845))
