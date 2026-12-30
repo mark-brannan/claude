@@ -767,7 +767,7 @@ class StoreTest(Base):
 
     def test_claude_cards_are_the_agents_ready_and_claimed_items(self):
         out = self.st("claude_cards")[1]
-        titles = [re.sub(r"^(- \[ \] )?(\*\*[^*]+\*\*).*", r"\2", ln.split("\t", 1)[1]) for ln in out.splitlines()]
+        titles = [re.sub(r"^(- \[ \] )?(\*\*[^*]+\*\*).*", r"\2", ln.split("\t", 2)[2]) for ln in out.splitlines()]
         self.assertEqual(titles, ["**Old moved**", "**Held one**", "**Stale hold**"])
         self.assertEqual(out.splitlines()[0].split("\t")[0], "2026-10-03T05:00:00Z", "updated is the newest log line")
 
@@ -827,7 +827,8 @@ class StoreTest(Base):
     def test_primed_rows_are_read_instead_of_listing(self):
         f = self.T / "rows"
         f.write_text("1790836899aaaaaaaa\tagent\tready\t\t2026-01-01T00:00:00Z\t-\t- [ ] **Primed**\n")
-        self.assertEqual(self.st("claude_cards", ITEM_ROWS_FILE=str(f))[1], "2026-01-01T00:00:00Z\t- [ ] **Primed**\n")
+        self.assertEqual(self.st("claude_cards", ITEM_ROWS_FILE=str(f))[1],
+                         "2026-01-01T00:00:00Z\t1790836899aaaaaaaa\t- [ ] **Primed**\n")
 
     def test_the_default_store_is_items_in_the_state_dir(self):
         repo = self.T / "repo"
