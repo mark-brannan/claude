@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""prune-worktrees [--delete] [--hours N] [--no-fetch] [--repo DIR]... [--no-plugins]
+"""prune-worktrees [--delete] [--hours N] [--archive-days N] [--no-fetch] [--repo DIR]... [--no-plugins]
 
 Removes (dry run unless --delete) linked git worktrees that hold nothing a
 removal could lose, in every git repository directly under $HOME (and
@@ -16,6 +16,12 @@ A worktree is removed only when all of these hold:
     default branch (squash-merged). The default branch's patch-ids are
     kept per repo in ~/.local/state/prune-worktrees/patch-ids/, since a
     commit's never changes; a run computes only the new commits'.
+
+A clean worktree whose commits are on no remote (a review or fix checkout
+left behind) goes too once it is untouched for --archive-days (default 3; 0
+keeps them all): its HEAD is first saved as
+refs/archive/worktrees/<name>-<sha>, a local ref git never garbage-collects.
+
 Removal is `git worktree remove` without --force, so git refuses anything
 dirty that slipped past. The branch is left alone: local branches are
 prune-branches's. Each removal prints its undo (`git worktree add`).
@@ -50,6 +56,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -136,18 +143,35 @@ def worktrees(repo):
 
 
 def last_touch(wt):
-    """Newest mtime of the worktree's HEAD and reflog: checkout and commit.
+    """When the worktree's HEAD last moved: the newer of HEAD's mtime and the
+    time in the reflog's last entry. Not the reflog's mtime -- `git gc`
+    rewrites every worktree's reflog, so each gc made them all look fresh.
     Not the index -- any tool's `git status` rewrites it. Uncommitted work
     shows as dirty instead."""
     r = git(wt, "rev-parse", "--path-format=absolute", "--git-dir")
     gd = r.stdout.strip()
     times = []
-    for f in ("HEAD", "logs/HEAD"):
-        try:
-            times.append(os.path.getmtime(os.path.join(gd, f)))
-        except OSError:
-            pass
+    try:
+        times.append(os.path.getmtime(os.path.join(gd, "HEAD")))
+    except OSError:
+        pass
+    try:
+        with open(os.path.join(gd, "logs", "HEAD"), errors="replace") as f:
+            last = f.read().splitlines()[-1]
+        # <old> <new> <name> <email> <epoch> <zone>\t<message>
+        times.append(int(last.partition("\t")[0].split()[-2]))
+    except (OSError, IndexError, ValueError):
+        pass  # no reflog, or one gc emptied: HEAD's mtime stands
     return max(times) if times else 0
+
+
+def archive(repo, path, sha):
+    """Save sha under refs/archive/worktrees/; the ref's name, or None."""
+    name = re.sub(r"[^A-Za-z0-9_-]+", "-", os.path.basename(path)).strip("-") or "worktree"
+    ref = f"refs/archive/worktrees/{name}-{sha[:12]}"
+    if git(repo, "update-ref", ref, sha).returncode:
+        return None
+    return ref if git(repo, "rev-parse", "--verify", "-q", ref).stdout.strip() == sha else None
 
 
 class Landed:
@@ -285,6 +309,7 @@ def prune_repo(repo, args, cwds, me, tally, say):
     prune_metadata(repo, label, args, tally, say)
 
     cutoff = datetime.datetime.now().timestamp() - args.hours * 3600
+    stale = datetime.datetime.now().timestamp() - args.archive_days * 86400
     landed = Landed(repo, trust_remotes=fresh)
     for w in worktrees(repo)[1:]:
         path = w["worktree"]
@@ -303,7 +328,8 @@ def prune_repo(repo, args, cwds, me, tally, say):
             keep("locked"); continue
         if in_use(path, cwds) or (me and in_use(path, {me})):
             keep("a live process is inside it"); continue
-        if last_touch(path) > cutoff:
+        touched = last_touch(path)
+        if touched > cutoff:
             keep(f"touched in the last {args.hours}h"); continue
         if w.get("bare") or not sha:
             keep("no HEAD"); continue
@@ -317,6 +343,9 @@ def prune_repo(repo, args, cwds, me, tally, say):
             n = len(st.stdout.splitlines())
             keep(f"dirty ({n} path(s))"); tally["dirty"].append(f"{label}: {name}"); continue
         why = landed.reason(sha, branch)
+        if not why and args.archive_days and touched < stale:
+            ref = archive(repo, path, sha) if args.delete else "refs/archive/worktrees/"
+            why = ref and f"unlanded, untouched for {args.archive_days:g}d, commits kept in {ref}"
         if not why:
             n = git(repo, "rev-list", "--count", sha, "--not", "--remotes").stdout.strip()
             keep(f"unlanded: {n} commit(s) on {branch or 'detached HEAD'} not on any remote")
@@ -407,6 +436,7 @@ def main():
     ap.add_argument("--delete", action="store_true")
     ap.add_argument("--dry-run", dest="delete", action="store_false")
     ap.add_argument("--hours", type=int, default=24)
+    ap.add_argument("--archive-days", type=float, default=3)
     ap.add_argument("--no-fetch", action="store_true")
     ap.add_argument("--no-plugins", action="store_true")
     ap.add_argument("--repo", action="append", default=[])
