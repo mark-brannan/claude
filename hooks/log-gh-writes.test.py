@@ -249,6 +249,31 @@ class LogGhWritesTest(unittest.TestCase):
             self.assertEqual(self.one(f"{gh} pr comment 7 -b x")["target"], "7", gh)
             self.log.unlink()
 
+    def test_who_the_write_ran_as(self):
+        shim, plain = self.home / "shim", self.home / "plain"
+        for d, names in ((shim, ("gh", "gh-agent")), (plain, ("gh",))):
+            d.mkdir()
+            for n in names:
+                (d / n).write_text("#!/bin/sh\n")
+                (d / n).chmod(0o755)
+        path = self.env["PATH"]
+        for first, cmd, who in (
+                (shim, "gh pr comment 7 -b x", "app"),
+                (shim, "gh pr merge 7", "user"),
+                (shim, "git push origin b", "user"),
+                (shim, "AGENT_BOT_OFF=$$ gh pr comment 7 -b x", "user"),
+                (shim, "AGENT_BOT_OFF=1 gh pr comment 7 -b x", "app"),
+                (shim, f"{plain}/gh pr comment 7 -b x", "user"),
+                (plain, "gh pr comment 7 -b x", "user")):
+            with self.subTest(cmd=cmd, first=first.name), \
+                    mock.patch.dict(self.env, {"PATH": f"{first}{os.pathsep}{path}"}):
+                self.log.unlink(missing_ok=True)
+                self.assertEqual(self.one(cmd)["as"], who)
+        with mock.patch.dict(self.env, {"PATH": f"{shim}{os.pathsep}{path}"}):
+            self.log.unlink(missing_ok=True)
+            rows = self.run_hook("AGENT_BOT_OFF=$$ gh pr close 1 && gh pr close 2")
+        self.assertEqual([r["as"] for r in rows], ["user", "app"])
+
     def test_no_state_dir_returns_without_raising(self):
         spec = importlib.util.spec_from_file_location("log_gh_writes", HOOK)
         hook = importlib.util.module_from_spec(spec)

@@ -44,6 +44,13 @@
 # is valid from any status, and never while another session holds it. A
 # GitHub-homed item carries `home=`, no link back.
 #
+# `log` reads each argument as facts or as text. An argument that is all
+# `k=v` words is facts, one or several; so are the store's own facts at the
+# start of any other (`'status=done evidence=<link> merged by hand'`). The
+# rest is text, as is all after a `note=`, `why=` or `reason=`: a fact word
+# (status=, owner=, model=, ...) there is written `status:ready`, which no reader
+# of the log takes for a fact, and stderr says so.
+#
 # Refused at write: a create whose brief carries no link (kanban-lint's L6); a
 # `status=done` line with no `evidence=`; any `status=closed`, which only the
 # future whole-tree sweep writes (docs/work-item-lifecycle.md).
@@ -82,6 +89,12 @@
 # `create`, `ensure` and `brief` run lib/wording.py on the brief of an item
 # owned human-ruling, after it is written: matches go to stderr, and nothing
 # the check does changes the item or the exit code.
+#
+# The same three name on stderr, and only name, what a request (owner
+# human-ruling or human-click) lacks: a link, its time estimate (`est: <n>
+# min|h`, as the Backlog page reads it) and, on a decision card, default,
+# undo, until (in the brief, or logged), risk, evidence and judgment
+# (skills/card-write).
 # Python 3 stdlib only.
 import contextlib
 import os
@@ -105,6 +118,11 @@ STATUSES = ("open", "ready", "claimed", "blocked", "done", "closed")
 OWNERS = ("agent", "human-ruling", "human-click")
 POINTS = ("1", "2", "3", "5", "8", "13")
 FACTS = ("owner", "repo", "parent", "model", "effort", "home", "until", "driver")
+# log's argument rule (the header): all facts, or facts and then text.
+ALL_FACTS = re.compile(r"\s*(?:(?!(?:note|why|reason)=)[\w.-]+=\S*(?:\s+|$))*")
+LEADING = re.compile(rf"\s*(?:(?:status|evidence|handoff|{'|'.join(FACTS)})=\S*(?:\s+|$))*")
+# A fact word in text, behind any opening quote or bracket; not a URL's `?status=`.
+IN_TEXT = re.compile(r"(?<![^\s\"'`(\[{<,;:])(status|evidence|handoff|owner|repo|parent|model|effort|home|until|driver)=")
 # The pen transitions; every self-transition is allowed too.
 ALLOWED = {
     ("open", "ready"), ("ready", "claimed"), ("claimed", "blocked"),
@@ -175,6 +193,16 @@ def word(name, v):
         die(f"{name} must be one line")
     if not v or any(c.isspace() for c in v):
         die(f"{name} must be one word, got [{v}]")
+
+
+def text_kept(arg):
+    """One `log` argument with every fact word in its text made `k:v`. It is
+    done as the line is written, not in fold(): a line already in a log does
+    not say which of its words were text."""
+    if ALL_FACTS.fullmatch(arg):
+        return arg
+    at = LEADING.match(arg).end()
+    return arg[:at] + IN_TEXT.sub(r"\1:", arg[at:])
 
 
 def points_ok(p):
@@ -819,6 +847,32 @@ def check_wording(it, before, after):
         sys.stderr.write(f"work-item: wording not checked ({type(e).__name__}: {e})\n")
 
 
+# The page's reading of an estimate (lib/backlog.py): a number and a unit.
+ESTIMATE = re.compile(r"(?<!\S)\*{0,2}(?i:est)\*{0,2}:\*{0,2}\s+~?\s*[0-9]+(\.[0-9]+)?\s*(min|h|hr|hours?)\b")
+RULING_FIELDS = ("default", "undo", "until", "risk", "evidence", "judgment")
+TENTATIVE_FIELDS = ("until", "settle", "repos", "judgment")  # skills/card-write/tentative-adr.md
+
+
+def labelled(brief, name):
+    return re.search(rf"(?<!\S)\*{{0,2}}{name}:\*{{0,2}}\s+\S", brief, re.I)
+
+
+def check_fields(item_id, owner, brief, until=""):
+    """Name what a request's brief lacks. The write has landed: a report only."""
+    if owner not in ("human-ruling", "human-click"):
+        return
+    lacks = [] if LINK.search(brief) else ["a link"]
+    if owner == "human-ruling":
+        fields = TENTATIVE_FIELDS if re.search(r"kind:\s*tentative ADR", brief, re.I) else RULING_FIELDS
+        lacks += [f"{n}:" for n in fields if not labelled(brief, n) and not (n == "until" and until)]
+    if not ESTIMATE.search(brief):
+        lacks.append("est: <n> min|h")
+    if lacks:
+        sys.stdout.flush()
+        sys.stderr.write(f"work-item: {item_id} is written. Its brief lacks {', '.join(lacks)} (skills/card-write), "
+                         f"a report only; add with `work-item brief {item_id} -`.\n")
+
+
 def check_owner(o):
     if o not in OWNERS:
         die(f"owner is agent, human-ruling or human-click, got [{o}]")
@@ -948,6 +1002,8 @@ def write_item(opt, brief, has_brief, title):
     except OSError:
         refuse(f"could not write {it.path}")
     print(it.id)
+    if new:
+        check_fields(it.id, opt["owner"], brief)
     if new and opt["owner"] == "human-ruling":
         check_wording(it, None, brief)
 
@@ -994,14 +1050,18 @@ def main(argv):
         it.write_brief(brief, points or f["points"])
         it.append(sid, "briefed")
         it.unlock()
+        check_fields(it.id, f["owner"], brief, f["until"])
         if f["owner"] == "human-ruling":
             check_wording(it, before, brief)
     elif cmd == "log":
         if not args:
             die("log takes one or more words")
-        line = " ".join(args)
-        if not one_line(line):
+        if not one_line(" ".join(args)):
             die("a log line is one line")
+        line = " ".join(map(text_kept, args))
+        if line != " ".join(args):
+            sys.stderr.write("work-item: a fact word (status=, owner=, model=, ...) inside text is logged as text, "
+                             "with a colon; to set one, pass it as its own argument\n")
         sid = me()
         to = ""
         evidence = False

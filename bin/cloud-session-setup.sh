@@ -106,6 +106,7 @@ lib/claude_costing/__main__.py
 lib/claude_costing/prices.json
 lib/sidlive.py
 lib/ids.py
+lib/lean_source.py
 lib/lock.py
 lib/gitrun.py
 lib/lease.py
@@ -148,6 +149,7 @@ lib/grades.py
 lib/view_server.py
 lib/secret_names.py
 lib/try_it.py
+bin/try-it
 lib/wording.py
 bin/view-server
 hooks/curia-roll.py
@@ -172,6 +174,7 @@ hooks/takeover-notice.py
 hooks/scratch-mirror.py
 hooks/npm-publish-auth.py
 hooks/no-prose-gate.py
+hooks/reply-wording.py
 hooks/demo-line-gate.py
 hooks/no-unsigned-push.py
 hooks/andon-halt.py

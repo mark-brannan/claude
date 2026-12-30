@@ -52,8 +52,10 @@ class TryIt(unittest.TestCase):
                      "Nothing needed.\n\n" + fold.format("") ,
                      "Nothing.\n\n<details>\n<summary>a</summary>\n\nx\n\n</details>\n\n" + fold.format("") + sign,
                      "Nothing.\n\n" + fold.format("```html\n</details>\n```\n\n") + sign,
-                     "Nothing.\n\n" + fold.format("") .replace("Head: abc", "## Try it\n\nold line") + sign):
+                     "Nothing.\n\n" + fold.format("") .replace("Head: abc", "## Try it\n\nold line") + sign,
+                     "Nothing.\n\n" + fold.format("## Try it\n\nold line\n\n") + sign):
             out = try_it.set_section(body, block())
+            self.assertEqual(out.count("Head: abc"), body.count("Head: abc"), out)
             self.assertNotIn("old line", out)
             self.assertEqual(out.count("</details>"), body.count("</details>"), out)
             self.assertLess(out.index("For agents"), out.index(LINE))

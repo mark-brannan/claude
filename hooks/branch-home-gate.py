@@ -150,12 +150,6 @@ def gh_json(work_root, *args):
         return []
 
 
-def stack_head(head, branch):
-    """`mergify stack push` opens the PR from a generated head,
-    stack/<login>/<local-branch>/<slug>--<change-id>."""
-    return head.startswith("stack/") and "/".join(head.split("/")[2:]).startswith(branch + "/")
-
-
 def upstream_branch(work_root, branch):
     """The branch name the local one tracks on its remote, or "" when it has
     none: local `pr-399-x` tracking `origin/claude/y` has the head `claude/y`."""
@@ -238,13 +232,6 @@ def find_home(work_root, branch, board, base):
         url = own[0].get("url") if own else None
         if url:
             return f"{url} has this head", f"pr {url}", ""
-    # The exact --head lookup misses a mergify stack PR; broaden once.
-    prs = gh_json(work_root, "pr", "list", "--state", "all", "--limit", "50", "--json", "url,headRefName")
-    if prs is None:
-        return "", "", failed
-    for p in prs if isinstance(prs, list) else []:
-        if isinstance(p, dict) and any(stack_head(str(p.get("headRefName") or ""), n) for n in names) and p.get("url"):
-            return f"{p['url']} has this head (a mergify stack PR)", f"pr {p['url']}", ""
     # A branch taken over under another local name, with no upstream
     # (skills/pickup/held-branch.md), matches no name; its commit still does.
     ok, oid = git(work_root, "rev-parse", "HEAD")
