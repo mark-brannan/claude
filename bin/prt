@@ -301,7 +301,8 @@ STALL_SECS = 24 * 3600
 CLICK = re.compile(r"(?P<do>\S.*?) (?P<proofs>why you: \S.* why this: .*https://\S+.* est: \d+ ?(?:min|h)\b.*)")
 AWAITS = re.compile(r"(\d{4}-\d\d-\d\d): \S.*")
 # A word the store's fold reads as a fact. PR text in a log line never sets one.
-FACT = re.compile(r"(^|\s)(status|owner|repo|parent|model|effort|home|until|driver|evidence)=")
+# Words, quotes and brackets as in work-item's IN_TEXT, so a line it stores is the line compared here.
+FACT = re.compile(r"(^|[\s\"'`(\[{<,;:])(status|owner|repo|parent|model|effort|home|until|driver|evidence|handoff)=")
 
 
 def plain(text):
@@ -2596,8 +2597,9 @@ def decide(args):
             print(f"{c[0]} (exists)")
             return 0
     # The card is found by the PR's own link: a line that links a picture or an issue gets it too.
+    # evidence: follows est:, so the Backlog page, which knows no such label, does not read it into risk:.
     brief = (f"{q} ([{label}]({url}){'' if links(pr_url, f'{q} {url}') else beside}) default: {field['default']} undo: {field['undo']} "
-             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind}\n")
+             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind} est: 2 min (agent guess) evidence: [{label}]({url})\n")
     i = new_id()
     work_item("create", "--id", i, "--owner", "human-ruling", "--repo", f"{owner}/{name}",
               "--brief", "-", q[:70], stdin=brief)

@@ -23,9 +23,7 @@
 # this runs its recommendation when that is a signing rebase or amend, and for
 # anything else -- a conflict, a hand-resolved merge a rebase would drop, no
 # signing key on this machine, a base git cannot see -- prints the
-# recommendation and stops. The retired resign-branch.sh chose its own remedy,
-# and 11 of its 12 October runs rebased a branch merely to update it
-# (git-stuff curia, 2026-10-26); that is why this one chooses nothing.
+# recommendation and stops.
 #
 # Steps, in order:
 #   1. `git fetch --quiet origin`. branch_brief never fetches, and a plan made

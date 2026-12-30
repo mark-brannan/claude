@@ -114,8 +114,8 @@ def set_section(body, block):
     end of the body's last `<details>`, where what agents need sits folded
     (rules/code.md, "PR ownership"), else before a trailing attribution line
     (one opening with the robot emoji) or at the end. A section runs to the
-    next heading of its level or higher, to the end of its fold, or to an
-    attribution line; a fence inside it does not end it."""
+    next heading of its level or higher, to the end of its fold, or to a
+    `Head:` or attribution line; a fence inside it does not end it."""
     body = (body or "").replace("\r\n", "\n")
     m = _HEADING.search(body)
     if m:
@@ -125,7 +125,8 @@ def set_section(body, block):
             if line.lstrip().startswith("```"):
                 fence = not fence
             h = re.match(r"^(#{1,6})\s", line)
-            if not fence and (line.startswith("\U0001f916") or _FOLD_END.match(line) or (h and len(h.group(1)) <= level)):
+            if not fence and (line.startswith("\U0001f916") or line.startswith("Head: ") or _FOLD_END.match(line)
+                              or (h and len(h.group(1)) <= level)):
                 end = pos
                 break
             pos += len(line) + 1

@@ -2,7 +2,9 @@
 """Tests for state-push. Run: python3 bin/state-push.test.py
 Level with origin: exits 0, prints nothing, no network. Ahead: pushes, also
 past an untracked file the incoming commits carry. A hung push ends with the
-run's budget; a held lock is left after a third of it. No state repo: exit 2."""
+run's budget; a held lock is left after a third of it. Three failed pushes in
+a row are one needs-a-hand item. No state repo: exit 2."""
+import json
 import os
 import shutil
 import subprocess
@@ -141,6 +143,36 @@ r = subprocess.run([sys.executable, SP], capture_output=True, text=True, cwd=S,
 check(time.time() - t0 < 15, f"deadline: the run ends with its budget ({time.time() - t0:.0f}s)")
 check(r.returncode == 1 and "NOT pushed" in r.stdout, "deadline: says it did not push", r.stdout + r.stderr)
 
+# Pushes that keep failing raise one needs-a-hand item, from the third on; the
+# hung one above was the first. One that lands clears it, however it landed.
+def alerts():
+    r = subprocess.run([sys.executable, os.path.join(os.path.dirname(SP), "needs-a-hand"), "--json"],
+                       env=dict(ENV, CLAUDE_STATE_REPO=SR, NEEDS_A_HAND_STATE=os.path.join(S, "hand")),
+                       capture_output=True, text=True, cwd=S)
+    return [i["text"] for i in json.loads(r.stdout) if "pushes in a row" in i["text"]]
+
+
+git(SR, "remote", "set-url", "origin", os.path.join(S, "gone.git"))
+rc, out = run(SR)
+check(rc == 1 and alerts() == [], "two failed pushes: no alert", out + str(alerts()))
+for n in (3, 4):
+    rc, out = run(SR)
+    check(rc == 1 and alerts() == [f"{n} pushes in a row failed: fetch of origin's main failed"],
+          f"{n} failed pushes: one alert", out + str(alerts()))
+git(SR, "remote", "set-url", "origin", ORIGIN)
+git(SR, "push", "-q", "origin", "main")
+rc, out = run(SR)
+check(rc == 0 and out == "" and alerts() == [], "pushed by hand: the alert is gone", out + str(alerts()))
+for n in range(3):
+    commit(SR, "state/global/again.txt", f"{n}\n", "again")
+    git(SR, "remote", "set-url", "origin", os.path.join(S, "gone.git"))
+    run(SR)
+check(len(alerts()) == 1, "a second outage: one alert", str(alerts()))
+git(SR, "remote", "set-url", "origin", ORIGIN)
+rc, out = run(SR)
+check(rc == 0 and "pushed" in out and alerts() == [], "a push that lands: the alert is gone", out + str(alerts()))
+commit(SR, "state/global/slow2.txt", "s\n", "left-for-the-lock")
+
 # A Stop holding the lock pushes; the job waits a third of its budget, then leaves.
 LOCKF = os.path.join(SR, ".git", "claude-state-push.lock")
 holder = subprocess.Popen([sys.executable, "-c",
@@ -158,7 +190,7 @@ check("1 commit(s) left; the push lock is held" in r.stderr, "held lock: says wh
 holder.kill()
 holder.wait()
 rc, out = run(SR)
-check(rc == 0 and "pushed" in out, "once free: the slow commit is pushed", out)
+check(rc == 0 and "pushed" in out, "once free: the commit is pushed", out)
 
 # A cloud clone on the harness's branch (the agora skill runs state-push there
 # too) lands its commit on main, as the Stop's cloud path does.
