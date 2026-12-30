@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tests for pr-ownership-context.py. Run: python3 hooks/pr-ownership-context.test.py
 
-What matters: it fires on PR-shaped calls and nothing else, exactly once per
-session, emits valid JSON whatever the rules file contains, records the
+What matters: it fires on calls that do PR work and nothing else, never on a
+read, exactly once per agent, emits valid JSON whatever the rules file contains, records the
 checkout each agent's call worked in, in that agent's own record, for the gate
 at its finish, and says so
 out loud when the rules file or the heading is missing instead of going quiet.
@@ -11,7 +11,7 @@ The hook reads commands through the languette plugin's scanner: the user-scope
 install this machine's installed_plugins.json records (ci.yml clones languette
 and records it). The scratch HOME's installed_plugins.json points there.
 
-Cost per push: about 90 hook runs of ~100 ms each, a few seconds.
+Cost per push: about 130 hook runs of ~100 ms each, a few seconds.
 """
 import json
 import os
@@ -114,7 +114,7 @@ def setUpModule():
 
 class Fires(Base):
     def test_output_shape_and_section(self):
-        out = json.loads(self.run_hook(bash("s1", "gh pr view 12 --comments")))
+        out = json.loads(self.run_hook(bash("s1", "gh pr comment 12 --body ok")))
         h = out["hookSpecificOutput"]
         self.assertEqual((h["hookEventName"], h["permissionDecision"]), ("PreToolUse", "allow"))
         text = h["additionalContext"]
@@ -125,15 +125,28 @@ class Fires(Base):
         self.assertIn("formfeed", text)
         self.assertNotIn("must not be injected", text)  # the next ## section
         self.assertNotIn("git stuff", text)  # the earlier section
-        self.assertIn("injected once per session by pr-ownership-context.py", text)
+        self.assertIn("injected once per agent by pr-ownership-context.py", text)
 
     def test_fires_on(self):
         cases = [
-            ("gh api graphql", "gh api graphql -f query='{repository{pullRequest{reviewThreads}}}'"),
-            ("gh api pulls", "gh api repos/o/r/pulls/4/comments"),
-            ("gh pr after &&", "git push && gh pr checks --watch"),
-            ("gh-agent pr view", "gh-agent pr view 12 --comments"),
-            ("gh-agent api graphql", "~/.claude/bin/gh-agent api graphql -f query='{repository{pullRequest{reviewThreads}}}'"),
+            ("graphql mutation", "gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id}}}'"),
+            ("graphql mutation on a new line", "gh api graphql -f query='\n  mutation {x}'"),
+            ("graphql query from a file", "gh api graphql -F query=@q.graphql"),
+            ("graphql query in a variable", 'gh api graphql -f query="$q"'),
+            ("graphql request from a file", "gh api graphql --input q.json"),
+            ("gh api pulls, a field", "gh api repos/o/r/pulls/4/comments -f body=ok"),
+            ("gh api pulls, a joined field", "gh api repos/o/r/pulls/4/comments -fbody=ok"),
+            ("gh api pulls, -X", "gh api -X PATCH repos/o/r/pulls/4"),
+            ("gh api pulls, -X joined", "gh api -XPUT repos/o/r/pulls/4/merge"),
+            ("gh api pulls, --method=", "gh api --method=DELETE repos/o/r/pulls/comments/4"),
+            ("gh pr after &&", "git fetch && gh pr edit 4 --title t"),
+            ("a read, then work", "gh pr view 4 && gh pr merge 4"),
+            ("gh pr checkout", "gh pr checkout 4"),
+            ("a gh pr verb not known here", "gh pr frobnicate 4"),
+            ("gh pr -R before the verb", "gh pr -R o/r comment 4 --body ok"),
+            ("gh-agent pr comment", "gh-agent pr comment 12 --body ok"),
+            ("gh-agent api graphql", "~/.claude/bin/gh-agent api graphql -f query='mutation{x}'"),
+            ("gh-resolve-thread", "gh-resolve-thread PRRT_abc"),
             ("mergify stack push", "mergify stack push"),
             ("mergify stack checkout", "mergify stack checkout NAME"),
             ("mergify stack sync", "mergify stack sync"),
@@ -144,7 +157,7 @@ class Fires(Base):
             ("yadm push", "yadm push"),
             ("mergify after &&", "git push && mergify stack push"),
             ("mergify after pipe", "echo x | mergify queue add"),
-            ("gh pr inside sh -c", "sh -c 'gh pr view 5 -R o/r'"),
+            ("gh pr inside sh -c", "sh -c 'gh pr close 5 -R o/r'"),
             ("real call beside prose", "cat <<EOF\ngh pr view 9 -R x/y\nEOF\ngh pr comment 7 -R o/r --body ok"),
         ]
         for i, (desc, cmd) in enumerate(cases):
@@ -152,8 +165,51 @@ class Fires(Base):
                 self.inject(bash(f"f{i}", cmd), desc)
 
     def test_fires_on_mcp(self):
-        self.inject(mcp("m1", "mcp__plugin_github_github__pull_request_read"), "pull_request_read")
+        self.inject(mcp("m1", "mcp__plugin_github_github__pull_request_review_write"), "review_write")
         self.inject(mcp("m2", "mcp__github__create_pending_pull_request_review"), "review tool")
+
+
+class Reads(Base):
+    """A read is recorded for the gate and never carries the text, nor uses it up."""
+
+    def test_silent_on_a_read_then_fires_on_work(self):
+        cases = [
+            ("gh pr view", "gh pr view 12 --comments"),
+            ("gh pr list", "gh pr list"),
+            ("gh pr diff", "gh pr diff 12"),
+            ("gh pr checks", "gh pr checks 12 --watch"),
+            ("gh pr status", "gh pr status"),
+            ("gh pr -R before the verb", "gh pr -R o/r view 12"),
+            ("gh-agent pr view", "~/.claude/bin/gh-agent pr view 12"),
+            ("two reads", "gh pr view 1; gh pr view 2 | head"),
+            ("gh api pulls", "gh api repos/o/r/pulls/4/comments --paginate"),
+            ("gh api pulls, GET with a field", "gh api -X GET repos/o/r/pulls -f state=open"),
+            ("graphql query", "gh api graphql -f query='{repository{pullRequest{reviewThreads}}}' -F n=4"),
+            ("graphql named query", "gh api graphql -f query='query($n:Int!){x}' -F n=4"),
+            ("mergify queue status", "mergify queue status"),
+            ("gh pr --help", "gh pr --help"),
+            ("gh pr verb --help", "gh pr merge --help"),
+            ("mergify queue --help", "mergify queue --help | head"),
+            ("mergify queue show", "mergify queue show 4"),
+        ]
+        for i, (desc, cmd) in enumerate(cases):
+            with self.subTest(desc):
+                self.silent(bash(f"r{i}", cmd, cwd="/w"), desc)
+                self.assertIn("cwd\t/w", self.record(f"r{i}"))
+        self.inject(bash("r0", "gh pr comment 12 --body ok"), "work after a read")
+
+    def test_silent_on_an_mcp_read(self):
+        for tool in ("pull_request_read", "list_pull_requests", "search_pull_requests", "get_pull_request_reviews"):
+            with self.subTest(tool):
+                self.silent(mcp("r20", f"mcp__github-pat__{tool}"), tool)
+        self.inject(mcp("r20", "mcp__github-pat__update_pull_request"), "work after a read")
+
+    def test_silent_on_a_read_without_the_scanner(self):
+        self.plugins.unlink()
+        self.silent(bash("r30", "gh pr view 5 && gh pr checks 5"), "raw reads")
+        self.silent(bash("r30", "gh api graphql -f query='{x}'"), "raw query")
+        self.inject(bash("r30", "gh pr view 5\ngit push"), "raw read, then work")
+        self.inject(bash("r31", "gh api graphql -f query='\nmutation{x}'"), "raw mutation")
 
 
 class Silent(Base):
@@ -206,7 +262,7 @@ class Records(Base):
         ]
         for i, (desc, cmd) in enumerate(cases):
             with self.subTest(desc):
-                self.inject(bash(f"c{i}", cmd, cwd="/w"))
+                self.run_hook(bash(f"c{i}", cmd, cwd="/w"))
                 self.assertEqual(self.record(f"c{i}"), ["cwd\t/w"])
 
     def test_git_push_records_the_dir_it_pushed_from(self):
@@ -240,7 +296,7 @@ class Records(Base):
     def test_naming_a_pr_is_not_ownership(self):
         # No checkout to record: the call names a PR and holds nothing.
         self.inject(bash("n1", "gh pr comment 7 -R o/r --body ok"))
-        self.inject(bash("n2", "gh pr list"))
+        self.silent(bash("n2", "gh pr list"))
         self.assertEqual(self.record("n1") + self.record("n2"), [])
 
     def test_mcp_records_nothing(self):
@@ -295,56 +351,57 @@ class NoScanner(Base):
 
     def test_no_plugin_file(self):
         self.plugins.unlink()
-        self.check("nf1", "echo gh pr view 5")  # over-matches
-        self.check("nf7", "~/.claude/bin/gh-agent pr view 5")
+        self.check("nf1", "echo gh pr close 5")  # over-matches
+        self.check("nf7", "~/.claude/bin/gh-agent pr close 5")
         wt = Path(self.tmp.name)
         self.inject(bash("nf2", f"echo x; git -C {wt} push", cwd="/w"))
         self.assertEqual(self.record("nf2"), [f"cwd\t{wt}", "cwd\t/w"])  # the pushed dir, and cwd (over-match)
 
     def test_gone_install_path(self):
         self.plugin_at(Path(self.tmp.name) / "nowhere")
-        self.check("nf3", "echo gh pr view 5")
+        self.check("nf3", "echo gh pr close 5")
 
     def test_plugin_without_scan(self):
         old = Path(self.tmp.name) / "old"
         (old / "languette").mkdir(parents=True)
         (old / "languette/__main__.py").write_text("import sys\nsys.exit(2)\n")
         self.plugin_at(old)
-        self.check("nf4", "echo gh pr view 5")
+        self.check("nf4", "echo gh pr close 5")
 
     def test_only_project_scope_install(self):
         self.plugins.write_text(json.dumps({"version": 2, "plugins": {
             "languette@languette": [{"scope": "project", "installPath": str(ROOT)}]}}))
-        self.check("nf5", "echo gh pr view 5")
+        self.check("nf5", "echo gh pr close 5")
 
     def test_config_dir_is_honoured(self):
         cfg = Path(self.tmp.name) / "cfg"
         (cfg / "plugins").mkdir(parents=True)
         self.plugins.rename(cfg / "plugins/installed_plugins.json")
         self.env["CLAUDE_CONFIG_DIR"] = str(cfg)
-        self.silent(bash("nf6", "echo gh pr view 5"), "scanner found through CLAUDE_CONFIG_DIR")
+        self.silent(bash("nf6", "echo gh pr close 5"), "scanner found through CLAUDE_CONFIG_DIR")
 
 
-class OncePerSession(Base):
+class OncePerAgent(Base):
     def test_once_per_session(self):
-        self.inject(bash("s8", "gh pr view"))
-        self.silent(bash("s8", "gh pr checks"))
-        self.inject(bash("s9", "gh pr view"))
+        self.inject(bash("s8", "gh pr ready"))
+        self.silent(bash("s8", "gh pr merge"))
+        self.inject(bash("s9", "gh pr ready"))
 
     def test_sub_agent_gets_the_text_once_after_its_parent_did(self):
-        self.inject(bash("s20", "gh pr view"))
-        self.inject(bash("s20", "gh pr view", agent_id="a1", agent_type="Explore"))
-        self.silent(bash("s20", "gh pr checks", agent_id="a1", agent_type="Explore"))
-        self.inject(bash("s20", "gh pr view", agent_id="a2", agent_type="Explore"))
-        self.silent(bash("s20", "gh pr checks"))
+        self.inject(bash("s20", "gh pr ready"))
+        self.inject(bash("s20", "gh pr ready", agent_id="a1", agent_type="Explore"))
+        self.silent(bash("s20", "gh pr merge", agent_id="a1", agent_type="Explore"))
+        self.inject(bash("s20", "gh pr ready", agent_id="a2", agent_type="Explore"))
+        self.silent(bash("s20", "gh pr merge"))
 
     def test_the_record_keeps_growing_after_the_text_stops(self):
-        self.inject(bash("s12", "gh pr view 1 -R o/r", cwd="/a"))
+        self.inject(bash("s12", "gh pr ready 1 -R o/r", cwd="/a"))
         self.silent(bash("s12", "git push", cwd="/b"))
         self.assertEqual(self.record("s12"), ["cwd\t/a", "cwd\t/b"])
 
     def test_no_session_id_always_fires(self):
-        payload = {"tool_name": "Bash", "tool_input": {"command": "gh pr list"}}
+        self.silent({"tool_name": "Bash", "tool_input": {"command": "gh pr list"}})
+        payload = {"tool_name": "Bash", "tool_input": {"command": "gh pr ready"}}
         self.inject(payload)
         self.inject(payload)
         self.assertEqual(list(self.tmpdir.iterdir()), [])  # no record, no marker
@@ -353,23 +410,23 @@ class OncePerSession(Base):
 class FailureIsLoud(Base):
     def test_heading_missing(self):
         self.rules.write_text(RULES.replace("## PR ownership", "## Something else"))
-        self.assertIn("no '## PR ownership' heading", self.inject(bash("s10", "gh pr view")))
+        self.assertIn("no '## PR ownership' heading", self.inject(bash("s10", "gh pr ready")))
 
     def test_file_missing(self):
         self.rules.unlink()
-        self.assertIn("code.md is missing", self.inject(bash("s11", "gh pr view")))
+        self.assertIn("code.md is missing", self.inject(bash("s11", "gh pr ready")))
 
     def test_section_at_end_of_file(self):
         self.rules.write_text("## PR ownership\n- last\n\n\n")
-        self.assertTrue(self.inject(bash("s13", "gh pr view")).endswith("\n\n## PR ownership\n- last"))
+        self.assertTrue(self.inject(bash("s13", "gh pr ready")).endswith("\n\n## PR ownership\n- last"))
 
     def test_unwritable_tmp_still_injects(self):
         self.env["TMPDIR"] = str(self.tmpdir / "gone")
-        self.assertIn("## PR ownership", self.inject(bash("s14", "gh pr view 1 -R o/r")))
+        self.assertIn("## PR ownership", self.inject(bash("s14", "gh pr ready 1 -R o/r")))
 
     def test_invalid_utf8_in_rules_is_still_valid_json(self):
         self.rules.write_bytes(b"## PR ownership\n- bad \xff byte\n")
-        self.assertIn("bad \ufffd byte", self.inject(bash("s15", "gh pr view")))
+        self.assertIn("bad \ufffd byte", self.inject(bash("s15", "gh pr ready")))
 
 
 class CrashIsTraced(Base):
@@ -379,7 +436,7 @@ class CrashIsTraced(Base):
         self.env["CLAUDE_STATE_REPO"] = str(state)
         self.rules.chmod(0)
         self.addCleanup(self.rules.chmod, 0o644)
-        self.assertEqual(self.run_hook(bash("ab2", "gh pr view")), "")
+        self.assertEqual(self.run_hook(bash("ab2", "gh pr ready")), "")
         (path,) = state.glob("state/global/metrics/hook-errors/ab/ab2.jsonl")
         row = json.loads(path.read_text())
         self.assertEqual((row["hook"], row["event"], row["stage"]), ("pr-ownership-context", "PreToolUse", "main"))
