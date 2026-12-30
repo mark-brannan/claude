@@ -24,7 +24,6 @@ set -u
 
 OWNER=${PR_LABEL_AUDIT_OWNER:-mark-brannan}
 LABEL=awaiting-human
-FIXUP_LABEL=fixup-hard
 # Written by claim-stamp.py alongside the claim stamp on the card
 # (dotfiles#287). Reported, never acted on: the label is the cheap filter --
 # one search across the fleet, where reading every card's comments is one call
@@ -121,9 +120,9 @@ query($owner: String!, $name: String!, $number: Int!) {
 # Mergify's label action does not create a label that the repository does not
 # define: the rule matches, the action is a no-op, and nothing anywhere says
 # so. That is one of the two ways `awaiting-human` silently never appears (the
-# other is a missing gate check); `fixup-hard` fails the same way for a
-# different rule. The two need different fixes, so the audit asks each
-# repository whether it defines each label rather than guessing from symptoms.
+# other is a missing gate check). The two need different fixes, so the audit
+# asks each repository whether it defines the label rather than guessing from
+# symptoms.
 search_page() {  # search_page [cursor]
   if [ -n "${1:-}" ]
   then gh api graphql -f query="$query" -f q="$SEARCH" -f after="$1"
@@ -224,16 +223,11 @@ fi
 # reported as not checked, so the reader knows the difference.
 repos=$(printf '%s' "$raw" | jq -r '[.data.search.nodes[]?.repository.name] | unique[]')
 defines=""
-defines_fixup=""
 unchecked=""
 base_red=""
 for repo in $repos; do
-  # One label list read per repository serves both labels -- a second
-  # round-trip per repo per label would double the rate-limit cost for no
-  # reason, since `gh api .../labels` already returns every label at once.
   if labels=$(gh api "repos/$OWNER/$repo/labels" --paginate -q '.[].name' 2>/dev/null); then
     printf '%s\n' "$labels" | grep -qx "$LABEL" && defines="$defines $repo"
-    printf '%s\n' "$labels" | grep -qx "$FIXUP_LABEL" && defines_fixup="$defines_fixup $repo"
   else
     unchecked="$unchecked $repo"
   fi
@@ -263,7 +257,7 @@ mode=text
 # target list is the same computation the report shows, selected by $mode --
 # never a second copy of the verdict logic that could drift from the first.
 audit() {  # audit <jq-flags> <mode>
-  printf '%s' "$raw" | jq "$1" --arg defines "$defines" --arg unchecked "$unchecked" --arg defines_fixup "$defines_fixup" --arg base_red "$base_red" --arg label "$LABEL" --arg fixup_label "$FIXUP_LABEL" --arg claim_label "$CLAIM_LABEL" --arg gate "$GATE" --arg owner "$OWNER" --arg mode "$2" --argjson single_pr "$single_pr" "$audit_jq"
+  printf '%s' "$raw" | jq "$1" --arg defines "$defines" --arg unchecked "$unchecked" --arg base_red "$base_red" --arg label "$LABEL" --arg claim_label "$CLAIM_LABEL" --arg gate "$GATE" --arg owner "$OWNER" --arg mode "$2" --argjson single_pr "$single_pr" "$audit_jq"
 }
 audit_jq='
   # A CheckRun still queued or running has a null conclusion; fall through to
@@ -285,7 +279,6 @@ audit_jq='
 
   ( ($defines | split(" ") | map(select(. != ""))) ) as $defines_label
   | ( ($unchecked | split(" ") | map(select(. != ""))) ) as $unchecked_label
-  | ( ($defines_fixup | split(" ") | map(select(. != ""))) ) as $defines_fixup_label
   | ( ($base_red | split(" ") | map(select(. != ""))) ) as $base_red_repos
   | ( [ .data.search.nodes[]
       | select(.isDraft | not)
@@ -310,7 +303,6 @@ audit_jq='
           mergeable: .mergeable,
           defines_label: (($defines_label | index($repo)) != null),
           unchecked_label: (($unchecked_label | index($repo)) != null),
-          defines_fixup: (($defines_fixup_label | index($repo)) != null),
           base_red: (($base_red_repos | index($repo)) != null) } ]
     | unique_by("\(.repo)#\(.number)")
     | map(. + { verdict:
@@ -336,13 +328,11 @@ audit_jq='
          else "no-label-repo" end) })
     | map(. + { refresh_target: (.section == "stale-label" or .section == "green-unlabelled") }) ) as $prs
 
-  | ( [$prs[] | select((.unchecked_label | not) and (.defines_fixup | not)) | .repo] | unique ) as $fixup_missing
-
   | if $mode == "refresh" then
       ( $prs[] | select(.refresh_target) | {owner, repo, number, last_comment} )
     elif $mode == "json" then
-      ( $prs[] | del(.unresolved, .defines_label, .unchecked_label, .refresh_target, .defines_fixup) )
-      , ( if $single_pr == 1 then empty else { repos_missing_fixup_hard: $fixup_missing, repos_base_red: $base_red_repos } end )
+      ( $prs[] | del(.unresolved, .defines_label, .unchecked_label, .refresh_target) )
+      , ( if $single_pr == 1 then empty else { repos_base_red: $base_red_repos } end )
     else
 
   ( section(
@@ -360,11 +350,6 @@ audit_jq='
         "Repositories that do not define the `\($label)` label";
         "Mergify matches its rule and then does nothing: its label action will not\ncreate a label the repository is missing, and it reports no error. Fix with\n  gh label create \($label) -R \($owner)/<repo> -d \"Green and thread-free: it is your turn\"";
         [$prs[] | select((.defines_label | not) and (.unchecked_label | not)) | .repo] | unique)
-
-    + section(
-        "Repositories that do not define the `\($fixup_label)` label";
-        "A fixer session gave up and there is nowhere to record it: Mergify matches\nits rule and the label action is a no-op, and nothing says so. Fix with\n  gh label create \($fixup_label) -R \($owner)/<repo> -d \"A fixer session gave up; needs a bigger session or a human\"";
-        $fixup_missing)
 
     + section(
         "No `\($gate)` check -- the label can never apply";

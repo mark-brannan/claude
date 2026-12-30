@@ -491,8 +491,9 @@ carries its undo. `prune-wip-refs --help` has the rules.
 
 A daily scheduled job (dotfiles' `~/.config/jobs`, installed by
 `~/.local/bin/cron-jobs install`) removes every clean worktree whose commits are
-on a remote, across all repos under `$HOME`, and drops plugin entries for
-directories that are gone.
+on a remote, or on none for three days (its HEAD is saved under
+`refs/archive/worktrees/` first), across all repos under `$HOME`, and drops
+plugin entries for directories that are gone.
 
 By hand: `prune-worktrees` previews, `prune-worktrees --delete` acts; each
 removal line carries its undo.
@@ -575,6 +576,12 @@ a `headless-run` upload nor a call of the shared `claude-review.yml`. One
 contents listing per repo plus one fetch per workflow file whose blob sha is not
 in `metrics/dashboard/workflow-verdicts.json`; warm, one call per repo. Exit
 status is unchanged.
+
+`--github` also reads the CI fixer's review-thread replies, with
+`bin/fixer-audit`'s code, into table `fixer_threads`: the "CI fixer" section on
+the Work landed tab. Only repos whose pull requests changed since the last run
+are read. A new database fills over about three runs, and until then the page
+names the repos still unread.
 
 A scheduled job in dotfiles' `~/.config/jobs` rebuilds both every four hours,
 and it is the only scheduled harvest of the CI artifacts before they expire.
@@ -876,7 +883,7 @@ the account with `PR_LABEL_AUDIT_OWNER=<owner>`. Three flags, combinable:
 
 | Flag | What it does |
 | -- | -- |
-| `--json` | One JSON object per open PR (mergeable, labels, head sha, unresolved threads, failing checks, and the `section` it fell in), then one `repos_missing_fixup_hard` object. With `--pr` that fleet-wide object is omitted |
+| `--json` | One JSON object per open PR (mergeable, labels, head sha, unresolved threads, failing checks, and the `section` it fell in), then one `repos_base_red` object. With `--pr` that fleet-wide object is omitted |
 | `--pr owner/repo#n` | The same report for one pull request, text or `--json`. Drafts print a note on stderr and nothing else |
 | `--refresh` | The one write: posts `@mergifyio refresh` on every PR in the two "label disagrees with reality" sections below. Skips a PR whose last comment is already that, from this account, within 24h |
 
@@ -887,7 +894,6 @@ It prints up to seven diagnostic sections, each with its own fix, and then
 | -- | -- |
 | Repositories whose labels could not be read | The lookup failed — neither confirmed missing nor present. Re-run; if it persists, `gh auth status`, or the repo was renamed/archived. Do **not** create the label on the strength of this |
 | Repositories that do not define the label | `gh label create awaiting-human -R mark-brannan/<repo> -d "Green and thread-free: it is your turn"` — the command is in the output |
-| Repositories that do not define `fixup-hard` | Same failure, different rule: a fixer session that gives up has nowhere to say so. The `gh label create` command is in the output |
 | No `ci-gate / gate` check | Adopt the reusable ci-gate workflow, or accept that those PRs are manual |
 | Gated, unlabelled | Hand each to a session to finish; nothing updates them meanwhile |
 | Green and thread-free but NOT labelled | Re-run with `--refresh` first. If it stays, the Mergify rule itself is broken — read `mark-brannan/.github`'s `.mergify.yml` |
