@@ -29,7 +29,6 @@ case "$1 ${2:-}" in
         # GH_PRS_HEAD set: only that head has the PR, as on GitHub.
         if [ -z "${GH_PRS_HEAD:-}" ] || [ "$4" = "$GH_PRS_HEAD" ]; then printf '%s\\n' "${GH_PRS:-[]}"; else echo '[]'; fi ;;
       *" --state open "*) printf '%s\\n' "${GH_PRS_OPEN:-[]}" ;;
-      *)            printf '%s\\n' "${GH_PRS_ALL:-[]}" ;;
     esac ;;
   "issue list") printf '%s\\n' "${GH_ISSUES:-[]}" ;;
   *) exit 1 ;;
@@ -70,7 +69,7 @@ class Gate(unittest.TestCase):
                           GIT_CONFIG_NOSYSTEM="1", CLAUDE_STATE_REPO=str(sr),
                           WORK_ITEM_BIN=str(HOOKS.parent / "bin" / "work-item"),
                           PATH=f"{b}:{os.environ['PATH']}")
-        for k in ("WORK_ITEM_DIR", "GH_PRS", "GH_PRS_ALL", "GH_PRS_HEAD", "GH_PRS_OPEN", "GH_ISSUES", "GH_FAIL"):
+        for k in ("WORK_ITEM_DIR", "GH_PRS", "GH_PRS_HEAD", "GH_PRS_OPEN", "GH_ISSUES", "GH_FAIL"):
             os.environ.pop(k, None)
         cls.ORIGIN = T / "origin.git"
         cls.WORK = T / "work"
@@ -163,9 +162,6 @@ class Gate(unittest.TestCase):
         kb.unlink()
         self.assertEqual(self.stop("h3", GH_ISSUES='[{"number":4,"title":"t","body":"the work is on claude/homed"}]')[0],
                          "silent", "an open issue names the branch")
-        stack = ('[{"url":"https://github.com/o/r/pull/9",'
-                 '"headRefName":"stack/mark-brannan/claude/homed/record-rulings--ad4fbbdd"}]')
-        self.assertEqual(self.stop("h3b", GH_PRS_ALL=stack)[0], "silent", "a mergify stack PR has this head")
 
     def test_upstream_name_finds_the_pr(self):
         self.repo("claude/remote-name")

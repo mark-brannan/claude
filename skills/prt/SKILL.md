@@ -178,9 +178,11 @@ under sid <sid>; you release that claim at the end.
    the rest. Work every fix to the fixup contract,
    ~/.claude/skills/pickup/SKILL.md section 6, read in full. Its stop
    rule, "one honest attempt or about $1", is 1.5M transcript tokens
-   here: past that, label the PR `fixup-hard`, leave its one comment and
-   go to step 7. A PR already labelled `fixup-hard` is this round's one
-   retry: if you clear what stopped the last fixer, remove the label.
+   here: past that, run `~/.claude/bin/prt fixup-hard <ref> "<why>"`, leave
+   its one comment and go to step 7. A PR whose head already has the red
+   `fixup-hard` status is this round's one retry: a push that clears what
+   stopped the last fixer drops it, and with no push
+   `~/.claude/bin/prt fixup-hard <ref> --clear` does.
    Your context budget is 110k, hard; past about 95k, push what you have
    and report.
 3. Threads, the CI review's and the other bots': read each unresolved one,

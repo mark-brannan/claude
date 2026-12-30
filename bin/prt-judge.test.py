@@ -472,12 +472,35 @@ class PrtJudgeTest(PrtBase):
             self.assertEqual(mod.card_named(f"look at the icon card:{i}"), want)
 
     @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
+    def test_12g_a_fixer_that_gave_up_says_so_on_the_head(self):
+        stub, env, sha = self.T / "stub", {"STUB_AGENT": "1"}, "9" * 40
+        log = stub / "agent-calls"
+        log.unlink(missing_ok=True)
+        pull = stub / "rest-pulls-r-901.json"
+        pull.write_text(json.dumps({"state": "open", "head": {"sha": sha}}))
+        ref, post = f"{REPO}#901", f"api -X POST repos/{REPO}/statuses/{sha} -f state=%s -f context=fixup-hard -f description=%s --silent"
+        self.assertIn("no fixup-hard status", self.prt("fixup-hard", ref, "--clear", env=env))
+        self.prt("fixup-hard", ref, "x" * 141, env=env, code=1)
+        self.prt("fixup-hard", ref, env=env, code=2)
+        self.assertFalse(log.exists(), "nothing to clear, a why too long or none: nothing is written")
+        self.prt("fixup-hard", ref, "the lockfile\nneeds yarn", env=env)
+        (stub / f"rest-commits-r-{sha}-status.json").write_text(json.dumps({"state": "failure", "statuses": [
+            {"context": "conflict-sweep", "state": "success"}, {"context": "fixup-hard", "state": "failure"}]}))
+        self.prt("fixup-hard", ref, "--clear", env=env)
+        self.assertEqual(log.read_text().splitlines(), [post % ("failure", "the lockfile needs yarn"), post % ("success", "Cleared")])
+        # a refusal fails the call: a give-up nobody can see must not read as said
+        self.prt("fixup-hard", ref, "why", env={**env, "STUB_AGENT_FAIL": "HTTP 403"}, code=1)
+        pull.write_text(json.dumps({"state": "closed", "head": {"sha": sha}}))
+        self.prt("fixup-hard", ref, "why", env=env, code=1)
+        log.unlink()
+
+    @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
     def test_12f_a_pr_nobody_is_on_gets_one_card_on_the_agents_queue(self):
         items = self.T / "queue-items"
         items.mkdir(exist_ok=True)
         old, new = "2026-01-02T00:00:00Z", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         (self.T / "stub" / "graphql-w.json").write_text(page([
-            node(71, repo="o/w", labels=("fixup-hard",), threads=(BOT,)),
+            node(71, repo="o/w", hard=True, threads=(BOT,)),
             node(72, repo="o/w", labels=("dependencies",), author=DEPENDABOT, mergeable="CONFLICTING"),
             node(73, repo="o/w", draft=True) | {"updatedAt": old},
             node(74, repo="o/w", draft=True) | {"updatedAt": new},
@@ -589,7 +612,7 @@ class PrtJudgeTest(PrtBase):
         self.assertIn("fixer, reviewer or unattended-merge-review", mod.OWNERS["run"])
         # 6,000 mixes of the signals next_step reads, the same ones every run
         signals = {"draft": (False,) * 7 + (True,), "fork": (False, False, True), "bot_author": (False, False, True),
-                   "labels": ([], [], ["merge"], ["blocked"], ["fixup-hard"]),
+                   "labels": ([], [], ["merge"], ["blocked"]), "hard": (False,) * 4 + (True,),
                    "ci": ("green", "green", "red", "pending", "no checks", "unread"), "bot_threads": (0, 0, 1),
                    "auto_merge": ("", "", "auto-merge armed"), "retries": (0, 1), "review_missed": (False, False, True, None),
                    "pr_spent_usd": (0.0, 9.0), "changes_requested": ([], [], ["x"]), "depends": ("", "", "open", "lost"),
@@ -976,9 +999,13 @@ class PrtJudgeTest(PrtBase):
         self.assertEqual(step(author=DEPENDABOT, ci="FAILURE")[0], "wait")
         # the fixup-hard retry, and no count of rounds parks a PR
         self.assertEqual(step(threads=(BOT,), rounds=9), ("fix", "answer bot threads"))
-        self.assertEqual(step(labels=("fixup-hard",)), ("fix", "fixup-hard: one retry on the stronger model"))
-        self.assertEqual(step(labels=("fixup-hard",), retries=1)[0], "park")
-        self.assertEqual(step(labels=("fixup-hard",), rounds=9)[0], "fix")
+        self.assertEqual(step(hard=True), ("fix", "fixup-hard: one retry on the stronger model"))
+        self.assertEqual(step(hard=True, retries=1)[0], "park")
+        given_up = mod.facts("o/r", node(1, hard=True)) | {"blockers": ["check failing: fixup-hard (failure); fix: read its log"]}
+        self.assertEqual((given_up["ci"], mod.fix_work(given_up)), ("red", []), "the status itself is no check to fix")
+        given_up["blockers"].append("check failing: build (failure); fix: read its log")
+        self.assertEqual(mod.fix_work(given_up), ["fix checks"])
+        self.assertEqual(step(hard=True, rounds=9)[0], "fix")
         # clean, whatever it touches
         self.assertEqual(step(paths=("CLAUDE.md", "hooks/a.sh")), CLEAR)
 
