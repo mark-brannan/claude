@@ -158,6 +158,14 @@ class Refusals(Scene):
         with self.assertRaises(ap.Refused):
             self.do(i, "defer")
 
+    def test_a_machine_with_no_state_repo_takes_no_answer(self):
+        i = self.new()
+        seen = self.marks.card(i)["seen"]
+        os.environ["CLAUDE_STATE_REPO"] = ""
+        with self.assertRaisesRegex(ap.Refused, "no state repo"):
+            self.marks.mark(i, "default", "", seen)
+        self.assertFalse(Path(self.tmp.name, ".claude").exists())
+
     def test_a_bad_id_reaches_no_file(self):
         for bad in ("../../README", "", "1790000001"):
             with self.assertRaises(ap.Refused):

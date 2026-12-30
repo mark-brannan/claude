@@ -114,6 +114,8 @@ class Marks:
         last written. Raises Refused."""
         if outcome not in OUTCOMES:
             raise Refused(f"{outcome} is not one of {', '.join(OUTCOMES)}")
+        if not state.state_repo():
+            raise Refused("there is no state repo on this machine to save it in")
         words = one_line(words)
         if len(words) > WORDS_MAX:
             raise Refused(f"that is {len(words)} characters, over {WORDS_MAX}; nothing was cut or saved")
