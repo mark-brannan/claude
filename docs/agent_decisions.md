@@ -1925,3 +1925,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t065710z
 - The board page takes answers to decision cards: the user's own words, and a default on a card linking a public issue or pull request, go on to an agent; any other default retires the card. Undo lasts until something touches the card Undo: revert the PR; the page is read-only again ([#841](https://github.com/mark-brannan/claude/pull/841))
+
+### 20261230t070227z
+- preferredNotifChannel is iterm2_with_bell, not terminal_bell, so Macs in iTerm2 keep the desktop notification Undo: change the one value in settings.json ([#842](https://github.com/mark-brannan/claude/pull/842))
