@@ -265,6 +265,60 @@ class ReapTest(unittest.TestCase):
         r = self.run_tool(me=self.ME)
         self.assertEqual((r.returncode, self.calls()), (1, []), r.stdout)
 
+    def job(self, **kw):
+        (self.tmp / "jobs" / "bbbb0001" / "state.json").write_text(json.dumps(kw))
+
+    def test_an_empty_needs_falls_back_to_the_detail_and_never_to_silence(self):
+        for kw, words in (({"needs": None, "detail": "release set needs your yes"}, "release set needs your yes"),
+                          ({"needs": None}, "not recorded")):
+            with self.subTest(words):
+                subprocess.run(["rm", "-rf", str(self.tmp / "jobs"), *map(str, self.items.glob("*.md"))])
+                self.batch(*self.RELAYED)
+                self.fake([self.driver()])
+                self.job(**kw)
+                r = self.run_tool(me=self.ME)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual([words in c for c in self.new_cards()], [True])
+
+    def test_an_unreadable_job_file_leaves_the_driver(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver(pid=None)])
+        for spoil in (lambda p: p.write_text('{"needs": "x", "worktreePa'), lambda p: p.unlink()):
+            spoil(self.tmp / "jobs" / "bbbb0001" / "state.json")
+            r = self.run_tool(me=self.ME)
+            self.assertEqual((r.returncode, self.calls(), self.new_cards()), (0, [], []), r.stderr)
+
+    def test_a_second_question_gets_its_own_card(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver()])
+        self.run_tool(me=self.ME)
+        self.job(needs="and x/y#2?")
+        self.run_tool(me=self.ME)
+        self.assertEqual(sorted("and x/y#2?" in c for c in self.new_cards()), [False, True])
+
+    def test_a_batch_card_that_cannot_be_written_makes_no_card(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver()])
+        os.chmod(self.items / (self.parent + ".md"), 0o444)
+        for _ in range(2):
+            r = self.run_tool(me=self.ME)
+            self.assertEqual((r.returncode, self.calls(), self.new_cards()), (1, [], []), r.stdout)
+
+    def test_a_run_cut_short_after_the_note_finishes_the_same_card(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver()], stop_rc=3)
+        self.run_tool(me=self.ME)
+        card, = [p for p in self.items.glob("*.md") if p.stem != self.parent]
+        card.unlink()  # as if killed between the note and the card
+        self.run_tool(me=self.ME)
+        self.assertEqual([p for p in self.items.glob("*.md") if p.stem != self.parent], [card])
+
+    def test_outside_a_session_no_driver_is_retired(self):
+        self.batch(*self.RELAYED)
+        self.fake([self.driver()])
+        r = self.run_tool(me="")
+        self.assertEqual((r.returncode, self.calls(), r.stderr), (0, [], ""))
+
     def test_dry_run_moves_no_question(self):
         self.batch(*self.RELAYED)
         self.fake([self.driver()])

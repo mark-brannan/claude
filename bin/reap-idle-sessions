@@ -37,16 +37,20 @@
 # finished:
 #   - relayed: the batch card's log names a later `driver_session=` than this
 #     one, and it has been idle MINUTES.
-#   - batch done: the batch card is done, and it has been idle
+#   - batch done: the batch card is done, whether or not its log names this
+#     driver, and it has been idle
 #     limits.dispatch.retire_done_after_min (default a day, so a question just
 #     asked can be answered where it was asked).
 # Idle is read from the job file when the transcript has been cleaned up. Its
-# open question (the job file's `needs`) goes on a new agent card, which checks
+# open question (the job file's `needs`, else its `detail`) goes on a new agent card, which checks
 # whether it still stands: a later driver reads the batch card only as it
 # starts, so a note there alone could be read by nobody.
 # The question is written first; when that fails the driver is left as it was.
-# A `question_from=<id>` line on the batch card says it was moved, so a second
-# run moves it once. A driver whose process still has work in flight is left.
+# The batch card is told the new card's id first (`question_from=<id>
+# question_key=<hash> question_card=<card>`), so a run cut short finishes that
+# same card, and a driver that has since asked something else gets another. A
+# driver whose process still has work in flight, or whose job file cannot be
+# read, is left; outside a session, which cannot make a card, every one is.
 # `claude stop` ends one with a live process; one whose process has already
 # gone is taken off the list with `claude rm`, since stop works on live ones
 # only. Both keep the conversation, but rm also deletes the session's worktree,
@@ -63,6 +67,7 @@
 import argparse
 import datetime
 import glob
+import hashlib
 import json
 import os
 import re
@@ -147,14 +152,14 @@ def sessions():
 
 
 def job_file(row):
-    """The session's job file, or {} when it cannot be read."""
+    """The session's job file, or None when it cannot be read."""
     d = os.environ.get("CLAUDE_JOBS_DIR") or os.path.expanduser("~/.claude/jobs")
     try:
         with open(os.path.join(d, row["id"], "state.json"), encoding="utf-8") as f:
             job = json.load(f)
     except (OSError, ValueError):
-        return {}
-    return job if isinstance(job, dict) else {}
+        return None
+    return job if isinstance(job, dict) else None
 
 
 def busy(row, job):
@@ -230,44 +235,62 @@ def moved_on(row):
     return None
 
 
-def move_question(row, parent, text, needs):
-    """Write the driver's open question where the next reader looks. Where it
-    went, in words, or None when it could not be written."""
-    if not needs:
-        return "no question"
-    if re.search(r"\bquestion_from=%s\b" % row["id"], text):
-        return "question already moved"
-    note = "question_from=%s" % row["id"]
+def question(job):
+    """What a blocked session waits for, in its own words. Blocked means it
+    waits on something, so words are never empty: when the job file's `needs`
+    is, its `detail` says it, or else that nothing was recorded."""
+    words = " ".join(str(job.get("needs") or job.get("detail") or "").split())
+    return words or "not recorded; the conversation's last message has it"
+
+
+def question_card(row, parent, text, asks):
+    """The id of the card for this question, noted on the batch card before the
+    card is made, so a run cut short anywhere finishes the same card next time.
+    One per question: a driver answered since may have asked another. None when
+    the note could not be written."""
+    note = "question_from=%s question_key=%s" % (row["id"], hashlib.sha256(asks.encode()).hexdigest()[:8])
+    noted = re.search(r"\b%s question_card=(\S+)" % note, text)
+    if noted:
+        return noted.group(1)
     r = subprocess.run([CARD_ID, "new"], text=True, capture_output=True)
     card = r.stdout.strip()
     if r.returncode or not card:
         sys.stderr.write("reap-idle-sessions: card-id new: %s\n" % r.stderr.strip())
         return None
+    return card if work_item("log", parent, "%s question_card=%s" % (note, card)) is not None else None
+
+
+def move_question(row, parent, text, asks):
+    """Put the driver's open question on an agent card. The card's id, or None
+    when it could not be written."""
+    card = question_card(row, parent, text, asks)
+    if not card:
+        return None
+    if subprocess.run([WORK_ITEM, "show", card], capture_output=True).returncode == 0:
+        return card
     brief = ("Check whether this question still stands: a driver ended on it and its batch went on without it. "
              "Settled by a PR, a card or later work: close this card with that link. Still open: put it "
              "to the user on a card of its own.\n\nThe question, in the driver's words: %s\n\n"
              "Batch card: %s\nThe conversation: claude --resume %s\nModel: sonnet · Effort: low"
-             % (needs, item_url(parent), row.get("sessionId") or row["id"]))
+             % (asks, item_url(parent), row.get("sessionId") or row["id"]))
     if work_item("create", "--id", card, "--model", "sonnet", "--effort", "low", "--brief", brief,
                  "Is a finished driver's last question still open? (%s)" % row["id"]) is None:
         return None
-    if work_item("log", parent, note, "question_card=" + card) is None:
-        return None
     work_item("log", card, "status=ready")  # a failure is said, and leaves the card open, still listed
-    return "question to card " + card
+    return card
 
 
 def retire(row, moved, dry):
     """Move a moved-on driver's question, then take the driver off the list.
     True when done (or, dry, when it would be)."""
     parent, text, why = moved
-    needs = " ".join(str(job_file(row).get("needs") or "").split())
+    asks = question(job_file(row) or {})
     what = "%s, %s (%s" % (row["id"], row.get("name"), why)
     if dry:
-        print("would retire %s; %s)" % (what, "asks: " + needs if needs else "no question"))
+        print("would retire %s; %s)" % (what, "asks: " + asks))
         return True
-    where = move_question(row, parent, text, needs)
-    if where is None:
+    card = move_question(row, parent, text, asks)
+    if card is None:
         return False
     verb = "stop" if row.get("pid") else "rm"
     r = subprocess.run(["claude", verb, row["id"]], text=True, capture_output=True)
@@ -275,19 +298,20 @@ def retire(row, moved, dry):
         sys.stderr.write("reap-idle-sessions: claude %s %s failed: %s\n"
                          % (verb, row["id"], r.stderr.strip() or "exit %d" % r.returncode))
         return False
-    print("retired %s; %s)" % (what, where))
+    print("retired %s; question to card %s)" % (what, card))
     return True
 
 
 def pick_blocked(rows, after_s, done_after_s, now, me):
     """(to retire as (row, moved), left count): blocked drivers whose batch has
-    moved on, idle long enough, with nothing in flight (header)."""
+    moved on, idle long enough, with nothing in flight (header). None outside a
+    session, which cannot make the card."""
     out, left = [], 0
     for row in rows:
         if row.get("kind") != "background" or row.get("state") != "blocked" or not row.get("id"):
             continue
         job = job_file(row)
-        since = blocked_since(row, job)
+        since = blocked_since(row, job) if me and job is not None else None
         idle = None if since is None else now - since
         moved = None
         if idle is not None and idle >= after_s and row.get("sessionId") != me \
