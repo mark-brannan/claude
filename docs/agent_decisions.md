@@ -1928,3 +1928,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t070227z
 - preferredNotifChannel is iterm2_with_bell, not terminal_bell, so Macs in iTerm2 keep the desktop notification Undo: change the one value in settings.json ([#842](https://github.com/mark-brannan/claude/pull/842))
+
+### 20261230t071131z
+- pr-blockers names a leftover failure only when Mergify's own condition list shows it holds the queue Undo: drop the failures_hold_queue test in leftovers ([#840](https://github.com/mark-brannan/claude/pull/840))
