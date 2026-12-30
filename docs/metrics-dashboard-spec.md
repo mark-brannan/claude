@@ -100,7 +100,7 @@ Sessions running at once, by hour, have a chart of their own.
 | Typing | keys typed in every app, 7d | keys; the part in games named | down | Your time |
 | Smoothness | friction per hour at the desk, 7d | friction while the radar knew where you were / desk hours outside games | down | Decisions & friction |
 | Decision load | decisions per hour at the desk, 7d | same, for decisions | none | Decisions & friction |
-| Waiting on you | board cards owned by you, today | open cards owned `human-ruling` or `human-click` | down | Decisions & friction |
+| Waiting on you | ready board cards owned by you, today | cards owned `human-ruling` or `human-click` whose status is `ready` | down | Decisions & friction |
 | What lands | PRs merged, 7d | PRs with `merged_at` in window | none | Work landed |
 | CI fixer | review threads it did not finish, 7d | threads not finished | down | Work landed |
 | Cost | API-equivalent $, 7d | sum of session `cost_usd` | down | Cost |
@@ -131,7 +131,7 @@ Delta colour: green when the change moves in the wanted direction.
 | of those, on a [nit]; on any other finding | threads not finished, by the tags the finding opens with | down | Is it nits, or work that needs an author? |
 | of the threads it answered, not finished, 7d | 100 x threads not finished / fixer-answered threads | down | Is it failing less, whatever the week's volume? |
 | threads it deferred, 7d | threads deferred | none | Are failures falling, or only renamed? |
-| rulings waiting | open cards owned `human-ruling` | down | Is my decision queue draining? |
+| rulings waiting | `ready` cards owned `human-ruling` | down | Is my decision queue draining? |
 | API-equivalent $, 7d | sum of session `cost_usd`, rounded | down | What does the work cost? |
 | cold context share, 7d | 100 x cache-creation / (cache-creation + cache-read) tokens | down | How much context is paid for at the write price? |
 | context per turn, 7d | context tokens / assistant turns, in thousands | down | How heavy is each turn? |
@@ -222,7 +222,7 @@ This machine's sessions only. Each chart starts on its record's first day.
 | -- | -- | -- |
 | Decisions per keyboard hour, weekly | decisions / keyboard hours | Is decision load falling relative to time? |
 | Decisions pushed per day, by type | scoping, inline, gate counts | Which decisions reach me, and when? |
-| Board cards waiting on the user | open cards per day owned `human-ruling` and `human-click` | What do I owe the board? |
+| Board cards waiting on the user | `ready` cards per day owned `human-ruling` and `human-click` | What do I owe the board? |
 
 ### Decision flow (tab: Decisions & friction)
 
@@ -234,7 +234,7 @@ The ratio has no wanted direction: a shift is a prompt to look, not a verdict.
 
 | Chart | Formula | Question |
 | -- | -- | -- |
-| Rulings waiting, daily; dotted: agora sittings | open `human-ruling` cards per day, a vertical per sitting | Is the backlog growing, and does a sitting step it down? |
+| Rulings waiting, daily; dotted: agora sittings | `ready` `human-ruling` cards per day, a vertical per sitting | Is the backlog growing, and does a sitting step it down? |
 | Rulings per week: answered vs opened | answered at an agora, answered elsewhere (bars); opened (line) | Am I keeping up? |
 | Your decisions per week, by where they happen | session questions (`dec_total`), curia roll entries, rulings at an agora, rulings elsewhere | Where do I actually decide? |
 | Pencil calls per week, by repo | pencil entries by stamp week; four biggest repos named | Where does the machine decide? |
