@@ -363,8 +363,8 @@ applied correctly.
   name the mismatch and which side reads wrong, and leave both standing. Editing
   either to match the other unasked erases the signal. A doc that only trails
   its code on mechanism (a lock kind, a timeout, a setting's name) is not that
-  signal but toil: bring the doc up to the code in the same PR, and it is no
-  question for me.
+  signal but toil: bring the doc up to the code in the same PR, the small mix
+  "Apart by default" allows, and the mismatch is no question for me.
 - **Governing documents aspire.** They speak in the present tense of the state
   they aim at, and may run ahead of their supporting code; we strive to bring
   the code into sync. Don't hedge a doc back to what exists today — the gap is
