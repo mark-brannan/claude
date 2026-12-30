@@ -1907,3 +1907,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261229t141422z
 - work-item's decision-card report also names a missing evidence: (skills/card-write lists it; the source card named five fields), and prt decide writes it from the Decide line's link Undo: revert e3adfc37 ([#805](https://github.com/mark-brannan/claude/pull/805))
+
+### 20261230t050411z
+- settings.json key order is the one Claude Code writes, not alphabetical Undo: revert the PR ([#833](https://github.com/mark-brannan/claude/pull/833))
