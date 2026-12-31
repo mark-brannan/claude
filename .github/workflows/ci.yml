@@ -78,7 +78,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     outputs:
-      why: ${{ steps.suites.outputs.why }} # ci-gate names its check with it
+      why: ${{ steps.suites.outputs.why }} # ci-gate names its check with it; of several red legs, the last to finish
     steps:
       - uses: actions/checkout@v7
         with:

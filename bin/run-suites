@@ -8,7 +8,8 @@ whatever failed before it. Failures print last, after the passing suites'
 folded output, so the end of the log is the reason.
 
 On GitHub the reason also goes to the job's annotations, its step summary, and
-a `why` step output, which ci-gate puts in the name of the failing check.
+a `why` step output, which ci-gate puts in the name of the failing check. Of
+several red shards, that name keeps one; each shard's own annotations are whole.
 
 The limit is wall time, and GitHub's runners differ in speed by about half. So
 a suite that takes two thirds of the limit passes with a warning: on a slower
