@@ -1,0 +1,372 @@
+#!/usr/bin/env python3
+"""curia-sitting: the mechanical half of a curia sitting, so no model spends a
+turn on it. The curia skill says when each is run and what the model does.
+
+  curia-sitting open <id> [--take]   take the sitting: write LIVE, print the
+                                     sections a sitting reads and what the last
+                                     one left. Exit 1, writing nothing, when
+                                     another session is at work in it; --take
+                                     goes ahead, on the user's yes
+  curia-sitting note <id> <text>     add one line for the next sitting, and
+                                     commit it with any edit waiting in
+                                     decided.md, digest.md or agent-notes.md
+  curia-sitting close <id>           count, write CLOSED and the hand-off,
+                                     commit, print the line to paste
+  curia-sitting status <id>          the counts alone
+
+`open` prints one state line first:
+  running <sid8>   another session is busy in it, or at a dialog (exit 1)
+  ready            the last sitting closed and its summaries are current
+  drafting         it closed under 10 minutes ago; its draft is still coming
+  repair <sid8>    it never closed, or its notes were never drafted
+  uncorrected      its draft landed and nobody corrected it
+
+An idle session is not `running`: sittings are walked away from, and one left
+idle is told at its next prompt that the curia moved. A session this machine
+has never seen (another computer's) cannot be told apart from a dead one.
+
+Exits 0; 1 as above; 2 when it could not do what was asked.
+"""
+import argparse
+import datetime
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path[:0] = [os.path.join(HERE, "..", "lib"), os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+
+NOTES = "Since the last close"
+UNCORRECTED = "<!-- draft, uncorrected -->"
+CAPS = (("digest.md", "Where this stands", 250), ("agent-notes.md", "Working memory", 750),
+        ("digest.md", "Open questions", 500))
+LINT_LINES = 20       # new ledger lines before lint is due
+DRAFTING_SECS = 600
+TRAILER = "Co-Authored-By: Claude <noreply@anthropic.com>"
+SID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+STAMP = re.compile(r"\b\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)")
+
+
+class Stop(Exception):
+    """Could not do what was asked; the message says why."""
+
+
+def read(path):
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def write(path, text):
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8", errors="surrogateescape") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
+def marker(path):
+    """(session id, epoch) of a LIVE or CLOSED file, ("", 0) when it has none."""
+    text = read(path)
+    sid, at = SID.search(text), STAMP.search(text)
+    if not sid or not at:
+        return "", 0
+    return sid.group(0), datetime.datetime.fromisoformat(at.group(0).replace("Z", "+00:00")).timestamp()
+
+
+def span(text, heading):
+    """(start, end) of a `## heading` section's body, or None. Headings inside
+    a fence or a comment do not count."""
+    start, pos, fence, comment = None, 0, "", False
+    for line in text.splitlines(keepends=True):
+        s = line.strip()
+        if comment:
+            comment = "-->" not in s
+        elif fence:
+            fence = "" if s.startswith(fence) and not s.strip(fence[0]) else fence
+        elif re.match(r"`{3,}|~{3,}", s):
+            fence = re.match(r"`{3,}|~{3,}", s).group(0)
+        elif s.startswith("<!--"):
+            comment = "-->" not in s
+        elif line.startswith("## "):
+            if start is not None:
+                return start, pos
+            if line[3:].strip() == heading:
+                start = pos + len(line)
+        pos += len(line)
+    return None if start is None else (start, pos)
+
+
+def section(text, heading):
+    at = span(text, heading)
+    return re.sub(r"<!--.*?-->", "", text[at[0]:at[1]], flags=re.S).strip() if at else ""
+
+
+def words(folder):
+    return [len(section(read(os.path.join(folder, f)), h).split()) for f, h, _ in CAPS]
+
+
+def words_line(counts):
+    parts = [f"{n}/{cap}{' !' if n > cap else ''}" for n, (_, _, cap) in zip(counts, CAPS)]
+    total, cap = sum(counts), sum(c for _, _, c in CAPS)
+    return " + ".join(parts) + f" = {total:,}/{cap:,}{' !' if total > cap else ''}"
+
+
+def git(folder, *args, check=True):
+    for wait in (0.5, 1, 2, 4, None):  # another session may hold the index for a moment
+        p = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, errors="surrogateescape")
+        if p.returncode == 0 or "index.lock" not in p.stderr or wait is None:
+            break
+        time.sleep(wait)
+    if check and p.returncode:
+        raise Stop(f"git {args[0]}: {p.stderr.strip() or p.stdout.strip()}")
+    return p.stdout
+
+
+def commit(folder, message, names):
+    names = [n for n in names if os.path.exists(os.path.join(folder, n))]
+    if not git(folder, "status", "--porcelain", "--", *names).strip():
+        return
+    git(folder, "add", "--", *names)
+    git(folder, "commit", "-q", "-m", f"{message}\n\n{TRAILER}", "--", *names)
+
+
+def add_note(folder, text):
+    path = os.path.join(folder, "agent-notes.md")
+    doc, line = read(path), "- " + " ".join(text.split()) + "\n"
+    at = span(doc, NOTES)
+    if at:
+        body = doc[at[0]:at[1]].strip("\n")
+        doc = doc[:at[0]] + "\n" + (body + "\n" if body else "") + line + "\n" + doc[at[1]:]
+    else:
+        trace = re.search(r"^## Trace\s*$", doc, re.M)
+        cut = trace.start() if trace else len(doc)
+        doc = doc[:cut].rstrip("\n") + f"\n\n## {NOTES}\n\n{line}\n" + doc[cut:]
+    write(path, doc)
+
+
+def ledger(text):
+    """{'pen', 'pencil', 'unmarked': lines}, a Superseded group left out."""
+    import importlib.machinery
+    import importlib.util
+    loader = importlib.machinery.SourceFileLoader("ledger_review", os.path.join(HERE, "ledger-review"))
+    lr = importlib.util.module_from_spec(importlib.util.spec_from_loader("ledger_review", loader))
+    loader.exec_module(lr)
+    out, skip, comment = {"pen": 0, "pencil": 0, "unmarked": 0}, False, False
+    for line in text.splitlines():
+        if comment or line.lstrip().startswith("<!--"):
+            comment = "-->" not in line
+            continue
+        h = lr.HEADING.match(line)
+        if h:
+            skip = (h.group(1) or h.group(2)).strip().startswith("Superseded")
+        elif line.startswith("- ") and not skip:
+            out[lr.mark(line) or "unmarked"] += 1
+    return out
+
+
+def ledger_since(folder, rev):
+    """(added, removed) lines of decided.md from a commit to the working file."""
+    row = git(folder, "diff", "--numstat", rev, "--", "decided.md").split()
+    return (int(row[0]), int(row[1])) if len(row) >= 2 and row[0].isdigit() else (0, 0)
+
+
+def lint_due(folder):
+    """(due, why): enough new ledger lines since lint last reported, or open
+    questions past their cap and longer than lint left them."""
+    last = git(folder, "log", "-1", "--format=%H", "--", ":(glob)inputs/*lint*.md").strip()
+    if not last:
+        return True, "never linted"
+    n, cap = words(folder)[2], CAPS[2][2]
+    if n > cap and n > len(section(git(folder, "show", f"{last}:./digest.md", check=False), "Open questions").split()):
+        return True, f"open questions grew to {n} words, cap {cap}"
+    added = ledger_since(folder, last)[0]
+    return added >= LINT_LINES, f"{added} new ledger lines since the last lint, due at {LINT_LINES}"
+
+
+def first_context(sid, since):
+    """Tokens in context when the sitting first handed the turn back, or None."""
+    for path in glob.glob(os.path.expanduser(f"~/.claude/projects/*/{sid}.jsonl")):
+        for line in open(path, encoding="utf-8", errors="replace"):
+            if '"end_turn"' not in line:
+                continue
+            try:
+                e = json.loads(line)
+                at = datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
+                u = e["message"]["usage"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if e.get("type") == "assistant" and not e.get("isSidechain") and at >= since:
+                return sum(u.get(k) or 0 for k in
+                           ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+    return None
+
+
+def counts(folder):
+    """The status figures, as the size line and as a table row."""
+    digest, notes = read(os.path.join(folder, "digest.md")), read(os.path.join(folder, "agent-notes.md"))
+    n_open = len(re.findall(r"^(?:\d+\.|-) ", section(digest, "Open questions"), re.M))
+    led = ledger(read(os.path.join(folder, "decided.md")))
+    prev = git(folder, "log", "-1", "--format=%H", "-G", r"^- \*\*Size:\*\* open", "--", "digest.md").strip()
+    pruned = ledger_since(folder, prev)[1] if prev else 0
+    m = re.search(r"at open ((\d+)\D[^=]*= [\d,]+/[\d,]+(?: !)?)", section(notes, NOTES))
+    at_open = m.group(1) if m else words_line(words(folder)) + " now"
+    sid, since = marker(os.path.join(folder, "LIVE"))
+    ctx = first_context(sid, since) if sid else None
+    ctx = f"{round(ctx / 1000)}k" if ctx else "none"
+    size = (f"- **Size:** open {n_open} · ledger {led['pen']} pen / {led['pencil']} pencil / {led['unmarked']} "
+            f"unmarked · pruned {pruned} · at open {at_open} · context at first question {ctx}")
+    row = f"| {n_open} | {led['pen']} / {led['pencil']} / {led['unmarked']} | {pruned} | {at_open} | {ctx} |"
+    return size, row
+
+
+def write_status(folder, sid):
+    size, row = counts(folder)
+    path = os.path.join(folder, "digest.md")
+    doc = read(path)
+    at = span(doc, "Where this stands")
+    if at:
+        body = doc[at[0]:at[1]]
+        found = re.search(r"^- \*\*Size:\*\*.*(?:\n[ \t]+\S.*)*", body, re.M)
+        body = body[:found.start()] + size + body[found.end():] if found else body.rstrip("\n") + f"\n{size}\n\n"
+        write(path, doc[:at[0]] + body + doc[at[1]:])
+    path = os.path.join(folder, "agent-notes.md")
+    doc = read(path)
+    if span(doc, "Trace") is None:
+        doc = doc.rstrip("\n") + "\n\n## Trace\n"
+    start = span(doc, "Trace")[0]
+    day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    entry = (f"\n- **{day}, session {sid[:8]}.** Counted by script.\n\n"
+             f"| Open | Pen / pencil / unmarked | Pruned | Words at open | Context |\n|---|---|---|---|---|\n{row}\n")
+    write(path, doc[:start] + entry + doc[start:])
+    return size
+
+
+def header(folder, field, default):
+    m = re.search(rf"\b{field}: *([^\n·]+)", read(os.path.join(folder, "digest.md")).split("\n## ")[0])
+    return m.group(1).strip() if m else default
+
+
+def now_iso():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def do_open(folder, cid, sid, take):
+    import sidlive
+    live, closed = os.path.join(folder, "LIVE"), os.path.join(folder, "CLOSED")
+    last, opened = marker(live)
+    closer, shut = marker(closed)
+    never_closed = bool(last) and not (closer == last and shut >= opened)
+    other = last if never_closed and last != sid else ""
+    if other and not take and sidlive.verdict(other) in ("live", "waiting"):
+        print(f"running {other[:8]}")
+        return 1
+    digest, notes = read(os.path.join(folder, "digest.md")), read(os.path.join(folder, "agent-notes.md"))
+    pending = section(notes, NOTES)
+    if last == sid and never_closed:
+        state = "ready"  # this session's own sitting, resumed
+    elif never_closed:
+        state = f"repair {last[:8]}"
+    elif pending:
+        state = "drafting" if time.time() - shut < DRAFTING_SECS else f"repair {last[:8]}"
+    else:
+        state = "uncorrected" if UNCORRECTED in digest else "ready"
+    if not (last == sid and never_closed):
+        write(live, f"{sid} {now_iso()}\n")
+        if other:
+            sidlive.tell(other, f"the {cid} curia: a newer sitting is open, so what you type here "
+                                "no longer reaches its roll", taker=sid)
+        add_note(folder, f"opened {now_iso()}, session {sid[:8]}: at open {words_line(words(folder))}")
+        commit(folder, f"curia {cid}: sitting opened", ["LIVE", "agent-notes.md"])
+    print(state)
+    for f, h, _ in CAPS:
+        print(f"\n## {h}\n\n{section(digest if f == 'digest.md' else notes, h)}")
+    if pending:
+        print(f"\n## {NOTES}\n\n{pending}")
+    print("\nlast words: " + (re.findall(r"^### (\d{8}t\d{6}z)$", read(os.path.join(folder, "roll.md")), re.M) or ["none"])[-1])
+    return 0
+
+
+def mine(folder, cid, sid):
+    if marker(os.path.join(folder, "LIVE"))[0] != sid:
+        raise Stop(f"this session holds no sitting of {cid}")
+
+
+def do_close(folder, cid, sid):
+    mine(folder, cid, sid)
+    last, opened = marker(os.path.join(folder, "LIVE"))
+    closer, shut = marker(os.path.join(folder, "CLOSED"))
+    again = closer == sid and shut >= opened
+    due, why = lint_due(folder)
+    if not again:
+        write_status(folder, sid)
+        write(os.path.join(folder, "CLOSED"), f"{sid} {now_iso()}\n")
+        commit(folder, f"curia {cid}: sitting closed", ["decided.md", "digest.md", "agent-notes.md", "CLOSED"])
+    model, effort = header(folder, "model", "Fable"), header(folder, "effort", "high")
+    # The sitting is closed by here: what fails below is said, never undone.
+    brief = (f"Open the next sitting: /curia {cid}\nlink: {folder}/\nmodel: {model}\neffort: {effort}\n"
+             f"title: {cid} curia, next sitting\n")
+    for what, argv, text in (
+            ("hand-off", [os.path.join(HERE, "pickup-list"), "handoff"], brief),
+            ("claim release", [sys.executable, os.path.join(HERE, "..", "hooks", "claim-stamp.py"),
+                               "release", "-C", ".", "--scan", sid], None)):
+        try:
+            p = subprocess.run(argv, input=text, capture_output=True, text=True, timeout=60)
+            failed = p.returncode and (p.stderr.strip() or f"exit {p.returncode}")
+        except (OSError, subprocess.SubprocessError) as e:
+            failed = str(e)
+        if failed:
+            print(f"{what} failed: {failed}", file=sys.stderr)
+    print(f"/curia {cid}\nModel: {model} · Effort: {effort}\nlint {'due' if due else 'not due'}: {why}")
+    return 0
+
+
+def main(argv):
+    ap = argparse.ArgumentParser(prog="curia-sitting", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for name in ("open", "note", "close", "status"):
+        p = sub.add_parser(name)
+        p.add_argument("id")
+        if name == "open":
+            p.add_argument("--take", action="store_true")
+        if name == "note":
+            p.add_argument("text")
+    args = ap.parse_args(argv)
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    try:
+        import state
+        root = state.state_dir_or_none()
+        if root is None:
+            raise Stop("state repo not found")
+        folder = os.path.join(root, "curia", args.id)
+        if not re.fullmatch(r"[A-Za-z0-9][\w.-]*", args.id) or not os.path.isfile(os.path.join(folder, "digest.md")):
+            raise Stop(f"no curia {args.id}")
+        if not SID.fullmatch(sid):
+            raise Stop("no CLAUDE_CODE_SESSION_ID (run inside a session)")
+        if args.cmd == "open":
+            return do_open(folder, args.id, sid, args.take)
+        if args.cmd == "close":
+            return do_close(folder, args.id, sid)
+        if args.cmd == "note":
+            mine(folder, args.id, sid)
+            add_note(folder, args.text)
+            commit(folder, f"curia {args.id}: {' '.join(args.text.split())[:60]}",
+                   ["decided.md", "digest.md", "agent-notes.md"])
+            return 0
+        print(write_status(folder, sid))
+        commit(folder, f"curia {args.id}: status", ["digest.md", "agent-notes.md"])
+        return 0
+    except Stop as e:
+        print(f"curia-sitting: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

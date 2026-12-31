@@ -67,10 +67,12 @@ Find and fix, mechanically, in one commit of the derived files:
   file **Where this stands** cites; a file it cites nothing from keeps its
   stamp; `none`, or no line, means the file's first stamp: write that, so the
   next reader starts at the top;
-- the three sections a sitting reads at open: **Where this stands** over 250
-  words, Working memory over 750, **Open questions** over 500 — trim what has
-  stopped earning its place, moving a long open question's text to a file under
-  `inputs/` with a link; never cut a ruling or the user's words;
+- the three sections a sitting reads at open (started at close, **Open
+  questions** alone: the closing draft has just written the other two, and the
+  sitting is correcting them): **Where this stands** over 250 words, Working
+  memory over 750, **Open questions** over 500 — trim what has stopped earning
+  its place, moving a long open question's text to a file under `inputs/` with a
+  link; never cut a ruling or the user's words;
 - survey first (../survey-first.md): read every file under `inputs/` and every
   Design section that costs a build — an effort or price on building something,
   a build-our-own row, a fork-or-invest table — and list under *Survey first* in
@@ -91,9 +93,8 @@ Make no edit in place. Write every fix above as one patch,
 state clone's root (check it with `git apply --check`; a fix that does not apply
 cleanly goes in the findings instead). Then write the findings you could not fix
 as `inputs/<date>-lint.md`, at most 600 words, one short line each, and commit
-the patch and the findings together. Whoever started lint applies the patch in
-one step, shows its diff and commits it: the sitting at close, the runner when
-started by hand or by a routine. If the patch no longer applies (the sitting
+the patch and the findings together. The runner that started lint applies the
+patch in one step and commits it. If the patch no longer applies (a sitting
 edited the same files), discard it and rerun lint. Any finding that touches a
 ruling or a name goes as one line under **Open questions** too, under *Lint
 findings of <date> that touch a ruling*, so the next sitting sees it. Report
