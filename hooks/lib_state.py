@@ -1,5 +1,9 @@
 """Shared helpers for the Python hooks. Imported, never run directly.
 
+Importing it makes a session's `gh` the wrapper that acts as the agent App
+(lib/ghwho.py), here and in what the hook starts, so a hook that can reach gh
+imports this first, or calls ghwho.route(); lib_state.test.py holds them to it.
+
 A shim: the state-dir lookup lives in lib/state.py, its one home
 (dotfiles#517), and is re-exported here so the hooks that import lib_state
 keep working unchanged. lib/ is found the way lib/libpath.py says.
@@ -33,6 +37,13 @@ try:
 except ImportError as e:
     print(f"lib_state: lib/hookio.py not importable ({e}); no hook input", file=sys.stderr)
     hookio = None
+
+
+try:
+    import ghwho
+    ghwho.route()  # every gh a hook runs acts as the agent App, not the user
+except ImportError as e:
+    print(f"lib_state: lib/ghwho.py not importable ({e}); gh is PATH's", file=sys.stderr)
 
 
 LAST = {}  # the event last read, so a trace can name its session after a crash
