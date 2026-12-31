@@ -35,9 +35,9 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
-import loadscript  # noqa: E402
+import libpath  # noqa: E402
 
-ie = loadscript.load(os.path.join(HERE, "input-export"))  # category(), get(), host_of(), ts
+ie = libpath.load(os.path.join(HERE, "input-export"))  # category(), get(), host_of(), ts
 
 STEP = 5          # seconds per bucket: the input watcher's heartbeat
 OVERLAP = 300     # seconds resent before the cursor: past aw-watcher-afk's 180 s backdate

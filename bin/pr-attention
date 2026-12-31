@@ -42,7 +42,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import config  # noqa: E402
 import jsonl  # noqa: E402
-import loadscript  # noqa: E402
+import libpath  # noqa: E402
 import memfloor  # noqa: E402
 import pr_attention as pa  # noqa: E402
 import state  # noqa: E402
@@ -71,7 +71,7 @@ CAPS = {"diff": 120_000, "description": 20_000, "talk": 30_000, "issues": 16_000
         "typed": 20_000, "log": 16_000}  # characters of each source handed over
 
 
-prt = loadscript.load(HERE / "prt")
+prt = libpath.load(HERE / "prt")
 
 # ------------------------------------------------------------------ GitHub
 PR_FIELDS = """number title url body isDraft isCrossRepository mergeable createdAt mergedAt state
@@ -210,7 +210,7 @@ class Words:
         self.typed = {}
         self.extract = None
         try:
-            self.extract = loadscript.load(self.root / "transcript-archive" / "extract.py", "typed_extract").extract
+            self.extract = libpath.load(self.root / "transcript-archive" / "extract.py", "typed_extract").extract
         except (OSError, ImportError):
             pass  # the archive alone then; a session it lacks reads as unread
         for p in (self.root / "transcript-archive" / "typed").glob("*.jsonl"):

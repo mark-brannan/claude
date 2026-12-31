@@ -57,7 +57,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 import atomic  # noqa: E402
 import config  # noqa: E402
 import jsonl  # noqa: E402
-import loadscript  # noqa: E402
+import libpath  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
 
@@ -68,7 +68,7 @@ NL = "\n"
 
 
 # Sibling tools of bin/ as modules, so their own reading of their files is the one used here.
-pq, pc = loadscript.load(HERE / "priced-queue"), loadscript.load(HERE / "prose-check")
+pq, pc = libpath.load(HERE / "priced-queue"), libpath.load(HERE / "prose-check")
 
 
 # ---------------------------------------------------------------- what is read

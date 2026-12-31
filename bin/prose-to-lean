@@ -85,11 +85,11 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
-import loadscript  # noqa: E402
+import libpath  # noqa: E402
 
-bt = loadscript.load(HERE / "back-translate")
+bt = libpath.load(HERE / "back-translate")
 config = bt.config
-op = loadscript.load(HERE / "outside-proof")
+op = libpath.load(HERE / "outside-proof")
 
 NAME = "prose-to-lean"
 LIMITS = "limits.prose_to_lean"

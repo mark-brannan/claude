@@ -51,9 +51,9 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
-import loadscript  # noqa: E402
+import libpath  # noqa: E402
 
-record = loadscript.load(HERE / "pr-attention", "pr_attention_cli")  # its gathering and its headless call, nothing else
+record = libpath.load(HERE / "pr-attention", "pr_attention_cli")  # its gathering and its headless call, nothing else
 prt = record.prt
 config, state, when = record.config, record.state, record.when
 
