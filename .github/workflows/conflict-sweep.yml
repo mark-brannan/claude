@@ -1,15 +1,13 @@
 name: Conflict sweep
 
-# Hands pull requests that conflict with main to the shared fixer; the design
-# and its costs are in the called workflow's header. `Has Conflict` is the
-# label the shared .mergify.yml adds while a pull request conflicts with its
-# base; a pull request Mergify dequeues for a conflict gets it too.
+# Hands pull requests that conflict with their base to the shared fixer; the
+# design and its costs are in the called workflow's header.
 
 on:
   push:
-    branches: [main]
-  pull_request:
-    types: [labeled]
+    # Every branch, so a conflict made by pushing to a branch is caught at
+    # once. Mergify's queue branches are its own.
+    branches: ['**', '!mergify/**']
   workflow_dispatch:
     inputs:
       force:
@@ -22,7 +20,6 @@ permissions:
 
 jobs:
   sweep:
-    if: github.event_name != 'pull_request' || (github.event.label.name == 'Has Conflict' && !github.event.pull_request.head.repo.fork)
     # What the called workflow's jobs ask for; a caller must grant at least that.
     permissions:
       contents: read
