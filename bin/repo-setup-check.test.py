@@ -33,7 +33,7 @@ def complete():
     workflows = {f"{n}.yml": caller(n) for n in rsc.CALLERS}
     workflows["conflict-sweep.yml"] += "on:\n  push:\n    branches: ['**', '!mergify/**']\n"
     return {
-        "description": "d", "delete_branch": True,
+        "private": False, "description": "d", "delete_branch": True,
         "root": [".mergify.yml", "AGENTS.md", "CLAUDE.md", "LICENSE"],
         "dotgithub": ["dependabot.yml"], "dotclaude": [], "workflows": workflows,
         "labels": list(LABELS), "rules": rules, "codeql": "configured",
@@ -75,6 +75,17 @@ class Gaps(unittest.TestCase):
         rows = rsc.gaps("r", facts, ["r"], LABELS)
         self.assertEqual([r["gap"] for r in rows], ["no branch ruleset"])
         self.assertIn("-X POST repos/mark-brannan/r/rulesets", rows[0]["fix"])
+
+    def test_private_repo_needs_no_workflows_or_paid_scanning(self):
+        facts = complete()
+        paid = ("required_status_checks", "code_scanning", "code_quality")
+        facts.update(private=True, workflows={}, secrets=[], codeql="not-configured", security=None,
+                     rules=[r for r in facts["rules"] if r["type"] not in paid])
+        self.assertEqual(found(facts), [])
+        facts["rules"] = None  # a free-plan private repo cannot have one
+        self.assertEqual(found(facts), [])
+        facts["rules"] = []
+        self.assertNotIn("-X POST", rsc.gaps("r", facts, ["r"], LABELS)[0]["fix"])
 
     def test_labels_come_from_the_label_script(self):
         self.assertIn("ready", LABELS)

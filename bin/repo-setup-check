@@ -9,7 +9,9 @@ The standard is what most of the mature repos have, not a copy of any one of
 them. Optional by repo type, so never a gap: complexity, duplication,
 coverage, prose-budget, release-please, golden-diff, show-dont-tell.
 
-The triage labels are the list in bin/create-pr-labels.sh. A setting the
+The triage labels are the list in bin/create-pr-labels.sh. A private repo
+gets no Actions workflow (its minutes bill), so nothing that needs one, or a
+paid scanning feature, is a gap there. A setting the
 caller's token may not read is printed as unknown, never as fine.
 
 Exit 0 with no gap, 1 with gaps, 2 when a repo could not be read or on usage.
@@ -46,10 +48,12 @@ COPY_RULESET = ("gh api repos/" + OWNER + "/ampacity/rulesets/21610990"
                 " | jq -c '{{name,target,enforcement,conditions,bypass_actors,rules}}'"
                 " | gh api -X POST repos/{repo}/rulesets --input -")
 PR_FLAGS = ("required_review_thread_resolution", "require_extra_approval_for_unattributed_changes")
+# What a private repo goes without: it runs no workflow, and scanning is paid.
+PRIVATE_SKIPS_RULES = ("required_status_checks", "code_scanning", "code_quality")
 SECURITY = ("secret_scanning", "secret_scanning_push_protection", "dependabot_security_updates")
 
 QUERY = """query($o:String!,$n:String!){repository(owner:$o,name:$n){
- description deleteBranchOnMerge
+ description deleteBranchOnMerge isPrivate
  root:object(expression:"HEAD:"){... on Tree{entries{name}}}
  dotgithub:object(expression:"HEAD:.github"){... on Tree{entries{name}}}
  dotclaude:object(expression:"HEAD:.claude"){... on Tree{entries{name}}}
@@ -77,7 +81,8 @@ def fetch(repo):
     if not node:
         raise Unreadable(why or "no such repository")
     rules, why = gh(f"{base}/rules/branches/main")
-    if rules is None:
+    # A free-plan private repo has no rulesets at all, so there is nothing to judge.
+    if rules is None and not (node["isPrivate"] and "Upgrade to GitHub Pro" in why):
         raise Unreadable(f"rules: {why}")
 
     def names(key):
@@ -87,6 +92,7 @@ def fetch(repo):
     repo_info, _ = gh(base)
     secrets, _ = gh(f"{base}/actions/secrets")
     return {
+        "private": node["isPrivate"],
         "description": node["description"],
         "delete_branch": node["deleteBranchOnMerge"],
         "root": names("root"),
@@ -149,6 +155,8 @@ def gaps(repo, facts, vended, labels):
         rows.append({"repo": repo, "gap": text, "kind": kind, "fix": fix})
 
     slug = f"{OWNER}/{repo}"
+    public = not facts["private"]
+    wanted = [r for r in RULES if public or r not in PRIVATE_SKIPS_RULES]
     if repo not in vended:
         gap("not on the vended list", "file", "add to .local/share/vended-repos.txt in dotfiles")
 
@@ -164,11 +172,11 @@ def gaps(repo, facts, vended, labels):
             gap(f"no {name}", "file", "PR")
 
     workflows = {n: code_lines(t) for n, t in facts["workflows"].items()}
-    for name in CALLERS:
+    for name in CALLERS if public else ():
         if not any(calls(t, name) for t in workflows.values()):
             gap(f"no caller of {name}.yml", "file", "PR")
     for fname, text in sorted(workflows.items()):
-        if calls(text, "conflict-sweep") and not sweeps_every_branch(text):
+        if public and calls(text, "conflict-sweep") and not sweeps_every_branch(text):
             gap(f"{fname}: does not sweep every branch", "file", "PR")
 
     missing = [n for n in labels if n not in facts["labels"]]
@@ -177,32 +185,35 @@ def gaps(repo, facts, vended, labels):
             f"gh label create {shlex.quote(n)} -R {slug} --color {labels[n][0]} -d {shlex.quote(labels[n][1])}"
             for n in missing))
 
-    if facts["codeql"] is None:
+    if not public:
+        pass
+    elif facts["codeql"] is None:
         gap("CodeQL default setup: unknown", "unknown", f"https://github.com/{slug}/settings/security_analysis")
     elif facts["codeql"] != "configured":
         gap("CodeQL default setup off", "user",
             f"gh api -X PATCH repos/{slug}/code-scanning/default-setup -f state=configured")
 
-    have = {r["type"]: r for r in facts["rules"]}
-    if not have:
-        gap("no branch ruleset", "user", COPY_RULESET.format(repo=slug))
+    have = {r["type"]: r for r in facts["rules"] or []}
+    if facts["rules"] == []:
+        gap("no branch ruleset", "user",
+            COPY_RULESET.format(repo=slug) if public else f"https://github.com/{slug}/settings/rules")
     add_rules, add_contexts, flags = [], [], []
     by_command, by_hand = [], []  # ruleset gaps the printed command closes, and those it cannot
-    for rule in RULES if have else ():
+    for rule in wanted if have else ():
         if rule not in have:
             if rule in RULE_JSON:
                 add_rules.append(rule)
                 by_command.append(f"ruleset: no {rule} rule")
             else:
                 by_hand.append(f"ruleset: no {rule} rule")
-    if "required_status_checks" in have:
+    if public and "required_status_checks" in have:
         required = [c["context"] for c in have["required_status_checks"]["parameters"]["required_status_checks"]]
         add_contexts = [c for c in CONTEXTS if c not in required]
         by_command += [f"ruleset: {c} not required" for c in add_contexts]
     if "pull_request" in have:
         flags = [f for f in PR_FLAGS if not have["pull_request"]["parameters"].get(f)]
         by_command += [f"ruleset: {f} off" for f in flags]
-    ruleset_id = next((r["ruleset_id"] for r in facts["rules"] if "ruleset_id" in r), None)
+    ruleset_id = next((r["ruleset_id"] for r in facts["rules"] or [] if "ruleset_id" in r), None)
     settings = f"https://github.com/{slug}/settings/rules"
     command = ruleset_command(repo, ruleset_id, add_rules, add_contexts, flags) if ruleset_id else settings
     for text in by_command:
@@ -214,16 +225,18 @@ def gaps(repo, facts, vended, labels):
         gap("branches not deleted on merge", "user", f"gh repo edit {slug} --delete-branch-on-merge")
     if not facts["description"]:
         gap("no description", "user", f"gh repo edit {slug} --description '...'")
-    if facts["security"] is None:
+    if facts["security"] is None and public:
         gap("secret scanning and Dependabot updates: unknown", "unknown",
             f"https://github.com/{slug}/settings/security_analysis")
-    else:
-        for key in SECURITY:
+    elif facts["security"] is not None:
+        for key in SECURITY if public else ("dependabot_security_updates",):
             if facts["security"].get(key, {}).get("status") != "enabled":
                 body = json.dumps({"security_and_analysis": {key: {"status": "enabled"}}})
                 gap(f"{key} off", "user", f"echo {shlex.quote(body)} | gh api -X PATCH repos/{slug} --input -")
 
-    if facts["secrets"] is None:
+    if not public:
+        pass
+    elif facts["secrets"] is None:
         gap("Actions secrets: unknown", "unknown", f"~/.claude/bin/vend-secrets --repo {repo}")
     else:
         for name in ("CLAUDE_CODE_OAUTH_TOKEN", "AGENT_BOT_APP_ID", "AGENT_BOT_PRIVATE_KEY"):
