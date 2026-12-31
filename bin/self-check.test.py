@@ -281,8 +281,8 @@ class GhRowTest(unittest.TestCase):
 
     def test_hooks_running_a_bare_gh_is_a_warning(self):
         # session-start-path.py mends agents' PATH, not the hooks'
-        found = {"x": self.ROUTER, "app": self.BARE, "good": self.ROUTER}
-        for app, want in (("app", "WARN"), ("good", "OK")):
+        found = {"x": self.ROUTER, "app": self.BARE, "none": None, "good": self.ROUTER}
+        for app, want in (("app", "WARN"), ("none", "WARN"), ("good", "OK")):
             env = {"CLAUDECODE": "1", "PATH": "x", "AGENT_BOT_SECRETS": "/s", "CLAUDE_APP_PATH": app}
             got = sc.gh_row(env, which=lambda _n, path: found[path], exists={"/layer/bin/gh-agent", "/s"}.__contains__)
             self.assertEqual(got[0], want)

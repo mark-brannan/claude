@@ -41,7 +41,9 @@ def login_path(home):
 
 def missing(login, have):
     """The login shell's directories that `have` lacks, as (first, last): those it
-    puts ahead of every directory the two share, and the rest, each in its order."""
+    puts ahead of every directory the two share, and the rest, each in its order.
+    A directory between two shared ones joins `last`, so it lands after every
+    shared directory rather than between them."""
     login = list(dict.fromkeys(login))
     shared = next((i for i, d in enumerate(login) if d in have), len(login))
     first, last = ([d for d in part if d not in have and os.path.isdir(d)]
