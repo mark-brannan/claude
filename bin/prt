@@ -207,14 +207,16 @@ try:
     import config  # noqa: E402
     import ghrest  # noqa: E402
     import gitrun  # noqa: E402
+    import handoff  # noqa: E402
     import ids  # noqa: E402
     import jsonl  # noqa: E402
     import state  # noqa: E402
 except ImportError:
-    sys.exit("prt: lib/claude_costing, or lib/ config.py, ghrest.py, gitrun.py, ids.py, jsonl.py or state.py not found "
+    sys.exit("prt: lib/claude_costing, or lib/ config.py, ghrest.py, gitrun.py, handoff.py, ids.py, jsonl.py or state.py not found "
              "(looked beside the tool and in ~/.claude/lib)")
 
 HERE = Path(__file__).resolve().parent
+WI = handoff.WI  # bin/work-item as a module: reads run here, writes run the command
 
 
 def places():
@@ -1735,9 +1737,7 @@ def work_item(*args, stdin=None):
 
 
 def items_dir():
-    if os.environ.get("WORK_ITEM_DIR"):
-        return Path(os.environ["WORK_ITEM_DIR"])
-    return Path(work_item("dir"))
+    return WI.items_dir()
 
 
 def new_id():
@@ -1746,26 +1746,16 @@ def new_id():
 
 
 def item_fold(i):
-    return dict(l.split("=", 1) for l in work_item("fold", i).splitlines() if "=" in l)
+    try:
+        return WI.Item(i).need().facts()
+    except WI.Exit as e:
+        refuse(f"work-item fold {i}: {e}")
 
 
 def home_item(ref, owner=""):
     """The newest work item whose home= is ref, or ''; with owner, theirs alone."""
-    best, when = "", ""
-    pat = re.compile(r"\shome=" + re.escape(ref) + r"(\s|$)", re.M)
-    for p in glob.glob(str(items_dir() / "*.md")):
-        try:
-            if not pat.search(Path(p).read_text()):
-                continue
-        except OSError:
-            continue
-        i = Path(p).name[:-3]
-        fold = item_fold(i)
-        if owner and (fold.get("owner") or "agent") != owner:
-            continue
-        if fold.get("home") == ref and fold.get("updated", "") >= when:
-            best, when = i, fold.get("updated", "")
-    return best
+    rows = [f for f in WI.open_homed(ref, every=True) if not owner or (f["owner"] or "agent") == owner]
+    return max(rows, key=lambda f: f["updated"])["id"] if rows else ""
 
 
 def ensure_item(f, repo, brief=""):
@@ -1839,7 +1829,7 @@ def put_on_queue(f):
 def triage_cards():
     """(card id, PR ref, PR url) of each live card prt made to work a PR that
     still says so and that nobody holds now."""
-    out, store = [], items_dir()  # once: it is a process
+    out, store = [], items_dir()
     for r in board() if store.is_dir() else ():
         if r[1] != "agent" or r[3]:
             continue
