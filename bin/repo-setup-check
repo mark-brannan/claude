@@ -6,8 +6,8 @@ Repos default to the vended list on dotfiles' main, which a local copy can lag
 (~/.local/share/vended-repos.txt stands in, with a warning, when GitHub won't
 give it). A REPO is a name under mark-brannan. Reads only.
 
-A coverage.yml caller is a gap unless the repo has nothing to cover
-(NOTHING_TO_COVER).
+A coverage.yml caller is a gap unless the repo has nothing to cover or no
+tests yet (NOTHING_TO_COVER).
 
 The standard is what most of the mature repos have, not a copy of any one of
 them. Optional by repo type, so never a gap: complexity, duplication,
@@ -35,6 +35,7 @@ VENDED = os.path.expanduser("~/.local/share/vended-repos.txt")
 LABELS_SCRIPT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "create-pr-labels.sh")
 
 CALLERS = ("ci-gate", "nonempty-diff", "pr-title", "claude-review", "conflict-sweep", "secret-scan")
+# Coverage is wanted where there are tests; drop a repo from here once it has them.
 NOTHING_TO_COVER = {"ampacity": "data only", "colregs": "data only", "xylarium": "data only", "crankenstein": "no code yet", "complexity": "no tests yet"}
 CONTEXTS = ("ci-gate / gate", "secret-scan / gitleaks", "secret-scan / trufflehog")
 RULES = ("deletion", "non_fast_forward", "required_linear_history", "required_signatures",
