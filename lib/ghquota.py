@@ -153,14 +153,14 @@ def warning(now):
 
 
 def skipped_wrapper(since, sd):
-    """[(at, verb)] of the writes hooks/log-gh-writes.py saw run as the user since then,
+    """[(at, verb, cloud)] of the writes hooks/log-gh-writes.py saw run as the user since then,
     but for the user's own: a merge, a push, a command the user was asked about."""
     cut, out = when.epoch(since), []
     for p in glob.glob(os.path.join(sd, "metrics", "gh-writes", "**", "*.jsonl"), recursive=True):
         try:
             if os.path.getmtime(p) < cut:
                 continue
-            out += [(r["ts"], str(r.get("verb"))) for r in jsonl.read(p)
+            out += [(r["ts"], str(r.get("verb")), bool(r.get("cloud"))) for r in jsonl.read(p)
                     if isinstance(r, dict) and r.get("as") == "user" and not r.get("asked")
                     and r.get("verb") not in ("pr merge", "git push") and str(r.get("ts") or "") >= since]
         except OSError:
@@ -175,11 +175,15 @@ def ran_as_user(now, sd=None):
     the user's; in the notes a REST call is left out because `gh api user`, also the
     user's, is logged the same way."""
     since = dt.datetime.fromtimestamp(now - 86400, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    rows = [(r["at"], str(r.get("call"))) for r in read("calls", since)
-            if (r.get("who"), r.get("caller")) == ("user", "session") and r.get("call") not in ("pr merge", "api rest")]
+    rows = [(r["at"], str(r.get("call")), False) for r in read("calls", since)
+            if (r.get("who"), r.get("caller")) == ("user", "session") and not r.get("asked")
+            and r.get("call") not in ("pr merge", "api rest")]
     rows = sorted(rows + (skipped_wrapper(since, sd) if sd else []))
     if not rows:
         return None
-    top = ", ".join(f"{call} {n:,}" for call, n in collections.Counter(c for _, c in rows).most_common(3))
+    top = ", ".join(f"{call} {n:,}" for call, n in collections.Counter(c for _, c, _ in rows).most_common(3))
+    cloud = sum(c for _, _, c in rows)
+    where = f", {cloud:,} in cloud sessions, which have no wrapper yet" if cloud else ""
+    fix = "" if cloud == len(rows) else "; if that is recent, run `self-check`"
     return (f"GitHub identity: agents ran gh as the user, not the agent App, {len(rows):,} times in the last 24 h "
-            f"({top}), last at {rows[-1][0][:16]}Z; if that is recent, run `self-check`")
+            f"({top}{where}), last at {rows[-1][0][:16]}Z{fix}")

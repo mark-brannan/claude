@@ -98,6 +98,26 @@ class Line(unittest.TestCase):
         self.assertIn("agents ran gh as the user, not the agent App, 2 times in the last 24 h "
                       "(api POST 1, pr comment 1), last at ", self.run_hook())
 
+    def test_cloud_writes_are_named_and_send_nobody_to_self_check(self):
+        d = self.repo / "state/global/metrics/gh-writes/ab"
+        d.mkdir(parents=True)
+        row = {"ts": stamp(), "verb": "pr edit", "as": "user"}
+        (d / "a.jsonl").write_text(json.dumps({**row, "cloud": True}) + "\n")
+        said = self.run_hook()
+        self.assertIn("1 times in the last 24 h (pr edit 1, 1 in cloud sessions", said)
+        self.assertNotIn("self-check", said)
+        (d / "b.jsonl").write_text(json.dumps(row) + "\n")
+        said = self.run_hook()
+        self.assertIn("2 times in the last 24 h (pr edit 2, 1 in cloud sessions", said)
+        self.assertIn("run `self-check`", said)
+
+    def test_a_call_the_user_was_asked_about_is_not_counted(self):
+        d = self.snaps.parent / "calls"
+        d.mkdir()
+        (d / f"{stamp()[:10]}.jsonl").write_text(json.dumps(
+            {"at": stamp(), "who": "user", "caller": "session", "call": "pr close", "asked": True}) + "\n")
+        self.assertIsNone(self.run_hook())
+
     def test_an_old_write_or_the_apps_is_not(self):
         d = self.repo / "state/global/metrics/gh-writes/ab"
         d.mkdir(parents=True)

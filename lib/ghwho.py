@@ -52,11 +52,14 @@ def record_bash_path(sid, path):
     """Keep the PATH the session's Bash tool has, which no later hook is handed."""
     dst = _record(sid)
     os.makedirs(os.path.dirname(dst), exist_ok=True)
-    for e in os.scandir(os.path.dirname(dst)):
-        if e.stat().st_mtime < time.time() - KEEP_SECS:
-            os.unlink(e.path)
     with open(dst, "w", encoding="utf-8") as f:
         f.write(path)
+    for e in os.scandir(os.path.dirname(dst)):
+        try:
+            if e.stat().st_mtime < time.time() - KEEP_SECS:
+                os.unlink(e.path)
+        except OSError:
+            pass  # another session start removed it first
 
 
 def bash_path(sid):

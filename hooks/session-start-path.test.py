@@ -112,6 +112,11 @@ class SessionStartPath(unittest.TestCase):
         self.assertTrue(self.path_after(f"{self.sys}:{self.base}").startswith(str(self.bin)))
         self.assertTrue(list(self.home.glob(".claude/state/global/metrics/hook-errors/**/*.jsonl")), "traced")
 
+    def test_a_profile_that_prints_bytes_not_text_does_not_either(self):
+        (self.home / ".profile").write_text("printf '\\377\\n'\n")
+        self.assertEqual(self.session(), "")
+        self.assertTrue(self.path_after(f"{self.sys}:{self.base}").startswith(str(self.bin)))
+
     def test_a_session_whose_gh_is_not_the_wrapper_is_told(self):
         self.assertIn(f"{self.home}/sys/gh is the first gh on PATH", self.session(wrapper=False))
 

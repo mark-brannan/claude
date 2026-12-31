@@ -17,7 +17,7 @@ One line per write, in the state dir's metrics/gh-writes/<session>.jsonl:
 as is who the write ran as, "user" or "app": "user" for `git push`, `gh pr
 merge`, a command that carries the AGENT_BOT_OFF switch, and any call where the `gh`
 run is not the shim that routes to the App (a cloud session, a path round it).
-"asked": true is added when the command carries AGENT_BOT_OFF, which asks the user first.
+"asked": true is added when the command carries AGENT_BOT_OFF, which asks the user first, "cloud": true in a cloud session, which has no shim.
 
 target is the PR/issue number or URL as typed, the API path, or the pushed
 refspec; for a create it is read from the URL gh prints. PostToolUse fires
@@ -453,6 +453,8 @@ def main():
     import when
     from state import append_row
     ts = when.stamp()
+    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+        found = [{**w, "cloud": True} for w in found]
     for w in found:
         append_row(os.path.join(sd, "metrics", "gh-writes"), sid, {"ts": ts, "session_id": sid, **w})
 
