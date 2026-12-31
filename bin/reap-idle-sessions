@@ -65,7 +65,6 @@
 # arguments. For tests: $CLAUDE_PROC names a faked /proc, $CLAUDE_PROJECTS_DIR
 # the transcripts' directory, $CLAUDE_JOBS_DIR the job files'.
 import argparse
-import datetime
 import glob
 import hashlib
 import json
@@ -79,6 +78,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import config  # noqa: E402
+import when  # noqa: E402
 
 FINISHED = ("done", "failed")
 DEFAULT_AFTER_MIN = 30.0
@@ -179,10 +179,7 @@ def blocked_since(row, job):
     active = last_active(row.get("sessionId") or "")
     if active is not None:
         return active
-    try:
-        return datetime.datetime.fromisoformat(str(job.get("updatedAt")).replace("Z", "+00:00")).timestamp()
-    except ValueError:
-        return None
+    return when.epoch_or_none(str(job.get("updatedAt")))
 
 
 def work_item(*args):
