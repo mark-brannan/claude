@@ -50,6 +50,7 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
 
 **GitHub repository**
 
+- [Set up a new repo](#set-up-a-new-repo)
 - [Set the auth token for the PR review workflows](#set-the-auth-token-for-the-pr-review-workflows)
 - [Act on GitHub as the agent App](#act-on-github-as-the-agent-app)
 
@@ -491,8 +492,9 @@ carries its undo. `prune-wip-refs --help` has the rules.
 
 A daily scheduled job (dotfiles' `~/.config/jobs`, installed by
 `~/.local/bin/cron-jobs install`) removes every clean worktree whose commits are
-on a remote, across all repos under `$HOME`, and drops plugin entries for
-directories that are gone.
+on a remote, or on none for three days (its HEAD is saved under
+`refs/archive/worktrees/` first), across all repos under `$HOME`, and drops
+plugin entries for directories that are gone.
 
 By hand: `prune-worktrees` previews, `prune-worktrees --delete` acts; each
 removal line carries its undo.
@@ -710,6 +712,46 @@ the hook is not wired for that event
 (`jq '.hooks.PostToolUse[] | select(.matcher=="AskUserQuestion")' ~/.claude/settings.json`
 prints nothing), the session id in `LIVE` is not this one, `digest.md` is
 missing, or `~/.claude/hooks/curia-roll.py` is absent (`dotsync`).
+
+## Set up a new repo
+
+`NAME` is the new repository. Steps marked **you** need your own login.
+
+1. **You:** create the repository. If the agent App or Mergify is limited to
+   selected repositories, add it: <https://github.com/settings/installations>
+
+2. Add `NAME` to `.local/share/vended-repos.txt` in dotfiles, by PR.
+
+3. Open the first PR in `NAME`, with the files
+   [crankenstein#2](https://github.com/mark-brannan/crankenstein/pull/2) added,
+   plus `LICENSE`, `AGENTS.md` and `CLAUDE.md`. A private repo takes no
+   `.github/workflows/`, and skips step 4.
+
+4. **You:** set the Actions secrets:
+
+   ```bash
+   ~/.claude/bin/vend-secrets --repo NAME
+   ```
+
+   A repo that releases with release-please also needs
+   `~/.local/bin/repo_release_please_app_vars.sh`.
+
+5. Create the labels on every listed repo:
+
+   ```bash
+   sh ~/.claude/bin/create-pr-labels.sh
+   ```
+
+6. Once the first PR has merged, see what is left:
+
+   ```bash
+   ~/.claude/bin/repo-setup-check NAME
+   ```
+
+7. **You:** run the commands it prints, in order (CodeQL goes on before the
+   ruleset requires its results).
+
+Done when `repo-setup-check NAME` shows no gaps.
 
 ## Set the auth token for the PR review workflows
 

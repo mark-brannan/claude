@@ -138,6 +138,7 @@ lib/memsample.py
 lib/pace.py
 lib/status.py
 lib/ghquota.py
+lib/ghwho.py
 lib/pr_record.py
 lib/needs_a_hand.py
 lib/stalls.py
@@ -183,6 +184,7 @@ hooks/no-update-branch.py
 hooks/spend-gate.py
 hooks/dispatch-room-gate.py
 hooks/md-format.py
+hooks/session-start-path.py
 hooks/session-start-seed-refresh.py
 hooks/guard-add-repo.py
 hooks/gh-api-ruleset-allow.py

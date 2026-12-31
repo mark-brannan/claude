@@ -805,4 +805,9 @@ def main(argv):
 
 
 if __name__ == "__main__":
+    try:
+        import ghwho
+        ghwho.route()  # gh acts as the agent App, not the user
+    except ImportError:  # a seed without it: gh is PATH's
+        pass
     sys.exit(main(sys.argv[1:]))
