@@ -224,13 +224,6 @@ def record(state_dir, session_id, rows):
     return new
 
 
-def _epoch(ts):
-    try:
-        return when.epoch(ts)
-    except (ValueError, AttributeError, TypeError):
-        return None
-
-
 def recent(state_dir, since_seconds=86400, now=None):
     """Every session's rows stamped in the last since_seconds, oldest first."""
     now = time.time() if now is None else now
@@ -241,12 +234,12 @@ def recent(state_dir, since_seconds=86400, now=None):
             if os.path.getmtime(path) < cutoff:
                 continue
             for r in jsonl.read(path):
-                t = _epoch(r.get("ts")) if isinstance(r, dict) else None
+                t = when.epoch_or_none(r.get("ts")) if isinstance(r, dict) else None
                 if t is not None and t >= cutoff:
                     rows.append(r)
         except OSError:
             continue
-    return sorted(rows, key=lambda r: _epoch(r.get("ts")) or 0)
+    return sorted(rows, key=lambda r: when.epoch_or_none(r.get("ts")) or 0)
 
 
 def sent_ids(state_dir):
