@@ -63,7 +63,6 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import tomllib
@@ -75,8 +74,10 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import atomic  # noqa: E402
 import config  # noqa: E402
+import gitrun  # noqa: E402
 import jsonl  # noqa: E402
 import state  # noqa: E402
+import try_it  # noqa: E402
 import when  # noqa: E402
 
 NAME = "statement-record"
@@ -101,21 +102,10 @@ class Unread(Exception):
 
 
 # ----------------------------------------------------------------- the sources
-def git(repo, *args):
-    p = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
-    return p.stdout.strip() if p.returncode == 0 else ""
-
-
-def repo_name(repo):
-    """The repo's own name: its origin's last part, else its folder's."""
-    url = git(repo, "remote", "get-url", "origin")
-    return re.sub(r"\.git$", "", url.rstrip("/").rpartition("/")[2].rpartition(":")[2]) or Path(repo).name
-
-
 def packages(repo):
     """(name, folder, library roots) for every lakefile git tracks in repo."""
     out = []
-    for f in sorted(git(repo, "ls-files", "--", "lakefile.toml", "lakefile.lean", "*/lakefile.toml", "*/lakefile.lean").splitlines()):
+    for f in sorted(gitrun.out("-C", repo, "ls-files", "--", "lakefile.toml", "lakefile.lean", "*/lakefile.toml", "*/lakefile.lean").splitlines()):
         where = (Path(repo) / f).parent
         text = (Path(repo) / f).read_text(encoding="utf-8")
         if f.endswith(".toml"):
@@ -275,7 +265,7 @@ def readings(folder, ids):
             text = p.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        at = git(p.parent, "log", "-1", "--format=%cI", "--", p.name) or when.stamp(p.stat().st_mtime)
+        at = gitrun.out("-C", p.parent, "log", "-1", "--format=%cI", "--", p.name) or when.stamp(p.stat().st_mtime)
         for i, fps in named(text, ids).items():
             out.setdefault(i, []).extend({"file": p.name, "at": at, "fp": fp} for fp in fps)
     return out
@@ -347,7 +337,7 @@ def statement(t, repo, pkg, listed, found, bts, prosed, read, since, fp):
 def update(cfg, now):
     """(the record, the packages that could not be read)."""
     repo, out = Path(os.path.expanduser(cfg["repo"])), Path(cfg["dir"])
-    name, listed, missed = repo_name(repo), known_sorries(repo), []
+    name, listed, missed = try_it.origin_name(repo), known_sorries(repo), []
     try:
         old = json.loads((out / "record.json").read_text(encoding="utf-8"))["statements"]
     except (OSError, ValueError, KeyError, TypeError):
