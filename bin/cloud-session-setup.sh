@@ -225,6 +225,7 @@ bin/prt
 bin/pr-blockers
 bin/dispatch-room
 bin/md-format
+bin/settings-order
 "
 
 # --- what is wholly owned by this installer -------------------------------

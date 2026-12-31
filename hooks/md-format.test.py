@@ -85,6 +85,21 @@ class Hook(unittest.TestCase):
         self.assertIn("wrapped", self.read("a.md"))
         self.assertEqual(self.read("new.md"), "n\n")
 
+    def test_staged_settings_json_is_put_in_key_order(self):
+        os.mkdir(os.path.join(self.repo, "bin"))
+        self.write("bin/settings-order", "")  # the repo's opt-in; the hook runs its own copy
+        self.write("settings.json", '{"theme": "auto", "env": {}}')
+        self.git("add", "settings.json")
+        out = self.run_hook("git commit -m x")
+        self.assertEqual(list(json.loads(self.git("show", ":settings.json"))), ["env", "theme"])
+        self.assertIn("settings-order", out["additionalContext"])
+
+    def test_settings_json_in_a_repo_without_the_tool_is_left_alone(self):
+        self.write("settings.json", '{"theme": "auto", "env": {}}')
+        self.git("add", "settings.json")
+        self.assertIsNone(self.run_hook("git commit -m x"))
+        self.assertEqual(self.read("settings.json"), '{"theme": "auto", "env": {}}')
+
     def test_partly_staged_file_is_named_and_left_alone(self):
         self.write("a.md", "one\n", "a")
         self.git("add", "a.md")
