@@ -22,9 +22,13 @@
     "enabled": true
   },
   "wording": {
-    "source": "lib/wording.py runs these; pencil, a trial that is measured and adjusted. The rules are those whose samples were true in a trial of 25 Vale rules on 2026-12-24. requests false turns off the check bin/work-item makes on a brief owned human-ruling; pr_bodies false turns off the report hooks/pr-head-line.py makes on a PR body, which runs no Vale rule. In a rule, vale is Vale's own definition (https://docs.vale.sh/checks), why and rewrite are what a report prints, and \"on\": false leaves the rule out",
+    "source": "lib/wording.py runs these; pencil, a trial that is measured and adjusted. The rules are those whose samples were true in a trial of 25 Vale rules on 2026-12-24. requests false turns off the check bin/work-item makes on a brief owned human-ruling; pr_bodies false turns off the report hooks/pr-head-line.py makes on a PR body, which runs no Vale rule; replies false turns off hooks/reply-wording.py, which logs every chat reply and has one written again, once, in reply_ask_words words or fewer, when it is over reply_over_words (bullets counted, tables and code not) or has reply_matches matches. In a rule, vale is Vale's own definition (https://docs.vale.sh/checks), why and rewrite are what a report prints, and \"on\": false leaves the rule out",
     "requests": true,
     "pr_bodies": true,
+    "replies": true,
+    "reply_over_words": 300,
+    "reply_matches": 5,
+    "reply_ask_words": 150,
     "timeout_seconds": 5,
     "rules": {
       "ThisFollowedByVerb": {
@@ -89,7 +93,7 @@
   },
   "limits": {
     "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
-    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "back_translate.rests_chars", "back_translate_check.usd_per_call", "back_translate_check.seconds_per_call", "back_translate_check.flags","prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns", "prose_to_lean.usd_per_call", "prose_to_lean.seconds_per_call", "prose_to_lean.build_fixes", "prose_to_lean.repairs", "prose_to_lean.build_seconds", "prose_to_lean.screen_seconds", "prose_to_lean.refuto_search_seconds", "prose_to_lean.refuto_wall_seconds", "prose_to_lean.refuto_jobs", "paced_run.usd_per_run", "paced_run.usd_per_day", "paced_run.usd_per_entry", "paced_run.minutes_per_run", "paced_run.seconds_per_entry", "paced_run.seconds_per_check", "loop_back.usd_per_call", "loop_back.seconds_per_call", "loop_back.chars", "nit_sweep.usd_per_repo", "nit_sweep.seconds_per_repo", "nit_sweep.nits_per_repo"],
+    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "dispatch.retire_done_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "back_translate.rests_chars", "back_translate_check.usd_per_call", "back_translate_check.seconds_per_call", "back_translate_check.flags","prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns", "prose_to_lean.usd_per_call", "prose_to_lean.seconds_per_call", "prose_to_lean.build_fixes", "prose_to_lean.repairs", "prose_to_lean.build_seconds", "prose_to_lean.screen_seconds", "prose_to_lean.refuto_search_seconds", "prose_to_lean.refuto_wall_seconds", "prose_to_lean.refuto_jobs", "paced_run.usd_per_run", "paced_run.usd_per_day", "paced_run.usd_per_entry", "paced_run.minutes_per_run", "paced_run.seconds_per_entry", "paced_run.seconds_per_check", "loop_back.usd_per_call", "loop_back.seconds_per_call", "loop_back.chars", "nit_sweep.usd_per_repo", "nit_sweep.seconds_per_repo", "nit_sweep.nits_per_repo"],
     "orchestrate": {
       "budget_usd": 60,
       "pr_cap": 0,
@@ -232,7 +236,8 @@
         "pressure_level_ceiling": 4,
         "load1_per_core_ceiling": 3.0
       },
-      "reap_idle_after_min": 30
+      "reap_idle_after_min": 30,
+      "retire_done_after_min": 1440
     }
   },
   "unattended_merge": {

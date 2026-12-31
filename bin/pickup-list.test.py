@@ -9,6 +9,7 @@ the user's words, a batch's brief, a filed card and another session's work
 are never overwritten; a refusal writes nothing. A temp state repo and HOME;
 no network.
 """
+import json
 import os
 import re
 import subprocess
@@ -217,6 +218,26 @@ class Handoff(unittest.TestCase):
         self.assertNotEqual(r.stdout.strip(), held)
         self.assertEqual((self.brief(held), self.fold(held)["holder"]), (before, "aaaaaaaa"))
 
+    def test_a_pr_a_fixer_gave_up_on_is_listed_first_with_its_reason(self):
+        def pr(n, context):
+            return {"number": n, "url": f"https://github.com/o/r/pull/{n}", "title": f"pr {n}",
+                    "repository": {"nameWithOwner": "o/r"},
+                    "commits": {"nodes": [{"commit": {"status": context and {"context": context}}}]}}
+        reply = Path(self.tmp.name) / "reply.json"
+        reply.write_text(json.dumps({"data": {"search": {"nodes": [
+            pr(1, {"state": "FAILURE", "description": "the lockfile needs yarn"}), pr(2, None),
+            pr(3, {"state": "SUCCESS", "description": "Cleared"})]}}}))
+        shim = Path(self.tmp.name) / "shim"
+        shim.mkdir()
+        (shim / "gh").write_text('#!/bin/sh\nfor a; do [ "${p:-}" = --jq ] && f=$a; p=$a; done\nexec jq -r "$f" "$REPLY"\n')
+        (shim / "gh").chmod(0o755)
+        out = self.pl(B, PATH=f"{shim}{os.pathsep}{os.environ['PATH']}", REPLY=str(reply),
+                      XDG_CACHE_HOME=self.tmp.name).stdout
+        self.assertIn("  - o/r#1 [hard] pr 1\n    https://github.com/o/r/pull/1\n    the lockfile needs yarn\n", out)
+        self.assertTrue(out.startswith("Hard -- "), out)
+        self.assertNotIn("o/r#2", out)
+        self.assertNotIn("o/r#3", out)
+
     def test_refusals(self):
         self.refused(A, text=" \n\n", why="empty")
         self.refused(A, "1790836850aaaaaaaa", why="no item")
@@ -240,6 +261,18 @@ class Handoff(unittest.TestCase):
     def test_show_prints_the_hand_off_as_written(self):
         item = self.handoff(A)
         self.assertIn(TEXT, self.pl(B, "show", item).stdout)
+
+    def test_a_brief_that_lists_other_card_ids_is_taken_by_its_own_id(self):
+        other = self.make(A, "ready")
+        item = self.make(A, "ready", brief="Drive these, by item number and card id:\n"
+                                           "- 8 · %s · waits on nothing, id: %s\nplan: https://example.invalid/plan" % (other, other))
+        listed = self.pl(B, "--all").stdout.split()
+        self.assertEqual((listed.count(item), listed.count(other)), (1, 1), "each is listed under its own id")
+        r = self.pl(B, "take", item)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.fold(item)["status"], self.fold(other)["status"]), ("claimed", "ready"))
+        card = self.run_as(B, sys.executable, str(HERE.parent / "lib/state.py"), "board_card", other).stdout
+        self.assertEqual(len(card.splitlines()), 1, "the driver card that names the id is not a hit")
 
 
 if __name__ == "__main__":

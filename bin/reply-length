@@ -24,6 +24,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 try:
     import jsonl  # noqa: E402
     import when  # noqa: E402
+    from wording import split_text, words  # noqa: E402
 except ImportError:
     sys.exit("reply-length: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -46,27 +47,6 @@ EDGES = [0, 25, 50, 75, 100, 150, 200, 300, 500, 10**6]
 
 
 ts = when.epoch
-
-
-def words(t):
-    return len(re.findall(r"[A-Za-z0-9][\w'’./#:-]*", t))
-
-
-def split_text(t):
-    """Return (prose_words, table_words, code_words)."""
-    prose, table, code = [], [], []
-    inblock = False
-    for line in t.splitlines():
-        if line.strip().startswith("```"):
-            inblock = not inblock
-            continue
-        if inblock:
-            code.append(line)
-        elif line.lstrip().startswith("|"):
-            table.append(line)
-        else:
-            prose.append(line)
-    return words("\n".join(prose)), words("\n".join(table)), words("\n".join(code))
 
 
 def prompt_text(rec):
