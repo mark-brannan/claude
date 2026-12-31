@@ -128,6 +128,7 @@ lib/when.py
 lib/jsonl.py
 lib/redaction.py
 lib/refusals.py
+lib/usage_limit.py
 lib/gitleaks/gitleaks.toml
 lib/gitleaks/LICENSE
 lib/handoff.py
