@@ -285,7 +285,7 @@ def main(argv=None):
     except (OSError, AttributeError, ValueError) as e:
         print(f"repo-setup-check: {e}", file=sys.stderr)
         return 2
-    repos = [r.split("/")[-1] for r in args.repo] or vended
+    repos = list(dict.fromkeys(r.split("/")[-1] for r in args.repo)) or vended
     rows, failed = [], False
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         futures = [(repo, pool.submit(fetch, repo)) for repo in repos]
