@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Tests for session-start-path.py. Run: python3 hooks/session-start-path.test.py
 
-What matters: a home directory the login shell adds and the session lacks
-lands on PATH, in the login shell's order, once however often the hook runs;
-nothing is written when none is missing. A scratch HOME with its own
-.profile. Cost per push: under a second.
+What matters: a directory the login shell adds and the session lacks lands on
+PATH, where the login shell has it, once however often the hook runs; zsh's
+files are read for a zsh user; nothing is written when none is missing. A
+scratch HOME with its own startup files. Cost per push: under a second.
 """
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,7 +29,7 @@ class SessionStartPath(unittest.TestCase):
         self.b.mkdir()
         self.env_file = self.home / "env.sh"
         (self.home / ".profile").write_text(
-            'echo noise\nPATH="$HOME/a:$HOME/b:$HOME/absent:/opt/elsewhere:$PATH"\n')
+            'echo noise\nPATH="$HOME/a:$HOME/b:$HOME/absent:$PATH"\n')
 
     def hook(self, path=BASE, **extra):
         env = {"HOME": str(self.home), "PATH": path, "CLAUDE_ENV_FILE": str(self.env_file), **extra}
@@ -51,6 +52,23 @@ class SessionStartPath(unittest.TestCase):
     def test_nothing_missing_writes_nothing(self):
         self.hook(path=f"{self.a}:{self.b}:{BASE}")
         self.assertFalse(self.env_file.exists())
+
+    def test_a_directory_after_the_shared_ones_goes_last(self):
+        (self.home / ".profile").write_text('PATH="$HOME/a:$PATH:$HOME/b"\n')
+        self.hook()
+        self.assertEqual(self.path_after(), f"{self.a}:{BASE}:{self.b}")
+
+    @unittest.skipUnless(shutil.which("zsh"), "no zsh on this machine")
+    def test_a_zsh_user_gets_what_zprofile_adds(self):
+        (self.home / ".zprofile").write_text('export PATH="$HOME/b:$PATH"\n')
+        self.hook(SHELL=shutil.which("zsh"))
+        self.assertEqual(self.path_after(), f"{self.b}:{BASE}")
+
+    def test_the_apps_own_path_is_kept_for_self_check(self):
+        self.hook()
+        out = subprocess.run(["bash", "-c", '. "$1"; printf %s "$CLAUDE_APP_PATH"', "_", str(self.env_file)],
+                             env={"PATH": BASE}, capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out, BASE)
 
     def test_no_env_file_is_silent(self):
         self.hook(CLAUDE_ENV_FILE="")

@@ -2,11 +2,14 @@
 """SessionStart: give the Bash tool the PATH a login shell has.
 
 The desktop app starts its server without a login shell, so sessions under it
-miss the home directories ~/.profile adds (~/.local/bin, ~/.claude/bin):
-`uv` is not found, and a bare `gh` skips the wrapper. This asks a login shell
-for its PATH and writes the home directories this session lacks to
-CLAUDE_ENV_FILE, which Claude Code runs before each Bash command. ~/.profile
-stays the one list of directories.
+miss what the shell's startup files add (~/.local/bin, ~/.claude/bin, on a Mac
+Homebrew's): `uv` is not found, and a bare `gh` skips the wrapper. This asks
+the user's login shell for its PATH and writes the directories this session
+lacks to CLAUDE_ENV_FILE, which Claude Code runs before each Bash command. The
+startup files stay the one list of directories.
+
+Hooks do not read that file: theirs is still the app's PATH. It is kept in
+CLAUDE_APP_PATH, for `self-check` to judge the gh that hooks run.
 
 Silent. Writes nothing when none is missing, or with no CLAUDE_ENV_FILE.
 
@@ -24,31 +27,42 @@ MARK = "session-start-path:"  # a profile may print lines of its own
 
 
 def login_path(home):
-    env = {"HOME": home, "USER": os.environ.get("USER", ""), "PATH": "/usr/bin:/bin"}
-    out = subprocess.run(["bash", "-lc", f'printf "\\n%s%s\\n" {MARK} "$PATH"'], env=env, timeout=4,
+    shell = os.environ.get("SHELL") or ""
+    if os.path.basename(shell) not in ("bash", "zsh"):  # both take -lc and this printf
+        shell = "bash"
+    env = {"HOME": home, "USER": os.environ.get("USER", ""), "SHELL": shell, "PATH": "/usr/bin:/bin"}
+    out = subprocess.run([shell, "-lc", f'printf "\\n%s%s\\n" {MARK} "$PATH"'], env=env, timeout=4,
                          stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
     return next((ln[len(MARK):] for ln in out.splitlines() if ln.startswith(MARK)), "").split(":")
 
 
-def missing(login, have, home):
-    """The login shell's directories under home that `have` lacks, in its order."""
-    return [d for d in dict.fromkeys(login)
-            if d.startswith(home + "/") and d not in have and os.path.isdir(d)]
+def missing(login, have):
+    """The login shell's directories that `have` lacks, as (first, last): those it
+    puts ahead of every directory the two share, and the rest, each in its order."""
+    login = list(dict.fromkeys(login))
+    shared = next((i for i, d in enumerate(login) if d in have), len(login))
+    first, last = ([d for d in part if d not in have and os.path.isdir(d)]
+                   for part in (login[:shared], login[shared:]))
+    return first, last
 
 
 def main():
     env_file = os.environ.get("CLAUDE_ENV_FILE")
     if not env_file:
         return
-    home = os.path.expanduser("~")
-    dirs = missing(login_path(home), os.environ.get("PATH", "").split(":"), home)
-    if not dirs:
+    path = os.environ.get("PATH", "")
+    first, last = missing(login_path(os.path.expanduser("~")), path.split(":"))
+    if not first and not last:
         return
     # Each line tests PATH first: the hook runs again on resume and compact.
-    # Last directory first, so the login shell's order survives prepending.
+    # Reversed, so the login shell's order survives prepending.
+    lines = [f"export CLAUDE_APP_PATH={shlex.quote(path)}"]
+    lines += [f'case ":$PATH:" in *:{d}:*) ;; *) export PATH={d}:"$PATH" ;; esac'
+              for d in map(shlex.quote, reversed(first))]
+    lines += [f'case ":$PATH:" in *:{d}:*) ;; *) export PATH="$PATH":{d} ;; esac'
+              for d in map(shlex.quote, last)]
     with open(env_file, "a", encoding="utf-8") as f:
-        for d in map(shlex.quote, reversed(dirs)):
-            f.write(f'case ":$PATH:" in *:{d}:*) ;; *) export PATH={d}:"$PATH" ;; esac\n')
+        f.write("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

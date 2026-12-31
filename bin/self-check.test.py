@@ -279,6 +279,14 @@ class GhRowTest(unittest.TestCase):
         self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "gho_t"}), "OK", "the router replaces it")
         self.assertEqual(self.row(self.ROUTER, {"GH_TOKEN": "ghs_app"}), "OK", "the App's own token")
 
+    def test_hooks_running_a_bare_gh_is_a_warning(self):
+        # session-start-path.py mends agents' PATH, not the hooks'
+        found = {"x": self.ROUTER, "app": self.BARE, "good": self.ROUTER}
+        for app, want in (("app", "WARN"), ("good", "OK")):
+            env = {"CLAUDECODE": "1", "PATH": "x", "AGENT_BOT_SECRETS": "/s", "CLAUDE_APP_PATH": app}
+            got = sc.gh_row(env, which=lambda _n, path: found[path], exists={"/layer/bin/gh-agent", "/s"}.__contains__)
+            self.assertEqual(got[0], want)
+
     def test_outside_a_session_is_never_bad(self):
         # dotfiles-sync runs self-check from cron and rolls back on a FAIL row.
         self.assertEqual(self.row(self.BARE, {"CLAUDECODE": ""}), "OK")

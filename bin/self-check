@@ -258,6 +258,11 @@ def gh_row(env=None, which=shutil.which, exists=os.path.exists):
     secrets = env.get("AGENT_BOT_SECRETS") or os.path.expanduser("~/.config/secrets/agent-bot.env")
     if not exists(secrets):
         return (FAIL, "router first, but no App secret at %s: agents' gh calls fail" % secrets)
+    app = env.get("CLAUDE_APP_PATH")  # hooks/session-start-path.py: what hooks still run with
+    theirs = which("gh", path=app) if app else found
+    if not theirs or not exists(os.path.join(os.path.dirname(os.path.realpath(theirs)), "gh-agent")):
+        return (WARN, "router first for agents, but hooks run %s and post as you; "
+                      "put ~/.claude/bin first on the PATH the app starts with, relaunch it" % (theirs or "no gh"))
     return (OK, "router first: agents post as the App")
 
 
