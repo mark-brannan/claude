@@ -28,7 +28,6 @@ has never seen (another computer's) cannot be told apart from a dead one.
 Exits 0; 1 as above; 2 when it could not do what was asked.
 """
 import argparse
-import datetime
 import glob
 import json
 import os
@@ -41,6 +40,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import when  # noqa: E402
 
 NOTES = "Since the last close"
 UNCORRECTED = "<!-- draft, uncorrected -->"
@@ -78,7 +78,7 @@ def marker(path):
     sid, at = SID.search(text), STAMP.search(text)
     if not sid or not at:
         return "", 0
-    return sid.group(0), datetime.datetime.fromisoformat(at.group(0).replace("Z", "+00:00")).timestamp()
+    return sid.group(0), when.epoch(at.group(0))
 
 
 def span(text, heading):
@@ -199,7 +199,7 @@ def first_context(sid, since):
                 continue
             try:
                 e = json.loads(line)
-                at = datetime.datetime.fromisoformat(e["timestamp"].replace("Z", "+00:00")).timestamp()
+                at = when.epoch(e["timestamp"])
                 u = e["message"]["usage"]
             except (ValueError, KeyError, TypeError):
                 continue
@@ -242,7 +242,7 @@ def write_status(folder, sid):
     if span(doc, "Trace") is None:
         doc = doc.rstrip("\n") + "\n\n## Trace\n"
     start = span(doc, "Trace")[0]
-    day = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    day = when.stamp()[:10]
     entry = (f"\n- **{day}, session {sid[:8]}.** Counted by script.\n\n"
              f"| Open | Pen / pencil / unmarked | Pruned | Words at open | Context |\n|---|---|---|---|---|\n{row}\n")
     write(path, doc[:start] + entry + doc[start:])
@@ -252,10 +252,6 @@ def write_status(folder, sid):
 def header(folder, field, default):
     m = re.search(rf"\b{field}: *([^\n·]+)", read(os.path.join(folder, "digest.md")).split("\n## ")[0])
     return m.group(1).strip() if m else default
-
-
-def now_iso():
-    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def do_open(folder, cid, sid, take):
@@ -279,11 +275,11 @@ def do_open(folder, cid, sid, take):
     else:
         state = "uncorrected" if UNCORRECTED in digest else "ready"
     if not (last == sid and never_closed):
-        write(live, f"{sid} {now_iso()}\n")
+        write(live, f"{sid} {when.stamp()}\n")
         if other:
             sidlive.tell(other, f"the {cid} curia: a newer sitting is open, so what you type here "
                                 "no longer reaches its roll", taker=sid)
-        add_note(folder, f"opened {now_iso()}, session {sid[:8]}: at open {words_line(words(folder))}")
+        add_note(folder, f"opened {when.stamp()}, session {sid[:8]}: at open {words_line(words(folder))}")
         commit(folder, f"curia {cid}: sitting opened", ["LIVE", "agent-notes.md"])
     print(state)
     for f, h, _ in CAPS:
@@ -316,7 +312,7 @@ def do_close(folder, cid, sid):
     due, why = lint_due(folder)
     if not again:
         write_status(folder, sid)
-        write(os.path.join(folder, "CLOSED"), f"{sid} {now_iso()}\n")
+        write(os.path.join(folder, "CLOSED"), f"{sid} {when.stamp()}\n")
         commit(folder, f"curia {cid}: sitting closed", ["decided.md", "digest.md", "agent-notes.md", "CLOSED"])
     model, effort = header(folder, "model", "Fable"), header(folder, "effort", "high")
     # The sitting is closed by here: what fails below is said, never undone.
