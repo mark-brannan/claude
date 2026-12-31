@@ -1949,3 +1949,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261231t120352z
 - An idle session does not count as running when a curia is reopened Undo: add parked to the check in do_open ([#867](https://github.com/mark-brannan/claude/pull/867))
+
+### 20261231t120356z
+- One sub-agent does the closing draft, lint and edit, so the sitting wakes once Undo: spawn the draft alone ([#867](https://github.com/mark-brannan/claude/pull/867))
