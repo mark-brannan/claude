@@ -137,6 +137,7 @@ lib/memfloor.py
 lib/memsample.py
 lib/pace.py
 lib/status.py
+lib/testkit.py
 lib/ghquota.py
 lib/ghwho.py
 lib/pr_record.py
