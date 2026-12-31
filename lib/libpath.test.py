@@ -17,6 +17,7 @@ sys.dont_write_bytecode = True
 LIB = Path(__file__).resolve().parent
 ROOT = LIB.parent
 sys.path.insert(0, str(LIB))
+import libpath  # noqa: E402
 from libpath import BOOTSTRAP  # noqa: E402
 
 # A line that searches for lib/ any other way: a "lib" path joined onto
@@ -95,6 +96,17 @@ class OneHomeTest(unittest.TestCase):
                 r = subprocess.run(cmd, capture_output=True, text=True, env=env)
                 self.assertIn("No module named 'gitrun'", r.stderr)
                 self.assertNotEqual(r.returncode, 0)
+
+
+class Load(unittest.TestCase):
+    def test_a_script_loads_under_its_name_and_stays_out_of_sys_modules(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "some-tool"
+            path.write_text("X = 1\n")
+            mod = libpath.load(path)
+            self.assertEqual((mod.__name__, mod.X), ("some_tool", 1))
+            self.assertNotIn("some_tool", sys.modules)
+            self.assertEqual(libpath.load(path, "other").__name__, "other")
 
 
 if __name__ == "__main__":
