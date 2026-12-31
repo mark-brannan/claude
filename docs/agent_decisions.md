@@ -1940,3 +1940,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261230t114401z
 - A scoping batch's mid-batch cost report is due once the sixth worker or fixer has started, and no sub-agent waits for it. Undo: restore "The sixth sub-agent does not start before it is printed" ([#808](https://github.com/mark-brannan/claude/pull/808))
+
+### 20261231t105231z
+- lib/headless.py keeps errors, root and on_event parameters that have one caller each, rather than change what those callers do (no PR, branch main)
