@@ -1952,3 +1952,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261231t120356z
 - One sub-agent does the closing draft, lint and edit, so the sitting wakes once Undo: spawn the draft alone ([#867](https://github.com/mark-brannan/claude/pull/867))
+
+### 20261231t224612z
+- A paced run that cost $0 does not count as a step taken First run in a period means none began in the last half period Undo: revert the PR ([#868](https://github.com/mark-brannan/claude/pull/868))
