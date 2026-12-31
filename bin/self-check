@@ -243,10 +243,16 @@ def needs_a_hand_row(items=None):
     return (WARN, "%d item%s, oldest %d d; run `needs-a-hand`" % (n, "" if n == 1 else "s", items[0]["age_days"]))
 
 
+# In WSL the app starts sessions without a login shell, so no startup file moves the hooks' PATH.
+HOOKS_GH_FIX = ("in WSL: sudo ln -s ~/.claude/bin/gh /usr/local/bin/gh; "
+                "on a Mac: put ~/.claude/bin first on the PATH the app starts with, relaunch it")
+
+
 def gh_row(env=None, which=shutil.which, exists=os.path.exists):
     """Whose gh an agent runs: the layer's router (bin/gh, the agent App) or a bare gh (the user's
     login). RUNBOOK "Act on GitHub as the agent App". Judged only in a session, whose PATH is the
-    one agents get; elsewhere (cron, a terminal) the PATH differs and says nothing about them."""
+    one agents get; elsewhere (cron, a terminal) the PATH differs and says nothing about them.
+    Hooks keep the app's PATH, CLAUDE_APP_PATH: a bare gh there is a WARN."""
     env = os.environ if env is None else env
     if env.get("CLAUDECODE") != "1":
         return (OK, "not in a session; run inside one to judge")
@@ -261,11 +267,9 @@ def gh_row(env=None, which=shutil.which, exists=os.path.exists):
     app = env.get("CLAUDE_APP_PATH")  # hooks/session-start-path.py: what hooks still run with
     theirs = which("gh", path=app) if app else found
     if not theirs:
-        return (WARN, "router first for agents, but hooks find no gh, so their gh calls fail; "
-                      "put ~/.claude/bin on the PATH the app starts with, relaunch it")
+        return (WARN, "router first for agents, but hooks find no gh, so their gh calls fail; " + HOOKS_GH_FIX)
     if not exists(os.path.join(os.path.dirname(os.path.realpath(theirs)), "gh-agent")):
-        return (WARN, "router first for agents, but hooks run %s and post as you; "
-                      "put ~/.claude/bin first on the PATH the app starts with, relaunch it" % theirs)
+        return (WARN, "router first for agents, but hooks run %s and post as you; " % theirs + HOOKS_GH_FIX)
     return (OK, "router first: agents post as the App")
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """SessionStart: give the Bash tool the PATH a login shell has.
 
-The desktop app starts its server without a login shell, so sessions under it
+In WSL the desktop app starts its server without a login shell, so sessions under it
 miss what the shell's startup files add (~/.local/bin, ~/.claude/bin, on a Mac
 Homebrew's): `uv` is not found, and a bare `gh` skips the wrapper. This asks
 the user's login shell for its PATH and writes the directories this session
