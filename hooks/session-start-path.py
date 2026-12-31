@@ -2,11 +2,11 @@
 """SessionStart: give the Bash tool the PATH a login shell has.
 
 The desktop app starts its server without a login shell, so sessions under it
-miss the home directories ~/.profile adds (~/.local/bin, ~/.claude/bin):
+miss the home directories the login shell's files add (~/.local/bin, ~/.claude/bin):
 `uv` is not found, and a bare `gh` skips the wrapper. This asks a login shell
 for its PATH and writes the home directories this session lacks to
-CLAUDE_ENV_FILE, which Claude Code runs before each Bash command. ~/.profile
-stays the one list of directories.
+CLAUDE_ENV_FILE, which Claude Code runs before each Bash command. The files
+the login shell reads stay the one list of directories.
 
 Silent. Writes nothing when none is missing, or with no CLAUDE_ENV_FILE.
 
@@ -24,8 +24,9 @@ MARK = "session-start-path:"  # a profile may print lines of its own
 
 
 def login_path(home):
-    env = {"HOME": home, "USER": os.environ.get("USER", ""), "PATH": "/usr/bin:/bin"}
-    out = subprocess.run(["bash", "-lc", f'printf "\\n%s%s\\n" {MARK} "$PATH"'], env=env, timeout=4,
+    shell = os.environ.get("SHELL") or "bash"
+    env = {"HOME": home, "USER": os.environ.get("USER", ""), "SHELL": shell, "PATH": "/usr/bin:/bin"}
+    out = subprocess.run([shell, "-lc", f'printf "\\n%s%s\\n" {MARK} "$PATH"'], env=env, timeout=4,
                          stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
     return next((ln[len(MARK):] for ln in out.splitlines() if ln.startswith(MARK)), "").split(":")
 
