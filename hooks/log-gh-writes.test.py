@@ -272,7 +272,25 @@ class LogGhWritesTest(unittest.TestCase):
         with mock.patch.dict(self.env, {"PATH": f"{shim}{os.pathsep}{path}"}):
             self.log.unlink(missing_ok=True)
             rows = self.run_hook("AGENT_BOT_OFF=$$ gh pr close 1 && gh pr close 2")
-        self.assertEqual([r["as"] for r in rows], ["user", "app"])
+        self.assertEqual([(r["as"], r.get("asked")) for r in rows], [("user", True), ("app", None)])
+
+    def test_it_judges_by_the_bash_tools_path_not_the_hooks(self):
+        plain, wrapper = self.home / "plain", self.home / ".claude" / "bin"
+        for d, names in ((wrapper, ("gh", "gh-agent")), (plain, ("gh",))):
+            d.mkdir(parents=True)
+            for n in names:
+                (d / n).write_text("#!/bin/sh\n")
+                (d / n).chmod(0o755)
+        cmd, kept = "gh pr comment 7 -b x", self.home / ".cache/claude-session-path/abc123"
+        with mock.patch.dict(self.env, {"PATH": f"{plain}{os.pathsep}{self.env['PATH']}", "CLAUDECODE": "1"}):
+            self.assertEqual(self.one(cmd)["as"], "user", "nothing kept: the PATH the hook was handed")
+            self.log.unlink()
+            self.assertEqual(self.one(f'export PATH="$HOME/.claude/bin:$PATH"; {cmd}')["as"], "app")
+            kept.parent.mkdir(parents=True)
+            for d, who in ((wrapper, "app"), (plain, "user")):
+                kept.write_text(f"{d}:/usr/bin")
+                self.log.unlink()
+                self.assertEqual(self.one(cmd)["as"], who)
 
     def test_no_state_dir_returns_without_raising(self):
         spec = importlib.util.spec_from_file_location("log_gh_writes", HOOK)

@@ -581,6 +581,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/session-start-path.py\"; [ -f \"$h\" ] && python3 \"$h\" || true",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "h=\"$HOME/.claude/hooks/session-start-seed-refresh.py\"; [ -f \"$h\" ] && python3 \"$h\" || true",
             "timeout": 60
           },
