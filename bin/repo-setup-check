@@ -35,7 +35,7 @@ VENDED = os.path.expanduser("~/.local/share/vended-repos.txt")
 LABELS_SCRIPT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "create-pr-labels.sh")
 
 CALLERS = ("ci-gate", "nonempty-diff", "pr-title", "claude-review", "conflict-sweep", "secret-scan")
-NOTHING_TO_COVER = {"ampacity": "data only", "xylarium": "data only", "crankenstein": "no code yet"}
+NOTHING_TO_COVER = {"ampacity": "data only", "colregs": "data only", "xylarium": "data only", "crankenstein": "no code yet"}
 CONTEXTS = ("ci-gate / gate", "secret-scan / gitleaks", "secret-scan / trufflehog")
 RULES = ("deletion", "non_fast_forward", "required_linear_history", "required_signatures",
          "pull_request", "required_status_checks", "code_scanning", "code_quality")
