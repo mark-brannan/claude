@@ -1955,3 +1955,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261231t224612z
 - A paced run that cost $0 does not count as a step taken First run in a period means none began in the last half period Undo: revert the PR ([#868](https://github.com/mark-brannan/claude/pull/868))
+
+### 20261231t231112z
+- paced-run: the usage-limit mark is api_error usage_limit_reached alone paced-run: priced-queue changed too, so a ranking at the limit stops the run paced-run: a zero-cost limited session is not recorded on its entry paced-run: a cut-off read-back is charged one call's cap paced-run: a read-first folder copy is capped at 5 MB (no PR, branch main)
