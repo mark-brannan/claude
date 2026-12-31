@@ -21,17 +21,15 @@ import signal
 import subprocess
 import sys
 import time
-import importlib.util
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [os.path.join(HERE, "..", "lib")]
 
 import gitrun  # noqa: E402
+import loadscript  # noqa: E402
 import state  # noqa: E402
 
-_spec = importlib.util.spec_from_file_location("stop_continuity", os.path.join(HERE, "..", "hooks", "stop-continuity.py"))
-hook = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(hook)
+hook = loadscript.load(os.path.join(HERE, "..", "hooks", "stop-continuity.py"))
 # The hook imports these under its __main__ guard; its functions read them as globals.
 hook.gitrun, hook.state = gitrun, state
 

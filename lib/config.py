@@ -64,6 +64,16 @@ def get(key, places=PLACES):
     return v
 
 
+def number(key, default=None, places=PLACES):
+    """The number at a dotted key as a float; default when config.json is
+    unreadable, lacks the key or holds something else there."""
+    try:
+        v = get(key, places)
+    except ConfigError:
+        return default
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
+
+
 def state_repo_github(places=PLACES):
     """The state repo as owner/name on GitHub."""
     v = get("state_repo.github", places)
