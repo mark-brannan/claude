@@ -37,14 +37,21 @@ def login_path(home):
     try:
         out = subprocess.run([shell, "-lc", f'printf "\\n%s%s\\n" {MARK} "$PATH"'], env=env, timeout=3,
                              stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []  # a broken profile must not cost the session its gh
-    return next((ln[len(MARK):] for ln in out.splitlines() if ln.startswith(MARK)), "").split(":")
+        line = next((ln for ln in out.splitlines() if ln.startswith(MARK)), None)
+        if line is None:  # the profile exec'd another shell or died before printf
+            raise RuntimeError(f"{shell} -l printed no PATH")
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        import lib_state
+        lib_state.trace_failure("session-start-path", "SessionStart", e, stage="login-path")
+        return []  # traced; a broken profile must not cost the session its gh
+    return line[len(MARK):].split(":")
 
 
 def missing(login, have):
     """The login shell's directories that `have` lacks, as (first, last): those it
-    puts ahead of every directory the two share, and the rest, each in its order."""
+    puts ahead of every directory the two share, and the rest, each in its order.
+    A directory between two shared ones joins `last`, so it lands after every
+    shared directory rather than between them."""
     login = list(dict.fromkeys(login))
     shared = next((i for i, d in enumerate(login) if d in have), len(login))
     first, last = ([d for d in part if d and d not in have and os.path.isdir(d)]
