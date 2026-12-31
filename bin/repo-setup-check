@@ -6,8 +6,11 @@ Repos default to the vended list on dotfiles' main, which a local copy can lag
 (~/.local/share/vended-repos.txt stands in, with a warning, when GitHub won't
 give it). A REPO is a name under mark-brannan. Reads only.
 
-A coverage.yml caller is a gap unless the repo has nothing to cover or no
-tests yet (NOTHING_TO_COVER).
+A coverage.yml caller is a gap where the repo has test files, or a workflow
+that writes a Cobertura report, in a language that report covers. A data-only
+repo (DATA_ONLY) is exempt: its tests check data. A caller limited to part of
+a repo, or switched off with `if: false`, is still a caller, so that choice is
+made in the repo and read from there.
 
 The standard is what most of the mature repos have, not a copy of any one of
 them. Optional by repo type, so never a gap: complexity, duplication,
@@ -35,8 +38,11 @@ VENDED = os.path.expanduser("~/.local/share/vended-repos.txt")
 LABELS_SCRIPT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "create-pr-labels.sh")
 
 CALLERS = ("ci-gate", "nonempty-diff", "pr-title", "claude-review", "conflict-sweep", "secret-scan")
-# Coverage is wanted where there are tests; drop a repo from here once it has them.
-NOTHING_TO_COVER = {"ampacity": "data only", "colregs": "data only", "xylarium": "data only", "crankenstein": "no code yet", "complexity": "no tests yet"}
+DATA_ONLY = ("ampacity", "colregs", "xylarium")
+# Languages whose tools write the Cobertura report coverage.yml reads (its header names them).
+COVERED = r"\.(?:py|[cm]?[jt]sx?|go|rs)$"
+TEST_FILE = re.compile(r"(?:(?:^|/)(?:tests?|__tests__)/.*|(?:^|/)test_[^/]*|[._-](?:test|spec))" + COVERED)
+REPORT = re.compile(r"cobertura|coverage\.xml|--cov\b", re.I)
 CONTEXTS = ("ci-gate / gate", "secret-scan / gitleaks", "secret-scan / trufflehog")
 RULES = ("deletion", "non_fast_forward", "required_linear_history", "required_signatures",
          "pull_request", "required_status_checks", "code_scanning", "code_quality")
@@ -50,10 +56,12 @@ RULE_JSON = {
         {"tool": "CodeQL", "alerts_threshold": "errors", "security_alerts_threshold": "high_or_higher"}]}},
     "code_quality": {"type": "code_quality", "parameters": {"severity": "errors"}},
 }
+# What a ruleset read must become before GitHub takes it back. The read gives an unset
+# parameter as null (code_coverage's two thresholds); the write takes a number or nothing.
+WRITABLE = ("{name,target,enforcement,conditions,bypass_actors,rules} | with_entries(select(.value != null))"
+            " | .rules |= map(if .parameters then .parameters |= with_entries(select(.value != null)) else . end)")
 # A repo with no ruleset gets a copy of one that has the whole standard.
-COPY_RULESET = ("gh api repos/" + OWNER + "/ampacity/rulesets/21610990"
-                " | jq -c '{{name,target,enforcement,conditions,bypass_actors,rules}}'"
-                " | gh api -X POST repos/{repo}/rulesets --input -")
+MODEL_RULESET = f"repos/{OWNER}/ampacity/rulesets/21610990"
 PR_FLAGS = ("required_review_thread_resolution", "require_extra_approval_for_unattributed_changes")
 # What a private repo goes without: it runs no workflow, and scanning is paid.
 PRIVATE_SKIPS_RULES = ("required_status_checks", "code_scanning", "code_quality")
@@ -97,6 +105,7 @@ def fetch(repo):
 
     codeql, _ = gh(f"{base}/code-scanning/default-setup")
     repo_info, _ = gh(base)
+    tree, _ = gh(f"{base}/git/trees/HEAD?recursive=1")
     secrets, _ = gh(f"{base}/actions/secrets")
     return {
         "private": node["isPrivate"],
@@ -108,11 +117,19 @@ def fetch(repo):
         "workflows": {e["name"]: (e["object"] or {}).get("text") or ""
                       for e in (node["workflows"] or {}).get("entries", [])},
         "labels": [x["name"] for x in node["labels"]["nodes"]],
+        "has_tests": has_tests(tree),
         "rules": rules,
         "codeql": codeql and codeql["state"],
         "security": (repo_info or {}).get("security_and_analysis"),
         "secrets": None if secrets is None else [s["name"] for s in secrets["secrets"]],
     }
+
+
+def has_tests(tree):
+    """Whether a git tree holds a test file; None when it was unreadable or cut short without one."""
+    if tree and any(TEST_FILE.search(e["path"]) for e in tree["tree"] if e["type"] == "blob"):
+        return True
+    return False if tree and not tree["truncated"] else None
 
 
 def standard_labels(path=LABELS_SCRIPT):
@@ -148,10 +165,14 @@ def ruleset_command(repo, ruleset_id, add_rules, add_contexts, flags):
         steps.append('(.rules[] | select(.type=="required_status_checks").parameters.required_status_checks) += ' + checks)
     for flag in flags:
         steps.append(f'(.rules[] | select(.type=="pull_request").parameters.{flag}) = true')
-    program = ("{name,target,enforcement,conditions,bypass_actors,rules} | with_entries(select(.value != null)) | "
-               + " | ".join(steps))
+    program = " | ".join([WRITABLE] + steps)
     url = f"repos/{OWNER}/{repo}/rulesets/{ruleset_id}"
     return f"gh api {url} | jq -c {shlex.quote(program)} | gh api -X PUT {url} --input -"
+
+
+def copy_ruleset_command(slug):
+    return (f"gh api {MODEL_RULESET} | jq -c {shlex.quote(WRITABLE)}"
+            f" | gh api -X POST repos/{slug}/rulesets --input -")
 
 
 def gaps(repo, facts, vended, labels):
@@ -174,6 +195,7 @@ def gaps(repo, facts, vended, labels):
         ("AGENTS.md", "AGENTS.md" in root),
         ("CLAUDE.md", "CLAUDE.md" in root or "CLAUDE.md" in facts["dotclaude"]),
         ("LICENSE", any(n.startswith("LICENSE") for n in root)),
+        ("SECURITY.md", "SECURITY.md" in root or "SECURITY.md" in facts["dotgithub"]),
     ):
         if not have:
             gap(f"no {name}", "file", "PR")
@@ -182,8 +204,11 @@ def gaps(repo, facts, vended, labels):
     for name in CALLERS if public else ():
         if not any(calls(t, name) for t in workflows.values()):
             gap(f"no caller of {name}.yml", "file", "PR")
-    if public and repo not in NOTHING_TO_COVER and not any(calls(t, "coverage") for t in workflows.values()):
-        gap("no caller of coverage.yml", "file", "PR")
+    if public and repo not in DATA_ONLY and not any(calls(t, "coverage") for t in workflows.values()):
+        if facts["has_tests"] or any(REPORT.search(t) for t in workflows.values()):
+            gap("no caller of coverage.yml", "file", "PR")
+        elif facts["has_tests"] is None:
+            gap("tests to cover: unknown", "unknown", f"https://github.com/{slug}")
     for fname, text in sorted(workflows.items()):
         if public and calls(text, "conflict-sweep") and not sweeps_every_branch(text):
             gap(f"{fname}: does not sweep every branch", "file", "PR")
@@ -205,7 +230,7 @@ def gaps(repo, facts, vended, labels):
     have = {r["type"]: r for r in facts["rules"] or []}
     if facts["rules"] == []:
         gap("no branch ruleset", "user",
-            COPY_RULESET.format(repo=slug) if public else f"https://github.com/{slug}/settings/rules")
+            copy_ruleset_command(slug) if public else f"https://github.com/{slug}/settings/rules")
     add_rules, add_contexts, flags = [], [], []
     by_command, by_hand = [], []  # ruleset gaps the printed command closes, and those it cannot
     for rule in wanted if have else ():
