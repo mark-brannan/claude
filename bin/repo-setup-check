@@ -213,7 +213,7 @@ def gaps(repo, facts, vended, labels):
     if not facts["delete_branch"]:
         gap("branches not deleted on merge", "user", f"gh repo edit {slug} --delete-branch-on-merge")
     if not facts["description"]:
-        gap("no description", "user", f"gh repo edit {slug} --description '...'")
+        gap("no description", "user", f"https://github.com/{slug} (About, gear icon)")
     if facts["security"] is None:
         gap("secret scanning and Dependabot updates: unknown", "unknown",
             f"https://github.com/{slug}/settings/security_analysis")
