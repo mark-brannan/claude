@@ -48,9 +48,10 @@ CAUSE = re.compile(r"^(?:\w+\.)*\w*(?:Error|Exception|Interrupt)\b.*$", re.M)
 # Seconds on GitHub of the slow suites, to even out the shards. A stale figure
 # only unbalances them.
 WEIGHTS = {
-    "lib/agora_page.test.py": 70, "hooks/stop-continuity.test.py": 55, "bin/paced-run.test.py": 45,
-    "bin/work-item.test.py": 40, "bin/worklist.test.py": 30, "bin/handoff-start.test.py": 27,
-    "bin/pickup-list.test.py": 60, "hooks/claim-stamp.test.py": 25, "bin/driver-start.test.py": 22,
+    "lib/agora_page.test.py": 70, "hooks/stop-continuity.test.py": 70, "bin/paced-run.test.py": 45,
+    "bin/work-item.test.py": 40, "bin/worklist.test.py": 70, "bin/handoff-start.test.py": 27,
+    "bin/pickup-list.test.py": 60, "hooks/claim-stamp.test.py": 25, "bin/driver-start.test.py": 45,
+    "bin/grind-watch.test.py": 50,
 }
 WEIGHT = 3  # any other suite
 
