@@ -30,7 +30,7 @@ def complete():
             r["parameters"] = {"required_status_checks": [{"context": c} for c in rsc.CONTEXTS]}
         if r["type"] == "pull_request":
             r["parameters"] = {f: True for f in rsc.PR_FLAGS}
-    workflows = {f"{n}.yml": caller(n) for n in rsc.CALLERS}
+    workflows = {f"{n}.yml": caller(n) for n in rsc.CALLERS + ("coverage",)}
     workflows["conflict-sweep.yml"] += "on:\n  push:\n    branches: ['**', '!mergify/**']\n"
     return {
         "private": False, "description": "d", "delete_branch": True,
@@ -86,6 +86,12 @@ class Gaps(unittest.TestCase):
         self.assertEqual(found(facts), [])
         facts["rules"] = []
         self.assertNotIn("-X POST", rsc.gaps("r", facts, ["r"], LABELS)[0]["fix"])
+
+    def test_coverage_is_a_gap_only_where_there_is_code(self):
+        facts = complete()
+        del facts["workflows"]["coverage.yml"]
+        self.assertEqual(found(facts), ["no caller of coverage.yml"])
+        self.assertEqual(rsc.gaps("ampacity", facts, ["ampacity"], LABELS), [])
 
     def test_labels_come_from_the_label_script(self):
         self.assertIn("ready", LABELS)
