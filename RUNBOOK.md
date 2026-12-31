@@ -795,11 +795,8 @@ session inherited is replaced by the App's. Mergify refuses the App's commands
 `AGENT_BOT_OFF=$$`.
 
 A `gh` that isn't the router fails in a session, saying to run `gh auth login`;
-don't. `settings.json` points `GH_CONFIG_DIR` at a folder that doesn't exist,
-which hides your login, and the router gives it back for the calls that are
-yours. A `git push` gets it from the `GIT_CONFIG_*` lines beside it. Two things
-get past this: a `GH_TOKEN` of yours that a session inherited, if the router is
-missed as well, and a program that reads your token file itself.
+don't: the session hides your login, and the router and the `git` credential
+helper in `settings.json` give it back for the calls that are yours.
 
 Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
 `~/.claude/bin` first on the PATH the Claude app starts sessions with (dotfiles'
