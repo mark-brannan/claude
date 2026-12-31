@@ -20,8 +20,9 @@ LIB = Path(__file__).resolve().parent
 sys.path.insert(0, str(LIB))
 import claude_costing as cc  # noqa: E402
 from claude_costing import backfill, check, sync  # noqa: E402
+sys.path.insert(1, str(LIB.parent / "hooks"))
+import session_metrics  # noqa: E402
 
-JQF = LIB.parent / "hooks" / "session-metrics.jq"
 FIXTURE = LIB / "claude_costing.fixture.jsonl"
 
 # The official card, USD per 1M tokens: input, 5m write, 1h write, cache read, output.
@@ -61,17 +62,9 @@ def event(mid, model, **u):
     return {"type": "assistant", "uuid": mid, "message": {"id": mid, "model": model, "usage": u}}
 
 
-def jq_costs(events):
-    """cost_usd_by_model as hooks/session-metrics.jq prices a transcript."""
-    with tempfile.TemporaryDirectory() as d:
-        t = Path(d) / "t.jsonl"
-        t.write_text("".join(json.dumps(e) + "\n" for e in events))
-        p = subprocess.run(["jq", "-s", "--arg", "sid", "x", "--arg", "repo", "r", "--arg", "branch", "b",
-                            "--arg", "now", "t", "--arg", "cwd", "/", "-f", str(JQF), str(t)],
-                           capture_output=True, text=True, cwd=os.sep)
-    if p.returncode:
-        raise AssertionError(p.stderr)
-    return json.loads(p.stdout)["session"]
+def session_costs(events):
+    """The session record hooks/session_metrics.py makes of a transcript."""
+    return session_metrics.derive("".join(json.dumps(e) + "\n" for e in events).encode())["session"]
 
 
 class RatesTest(unittest.TestCase):
@@ -399,9 +392,9 @@ class ShellTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0)
 
 
-class JqTest(unittest.TestCase):
+class SessionMetricsTest(unittest.TestCase):
     def test_session_metrics_prices_from_the_same_table(self):
-        got = jq_costs([event("m", "claude-fable-5-1", output_tokens=1_000_000,
+        got = session_costs([event("m", "claude-fable-5-1", output_tokens=1_000_000,
                               cache_read_input_tokens=1_000_000)])
         self.assertAlmostEqual(got["cost_usd"], 50.25)
 
@@ -417,7 +410,7 @@ class JqTest(unittest.TestCase):
                      "cache_read_input_tokens": scale, "cache_creation_input_tokens": 3 * scale,
                      "cache_creation": {"ephemeral_5m_input_tokens": scale,
                                         "ephemeral_1h_input_tokens": 2 * scale}}
-            got = jq_costs([event(f"m{i}", n, **usage) for i, n in enumerate(names)])["cost_usd_by_model"]
+            got = session_costs([event(f"m{i}", n, **usage) for i, n in enumerate(names)])["cost_usd_by_model"]
             for n in names:
                 msgs = {}
                 cc.add_usage(event("m", n, **usage), msgs)

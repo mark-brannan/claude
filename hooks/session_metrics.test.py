@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-# Tests for session-metrics.jq: cost, context_peak, curia_refs,
-# prompt_span_seconds, friction and blocked. Its decisions, other timing and
-# files_written are not covered here; metrics-junk.test.py covers junk.
-# Run: python3 hooks/session-metrics.test.py
+# Tests for session_metrics.py. metrics-junk.test.py covers junk decisions, and
+# lib/claude_costing.test.py every model's price.
+# Run: python3 hooks/session_metrics.test.py
 #
-# Each case feeds a made-up transcript to the real jq program, as the hooks do.
-# Cost per push: about five seconds, a suite in CI's existing tool-tests job.
+# Cost per push: under a second, a suite in CI's existing tool-tests job.
 import json
 import subprocess
 import sys
@@ -14,26 +12,17 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-JQF = Path(__file__).resolve().parent / "session-metrics.jq"
+MODULE = Path(__file__).resolve().parent / "session_metrics.py"
+sys.path.insert(0, str(MODULE.parent))
+import session_metrics  # noqa: E402
+
 MTOK = 1_000_000
 
 
-def derive(records, subs=None, guards=None):
-    """What session-metrics.jq makes of a transcript. subs is the records of its
+def derive(records, subs=(), guards=None):
+    """What session_metrics makes of a transcript. subs is the records of its
     sub-agents' transcripts, guards languette's call id -> guard names."""
-    args = ["--arg", "sid", "s", "--arg", "repo", "r", "--arg", "branch", "b",
-            "--arg", "cwd", "/", "--arg", "now", "n"]
-    with tempfile.TemporaryDirectory() as d:
-        for name, values in (("subs", subs), ("guards", guards)):
-            if values is not None:
-                f = Path(d, name)
-                f.write_text(lines(values))
-                args += ["--slurpfile", name, str(f)]
-        r = subprocess.run(["jq", "-s", *args, "-f", str(JQF)], input=lines(records),
-                           capture_output=True, text=True)
-    if r.returncode:
-        raise AssertionError(f"jq exit {r.returncode}: {r.stderr}")
-    return json.loads(r.stdout)
+    return session_metrics.derive(lines(records).encode(), lines(subs).encode(), guards)
 
 
 def lines(values):
@@ -457,12 +446,138 @@ class BlockedTest(unittest.TestCase):
     # languette's record relabels a denial and never adds one: tu1 is its, tu9 is not.
     def test_a_denial_in_the_languette_record_counts_under_guard(self):
         self.assertEqual(self.blocked(self.MAIN, "total", "guard", "rule", "guards",
-                                      subs=self.REPEATED, guards=[{"tu1": ["no-rm-tree"]}]),
+                                      subs=self.REPEATED, guards={"tu1": ["no-rm-tree"]}),
                          [2, 1, 1, {"no-rm-tree": 1}])
 
     def test_with_no_languette_record_nothing_is_labelled_guard(self):
         self.assertEqual(self.blocked(self.MAIN, "total", "guard", "rule", "guards", subs=self.REPEATED),
                          [2, 0, 2, {}])
+
+
+# --- decisions: which questions reach the user, and what each costs ----------
+
+def ask(*questions):
+    return tool_use("AskUserQuestion", {"questions": [{"question": q} for q in questions]})
+
+
+EDIT = tool_use("Edit", {"file_path": "/x/a.py"})
+
+
+class DecisionTest(unittest.TestCase):
+    def kinds(self, *records):
+        return [(d["mechanism"], d["type"]) for d in derive(records)["decisions"]]
+
+    def asked(self, text):
+        return [d["question"] for d in derive([enqueue("go"), reply(text), enqueue("ok")])["decisions"]]
+
+    def test_a_question_before_any_write_is_scoping(self):
+        self.assertEqual(self.kinds(ask("Which?"), EDIT), [("AskUserQuestion", "scoping")])
+
+    def test_one_question_after_a_write_is_inline_and_three_are_a_gate(self):
+        self.assertEqual(self.kinds(EDIT, ask("Which?"), ask("a?", "b?", "c?")),
+                         [("AskUserQuestion", "inline"), ("AskUserQuestion", "gate")])
+
+    def test_a_question_in_prose_after_a_write_is_a_gate(self):
+        self.assertEqual(self.kinds(enqueue("go"), EDIT, reply("Which one?"), enqueue("a")), [("prose", "gate")])
+
+    def test_a_read_only_redirect_is_not_a_write(self):
+        self.assertEqual(self.kinds(tool_use("Bash", {"command": "ls 2>/dev/null"}), ask("Which?")),
+                         [("AskUserQuestion", "scoping")])
+
+    def test_a_statement_asks_nothing(self):
+        self.assertEqual(self.asked("Done. It works."), [])
+
+    def test_a_numbered_list_with_a_question_in_it_is_an_ask(self):
+        self.assertEqual(self.asked("1. Keep it?\n2. Drop it."), ["2. Drop it."])
+
+    def test_a_fenced_answer_form_after_the_question_is_not_the_question(self):
+        self.assertEqual(self.asked("Which one?\n```\nyes / no\n```"), ["Which one?"])
+
+    def test_a_secret_in_a_question_is_not_kept(self):
+        self.assertEqual(self.asked("Use password=hunter2222 here?"), ["Use password=[redacted] here?"])
+
+
+# --- time --------------------------------------------------------------------
+
+class TimeTest(unittest.TestCase):
+    def test_a_long_silence_counts_two_minutes_and_a_prompt_ends_the_users_part(self):
+        s = session([enqueue("go", "2026-09-22T10:00:00.000Z"),
+                     {**reply(), "timestamp": "2026-09-22T10:00:30.500Z"},  # 30 s, the agent's
+                     enqueue("next", "2026-09-22T11:00:30.000Z"),           # an hour, the user's
+                     {**reply(), "timestamp": "2026-09-22T11:00:40Z"}])     # 10 s, the agent's
+        self.assertEqual({k: s[f"{k}_seconds"] for k in ("elapsed", "active", "human", "agent", "idle")},
+                         {"elapsed": 3640, "active": 160, "human": 120, "agent": 40, "idle": 3480})
+
+
+# --- files_written -----------------------------------------------------------
+
+def writes(self, command, n):
+    self.assertEqual(session([tool_use("Bash", {"command": command})])["files_written"], n, command)
+
+
+@each(writes, {
+    "a_heredoc": ("cat > /tmp/a.txt <<'E'\nx\nE", 1),
+    "tee_and_an_append": ("echo x | tee -a b.log; echo y >> 'c.log'", 2),
+    "sed_in_place": ("sed -i -e s/a/b/ 's/c/d/' src/x.py", 1),
+    "one_file_twice": ("echo x > a.txt; echo y >> a.txt", 1),
+    "a_discarded_stream": ("ls 2>/dev/null >&2", 0),
+    "a_comparison_in_a_script": ("python3 - <<'E'\nif n >= 2.5: pass\nE", 0),
+})
+class FilesWrittenTest(unittest.TestCase):
+    pass
+
+
+# --- last_prompt -------------------------------------------------------------
+
+class LastPromptTest(unittest.TestCase):
+    def last(self, *texts):
+        return session([enqueue(t) for t in texts])["last_prompt"]
+
+    def test_the_first_line_of_the_last_thing_typed(self):
+        self.assertEqual(self.last("one", "\ntwo\nthree", "<task-notification>x</task-notification>"), "two")
+
+    def test_a_slash_command_reads_as_typed(self):
+        self.assertEqual(self.last("<command-name>/pickup</command-name>\n<command-args>42</command-args>"), "/pickup 42")
+
+    def test_a_prompt_that_is_all_paste_keeps_its_first_line(self):
+        self.assertEqual(self.last('<pasted_content id="a">\nResume the port\n</pasted_content id="a">'), "Resume the port")
+
+
+# --- the transcript as a file ------------------------------------------------
+
+class ReadingTest(unittest.TestCase):
+    ONE = lines([mtok("claude-opus-5", "a")]).encode()
+
+    def turns(self, data):
+        return session_metrics.derive(data)["session"]["assistant_turns"]
+
+    def test_a_torn_last_line_is_unreadable(self):
+        with self.assertRaises(session_metrics.Unreadable):
+            session_metrics.derive(self.ONE + self.ONE[:40])
+
+    def test_a_record_of_an_unknown_shape_is_unreadable(self):
+        with self.assertRaises(session_metrics.Unreadable):
+            session_metrics.derive(b'{"type": "assistant", "message": "text"}\n')
+
+    def test_a_last_line_without_a_newline_and_two_records_on_one_line_are_read(self):
+        two = lines([mtok("claude-opus-5", "b")]).encode()
+        self.assertEqual(self.turns(self.ONE + two.strip()), 2)
+        self.assertEqual(self.turns(self.ONE.strip() + two), 2)
+
+    def test_an_empty_transcript_has_a_record_of_nothing(self):
+        s = session([])
+        self.assertEqual((s["cost_usd"], s["elapsed_seconds"], s["started_at"], s["cache_churn_pct"]), (0, 0, None, None))
+
+    def test_half_an_emoji_can_still_be_written_out(self):
+        out = session_metrics.derive(b'{"type":"queue-operation","operation":"enqueue","content":"cut \\ud83d"}\n')
+        self.assertEqual(json.loads(session_metrics.dumps(out).encode())["session"]["last_prompt"], "cut \ufffd")
+
+    def test_by_hand_it_prints_the_record_of_a_file(self):
+        with tempfile.NamedTemporaryFile(suffix=".jsonl") as f:
+            f.write(self.ONE)
+            f.flush()
+            r = subprocess.run([sys.executable, str(MODULE), f.name], capture_output=True, text=True, check=True)
+        self.assertEqual(json.loads(r.stdout)["session"]["cost_usd"], 40.5)
 
 
 if __name__ == "__main__":

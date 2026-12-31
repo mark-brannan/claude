@@ -54,7 +54,7 @@ order; the order is under Interfaces.
   and its PR, job 9).
 - Scripts called: `branch-home-gate.py --check` prints `home:<…>` or
   `unverified:<…>`, else nothing; `metrics-rollup.sh`. The transcript's fields
-  are whatever `session-metrics.jq` emits, which is the contract for job 2.
+  are whatever `session_metrics.py` emits, which is the contract for job 2.
 - The push stamp is the literal `$SR/.git/claude-last-state-push` in the state
   repo, on purpose: a worktree's git dir would not do.
 - Writes: the checkpoint and the metrics files are truncated and rewritten in
@@ -64,7 +64,7 @@ order; the order is under Interfaces.
 
 Reads `transcript_path`, `session_id` and `cwd` from the event; `cwd` defaults
 to the working directory. With no `jq`, no transcript, no session id or no
-`session-metrics.jq`, it writes nothing. The metrics come from one `jq -s` over
+`session_metrics.py`, it writes nothing. The metrics come from one `jq -s` over
 the transcript; a failed parse never fails the Stop. As built, a failed parse,
 empty metrics or a failed `mkdir` exits before every later job, the state commit
 included; whether that should hold is open (section 14).

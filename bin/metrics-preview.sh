@@ -18,10 +18,10 @@
 #   compile   the shared module parses at all
 #   silent    the two paths that must print nothing still print nothing --
 #             `prompt` (the model would read it) and a non-git Bash command
-#             (the jq pass is too expensive to run after `ls`)
+#             (the transcript pass is too expensive to run after `ls`)
 #   block     the event block, up to four lines, once per event type
 #   row       the statusline row
-#   friction  session-metrics.jq's friction counts against the two fixtures
+#   friction  session_metrics.py's friction counts against the two fixtures
 #             in .claude/hooks/fixtures/ -- see the spec that number is
 #             calibrated against: the state repo's state/global/log/
 #             2026-08-21-friction-metric-spec.md. The fixtures are fully
@@ -101,7 +101,7 @@ F=$(state_shard_path "$(state_dir)/metrics/live" "$sid.json" "$sid")
 # --- silence ---------------------------------------------------------------
 # These two must stay silent. A regression here is invisible in a session:
 # `prompt` leaking means the block becomes model context instead of display,
-# and the git filter leaking means a transcript-wide jq pass after every `ls`.
+# and the git filter leaking means a transcript-wide pass after every `ls`.
 #
 # The thresholds are pushed out of reach for the prompt case: a crossing line
 # on UserPromptSubmit is correct and expected, and this check is about the
@@ -144,7 +144,7 @@ case "$row" in
 esac
 
 # --- friction ----------------------------------------------------------
-# Runs session-metrics.jq directly against a transcript -- not through
+# Runs session_metrics.py directly against a transcript -- not through
 # metrics-live.py -- since these are checking the counts, not the display.
 # check_friction FIXTURE LABEL want_total want_correction want_override
 #                 want_rebuke want_repeat want_pushback
@@ -156,9 +156,7 @@ esac
 check_friction() {
   fx="$1"; label="$2"; wt="$3"; wc="$4"; wo="$5"; wr="$6"; wrp="$7"; wp="$8"
   [ -f "$fx" ] || { fail "$label: fixture missing at $fx"; return; }
-  got=$(jq -s --arg sid "friction-preview" --arg repo "preview" \
-          --arg branch "preview" --arg cwd "$PWD" --arg now "1970-01-01T00:00:00Z" \
-          -f "$HOOKS/session-metrics.jq" "$fx" 2>&1 | jq -c '.session.friction' 2>&1)
+  got=$(python3 "$HOOKS/session_metrics.py" "$fx" 2>&1 | jq -c '.session.friction' 2>&1)
   gt=$(printf '%s' "$got" | jq -r '.total // "?"' 2>/dev/null)
   gc=$(printf '%s' "$got" | jq -r '.correction // "?"' 2>/dev/null)
   go=$(printf '%s' "$got" | jq -r '.override // "?"' 2>/dev/null)
@@ -182,9 +180,7 @@ check_friction() {
 check_blocked() {
   fx="$1"; label="$2"; wt="$3"; wc="$4"; wr="$5"; wu="$6"
   [ -f "$fx" ] || { fail "$label: fixture missing at $fx"; return; }
-  got=$(jq -s --arg sid "blocked-preview" --arg repo "preview" \
-          --arg branch "preview" --arg cwd "$PWD" --arg now "1970-01-01T00:00:00Z" \
-          -f "$HOOKS/session-metrics.jq" "$fx" 2>&1 | jq -c '.session.blocked' 2>&1)
+  got=$(python3 "$HOOKS/session_metrics.py" "$fx" 2>&1 | jq -c '.session.blocked' 2>&1)
   gt=$(printf '%s' "$got" | jq -r '.total // "?"' 2>/dev/null)
   gc=$(printf '%s' "$got" | jq -r '.classifier // "?"' 2>/dev/null)
   gr=$(printf '%s' "$got" | jq -r '.rule // "?"' 2>/dev/null)
@@ -217,14 +213,12 @@ check_blocked "$FIXDIR/friction-calm.jsonl"    "calm fixture"    0 0 0 0
 if [ -n "${FRICTION_REAL_CONTENTIOUS:-}" ] && [ -f "$FRICTION_REAL_CONTENTIOUS" ]; then
   say ""
   say "--- real contentious transcript (advisory, spec wants total 10-11, correction 2, override 2, rebuke 6-7, pushback 2)"
-  jq -s --arg sid p --arg repo p --arg branch p --arg cwd "$PWD" --arg now "1970-01-01T00:00:00Z" \
-    -f "$HOOKS/session-metrics.jq" "$FRICTION_REAL_CONTENTIOUS" 2>&1 | jq '.session.friction' 2>&1 | sed 's/^/  /'
+  python3 "$HOOKS/session_metrics.py" "$FRICTION_REAL_CONTENTIOUS" 2>&1 | jq '.session.friction' 2>&1 | sed 's/^/  /'
 fi
 if [ -n "${FRICTION_REAL_CALM:-}" ] && [ -f "$FRICTION_REAL_CALM" ]; then
   say ""
   say "--- real calm transcript (advisory, spec wants total 0, pushback 0)"
-  jq -s --arg sid p --arg repo p --arg branch p --arg cwd "$PWD" --arg now "1970-01-01T00:00:00Z" \
-    -f "$HOOKS/session-metrics.jq" "$FRICTION_REAL_CALM" 2>&1 | jq '.session.friction' 2>&1 | sed 's/^/  /'
+  python3 "$HOOKS/session_metrics.py" "$FRICTION_REAL_CALM" 2>&1 | jq '.session.friction' 2>&1 | sed 's/^/  /'
 fi
 
 # --- fields ----------------------------------------------------------------

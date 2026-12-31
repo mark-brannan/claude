@@ -1567,13 +1567,13 @@ class MetricsLiveTest(unittest.TestCase):
         bad = S / "bad.jsonl"
         bad.write_text("not json\n")
         out, rc = w.run(w.payload(bad, "badjson", S, "PostToolUse"), "posttooluse", show=True)
-        w.t("a transcript jq cannot read exits 0", 0, rc)
+        w.t("a transcript that is not JSON exits 0", 0, rc)
         w.t("and prints nothing", "", out)
         rows = [json.loads(ln) for ln in w.errors()]
         w.t("and leaves one line in the session's trace file", 1, len(rows))
         w.t("naming the hook, the event and the session", "metrics-live posttooluse badjson",
             f"{rows[0]['hook']} {rows[0]['event']} {rows[0]['session_id']}")
-        w.has("and what failed", "jq exited", rows[0]["error"])
+        w.has("and what failed", "transcript not read", rows[0]["error"])
         w.t("in the session's shard", "yes",
             "yes" if (w.state / "metrics" / "hook-errors" / "ba" / "badjson.jsonl").is_file() else "no")
         return w.checks
@@ -1798,10 +1798,7 @@ class MetricsLiveTest(unittest.TestCase):
         h = mod.Hook.__new__(mod.Hook)
         h.tp, h.sid, h.now = f"{tmp}/gone.jsonl", "gone1", "2026-01-01T00:00:00Z"
         h.work_repo = h.work_branch = h.cwd = ""
-        real = mod.time.sleep
-        mod.time.sleep = lambda _s: None
-        self.addCleanup(setattr, mod.time, "sleep", real)
-        with self.assertRaises(mod.Failed):
+        with self.assertRaises(FileNotFoundError):
             h.compute()
 
     def test_guard_denials_read_languette_record_from_its_state_dir(self):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for junk-decision tagging (dotfiles#301): session-metrics.jq marks a
+# Tests for junk-decision tagging (dotfiles#301): session_metrics.py marks a
 # decision junk when a non-retracted friction record lands within 30 transcript
 # entries after it, and metrics-rollup.py reports the count and rate per day.
 # Run: python3 hooks/metrics-junk.test.py
@@ -15,6 +15,8 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HOOKS = Path(__file__).resolve().parent
+sys.path.insert(0, str(HOOKS))
+import session_metrics  # noqa: E402
 NOT_ASKED = "no, that's not what I asked for"
 
 
@@ -34,11 +36,7 @@ class JunkTagTest(unittest.TestCase):
         each decision's junk mark, and the session's count."""
         records = [enqueue("start"), reply("Which one do you want?"), enqueue("the first"),
                    *[reply("ok.")] * filler, reply(), enqueue(answer), reply(last)]
-        r = subprocess.run(["jq", "-s", "--arg", "sid", "t", "--arg", "repo", "r", "--arg", "branch", "b",
-                            "--arg", "cwd", ".", "--arg", "now", "n", "-f", str(HOOKS / "session-metrics.jq")],
-                           input="".join(json.dumps(x) + "\n" for x in records), capture_output=True, text=True)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        out = json.loads(r.stdout)
+        out = session_metrics.derive("".join(json.dumps(x) + "\n" for x in records).encode())
         return [d["junk"] for d in out["decisions"]], out["session"]["decisions"]["junk"]
 
     def test_a_rebuke_right_after_a_decision_makes_it_junk(self):

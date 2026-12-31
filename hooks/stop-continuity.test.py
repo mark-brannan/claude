@@ -291,7 +291,7 @@ class StopContinuityTest(unittest.TestCase):
     def test_a_crash_is_traced_not_swallowed(self):
         w = self.world("crash")
         _, work = w.make_work()
-        r = subprocess.run([sys.executable, "-c", WRAP, str(HOOK), "import shutil; shutil.which = boom"],
+        r = subprocess.run([sys.executable, "-c", WRAP, str(HOOK), "import glob; glob.glob = boom"],
                            input=w.payload(SID, work).encode(), env=w.env(CLAUDE_CODE_SESSION_ID="ab7"),
                            capture_output=True)
         self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""), r.stderr.decode())
@@ -346,7 +346,7 @@ class StopContinuityTest(unittest.TestCase):
         self.assertEqual(jfield(sessions / NGSID[:2] / f"{NGSID}.json", "verdict"),
                          "not archivable: not a git repo", "not a git repo: the verdict says so")
 
-        # --- a Workflow worker's transcript reaches jq (claude#363) ------------
+        # --- a Workflow worker's transcript is read (claude#363) ---------------
         # It sits under subagents/workflows/<run>/, one level below the flat
         # agent files; a `*` where the `**` is would miss it.
         WFSID = "wfsub000-1111-2222-3333"
@@ -2462,7 +2462,7 @@ exec {shutil.which("git")} "$@"
 
         bad = w.S / "bad.jsonl"
         bad.write_text('{"type": "user"\nnot json\n')
-        self.assertEqual(w.run_hook("1c1c1c1c-0000-1111-2222", R, tp=bad), 0, "1.3: a transcript jq cannot parse: exit 0")
+        self.assertEqual(w.run_hook("1c1c1c1c-0000-1111-2222", R, tp=bad), 0, "1.3: a transcript that is not JSON: exit 0")
 
         # One commit from long before the session, and a transcript full of the words.
         commit("old", GIT_AUTHOR_DATE="2020-01-01T00:00:00Z", GIT_COMMITTER_DATE="2020-01-01T00:00:00Z")

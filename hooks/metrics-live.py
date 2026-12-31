@@ -7,7 +7,7 @@ AGENTS MUST read metrics-live-requirements.md before making changes.
 Usage: metrics-live.py [event] [max-age-seconds] [show]
 stdin: any hook payload carrying transcript_path/session_id/cwd. Always exits 0.
 
-Why a cache file at all: session-metrics.jq slurps the whole transcript, fine
+Why a cache file at all: session_metrics.py reads the whole transcript, fine
 a few times a turn but not on every statusline render. The statusline prints
 what is on disk and recomputes only past its own staleness age.
 
@@ -38,9 +38,7 @@ import os
 import random
 import re
 import string
-import subprocess
 import sys
-import tempfile
 import time
 
 HOOK_DIR = os.path.dirname(os.path.realpath(__file__))
@@ -50,6 +48,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 import curia_words  # noqa: E402
 import lib_state  # noqa: E402
 import metrics_format  # noqa: E402
+import session_metrics  # noqa: E402
 
 try:
     import atomic  # noqa: E402
@@ -66,7 +65,6 @@ try:
 except ImportError:  # a seed without lib/hooktrace.py: stderr is all there is
     hooktrace = None
 
-JQPROG = os.path.join(HOOK_DIR, "session-metrics.jq")
 PACIFIC = "America/Los_Angeles"
 
 # Who and where, for trace(): filled in as soon as the payload is read.
@@ -104,7 +102,7 @@ def guard_denials(sid):
 
 
 class Failed(Exception):
-    """A child process that did not do its job."""
+    """Something this hook reads that it could not use."""
 
 
 def trace(stage, err):
@@ -190,16 +188,6 @@ def compact(v):
 
 def pretty(v):
     return json.dumps(v, ensure_ascii=False, indent=2) + "\n"
-
-
-def run_out(argv, stdin=b""):
-    """argv's stdout as text; Failed, with the first line of stderr, when it
-    exits non-zero."""
-    p = subprocess.run(argv, input=stdin, capture_output=True)
-    if p.returncode:
-        err = p.stderr.decode("utf-8", "replace").strip().split("\n")[0]
-        raise Failed(f"{os.path.basename(argv[0])} exited {p.returncode}{': ' + err if err else ''}")
-    return p.stdout.decode("utf-8", "replace")
 
 
 def git_out(*args):
@@ -441,60 +429,35 @@ class Hook:
                    for ln in f"{cmd}\n{tool}".split("\n"))
 
     def compute(self):
-        """session-metrics.jq over the transcript, with the sub-agent
-        transcripts that sit beside it slurped in as $subs (#206).
+        """session_metrics.py over the transcript, with the sub-agent
+        transcripts that sit beside it (#206).
 
-        Claude Code appends to the transcript while hooks run, so jq can meet
-        a last line still being written and refuse the whole file (dotfiles#161
-        finding 3), which used to drop the event: on a prompt, the sitting
-        clock never heard it. One retry after 50 ms; a second refusal re-reads
-        the files and parses them with each one's unterminated last line left
-        off (a complete file parses as it is), and an error that is not a torn
-        line raises from that last parse, as before; so does a transcript
-        that is not there."""
+        Claude Code appends to the transcript while hooks run, so a read can
+        meet a last line still being written, which refuses the whole file
+        (dotfiles#161 finding 3); dropping the event would keep a prompt from
+        the sitting clock. One retry after 50 ms; a second refusal parses the
+        same bytes with each file's unterminated last line left off. An error
+        that is not a torn line raises from that last parse; so does a
+        transcript that is not there."""
         base = self.tp[:-len(".jsonl")] if self.tp.endswith(".jsonl") else self.tp
         # `**` reaches subagents/workflows/<run>/agent-*.jsonl too: a workflow's
         # workers were never read, so their spend and denials went uncounted
         # (claude#363).
         sub_files = sorted(glob.glob(f"{base}/subagents/**/agent-*.jsonl", recursive=True))
         guards = guard_denials(self.sid)
-        try:
-            return self.slurp(self.tp, b"".join(read_bytes(f) + b"\n" for f in sub_files), guards)
-        except Failed:
-            time.sleep(0.05)
-        subs = [read_bytes(f) for f in sub_files]
-        try:
-            return self.slurp(self.tp, b"".join(s + b"\n" for s in subs), guards)
-        except Failed:
-            # A missing transcript is no torn line: it raises as on main,
-            # rather than parse as an empty session over the cache.
-            if not os.path.isfile(self.tp):
-                raise
-            main = read_bytes(self.tp)
-        fd, tmp = tempfile.mkstemp(prefix="metrics-live-", suffix=".jsonl")
-        try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(untorn(main))
-            return self.slurp(tmp, b"".join(untorn(s) + b"\n" for s in subs), guards)
-        finally:
-            os.unlink(tmp)
+        for wait in (0.05, 0):
+            with open(self.tp, "rb") as fh:
+                main = fh.read()
+            subs = [read_bytes(f) for f in sub_files]
+            try:
+                return self.derive(main, subs, guards)
+            except session_metrics.Unreadable:
+                time.sleep(wait)
+        return self.derive(untorn(main), [untorn(s) for s in subs], guards)
 
-    def slurp(self, tp, subs, guards):
-        gfd, gpath = tempfile.mkstemp(prefix="metrics-guards-", suffix=".json")
-        try:
-            with os.fdopen(gfd, "w", encoding="utf-8") as fh:
-                json.dump(guards, fh)
-            out = run_out(["jq", "-s", "--slurpfile", "subs", "/dev/stdin",
-                           "--slurpfile", "guards", gpath,
-                           "--arg", "sid", self.sid, "--arg", "repo", self.work_repo,
-                           "--arg", "branch", self.work_branch, "--arg", "cwd", self.cwd,
-                           "--arg", "now", self.now, "-f", JQPROG, tp], stdin=subs or b"\n")
-        finally:
-            os.unlink(gpath)
-        metrics = json.loads(out)
-        if not isinstance(metrics, dict):
-            raise Failed(f"session-metrics.jq gave {type(metrics).__name__}, not an object")
-        return metrics
+    def derive(self, main, subs, guards):
+        return session_metrics.derive(main, b"".join(s + b"\n" for s in subs), guards, sid=self.sid,
+                                      repo=self.work_repo, branch=self.work_branch, cwd=self.cwd, now=self.now)
 
     def git_state(self):
         """The part that decides whether the chat is safe to kill."""

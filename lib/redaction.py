@@ -5,8 +5,8 @@ The patterns are gitleaks' own rule file, unmodified, in gitleaks/ beside
 this. To update it, copy config/gitleaks.toml from a newer release over it,
 set the version below, and run redaction.test.py.
 
-The Python home for this filter; hooks/session-metrics.jq has its own for
-what jq writes. Redact the whole text before cutting it to length: a cut can
+hooks/session_metrics.py keeps a shorter list of its own for the excerpts it
+writes. Redact the whole text before cutting it to length: a cut can
 drop the line a pattern knows a secret by and leave the secret.
 
 Reading the rules takes Python 3.11. On an older one redact() has a newer

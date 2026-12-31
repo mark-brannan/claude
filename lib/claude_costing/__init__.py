@@ -4,8 +4,8 @@ week.
 
 Self-contained by design, so it can leave this repo whole: stdlib only, no
 import from the rest of lib/, and settings (the plan figures) come in as
-arguments, never read here. hooks/session-metrics.jq reads the same table,
-prices.json, as jq data.
+arguments, never read here. hooks/session_metrics.py prices each request
+with rates().
 
 The table is generated (sync.py, never imported here) and held to Claude
 Code's own stored totals by claude_costing.test.py and `check`.
