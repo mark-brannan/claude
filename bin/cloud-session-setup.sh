@@ -138,6 +138,7 @@ lib/memsample.py
 lib/pace.py
 lib/status.py
 lib/ghquota.py
+lib/ghwho.py
 lib/pr_record.py
 lib/needs_a_hand.py
 lib/stalls.py
