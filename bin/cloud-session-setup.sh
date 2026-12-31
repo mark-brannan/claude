@@ -87,6 +87,7 @@ skills/curia/layers-and-queue.md
 skills/curia/gates.md
 skills/curia/form.md
 skills/curia/facet-table.md
+skills/curia/closing-draft.md
 skills/curia/survey-first.md
 skills/curia/forms/agent-notes.md
 skills/curia/forms/working-backwards.md
@@ -215,6 +216,8 @@ bin/pickup-list
 bin/card-id
 bin/work-item
 bin/scoping-lock
+bin/curia-sitting
+bin/ledger-review
 bin/gh-resolve-thread
 bin/pr-label-audit
 bin/npm-publish-bg

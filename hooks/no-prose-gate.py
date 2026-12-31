@@ -13,13 +13,13 @@ Prints the block decision as one JSON line, or nothing. CONVENIENCE: it nags,
 it never traps. No transcript, or any error, exits 0; a swallowed error is
 traced (lib/hooktrace.py).
 """
-import json
 import re
 import sys
 
 sys.dont_write_bytecode = True
 
 import lib_state  # noqa: E402  (puts lib/ on sys.path; reads the event)
+import jsonl  # noqa: E402
 
 TAIL = 400
 QUESTION = re.compile(r"\?[*_ ]*$")
@@ -61,15 +61,8 @@ def tail_rows(path, chunk=1 << 16):
             pos = max(0, pos - chunk)
             f.seek(pos)
             buf = f.read(end - pos)
-    rows = []
-    for ln in buf.decode("utf-8", "replace").splitlines()[-TAIL:]:
-        try:
-            r = json.loads(ln)
-        except ValueError:
-            continue  # a cut-off first line of the tail
-        if isinstance(r, dict):
-            rows.append(r)
-    return rows
+    lines = buf.decode("utf-8", "replace").splitlines()[-TAIL:]  # the first may be cut off: rows() skips it
+    return [r for r in jsonl.rows(lines) if isinstance(r, dict)]
 
 
 def closing_line(rows, msg):

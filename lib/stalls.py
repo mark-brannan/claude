@@ -62,13 +62,6 @@ class Clock:
             raise OutOfTime("the transcript join ran past its time budget")
 
 
-def _epoch(s):
-    try:
-        return when.epoch(s)
-    except (AttributeError, TypeError, ValueError):
-        return None
-
-
 def project(cwd):
     """The repo a session works in: its folder's name, a worktree's under its repo."""
     root = str(cwd or "").split("/.claude/worktrees/")[0].rstrip("/")
@@ -93,7 +86,7 @@ def opened(state_dir, since):
             if os.path.getmtime(path) < since:
                 continue
             for r in jsonl.read(path):
-                t = _epoch(r.get("ts")) if isinstance(r, dict) else None
+                t = when.epoch_or_none(r.get("ts")) if isinstance(r, dict) else None
                 if t is not None and t >= since and r.get("session_id"):
                     rows.append({**r, "t": t})
         except OSError:
@@ -183,7 +176,7 @@ class Calls:
             row = json.loads(line)
         except ValueError:
             return
-        t = _epoch(row.get("timestamp"))
+        t = when.epoch_or_none(row.get("timestamp"))
         content = (row.get("message") or {}).get("content")
         if t is None or not isinstance(content, list):
             return
@@ -206,7 +199,7 @@ class Calls:
         row = self._row(pos)
         d = row.get("permissionDecision")
         d = d if isinstance(d, dict) else {}
-        return {"t": _epoch(row.get("timestamp")), "source": str(d.get("source") or ""),
+        return {"t": when.epoch_or_none(row.get("timestamp")), "source": str(d.get("source") or ""),
                 "code": str(d.get("reasonCode") or ""), "denial": str(row.get("toolDenialKind") or "")}
 
     def asked_by(self, call):
@@ -347,7 +340,7 @@ def languette(paths=None):
                 if not isinstance(r, dict):
                     continue
                 if first:
-                    out["since"] = _epoch(r.get("t"))
+                    out["since"] = when.epoch_or_none(r.get("t"))
                 verdict = r.get("verdict")
                 if verdict not in ("deny", "ask"):
                     continue
