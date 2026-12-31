@@ -1943,3 +1943,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261231t105231z
 - lib/headless.py keeps errors, root and on_event parameters that have one caller each, rather than change what those callers do (no PR, branch main)
+
+### 20261231t120348z
+- Lint at a curia close is due at 20 new ledger lines since the last lint Undo: LINT_LINES in bin/curia-sitting ([#867](https://github.com/mark-brannan/claude/pull/867))
