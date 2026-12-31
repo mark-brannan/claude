@@ -37,7 +37,8 @@ on, add one line with `~/.claude/bin/curia-sitting note <id> "<line>"`; the next
 opening reads it. Answer with one line at most, naming where it landed
 (`<id>/roll.md`). If it changes the next sitting's first action, write the
 hand-off again: `~/.claude/bin/pickup-list handoff`, reading five lines on
-stdin: the new first line, then `link: <clone>/state/global/curia/<id>/`,
+stdin: the new first line, then `link: <clone>/state/global/curia/<id>/`
+(`python3 ~/.claude/lib/state.py state_dir` prints `<clone>/state/global`),
 `model:` and `effort:` as `close` printed them, and
 `title: <id> curia, next sitting`. Say so in that same line. Then stop. A
 Stop-hook block after this gets what it asks for and the same one line.
