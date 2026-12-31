@@ -102,6 +102,9 @@ class Unread(Exception):
 
 
 # ----------------------------------------------------------------- the sources
+repo_name = try_it.origin_name  # bin/loop-back reads it from here
+
+
 def packages(repo):
     """(name, folder, library roots) for every lakefile git tracks in repo."""
     out = []
@@ -337,7 +340,7 @@ def statement(t, repo, pkg, listed, found, bts, prosed, read, since, fp):
 def update(cfg, now):
     """(the record, the packages that could not be read)."""
     repo, out = Path(os.path.expanduser(cfg["repo"])), Path(cfg["dir"])
-    name, listed, missed = try_it.origin_name(repo), known_sorries(repo), []
+    name, listed, missed = repo_name(repo), known_sorries(repo), []
     try:
         old = json.loads((out / "record.json").read_text(encoding="utf-8"))["statements"]
     except (OSError, ValueError, KeyError, TypeError):
