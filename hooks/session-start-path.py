@@ -33,7 +33,10 @@ def login_path(home):
     env = {"HOME": home, "USER": os.environ.get("USER", ""), "SHELL": shell, "PATH": "/usr/bin:/bin"}
     out = subprocess.run([shell, "-lc", f'printf "\\n%s%s\\n" {MARK} "$PATH"'], env=env, timeout=4,
                          stdin=subprocess.DEVNULL, capture_output=True, text=True).stdout
-    return next((ln[len(MARK):] for ln in out.splitlines() if ln.startswith(MARK)), "").split(":")
+    line = next((ln for ln in out.splitlines() if ln.startswith(MARK)), None)
+    if line is None:  # the profile exec'd another shell or died before printf: traced, not silent
+        raise RuntimeError(f"{shell} -l printed no PATH")
+    return line[len(MARK):].split(":")
 
 
 def missing(login, have):

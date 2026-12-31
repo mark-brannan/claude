@@ -260,9 +260,12 @@ def gh_row(env=None, which=shutil.which, exists=os.path.exists):
         return (FAIL, "router first, but no App secret at %s: agents' gh calls fail" % secrets)
     app = env.get("CLAUDE_APP_PATH")  # hooks/session-start-path.py: what hooks still run with
     theirs = which("gh", path=app) if app else found
-    if not theirs or not exists(os.path.join(os.path.dirname(os.path.realpath(theirs)), "gh-agent")):
+    if not theirs:
+        return (WARN, "router first for agents, but hooks find no gh, so their gh calls fail; "
+                      "put ~/.claude/bin on the PATH the app starts with, relaunch it")
+    if not exists(os.path.join(os.path.dirname(os.path.realpath(theirs)), "gh-agent")):
         return (WARN, "router first for agents, but hooks run %s and post as you; "
-                      "put ~/.claude/bin first on the PATH the app starts with, relaunch it" % (theirs or "no gh"))
+                      "put ~/.claude/bin first on the PATH the app starts with, relaunch it" % theirs)
     return (OK, "router first: agents post as the App")
 
 
