@@ -12,7 +12,8 @@ turn on it. The curia skill says when each is run and what the model does.
                                      decided.md, digest.md or agent-notes.md
   curia-sitting close <id>           count, write CLOSED and the hand-off,
                                      commit, print the line to paste
-  curia-sitting status <id>          the counts alone
+  curia-sitting status <id>          count alone: write the Size line and a
+                                     Trace entry, and commit them
 
 `open` prints one state line first:
   running <sid8>   another session is busy in it, or at a dialog (exit 1)
@@ -48,6 +49,7 @@ CAPS = (("digest.md", "Where this stands", 250), ("agent-notes.md", "Working mem
         ("digest.md", "Open questions", 500))
 LINT_LINES = 20       # new ledger lines before lint is due
 DRAFTING_SECS = 600
+APPLIED = "lint patch applied"  # the runner's commit subject, facets/lint.md
 TRAILER = "Co-Authored-By: Claude <noreply@anthropic.com>"
 SID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 STAMP = re.compile(r"\b\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)")
@@ -179,11 +181,14 @@ def ledger_since(folder, rev):
 
 
 def lint_due(folder):
-    """(due, why): enough new ledger lines since lint last reported, or open
-    questions past their cap and longer than lint left them."""
+    """(due, why): enough new ledger lines since lint last ran, or open
+    questions past their cap and longer than lint left them. Lint's own patch
+    lands in a later commit than its report, and its edits are not new lines."""
     last = git(folder, "log", "-1", "--format=%H", "--", ":(glob)inputs/*lint*.md").strip()
     if not last:
         return True, "never linted"
+    last = git(folder, "log", "-1", "--format=%H", "-F", f"--grep=curia {os.path.basename(folder)}: {APPLIED}",
+               f"{last}..HEAD", "--", ".").strip() or last
     n, cap = words(folder)[2], CAPS[2][2]
     if n > cap and n > len(section(git(folder, "show", f"{last}:./digest.md", check=False), "Open questions").split()):
         return True, f"open questions grew to {n} words, cap {cap}"

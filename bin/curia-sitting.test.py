@@ -218,6 +218,20 @@ class Sitting(unittest.TestCase):
         self.run_it("open", "widgets")
         self.assertIn("lint not due", self.run_it("close", "widgets").stdout)
 
+    def test_lints_own_patch_is_not_new_work(self):
+        (self.dir / "decided.md").write_text("- pencil (the user, 2026-10-16): x.\n" * 20)
+        (self.dir / "digest.md").write_text(DIGEST + "3. " + "word " * 700 + "\n")
+        (self.dir / "inputs/2026-10-16-lint.md").write_text("20 promotions, one trim\n")
+        self.git("add", ".")
+        self.git("commit", "-qm", "lint")
+        (self.dir / "decided.md").write_text("- pen (lint, 2026-10-16): x.\n" * 20)
+        (self.dir / "digest.md").write_text(DIGEST)
+        self.git("commit", "-qam", "curia widgets: lint patch applied")
+        self.run_it("open", "widgets")
+        self.assertIn("lint not due", self.run_it("close", "widgets").stdout)
+        (self.dir / "digest.md").write_text(DIGEST + "3. " + "word " * 600 + "\n")
+        self.assertIn("lint due: open questions grew", self.run_it("close", "widgets").stdout)
+
     def test_an_unknown_id_writes_nothing(self):
         for cid in ("gadgets", "../curia/widgets"):
             self.assertEqual(self.run_it("open", cid).returncode, 2)

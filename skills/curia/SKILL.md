@@ -183,9 +183,10 @@ own, writing only the facets' products and committing each the moment it exists.
 It runs the facets named, `lint` before `edit`, each starting after the previous
 one has committed, so no two write `digest.md` at once; it tells each facet how
 it was started — by hand, at close, or by a routine — and applies lint's patch
-itself, in its own commit. `status` is a script, `curia-sitting status <id>`,
-which `close` runs too. They are independent of the sitting and subservient to
-the curia: the closing sitting spawns the runner in the background;
+itself, committed as `curia <id>: lint patch applied`, from which `close` counts
+new ledger lines. `status` is a script, `curia-sitting status <id>`, which
+`close` runs too. They are independent of the sitting and subservient to the
+curia: the closing sitting spawns the runner in the background;
 `/curia <id> lint edit status` runs the named ones from any session and returns;
 a routine runs them unattended. Never only at close. A session that ends before
 the runner reports may lose the facets still to run; what ran stands, since each
@@ -251,8 +252,9 @@ open: [facet-table.md](facet-table.md).
      coming. Read as for `repair`, and spawn nothing.
    - `uncorrected`: the draft landed and no one has corrected it yet. Open on it
      as a draft. After the first exchange, if `<!-- draft, uncorrected -->` is
-     still in the digest, correct it as at close, against the roll entries it
-     covers and the ledger.
+     still in the digest, correct the two summaries as at close, against the
+     roll entries they cover and the ledger; what `edit` wrote stays with the
+     session that closed.
 
    Only `running` is said to the user. The rest are housekeeping: never report
    that a sitting was left open.
@@ -353,19 +355,24 @@ after them.
    with the model and effort. Nothing else to paste, nothing to hold in memory.
 4. **Say what is still open on this question,** by concept, in a line or two,
    and stop. The user has the final word; the hook records it. Open nothing new.
-5. **When the runner reports, correct its draft.** A cheaper model wrote it cold
-   on purpose: it was not in the room, so where its words differ from the
-   sitting's they may be the plainer ones. Read `git diff` of the draft commit
-   against what was said here, and fix what is **inaccurate**: a wrong fact, a
-   ruling hardened or softened, a leaning missed, a pointer that goes nowhere.
-   Leave wording that is only different; where the draft's word is clearer than
-   the sitting's, use it from then on, though naming a thing still needs the
-   user's say-so. Remove the `<!-- draft, uncorrected -->` line and commit,
-   listing each inaccuracy and each word kept in the commit's body, or *none*,
-   so the drafts can be compared over time. Do this even when a newer sitting is
-   open, unless the marker line is already gone: then that sitting corrected it,
-   and you change nothing. End the turn in one line saying the summaries are
-   corrected; open nothing new.
+5. **When the runner reports, correct the draft and `edit`'s write-up.** A
+   cheaper model wrote them cold on purpose: it was not in the room, so where
+   its words differ from the sitting's they may be the plainer ones. Read
+   `git diff` of the draft commit against what was said here, and fix what is
+   **inaccurate**: a wrong fact, a ruling hardened or softened, a leaning
+   missed, a pointer that goes nowhere. Leave wording that is only different;
+   where the draft's word is clearer than the sitting's, use it from then on,
+   though naming a thing still needs the user's say-so. If the runner reports
+   commits by `edit`, read their diff the same way, and against the ledger lines
+   each section cites, and correct what it rewrote by the same rule, never
+   touching a line the user wrote ([edit](facets/edit.md), step 2). Remove the
+   `<!-- draft, uncorrected -->` line and commit, listing each inaccuracy and
+   each word kept in the commit's body, or *none*, so the drafts can be compared
+   over time. If you corrected anything `edit` wrote, then refresh the epic's
+   body with the command in its step 5, and add no comment. Do this even when a
+   newer sitting is open. If the marker line is already gone, that sitting
+   corrected the summaries: leave them, and correct only what `edit` wrote. End
+   the turn in one line saying what was corrected; open nothing new.
 
 ## Bare `/curia`
 

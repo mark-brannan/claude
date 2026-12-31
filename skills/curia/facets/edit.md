@@ -54,5 +54,6 @@ agent's hand from the user's.
    the last line with a link to the file; then one comment on the epic holding
    the diff of what you rewrote, so the user can redline there or in the file.
 
-Report back one line per section rewritten, the children created if any, and the
-epic comment's link.
+Report back your commits, one line per section rewritten, the children created
+if any, and the epic comment's link. When you were started at close, the session
+that held the sitting then corrects any inaccuracy in what you wrote.

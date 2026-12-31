@@ -94,8 +94,9 @@ state clone's root (check it with `git apply --check`; a fix that does not apply
 cleanly goes in the findings instead). Then write the findings you could not fix
 as `inputs/<date>-lint.md`, at most 600 words, one short line each, and commit
 the patch and the findings together. The runner that started lint applies the
-patch in one step and commits it. If the patch no longer applies (a sitting
-edited the same files), discard it and rerun lint. Any finding that touches a
-ruling or a name goes as one line under **Open questions** too, under *Lint
-findings of <date> that touch a ruling*, so the next sitting sees it. Report
-back the patch's `git apply --stat` and the findings list, no more.
+patch in one step and commits it as `curia <id>: lint patch applied`, the words
+`curia-sitting` looks for. If the patch no longer applies (a sitting edited the
+same files), discard it and rerun lint. Any finding that touches a ruling or a
+name goes as one line under **Open questions** too, under *Lint findings of
+<date> that touch a ruling*, so the next sitting sees it. Report back the
+patch's `git apply --stat` and the findings list, no more.
