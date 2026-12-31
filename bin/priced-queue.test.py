@@ -149,6 +149,16 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(got["usd"], 1)
         self.assertEqual([e["entry"] for e in got["unranked"]], ["notes/wren.md"])
 
+    def test_a_page_a_run_left_is_not_an_entry(self):
+        for name in ("page", "page-2", "mine"):
+            (self.root / f"notes/{name}.md").write_text(f"# {name}")
+        (self.root / "queue" / pq.LEDGER).write_text(
+            json.dumps({"ts": "2026-01-01T00:00:00Z", "event": "start"}) + "\n" + json.dumps({"event": "end", "kept": [
+                "notes/heron.md: its 2 commits on local branch b in /c, not pushed; its page notes/page.md; its page notes/page-2.md",
+                "notes/photo.jpg: its 1 commit on local branch d in /c, not pushed"]}) + "\n")
+        self.assertEqual([e["entry"] for e in self.now()["unranked"]],
+                         ["notes/heron.md", "notes/mine.md", "notes/photo.jpg", "queue/entries/owl"])
+
     def test_an_unusable_reply_keeps_the_old_ranking(self):
         self.run_main("rank", "birds")
         before = (self.root / "queue/queue.json").read_text()
