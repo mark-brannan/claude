@@ -284,18 +284,46 @@ class PacedRunTest(unittest.TestCase):
         self.assertEqual((code, self.claude_calls()), (1, []))
         self.assertIn("full model id", out)
 
-    def test_on_pace_spends_nothing_and_says_so(self):
-        (self.root / "queue/runs.jsonl").write_text(json.dumps({"ts": "2026-12-26T12:00:00Z", "entry": "x", "usd": 50}) + "\n")
+    def test_a_share_that_is_gone_spends_nothing_and_says_so(self):
+        (self.root / "queue/runs.jsonl").write_text(json.dumps({"ts": "2026-12-26T12:00:00Z", "entry": "x", "usd": 70}) + "\n")
         code, out = self.run_()
         self.assertEqual((code, self.claude_calls()), (0, []))
         self.assertIn("nothing to spend", out)
         self.assertEqual(self.ledger()[-1]["event"], "end")
 
-    def test_the_day_cap_counts_the_last_24_hours(self):
+    def test_a_second_run_counts_the_last_24_hours_against_the_day_cap(self):
+        (self.root / "queue" / pr.LEDGER).write_text("".join(json.dumps(
+            {"ts": f"2026-12-26T{t}:00Z", "run": "a", "event": e, "budget": 6, "other_usd": 0}) + "\n" for t, e in (("09:00", "start"), ("10:30", "end"))))
         (self.root / "queue/runs.jsonl").write_text(json.dumps({"ts": "2026-12-26T10:00:00Z", "entry": "x", "usd": 6.5}) + "\n")
         code, out = self.run_("--dry-run")
         self.assertIn("budget $1.50", out)
         self.assertIn("would take 1 of 3", out)
+
+    def test_a_step_taken_since_the_order_was_made_is_not_taken_again(self):
+        rows = [("heron", "2026-12-26T01:00:00Z", 1.5), ("wren", "2026-12-26T01:00:00Z", 1.5),
+                ("owl", "2026-12-25T23:00:00Z", 1.5), ("owl", "2026-12-26T02:00:00Z", 0)]  # before the order; at no cost
+        (self.root / "queue/runs.jsonl").write_text("".join(json.dumps(
+            {"ts": t, "entry": f"notes/{n}.md", "usd": usd, "found": "f", "done": False}) + "\n" for n, t, usd in rows))
+        self.assertIn("The heron: run since this order was made", self.run_("--dry-run")[1])
+
+        def fail(q, a):
+            raise pr.pq.Failed("over its cap")
+
+        with mock.patch.object(pr.pq, "rank", fail):
+            self.run_()
+        self.assertEqual([r["entry"] for r in self.runs()[len(rows):]], ["notes/owl.md"])
+
+    def test_a_fresh_order_takes_every_entry_again(self):
+        (self.root / "queue/runs.jsonl").write_text(json.dumps(
+            {"ts": "2026-12-26T01:00:00Z", "entry": "notes/heron.md", "usd": 1.5, "found": "f", "done": False}) + "\n")
+
+        def fresh(q, a):
+            file = self.root / "queue/queue.json"
+            file.write_text(json.dumps({**json.loads(file.read_text()), "ranked": "2026-12-26T18:00:00Z"}))
+
+        with mock.patch.object(pr.pq, "rank", fresh):
+            self.run_()
+        self.assertEqual([r["entry"] for r in self.runs()[1:]], ["notes/heron.md", "notes/owl.md", "notes/wren.md"])
 
     def test_a_run_that_never_ended_counts_at_its_whole_budget(self):
         (self.root / "queue" / pr.LEDGER).write_text(json.dumps({"ts": "2026-12-26T10:00:00Z", "run": "a", "event": "start", "budget": 8}) + "\n")
@@ -857,6 +885,25 @@ class PacedRunTest(unittest.TestCase):
         for usd, even in zip(got, [44.05, 28.57, 28.57, 28.57, 28.57, 28.57, 13.10]):  # to the cent, as budget() rounds
             self.assertAlmostEqual(usd, even, delta=0.011)
         self.assertAlmostEqual(sum(got), 200, delta=0.02)
+
+    def test_the_first_run_of_a_period_gets_the_days_part_whatever_was_spent(self):
+        caps = {**self.config["limits"]["paced_run"], "usd_per_run": 50, "usd_per_day": 50}
+        qdir, now = self.root / "queue", calendar.timegm(time.strptime("2026-12-28T03:00", "%Y-%m-%dT%H:%M"))
+        for name, at, spent, per_run, second, want in (
+                ("the day's cap already spent", "2026-12-27T20:00:00Z", 50.62, 50, False, 28.57),
+                ("the week ahead of its pace", "2026-12-25T20:00:00Z", 165, 50, False, 28.57),
+                ("the week behind", "2026-12-25T20:00:00Z", 150, 50, False, 36.9),
+                ("$10 left of the week", "2026-12-25T20:00:00Z", 190, 50, False, 10),
+                ("nothing left of the week", "2026-12-25T20:00:00Z", 201, 50, False, 0),
+                ("a run's own cap under it", "2026-12-27T20:00:00Z", 50.62, 20, False, 20),
+                ("a second run in the period", "2026-12-27T20:00:00Z", 50.62, 50, True, 0)):
+            with self.subTest(name):
+                (qdir / "runs.jsonl").write_text(json.dumps({"ts": at, "entry": "x", "usd": spent}) + "\n")
+                (qdir / pr.LEDGER).write_text("".join(json.dumps(
+                    {"ts": f"2026-12-27T{t}:00Z", "run": "a", "event": e, "budget": 1, "other_usd": 0}) + "\n"
+                    for t, e in (("19:00", "start"), ("20:30", "end"))) if second else "")
+                _, usd, _, _ = pr.allowance(qdir, 200, {**caps, "usd_per_run": per_run}, "Tuesday 14:00 UTC", now)
+                self.assertAlmostEqual(usd, want, delta=0.011)
 
     def test_a_second_run_in_one_period_shares_the_day_cap(self):
         caps = {**self.config["limits"]["paced_run"], "usd_per_run": 50, "usd_per_day": 50}

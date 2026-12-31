@@ -21,7 +21,11 @@
 # is left (a drain). Then cut to usd_per_run, and to usd_per_day less what the
 # queue spent in the last 24 hours since the previous scheduled run ended (the
 # last run that began at least half a period ago): the run before is never
-# charged to this one's day, a second run inside one period is. The queue's
+# charged to this one's day, a second run inside one period is.
+# The first run of a period (none began in the last half of one) gets at least
+# the day's part, the week's share spread evenly, whatever was spent before it
+# that day or week, usd_per_day included: only usd_per_run and what is left of
+# the week's share cut it. So the share may run out before the reset. The queue's
 # spend is its runs.jsonl, every run on an entry whoever ran it, plus what this
 # tool's ledger, paced-runs.jsonl beside it, holds outside that: its rankings,
 # and a cost that could not be recorded on its entry. A run that started and
@@ -33,7 +37,9 @@
 #
 # A run, inside one lock:
 #   1. ranks the queue (priced-queue rank) when its cap fits the budget; a
-#      ranking that fails or is refused leaves the order priced-queue keeps
+#      ranking that fails or is refused leaves the order priced-queue keeps, and
+#      an entry with a run that cost anything since that order was made is
+#      skipped: its proposed step has been taken
 #   2. takes entries in that order while the budget holds (lib/pace.py's band):
 #      a ranked one at its price, one the ranking does not hold, which has no
 #      price and no proposed run, at usd_per_entry, the most a session may spend
@@ -132,7 +138,7 @@ NAME = "paced-run"
 HERE = Path(__file__).resolve().parent
 PROMPT = HERE.parent / "lib" / "paced_run.md"
 pq = SourceFileLoader("priced_queue", str(HERE / "priced-queue")).load_module()
-LEDGER = "paced-runs.jsonl"
+LEDGER = pq.LEDGER
 NAMES = "private-names.txt"
 # A full id: a bare alias follows the newest model, and work of this kind was refused on one.
 FULL_ID = re.compile(r"claude-[a-z]+-\d+-\d+")
@@ -374,6 +380,12 @@ def day_start(qdir, now, every_hours):
     return max([now - pace.DAY, *before])
 
 
+def first_of_period(qdir, now, every_hours):
+    """No run of this queue began in the last half a period (day_start's measure of a second run)."""
+    return not any(r.get("event") == "start" and when.epoch(r["ts"]) > now - every_hours * 3600 / 2
+                   for r in lines(qdir / LEDGER))
+
+
 def private_names(qdir):
     """The strings the queue's owner keeps out of anything public, one a line."""
     try:
@@ -396,8 +408,9 @@ def refused(qdir):
 
 
 # ------------------------------------------------------------------- the budget
-def budget(share, caps, resets, now, week_spent, day_spent):
-    """(mode, dollars this run may spend, how it was reached)."""
+def budget(share, caps, resets, now, week_spent, day_spent, first):
+    """(mode, dollars this run may spend, how it was reached). first: the first run
+    of its period, which gets the day's part however much was spent before it."""
     start, end = pace.week(resets, now)
     nxt = now + caps["every_hours"] * 3600
     mode = "drain" if nxt >= end else "pace"
@@ -407,6 +420,10 @@ def budget(share, caps, resets, now, week_spent, day_spent):
     why = (f"{mode}: ${max(spare, 0):.2f} spare of the week's ${share:.2f} by {stamp(min(nxt, end))}, "
            f"${week_spent:.2f} spent since the reset {stamp(start)}; caps ${caps['usd_per_run']:.2f} a run, "
            f"${max(day, 0):.2f} left of ${caps['usd_per_day']:.2f} a day")
+    part = min(share * caps["every_hours"] * 3600 / pace.WEEK, caps["usd_per_run"], share - week_spent)
+    if first and part > usd:
+        usd = part
+        why += f"; raised to the day's part, ${part:.2f}, due whatever was spent before"
     return mode, round(usd, 2), why
 
 
@@ -415,7 +432,8 @@ def allowance(qdir, share, caps, resets, now):
     start, _ = pace.week(resets, now)
     week_spent, open_ = spend(qdir, start)
     day_spent, _ = spend(qdir, day_start(qdir, now, caps["every_hours"]))
-    return *budget(share, caps, resets, now, week_spent, day_spent), open_
+    first = first_of_period(qdir, now, caps["every_hours"])
+    return *budget(share, caps, resets, now, week_spent, day_spent, first), open_
 
 
 def stamp(t):
@@ -432,12 +450,21 @@ def picks(s, models, cap):
     return out
 
 
-def plan(entries, texts, no, left):
+def stepped(q, ranked):
+    """The entries whose proposed step was taken since the order was made. A run that
+    cost nothing (an account at its limit, a claude that did not start) took none."""
+    return {k for k, rows in q.runs().items() if ranked
+            and any(r["usd"] > 0 and when.epoch(r["ts"]) > when.epoch(ranked) for r in rows)}
+
+
+def plan(entries, texts, no, taken, left):
     """(what it takes, what it leaves and why), the estimates summed against left."""
     take, leave, total = [], [], 0.0
     for e in entries:
         if pq.digest(texts.get(e.entry, "")) in no.get(e.entry, ()):
             leave.append((e, "refused before, text unchanged"))
+        elif e.entry in taken:
+            leave.append((e, "run since this order was made"))
         elif total + e.usd > left + 1e-9:
             leave.append((e, "no budget left"))
         else:
@@ -936,7 +963,7 @@ def locked(a, q, cfg, caps, share, resets, now):
                   f" whole budget or what {'they' if open_ != 1 else 'it'} logged, the larger") if open_ else ""
     s = pq.standing(q)
     texts = q.entries()
-    take, leave = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), left)
+    take, leave = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), stepped(q, s["ranked"]), left)
     if a.dry_run:
         print(f"{head} · dry run · {stamp(now)}")
         print(why + unfinished)
@@ -980,7 +1007,7 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
     r.hands += [said] if said else []
     s = pq.standing(q)
     texts = q.entries()
-    entries, _ = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), math.inf)
+    entries, _ = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), stepped(q, s["ranked"]), math.inf)
     clock = time.monotonic() + caps["minutes_per_run"] * 60
     wt = None
     for e in entries:
