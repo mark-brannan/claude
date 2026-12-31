@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run test suites side by side, and say in one line why a run is red.
 
-    run-suites [-j N] [--limit SECS] SUITE...
+    run-suites [-j N] [--limit SECS] [--shard K/N] SUITE...
 
 A suite is a .py or .sh file that exits 0 when it passes. Every suite runs,
 whatever failed before it. Failures print last, after the passing suites'
@@ -16,6 +16,9 @@ runner it would be stopped, on a pull request that never touched it. A suite
 that needs longer says so in its first lines, with what was measured:
 
     # limit: 150s, takes 61 to 77 s on GitHub
+
+--shard K/N runs the Kth of N parts of the list, so N machines given the same
+list run each suite once between them.
 """
 import argparse
 import concurrent.futures
@@ -41,6 +44,14 @@ WHY_CHARS = 120  # a check's name is read in a narrow column
 FAILED = re.compile(r"^(?:FAIL|ERROR|not ok)\b[:\s]*(?:\d+\s*)?(?:-\s*)?(.+)$", re.M)
 OWN_LIMIT = re.compile(r"^# limit: (\d+)s\b", re.M)
 CAUSE = re.compile(r"^(?:\w+\.)*\w*(?:Error|Exception|Interrupt)\b.*$", re.M)
+# Seconds on GitHub of the slow suites, to even out the shards. A stale figure
+# only unbalances them.
+WEIGHTS = {
+    "lib/agora_page.test.py": 70, "hooks/stop-continuity.test.py": 55, "bin/paced-run.test.py": 45,
+    "bin/work-item.test.py": 40, "bin/worklist.test.py": 30, "bin/handoff-start.test.py": 27,
+    "bin/pickup-list.test.py": 27, "hooks/claim-stamp.test.py": 25, "bin/driver-start.test.py": 22,
+}
+WEIGHT = 3  # any other suite
 
 
 class Result:
@@ -106,6 +117,27 @@ def run(suite, limit):
     return Result(suite, code, out, secs, limit)
 
 
+def weight(suite):
+    return WEIGHTS.get(suite, WEIGHT)
+
+
+def shard(suites, k, n):
+    """Part k (from 1) of n: the heaviest suite first, each to the lightest part."""
+    parts, loads = [[] for _ in range(n)], [0] * n
+    for suite in sorted(suites, key=lambda s: (-weight(s), s)):
+        i = loads.index(min(loads))
+        parts[i].append(suite)
+        loads[i] += weight(suite)
+    return parts[k - 1]
+
+
+def part(text):
+    m = re.fullmatch(r"(\d+)/(\d+)", text)
+    if not m or not 1 <= int(m[1]) <= int(m[2]):
+        raise argparse.ArgumentTypeError(f"want K/N with 1 <= K <= N, got {text}")
+    return int(m[1]), int(m[2])
+
+
 def escape(text):
     """Text for a GitHub workflow command."""
     return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
@@ -144,11 +176,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("-j", type=int, default=4, metavar="N", help="suites at a time (4)")
     ap.add_argument("--limit", type=float, default=LIMIT, metavar="SECS", help=f"for each suite ({LIMIT})")
+    ap.add_argument("--shard", type=part, metavar="K/N", help="run part K of N")
     ap.add_argument("suites", nargs="+", metavar="SUITE")
     a = ap.parse_args(argv)
     missing = [s for s in a.suites if not Path(s).is_file()]
     if missing:
         ap.error("no such suite: " + " ".join(missing))
+    if a.shard:
+        a.suites = shard(a.suites, *a.shard)
 
     github = os.environ.get("GITHUB_ACTIONS") == "true"
     lock = threading.Lock()
