@@ -15,7 +15,7 @@
 #   ~/.local/state/languette/decisions.jsonl{,.1}  one row per guard that denied or
 #                                 asked; the record rotates, the table keeps -> languette_verdicts
 #   commits.jsonl                 commits by session and branch        -> commits
-#   items/*.md                    the board: one row per status line   -> item_events
+#   items/*.md                    the board: one row per status or owner line   -> item_events
 #   items/*.md + transcripts      your cards' est: against their closing session -> card_est
 #   items/*.md                    agent cards' dollar estimate and logged actual -> agent_est
 #                                 allocation=/actual= lines            -> item_money; views card_cost, batch_cost
@@ -29,6 +29,8 @@
 #                                 and one row per typed prompt, with its timestamp -> typed_prompts
 #                                 and when each prompt the user sent went out, one
 #                                 sent while the agent worked included -> sent_prompts
+#   ~/.claude/projects/*/*.jsonl  the sessions the SDK ran, by what each
+#                                 opened with (this machine's)          -> sdk_sessions; view sdk_starts
 #   transcript-archive/typed/*.jsonl the same prompts, archived nightly by every
 #                                 machine: a session with no transcript here (another
 #                                 machine's, or a deleted one) is counted from this
@@ -44,6 +46,8 @@
 #                                 its copied share, one row per commit measured
 #                                 (lib/repo_size.py)   -> repo_snap, repo_at, repo_listed, repo_largest
 #   GitHub (--github)             issues and PRs of every repo the user owns -> gh_items
+#                                 and every review thread the CI fixer answered, read by
+#                                 fixer-audit's code, incrementally -> fixer_threads, fixer_read
 #
 # The file is derived and per-machine, like metrics.json: it lives under
 # metrics/dashboard/ in the state repo and is gitignored, never committed.
@@ -62,6 +66,10 @@
 #                workflow file whose blob sha is not in the cache
 #                (metrics/dashboard/workflow-verdicts.json): 162 calls cold for 49 repos, one
 #                per repo warm. Exit status is unchanged.
+#                Also reads the CI fixer's replies in the repos whose pull requests changed
+#                since the last run: 3 GraphQL points and about 1 s per changed repo, none for
+#                a quiet one (108 points, 34 s for all 36). The first read takes 1,700 points,
+#                spread over three runs because each stops starting repos after 60 s.
 #   --no-typing  skip the transcript scan (the one slow source on first run).
 #   --rescan-typing  rescan every transcript (a changed TYPED_RULE does it unasked).
 #   --no-input   leave the input tables as they were.
@@ -69,7 +77,7 @@
 # Exit 0 on success, 2 on usage, 3 when the state repo cannot be found, 4 when
 # the database path is inside a git checkout and not gitignored (it is private).
 # Python 3 stdlib only.
-import argparse, base64, glob, io, json, os, re, sqlite3, subprocess, sys, tempfile, time, zipfile
+import argparse, base64, glob, importlib.machinery, importlib.util, io, json, os, re, sqlite3, subprocess, sys, tempfile, time, zipfile
 
 sys.dont_write_bytecode = True  # no __pycache__ left in the seeded tree
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -170,10 +178,19 @@ create index if not exists typed_prompts_path on typed_prompts(path);
 create table if not exists sent_prompts(path text, session_id text, line int, ts text);
 create index if not exists sent_prompts_path on sent_prompts(path);
 create index if not exists sent_prompts_session on sent_prompts(session_id, line);
+create table if not exists sdk_sessions(session_id text primary key, ts text, cwd text, entrypoint text,
+  started_by text);
+create view if not exists sdk_starts as
+  select substr(ts, 1, 10) as day, entrypoint, coalesce(started_by, '(no prompt)') as started_by, count(*) as sessions
+  from sdk_sessions group by 1, 2, 3;
 create table if not exists gh_repos(repo text primary key, topics text, archived int, private int);
 create table if not exists gh_items(repo text, number int, kind text, created_at text, closed_at text,
   merged_at text, state text, draft int, head_ref text, author text, title text,
   primary key(repo, number, kind));
+create table if not exists gh_touched(repo text primary key, at text);
+create table if not exists fixer_threads(url text primary key, repo text, pr int, at text, kind text, said text,
+  resolved int, outcome text, cause text);
+create table if not exists fixer_read(repo text primary key, through text);
 create table if not exists unpriced_workflows(repo text, path text, url text, primary key(repo, path));
 create table if not exists session_pr(session_id text, repo text, number int, primary key(session_id, repo, number));
 create view if not exists pr_cost_guess as
@@ -381,9 +398,11 @@ def load_items(cx, sd):
             for mm in MONEY_RE.finditer(m.group(3)):
                 money.append((item_id, m.group(1), mm.group(1), float(mm.group(2))))
             kv = dict(kv.split("=", 1) for kv in m.group(3).split() if "=" in kv)
-            if "status" not in kv:
+            # a line that moves only the owner counts too; its status stays null
+            if "status" not in kv and "owner" not in kv:
                 continue
-            rows.append((item_id, m.group(1), m.group(2), kv.get("status", "").strip("`,"),
+            status = kv["status"].strip("`,") if "status" in kv else None
+            rows.append((item_id, m.group(1), m.group(2), status,
                 kv.get("owner"), kv.get("repo"), kv.get("parent"), kv.get("model"), kv.get("effort"),
                 kv.get("home"), title))
     cx.execute("delete from item_money")
@@ -668,6 +687,59 @@ def load_typing(cx, projects, sd):
     cx.executemany("delete from sent_prompts where path = ?", gone)
     return scanned, len(paths), len(archived)
 
+REMINDERS = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+COMMAND_NAME = re.compile(r"<command-name>([^<]*)</command-name>")
+
+def started_by(text):
+    """What started a session, from its opening prompt: the slash command, else the
+    first line with its numbers as N, so that one script's runs group together."""
+    cmd = COMMAND_NAME.search(text)
+    if cmd:
+        return cmd.group(1).strip()
+    lines = REMINDERS.sub("", text).strip().splitlines()
+    return re.sub(r"\d+", "N", " ".join(lines[0].split()))[:60] if lines else None
+
+def session_opening(f):
+    """(entrypoint, timestamp, cwd, started_by) of a transcript, read only as far
+    as they are known; an interactive one is left at its entrypoint."""
+    entry = ts = cwd = start = None
+    for line in f:
+        try:
+            d = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(d, dict):
+            continue
+        entry, ts, cwd = entry or d.get("entrypoint"), ts or d.get("timestamp"), cwd or d.get("cwd")
+        if entry and not str(entry).startswith("sdk-"):
+            break
+        if d.get("type") == "user" and not d.get("isMeta") and not d.get("isSidechain"):
+            c = (d.get("message") or {}).get("content")
+            if isinstance(c, list):
+                c = "\n".join(b.get("text") or "" for b in c if isinstance(b, dict) and b.get("type") == "text")
+            start = started_by(c) if isinstance(c, str) else None
+            if entry and start:
+                break
+    return entry, ts, cwd, start
+
+def load_sdk_sessions(cx, projects):
+    """A row per transcript here whose entrypoint is the SDK's (`claude -p` is
+    sdk-cli, the Python SDK sdk-py); sub-agent files sit a level down and are not
+    sessions. Rows are kept across runs: transcripts are pruned."""
+    done = {r[0] for r in cx.execute("select session_id from sdk_sessions where started_by is not null")}
+    for p in glob.glob(os.path.join(projects, "*", "*.jsonl")):
+        sid = os.path.basename(p)[:-6]
+        if sid in done:
+            continue
+        try:
+            with open(p, encoding="utf-8", errors="replace") as f:
+                entry, ts, cwd, start = session_opening(f)
+        except OSError:
+            continue
+        if str(entry).startswith("sdk-"):
+            cx.execute("insert or replace into sdk_sessions values (?,?,?,?,?)", (sid, ts, cwd, entry, start))
+    return cx.execute("select count(*) from sdk_sessions").fetchone()[0]
+
 def load_input(cx, sd):
     """Every host's per-minute files, reloaded whole: a month is ~40k rows
     per host and loads in well under a second."""
@@ -719,6 +791,7 @@ def load_quota(cx):
 
 GQL = """query($owner:String!,$name:String!,$ia:String,$pa:String,$doI:Boolean!,$doP:Boolean!){
   repository(owner:$owner,name:$name){
+    touched: pullRequests(first:1,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{updatedAt}}
     issues(first:100,after:$ia,orderBy:{field:CREATED_AT,direction:ASC}) @include(if:$doI){
       pageInfo{hasNextPage endCursor}
       nodes{number title createdAt closedAt state author{login}}}
@@ -739,6 +812,7 @@ def load_github(cx):
         ",".join(t["name"] for t in (r.get("repositoryTopics") or [])), 1 if r["isArchived"] else 0,
         1 if r["isPrivate"] else 0) for r in repos])
     rows, calls = [], 0
+    cx.execute("delete from gh_touched")
     for r in repos:
         owner, name = r["nameWithOwner"].split("/", 1)
         ia = pa = None
@@ -753,6 +827,8 @@ def load_github(cx):
                     args += ["-f", f"{k}={val}"]
             data = gh(args)["data"]["repository"]
             calls += 1
+            for n in (data.get("touched") or {}).get("nodes", []):
+                cx.execute("insert or replace into gh_touched values (?,?)", (r["nameWithOwner"], n["updatedAt"]))
             for kind, key, flag in (("issue", "issues", "doI"), ("pr", "pullRequests", "doP")):
                 conn = data.get(key)
                 if conn is None:
@@ -770,6 +846,55 @@ def load_github(cx):
     cx.executemany("insert or replace into gh_items values (?,?,?,?,?,?,?,?,?,?,?)", rows)
     cx.execute("insert or replace into meta values ('gh_refreshed_at', ?)", (when.stamp(),))
     return len(rows), calls, len(repos)
+
+def fixer_audit():
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "fixer-audit")
+    spec = importlib.util.spec_from_loader("fixer_audit", importlib.machinery.SourceFileLoader("fixer_audit", path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+FIXER_SINCE = "2026-10-30T00:00:00Z"  # the day of the fixer's first reply anywhere
+FIXER_SECONDS = 60  # no new repo is started past this; the bound is per repo started, not per run, so one long-history repo can run past it
+
+def load_fixer(cx, seconds=FIXER_SECONDS):
+    """The review threads the CI fixer answered, in every live repo with a pull request
+    changed since the repo's last read. Such a pull request is read again whole and its rows
+    replaced. A repo whose read fails, or that time ran out on, keeps its rows and its place
+    for the next run. Returns (points spent, repos not read, notes on short reads)."""
+    fa = fixer_audit()
+    points, unread, short, t0 = 0, [], [], time.time()
+    repos = cx.execute("select repo, through from gh_repos join gh_touched t using(repo) left join fixer_read using(repo) "
+                       "where archived = 0 and t.at > coalesce(through, ?) "
+                       "order by through is null, repo", (FIXER_SINCE,)).fetchall()  # the cheap re-reads first, then a first read
+    for repo, through in repos:
+        if time.time() - t0 > seconds:
+            unread.append(repo)
+            continue
+        def fetch(name, after):
+            nonlocal points
+            got = fa.gh_graphql(name, after, 5 if through and not after else 50)  # points go by the page asked for, not what comes back
+            points += ((got.get("data") or {}).get("rateLimit") or {}).get("cost", 0)
+            return got
+        notes = []
+        try:
+            prs = list(fa.prs_since(repo, fa.parse_time(through or FIXER_SINCE), fetch, notes, max_pages=100))
+        except (OSError, RuntimeError, ValueError, LookupError):
+            unread.append(repo)
+            continue
+        for pr in prs:
+            cx.execute("delete from fixer_threads where repo = ? and pr = ?", (repo, pr["number"]))
+            cx.executemany("insert or replace into fixer_threads(url, repo, pr, at, kind, said, resolved) values (?,?,?,?,?,?,?)",
+                           [(t["url"], repo, pr["number"], t["at"], t["kind"], t["said"], t["resolved"]) for t in fa.threads_of(pr)])
+            notes += fa.short_reads(pr, caps=("reviewThreads",))
+        short += [f"{repo} {n}" for n in notes]
+        cx.execute("insert or replace into fixer_read values (?,?)", (repo, max([p["updatedAt"] for p in prs] + [through or FIXER_SINCE])))
+        cx.commit()
+    # Worked out again for every row, so a changed pattern needs no second read of GitHub.
+    cx.executemany("update fixer_threads set outcome = ?, cause = ? where url = ?",
+                   [(fa.outcome(said, res), fa.cause(said, res), url) for url, said, res in cx.execute("select url, said, resolved from fixer_threads").fetchall()])
+    cx.execute("insert or replace into meta values ('fixer_unread', ?)", (", ".join(unread),))
+    return points, unread, short
 
 def fetch_ci_reviews(cx, sd):
     """Collect the CI review checks' `headless-run` artifacts (a line per check) into
@@ -967,9 +1092,12 @@ def main():
         fetch_ci_reviews(cx, sd)  # before the streams load, so this run's rows are in headless_runs
         unpriced, wf_calls, unchecked = workflow_coverage(cx, sd)
         cx.commit()
+        fx_points, fx_unread, fx_short = load_fixer(cx)
+        cx.commit()
     report = {"sessions": load_sessions(cx, sd), **load_streams(cx, sd), "item_events": load_items(cx, sd),
               "card_est": load_card_est(cx, sd, a.projects), "agent_est": load_agent_est(cx, sd),
-              "session_pr": load_session_pr(cx, sd), "stalls": load_stalls(cx, sd, a.projects),
+              "session_pr": load_session_pr(cx, sd), "sdk_sessions": load_sdk_sessions(cx, a.projects),
+              "stalls": load_stalls(cx, sd, a.projects),
               "decision_flow": load_decision_flow(cx, sd, clone_roots(os.environ.get("HOME", "")), fetch=a.github)}
     cx.commit()
     if not a.no_typing:
@@ -1004,6 +1132,11 @@ def main():
     if a.github:
         report["workflows"] = (f"{len(unpriced)} run Claude with no cost recorded"
                                + (f"; {len(unchecked)} repos not checked" if unchecked else "") + f" ({wf_calls} calls)")
+        report["fixer"] = f"{cx.execute('select count(*) from fixer_threads').fetchone()[0]} threads it answered ({fx_points} GraphQL points)"
+        if fx_unread:
+            print(f"metrics-db: CI fixer replies not read this run, left for the next: {', '.join(fx_unread)}", file=sys.stderr)
+        for note in fx_short:
+            print(f"metrics-db: CI fixer replies may be missed: {note}", file=sys.stderr)
         for repo in unchecked:
             print(f"metrics-db: workflows not checked (gh failed, not a 404): {repo}", file=sys.stderr)
         for repo, path, url in unpriced:  # stderr and not --quiet's to hide: a gap is news

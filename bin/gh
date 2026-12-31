@@ -46,8 +46,8 @@ def caller(argv):
     return first.lower()
 
 
-def note(args):
-    """Append this call to the day's file. Best effort: gh runs whatever happens here."""
+def note(args, asked=False):
+    """Append this call to the day's file, "asked" when the user was asked to let it run as them. Best effort: gh runs whatever happens here."""
     try:
         if not args or args[0] in ("auth", "--version", "version", "help", "--help", "-h") or args[:2] == ["api", "rate_limit"]:
             return  # no quota spent
@@ -62,7 +62,7 @@ def note(args):
             call += " " + args[1]
         at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         row = {"at": at, "who": "app" if os.environ.get("GH_TOKEN", "").startswith("ghs_") else "user",
-               "caller": caller(parent), "call": call}
+               "caller": caller(parent), "call": call, **({"asked": True} if asked else {})}
         d = Path(os.path.expanduser("~/.local/state/github-limits/calls"))
         d.mkdir(parents=True, exist_ok=True)
         with open(d / f"{at[:10]}.jsonl", "a", encoding="utf-8") as fh:
@@ -103,5 +103,5 @@ if __name__ == "__main__":
                   "AGENT_BOT_OFF=$$ gh ... asks to run one command as the human", file=sys.stderr, flush=True)
     exe = str(Path(__file__).resolve().parent / "gh-agent") if why == "" else real_gh()
     if why != "":  # the App's call comes back through here with its token, and is noted then
-        note(args)
+        note(args, bool(why))
     os.execv(exe, [exe, *args])

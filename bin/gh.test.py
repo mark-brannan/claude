@@ -100,6 +100,7 @@ class Shim(unittest.TestCase):
             for shell in ("sh", "bash"):
                 p = subprocess.run([shell, "-c", line], env=self.env, capture_output=True, text=True)
                 self.assertEqual(p.stdout.strip(), f"{who} pr list", f"{shell}: {line}")
+        self.assertEqual({n.get("asked") for n in self.notes()}, {True}, "the user was asked about each of theirs")
 
     def test_a_sessions_fallback_to_the_human_says_why_in_one_line(self):
         for env in ({}, {"GH_TOKEN": "gho_t"}):

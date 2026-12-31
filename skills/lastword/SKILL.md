@@ -12,10 +12,10 @@ last. The curia skill owns the closing steps; none are copied here.
 
 ## 0. Is a sitting live in this session
 
-Find the curia whose `LIVE` file (`state/global/curia/<id>/LIVE`) names this
-session, with no `CLOSED` beside it stamped at or after that `LIVE`. None: say
-in one line that no sitting is live here, and stop. Closure for a confer or the
-agora is not built yet.
+Find the curia whose `LIVE` file (`state/global/curia/<id>/LIVE` in the state
+clone, never a worktree's copy) names this session, with no `CLOSED` beside it
+stamped at or after that `LIVE`. None: say in one line that no sitting is live
+here, and stop. Closure for a confer or the agora is not built yet.
 
 ## 1. Run the curia skill's Closing, with two additions
 
@@ -30,14 +30,16 @@ wrote one. That ask would land after the close and give the agent the last word.
 ```
 ~/.claude/bin/pickup-list handoff <<'EOF'
 Open the next sitting: /curia <id>
-link: state/global/curia/<id>/
+link: <clone>/state/global/curia/<id>/
 model: <from the curia document's header>
 effort: <from the curia document's header>
 title: <id> curia, next sitting
 EOF
 ```
 
-It launches nothing; the next sitting starts when the user types `/curia <id>`.
+`<clone>` is the state clone, never a worktree:
+`python3 ~/.claude/lib/state.py state_dir` prints `<clone>/state/global`. It
+launches nothing; the next sitting starts when the user types `/curia <id>`.
 
 **After Closing step 5, release the branch:**
 `~/.claude/hooks/claim-stamp.py release -C . --scan $CLAUDE_CODE_SESSION_ID` (a

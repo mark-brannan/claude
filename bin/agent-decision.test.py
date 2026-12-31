@@ -67,7 +67,8 @@ class AgentDecisionTest(unittest.TestCase):
         (self.bin / "claude").write_text(CLAUDE)
         (self.bin / "claude").chmod(0o755 | stat.S_IXUSR)
         self.seen = t / "seen"
-        self.env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
+        # Not a session, so lib_state leaves the stub gh first on PATH.
+        self.env = {**os.environ, "CLAUDECODE": "", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_SYSTEM": "/dev/null",
                     "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                     "GIT_COMMITTER_EMAIL": "t@t", "PATH": f"{self.bin}:{os.environ['PATH']}",
                     "GH_STUB": str(self.stub), "CLAUDE_STATE_REPO": str(self.state),
