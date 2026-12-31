@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""repo-setup-check [REPO...] [--json]
+
+One row per gap between a repo and the standard setup, with what closes it.
+Repos default to ~/.local/share/vended-repos.txt, read fresh. A REPO is a name
+under mark-brannan. Reads only.
+
+The standard is what most of the mature repos have, not a copy of any one of
+them. Optional by repo type, so never a gap: complexity, duplication,
+coverage, prose-budget, release-please, golden-diff, show-dont-tell.
+
+The triage labels are the list in bin/create-pr-labels.sh. A setting the
+caller's token may not read is printed as unknown, never as fine.
+
+Exit 0 with no gap, 1 with gaps, 2 when a repo could not be read or on usage.
+"""
+import argparse
+import concurrent.futures
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+OWNER = "mark-brannan"
+VENDED = os.path.expanduser("~/.local/share/vended-repos.txt")
+LABELS_SCRIPT = os.path.join(os.path.dirname(os.path.realpath(__file__)), "create-pr-labels.sh")
+
+CALLERS = ("ci-gate", "nonempty-diff", "pr-title", "claude-review", "conflict-sweep", "secret-scan")
+CONTEXTS = ("ci-gate / gate", "secret-scan / gitleaks", "secret-scan / trufflehog")
+RULES = ("deletion", "non_fast_forward", "required_linear_history", "required_signatures",
+         "pull_request", "required_status_checks", "code_scanning", "code_quality")
+# Rules the printed command can add as they stand; the others carry parameters.
+RULE_JSON = {
+    "deletion": {"type": "deletion"},
+    "non_fast_forward": {"type": "non_fast_forward"},
+    "required_linear_history": {"type": "required_linear_history"},
+    "required_signatures": {"type": "required_signatures"},
+    "code_scanning": {"type": "code_scanning", "parameters": {"code_scanning_tools": [
+        {"tool": "CodeQL", "alerts_threshold": "errors", "security_alerts_threshold": "high_or_higher"}]}},
+    "code_quality": {"type": "code_quality", "parameters": {"severity": "errors"}},
+}
+# A repo with no ruleset gets a copy of one that has the whole standard.
+COPY_RULESET = ("gh api repos/" + OWNER + "/ampacity/rulesets/21610990"
+                " | jq -c '{{name,target,enforcement,conditions,bypass_actors,rules}}'"
+                " | gh api -X POST repos/{repo}/rulesets --input -")
+PR_FLAGS = ("required_review_thread_resolution", "require_extra_approval_for_unattributed_changes")
+SECURITY = ("secret_scanning", "secret_scanning_push_protection", "dependabot_security_updates")
+
+QUERY = """query($o:String!,$n:String!){repository(owner:$o,name:$n){
+ description deleteBranchOnMerge
+ root:object(expression:"HEAD:"){... on Tree{entries{name}}}
+ dotgithub:object(expression:"HEAD:.github"){... on Tree{entries{name}}}
+ dotclaude:object(expression:"HEAD:.claude"){... on Tree{entries{name}}}
+ workflows:object(expression:"HEAD:.github/workflows"){... on Tree{entries{name object{... on Blob{text}}}}}
+ labels(first:100){nodes{name}}}}"""
+
+
+class Unreadable(Exception):
+    pass
+
+
+def gh(*args):
+    """(parsed JSON, None) or (None, why)."""
+    p = subprocess.run(["gh", "api", *args], capture_output=True, text=True)
+    if p.returncode:
+        return None, (p.stderr.strip().splitlines() or ["gh failed"])[-1]
+    return json.loads(p.stdout), None
+
+
+def fetch(repo):
+    """Everything gaps() judges. A part the token may not read is None."""
+    base = f"repos/{OWNER}/{repo}"
+    got, why = gh("graphql", "-f", f"query={QUERY}", "-f", f"o={OWNER}", "-f", f"n={repo}")
+    node = got and got["data"]["repository"]
+    if not node:
+        raise Unreadable(why or "no such repository")
+    rules, why = gh(f"{base}/rules/branches/main")
+    if rules is None:
+        raise Unreadable(f"rules: {why}")
+
+    def names(key):
+        return [e["name"] for e in (node[key] or {}).get("entries", [])]
+
+    codeql, _ = gh(f"{base}/code-scanning/default-setup")
+    repo_info, _ = gh(base)
+    secrets, _ = gh(f"{base}/actions/secrets")
+    return {
+        "description": node["description"],
+        "delete_branch": node["deleteBranchOnMerge"],
+        "root": names("root"),
+        "dotgithub": names("dotgithub"),
+        "dotclaude": names("dotclaude"),
+        "workflows": {e["name"]: (e["object"] or {}).get("text") or ""
+                      for e in (node["workflows"] or {}).get("entries", [])},
+        "labels": [x["name"] for x in node["labels"]["nodes"]],
+        "rules": rules,
+        "codeql": codeql and codeql["state"],
+        "security": (repo_info or {}).get("security_and_analysis"),
+        "secrets": None if secrets is None else [s["name"] for s in secrets["secrets"]],
+    }
+
+
+def standard_labels(path=LABELS_SCRIPT):
+    """{name: (color, description)} from the heredoc create-pr-labels.sh feeds itself."""
+    with open(path) as f:
+        body = re.search(r"<<'LABELS'\n(.*?)\nLABELS\n", f.read(), re.S).group(1)
+    out = {}
+    for row in body.splitlines():
+        name, color, description = row.split(None, 2)
+        out[name] = (color.lstrip("#"), description)
+    return out
+
+
+def code_lines(text):
+    return "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+
+
+def calls(text, name):
+    return re.search(rf"uses:\s*{re.escape(OWNER)}/\.github/\.github/workflows/{re.escape(name)}\.yml@", text)
+
+
+def sweeps_every_branch(text):
+    return bool(re.search(r"""['"]\*\*['"]""", text)) and "!mergify/**" in text
+
+
+def ruleset_command(repo, ruleset_id, add_rules, add_contexts, flags):
+    """One read-modify-write of the branch ruleset. It adds and switches on; it removes nothing."""
+    steps = []
+    if add_rules:
+        steps.append(".rules += " + json.dumps([RULE_JSON[r] for r in add_rules], separators=(",", ":")))
+    if add_contexts:
+        checks = json.dumps([{"context": c, "integration_id": 15368} for c in add_contexts], separators=(",", ":"))
+        steps.append('(.rules[] | select(.type=="required_status_checks").parameters.required_status_checks) += ' + checks)
+    for flag in flags:
+        steps.append(f'(.rules[] | select(.type=="pull_request").parameters.{flag}) = true')
+    program = ("{name,target,enforcement,conditions,bypass_actors,rules} | with_entries(select(.value != null)) | "
+               + " | ".join(steps))
+    url = f"repos/{OWNER}/{repo}/rulesets/{ruleset_id}"
+    return f"gh api {url} | jq -c {shlex.quote(program)} | gh api -X PUT {url} --input -"
+
+
+def gaps(repo, facts, vended, labels):
+    """Rows of (repo, gap, kind, fix). kind: file, app (the agent can), user (needs admin), unknown."""
+    rows = []
+
+    def gap(text, kind, fix):
+        rows.append({"repo": repo, "gap": text, "kind": kind, "fix": fix})
+
+    slug = f"{OWNER}/{repo}"
+    if repo not in vended:
+        gap("not on the vended list", "file", "add to .local/share/vended-repos.txt in dotfiles")
+
+    root = set(facts["root"])
+    for name, have in (
+        (".mergify.yml", ".mergify.yml" in root),
+        (".github/dependabot.yml", "dependabot.yml" in facts["dotgithub"]),
+        ("AGENTS.md", "AGENTS.md" in root),
+        ("CLAUDE.md", "CLAUDE.md" in root or "CLAUDE.md" in facts["dotclaude"]),
+        ("LICENSE", any(n.startswith("LICENSE") for n in root)),
+    ):
+        if not have:
+            gap(f"no {name}", "file", "PR")
+
+    workflows = {n: code_lines(t) for n, t in facts["workflows"].items()}
+    for name in CALLERS:
+        if not any(calls(t, name) for t in workflows.values()):
+            gap(f"no caller of {name}.yml", "file", "PR")
+    for fname, text in sorted(workflows.items()):
+        if calls(text, "conflict-sweep") and not sweeps_every_branch(text):
+            gap(f"{fname}: does not sweep every branch", "file", "PR")
+
+    missing = [n for n in labels if n not in facts["labels"]]
+    if missing:
+        gap("labels missing: " + ", ".join(missing), "app", " && ".join(
+            f"gh label create {shlex.quote(n)} -R {slug} --color {labels[n][0]} -d {shlex.quote(labels[n][1])}"
+            for n in missing))
+
+    if facts["codeql"] is None:
+        gap("CodeQL default setup: unknown", "unknown", f"https://github.com/{slug}/settings/security_analysis")
+    elif facts["codeql"] != "configured":
+        gap("CodeQL default setup off", "user",
+            f"gh api -X PATCH repos/{slug}/code-scanning/default-setup -f state=configured")
+
+    have = {r["type"]: r for r in facts["rules"]}
+    if not have:
+        gap("no branch ruleset", "user", COPY_RULESET.format(repo=slug))
+    add_rules, add_contexts, flags = [], [], []
+    by_command, by_hand = [], []  # ruleset gaps the printed command closes, and those it cannot
+    for rule in RULES if have else ():
+        if rule not in have:
+            if rule in RULE_JSON:
+                add_rules.append(rule)
+                by_command.append(f"ruleset: no {rule} rule")
+            else:
+                by_hand.append(f"ruleset: no {rule} rule")
+    if "required_status_checks" in have:
+        required = [c["context"] for c in have["required_status_checks"]["parameters"]["required_status_checks"]]
+        add_contexts = [c for c in CONTEXTS if c not in required]
+        by_command += [f"ruleset: {c} not required" for c in add_contexts]
+    if "pull_request" in have:
+        flags = [f for f in PR_FLAGS if not have["pull_request"]["parameters"].get(f)]
+        by_command += [f"ruleset: {f} off" for f in flags]
+    ruleset_id = next((r["ruleset_id"] for r in facts["rules"] if "ruleset_id" in r), None)
+    settings = f"https://github.com/{slug}/settings/rules"
+    command = ruleset_command(repo, ruleset_id, add_rules, add_contexts, flags) if ruleset_id else settings
+    for text in by_command:
+        gap(text, "user", command)
+    for text in by_hand:
+        gap(text, "user", settings)
+
+    if not facts["delete_branch"]:
+        gap("branches not deleted on merge", "user", f"gh repo edit {slug} --delete-branch-on-merge")
+    if not facts["description"]:
+        gap("no description", "user", f"gh repo edit {slug} --description '...'")
+    if facts["security"] is None:
+        gap("secret scanning and Dependabot updates: unknown", "unknown",
+            f"https://github.com/{slug}/settings/security_analysis")
+    else:
+        for key in SECURITY:
+            if facts["security"].get(key, {}).get("status") != "enabled":
+                body = json.dumps({"security_and_analysis": {key: {"status": "enabled"}}})
+                gap(f"{key} off", "user", f"echo {shlex.quote(body)} | gh api -X PATCH repos/{slug} --input -")
+
+    if facts["secrets"] is None:
+        gap("Actions secrets: unknown", "unknown", f"~/.claude/bin/vend-secrets --repo {repo}")
+    else:
+        for name in ("CLAUDE_CODE_OAUTH_TOKEN", "AGENT_BOT_APP_ID", "AGENT_BOT_PRIVATE_KEY"):
+            if name not in facts["secrets"]:
+                gap(f"secret {name} not set", "user", f"~/.claude/bin/vend-secrets --repo {repo} --only {name}")
+    return rows
+
+
+def table(rows, repos):
+    """The gaps as a markdown table; unknowns are one line each, and fixes are listed once below."""
+    real = [r for r in rows if r["kind"] != "unknown"]
+    fixes = []
+    lines = ["| repo | gap | fix |", "| --- | --- | --- |"]
+    for r in real:
+        fix = r["fix"]
+        if fix.startswith(("gh ", "echo ", "~/")):
+            if fix not in fixes:
+                fixes.append(fix)
+            fix = f"{r['kind']}: command {fixes.index(fix) + 1}"
+        lines.append(f"| {r['repo']} | {r['gap']} | {fix} |")
+    out = ["\n".join(lines)] if real else [f"No gaps in {len(repos)} repos."]
+    unknown = {}
+    for r in rows:
+        if r["kind"] == "unknown":
+            unknown.setdefault(r["gap"], []).append(r["repo"])
+    for text, names in unknown.items():
+        out.append(f"{text} ({len(names)} repos: {', '.join(names)})")
+    if fixes:
+        out.append("\n".join(f"Command {i}:\n\n```bash\n{c}\n```" for i, c in enumerate(fixes, 1)))
+    return "\n\n".join(out)
+
+
+def read_list(path):
+    with open(path) as f:
+        return [l.strip() for l in f if l.strip() and not l.lstrip().startswith("#")]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="repo-setup-check", description=__doc__.split("\n\n")[1])
+    ap.add_argument("repo", nargs="*", help="repo names; default: the vended list")
+    ap.add_argument("--json", action="store_true", help="print the rows as JSON")
+    args = ap.parse_args(argv)
+    try:
+        vended = read_list(VENDED)
+        labels = standard_labels()
+    except (OSError, AttributeError, ValueError) as e:
+        print(f"repo-setup-check: {e}", file=sys.stderr)
+        return 2
+    repos = [r.split("/")[-1] for r in args.repo] or vended
+    rows, failed = [], False
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [(repo, pool.submit(fetch, repo)) for repo in repos]
+        for repo, future in futures:
+            try:
+                rows += gaps(repo, future.result(), vended, labels)
+            except Unreadable as e:
+                print(f"repo-setup-check: {repo}: could not read: {e}", file=sys.stderr)
+                failed = True
+    print(json.dumps(rows, indent=1) if args.json else table(rows, repos))
+    if failed:
+        return 2
+    return 1 if any(r["kind"] != "unknown" for r in rows) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
