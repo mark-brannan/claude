@@ -199,10 +199,6 @@ class SpendTest(unittest.TestCase):
             SCHEMA = "create table if not exists meta(k text primary key, v text);"
             calls = []
 
-            @staticmethod
-            def state_dir():
-                return sd
-
             @classmethod
             def load_github(cls, cx):
                 cls.calls.append("load_github")
