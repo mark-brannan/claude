@@ -25,6 +25,7 @@ SETTINGS = {
     "GH_TOKEN": (None, "", "github_pat_x", "ghp_x", "gho_x"),
     "GITHUB_TOKEN": (None, "ghp_x"),
     "AGENT_BOT_OFF": (None, "0", "1"),
+    "GH_CONFIG_DIR": (None, "/var/empty/no-github-login"),
 }
 # Read by bin/gh, and no choice of identity within a session.
 OTHER = {"PATH", "CLAUDECODE"}
@@ -96,6 +97,23 @@ class Identity(unittest.TestCase):
         page = (ROOT / "docs/agent-identity-spec.md").read_text().split("## Exceptions")[1].split("##")[0]
         for tool in AS_USER:
             self.assertIn(f"`{tool}`", page, "listed under Exceptions")
+
+    def test_a_gh_that_is_not_the_shim_finds_no_login(self):
+        env = json.loads((ROOT / "settings.json").read_text())["env"]
+        self.assertIn(f'NO_LOGIN = "{env["GH_CONFIG_DIR"]}"', (BIN / "gh").read_text())
+        self.assertFalse(Path(env["GH_CONFIG_DIR"]).exists())
+        script(self.T / "sys/gh", 'echo "${GH_CONFIG_DIR-their own}"\n')
+        for call in ("pr merge 1", "api user", "auth status"):  # the user's: the shim gives the login back
+            self.assertEqual(self.gh(call, {"GH_CONFIG_DIR": env["GH_CONFIG_DIR"]}), (0, "their own"), call)
+        self.assertEqual(self.gh("pr merge 1", {"GH_CONFIG_DIR": "/elsewhere"}), (0, "/elsewhere"), "set by a launcher")
+
+    def test_git_push_still_gets_the_users_login(self):
+        env = json.loads((ROOT / "settings.json").read_text())["env"]
+        script(self.T / "sys/gh", '[ -z "$GH_CONFIG_DIR" ] && printf "username=u\\npassword=p\\n"\n')
+        given = {k: v for k, v in env.items() if k.startswith(("GH_", "GIT_"))}
+        p = subprocess.run(["git", "credential", "fill"], input="protocol=https\nhost=github.com\n\n", text=True, capture_output=True,
+                           env={**self.env, **given, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"}, timeout=30)
+        self.assertIn("password=p", p.stdout, p.stderr)
 
     def test_7_a_command_that_would_run_as_the_user_asks_first(self):
         ask = json.loads((ROOT / "settings.json").read_text())["permissions"]["ask"]

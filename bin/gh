@@ -21,6 +21,9 @@ def real_gh():
     sys.exit("gh: no gh on PATH but this shim")
 
 
+# settings.json gives every session this GH_CONFIG_DIR, where there is no login, so a gh
+# that is not this shim fails instead of running as the user. No such directory exists.
+NO_LOGIN = "/var/empty/no-github-login"
 SHELLS = {"sh", "bash", "zsh", "dash", "fish"}
 RUNNERS = SHELLS | {"env", "node", "uv", "Python"}
 
@@ -104,4 +107,6 @@ if __name__ == "__main__":
     exe = str(Path(__file__).resolve().parent / "gh-agent") if why == "" else real_gh()
     if why != "":  # the App's call comes back through here with its token, and is noted then
         note(args)
+        if os.environ.get("GH_CONFIG_DIR") == NO_LOGIN:  # the calls that are the user's need their login
+            del os.environ["GH_CONFIG_DIR"]
     os.execv(exe, [exe, *args])
