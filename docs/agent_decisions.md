@@ -1946,3 +1946,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261231t120348z
 - Lint at a curia close is due at 20 new ledger lines since the last lint Undo: LINT_LINES in bin/curia-sitting ([#867](https://github.com/mark-brannan/claude/pull/867))
+
+### 20261231t120352z
+- An idle session does not count as running when a curia is reopened Undo: add parked to the check in do_open ([#867](https://github.com/mark-brannan/claude/pull/867))
