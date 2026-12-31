@@ -13,9 +13,10 @@ last. The curia skill owns the closing steps; none are copied here.
 ## 0. Is a sitting live in this session
 
 `~/.claude/bin/curia-sitting close <id>`, in step 1, refuses when this session
-holds no sitting of `<id>`. With no curia opened in this session at all, say in
-one line that no sitting is live here, and stop. Closure for a confer or the
-agora is not built yet.
+holds no sitting of `<id>`. If it refuses though a sitting was opened here, a
+newer sitting holds the curia: say so in one line and stop. With no curia opened
+in this session at all, say in one line that no sitting is live here, and stop.
+Closure for a confer or the agora is not built yet.
 
 ## 1. Run the curia skill's Closing
 
@@ -30,12 +31,16 @@ decision or click-work cards the sitting wrote. Nothing else goes in it.
 
 ## 2. The user speaks last
 
-The roll hook records what the user types after the close; the agent writes
-nothing for it. Answer with one line at most, naming where it landed
+The roll hook records what the user types after the close; the agent never
+writes the roll. If those words rule, lean or change what the next sitting opens
+on, add one line with `~/.claude/bin/curia-sitting note <id> "<line>"`; the next
+opening reads it. Answer with one line at most, naming where it landed
 (`<id>/roll.md`). If it changes the next sitting's first action, write the
-hand-off again (`~/.claude/bin/pickup-list handoff`) with its new first line and
-say so in that same line. Then stop. A Stop-hook block after this gets what it
-asks for and the same one line.
+hand-off again: `~/.claude/bin/pickup-list handoff`, reading five lines on
+stdin: the new first line, then `link: <clone>/state/global/curia/<id>/`,
+`model:` and `effort:` as `close` printed them, and
+`title: <id> curia, next sitting`. Say so in that same line. Then stop. A
+Stop-hook block after this gets what it asks for and the same one line.
 
 ## Open
 

@@ -107,6 +107,18 @@ class Sitting(unittest.TestCase):
         self.assertIn(A, self.text("LIVE"))
         self.assertEqual(self.git("status", "--porcelain"), "")
 
+    def test_last_words_are_not_the_prompt_that_opened_the_sitting(self):
+        with open(self.dir / "roll.md", "a") as f:
+            f.write("\n### 20261231t110000z\n```\n/curia widgets\n```\n")
+        self.assertIn("last words: 20261231t105018z", self.run_it("open", "widgets").stdout)
+
+    def test_the_newest_opening_is_the_one_counted(self):
+        self.run_it("open", "widgets")
+        (self.dir / "digest.md").write_text(DIGEST.replace("Widgets are blue.", "Widgets are blue and round."))
+        self.run_it("open", "widgets", sid=B)
+        self.run_it("close", "widgets", sid=B)
+        self.assertIn("at open 14/250", self.text("digest.md"))
+
     def test_a_clean_close_reads_ready_once_its_notes_are_drafted(self):
         self.run_it("open", "widgets")
         self.run_it("close", "widgets")

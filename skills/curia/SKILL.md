@@ -165,8 +165,8 @@ one elsewhere. **Since the last close**: the lines the sitting adds as it goes
 ([During](#during)); the closing draft turns them into the two summaries and
 removes the section. **Trace**: newest first, one entry per sitting, a few lines
 each, with `status`'s table row beneath; pruned by lint once an entry stops
-earning its place; never read at open. Both point to roll stamps, inputs and
-commits, never copy them. Not here: the user's words (`roll.md`), rulings
+earning its place; never read at open. All three point to roll stamps, inputs
+and commits, never copy them. Not here: the user's words (`roll.md`), rulings
 (`decided.md`), reports (`inputs/`).
 
 If a session finds itself past gate 1 with a folder it created, the fix is not
@@ -233,32 +233,37 @@ open: [facet-table.md](facet-table.md).
    left:
 
    - `ready`: nothing to do.
-   - `running <session>`: another session is at work in this curia, and nothing
-     was written. Say so in one line and ask; on the user's yes, run it again
-     with `--take`. The user runs parallel sittings on purpose sometimes.
+   - `running <session>`: another session is busy in this curia or at a dialog,
+     and nothing was written. Say so in one line and ask; on the user's yes, run
+     it again with `--take`. One session holds a curia at a time: taking it
+     stops the other's words reaching the roll, and its `note` and `close` then
+     refuse. A sitting left idle is taken without asking and told at its next
+     prompt.
    - `repair <session>`: that sitting never closed, or its closing draft never
      landed. Spawn the runner in the background on
-     [closing-draft.md](closing-draft.md) alone, told it was started at open,
-     and correct its draft as at close
+     [closing-draft.md](closing-draft.md) alone, with the session `open` named,
+     told it was started at open, and correct its draft as at close
      ([step 5](#closing-the-user-says-when-by-typing-lastword)). Until it lands,
-     read the summaries as out of date: **Since the last close**, printed
-     beneath them, and the roll from the stamp **Where this stands** cites are
-     newer.
+     the summaries are out of date: where **Since the last close**, printed
+     beneath them, differs, it wins. Read the roll from the stamp **Where this
+     stands** cites only as a reply needs it.
    - `drafting`: the last sitting closed minutes ago and its draft is still
      coming. Read as for `repair`, and spawn nothing.
-   - `uncorrected`: the draft landed and its sitting ended before correcting it.
-     Correct it now, against the roll and the ledger.
+   - `uncorrected`: the draft landed and no one has corrected it yet. Open on it
+     as a draft. After the first exchange, if `<!-- draft, uncorrected -->` is
+     still in the digest, correct it as at close, against the roll entries it
+     covers and the ledger.
 
    Only `running` is said to the user. The rest are housekeeping: never report
    that a sitting was left open.
 
 4. **Read what `open` printed and nothing else:** **Where this stands** (at most
    250 words), **Working memory** (750), **Open questions** (500), and **Since
-   the last close** when there is one. No lint, no facet, no roll beyond what
-   step 3 says, no ledger, no Design section before the first exchange. Deeper
-   history only as a reply or a proposal needs it, and the append-only files
-   only from their `read-from:` stamps. `open` records the words read, and
-   `close` the context at the first question, against the caps.
+   the last close** when there is one. No lint, no facet, no roll, no ledger, no
+   Design section before the first exchange. Deeper history only as a reply or a
+   proposal needs it, and the append-only files only from their `read-from:`
+   stamps. `open` records the words read, and `close` the context at the first
+   question, against the caps.
 
 5. **Open in the form step 2 picked,** then wait.
 
@@ -294,14 +299,18 @@ as one line under the digest's **Open questions**; the narrative waits for
 `edit`, since synthesis is a facet, not a hope. Cite words by reference or by a
 curated quote with its reference.
 
-**Leave a note as you land.** With each ruling, and whenever the next sitting's
-first move changes, run `~/.claude/bin/curia-sitting note <id> "<line>"`: what
-the next agent must know that the ledger does not say, a leaning, a trap, what
-not to re-ask, what to open on. It commits the note and the ledger edit
-together. A user who walks away without closing then loses nothing but the
-summaries, which the next opening rebuilds: a sitting's record must survive the
-session dying mid-turn. Every agent commit to the state repo, the sitting's
-included, ends with the trailer
+**Leave a note as you land.** With each ruling, each new open question, and
+whenever the next sitting's first move changes, run
+`~/.claude/bin/curia-sitting note <id> "<line>"`: a leaning, a trap, what to
+open on. Above all, note what no one could work out later from the roll and the
+ledger: a fact checked and need not be checked again, a question put and not
+answered, a mistake of the agent's own. It commits the note and the edits
+together. If `note` or `close` answers that this session holds no sitting, a
+newer sitting took the curia: say so in one line, land nothing more here, and
+never run `open` to take it back unasked. A user who walks away without closing
+then loses nothing but the summaries, which the next opening rebuilds: a
+sitting's record must survive the session dying mid-turn. Every agent commit to
+the state repo, the sitting's included, ends with the trailer
 `Co-Authored-By: Claude <noreply@anthropic.com>`, so `edit` can tell an agent's
 hand from the user's.
 
@@ -326,8 +335,8 @@ values: read [survey-first.md](survey-first.md).
 
 ## Closing (the user says when, by typing `/lastword`)
 
-The user waits for steps 1 to 4 and nothing more: two tool calls, then the
-message. The summaries are drafted after it.
+The user waits for steps 1 to 4 and nothing more. The summaries are drafted
+after them.
 
 1. **Land what the last word changed,** and only that: its ledger line, its open
    question, a last note on what the next sitting opens on. If the user has
@@ -339,7 +348,7 @@ message. The summaries are drafted after it.
 2. **Spawn the runner in the background** with the curia id, its folder's
    absolute path and this session's id, told it was started at close:
    [closing-draft.md](closing-draft.md) first, then `lint` if `close` said it is
-   due, then `edit` if the ledger changed in this sitting. Do not wait.
+   due, then `edit`. Do not wait.
 3. **Print the paste-again line first,** as `close` printed it: `/curia <id>`,
    with the model and effort. Nothing else to paste, nothing to hold in memory.
 4. **Say what is still open on this question,** by concept, in a line or two,
@@ -354,7 +363,9 @@ message. The summaries are drafted after it.
    user's say-so. Remove the `<!-- draft, uncorrected -->` line and commit,
    listing each inaccuracy and each word kept in the commit's body, or *none*,
    so the drafts can be compared over time. Do this even when a newer sitting is
-   open: it does not edit these two sections. Then end the turn in one line.
+   open, unless the marker line is already gone: then that sitting corrected it,
+   and you change nothing. End the turn in one line saying the summaries are
+   corrected; open nothing new.
 
 ## Bare `/curia`
 

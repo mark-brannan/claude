@@ -69,10 +69,10 @@ Find and fix, mechanically, in one commit of the derived files:
   next reader starts at the top;
 - the three sections a sitting reads at open (started at close, **Open
   questions** alone: the closing draft has just written the other two, and the
-  sitting is correcting them): **Where this stands** over 250 words, Working
-  memory over 750, **Open questions** over 500 — trim what has stopped earning
-  its place, moving a long open question's text to a file under `inputs/` with a
-  link; never cut a ruling or the user's words;
+  sitting corrects them when the runner reports): **Where this stands** over 250
+  words, Working memory over 750, **Open questions** over 500 — trim what has
+  stopped earning its place, moving a long open question's text to a file under
+  `inputs/` with a link; never cut a ruling or the user's words;
 - survey first (../survey-first.md): read every file under `inputs/` and every
   Design section that costs a build — an effort or price on building something,
   a build-our-own row, a fork-or-invest table — and list under *Survey first* in

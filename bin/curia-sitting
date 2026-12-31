@@ -39,7 +39,8 @@ import time
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
-sys.path[:0] = [os.path.join(HERE, "..", "lib"), os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 
 NOTES = "Since the last close"
 UNCORRECTED = "<!-- draft, uncorrected -->"
@@ -215,8 +216,8 @@ def counts(folder):
     led = ledger(read(os.path.join(folder, "decided.md")))
     prev = git(folder, "log", "-1", "--format=%H", "-G", r"^- \*\*Size:\*\* open", "--", "digest.md").strip()
     pruned = ledger_since(folder, prev)[1] if prev else 0
-    m = re.search(r"at open ((\d+)\D[^=]*= [\d,]+/[\d,]+(?: !)?)", section(notes, NOTES))
-    at_open = m.group(1) if m else words_line(words(folder)) + " now"
+    m = re.findall(r"^- opened .* at open (.*)$", section(notes, NOTES), re.M)
+    at_open = m[-1] if m else words_line(words(folder)) + " now"
     sid, since = marker(os.path.join(folder, "LIVE"))
     ctx = first_context(sid, since) if sid else None
     ctx = f"{round(ctx / 1000)}k" if ctx else "none"
@@ -289,8 +290,17 @@ def do_open(folder, cid, sid, take):
         print(f"\n## {h}\n\n{section(digest if f == 'digest.md' else notes, h)}")
     if pending:
         print(f"\n## {NOTES}\n\n{pending}")
-    print("\nlast words: " + (re.findall(r"^### (\d{8}t\d{6}z)$", read(os.path.join(folder, "roll.md")), re.M) or ["none"])[-1])
+    print(f"\nlast words: {last_words(read(os.path.join(folder, 'roll.md')))}")
     return 0
+
+
+def last_words(roll):
+    """The stamp the user left off at: the roll's last, short of the `/curia`
+    prompt that opened this sitting, which the hook records first."""
+    found = re.findall(r"^### (\d{8}t\d{6}z)\n+`{3,}\n(.*)", roll, re.M)
+    if found and found[-1][1].lstrip().startswith("/curia"):
+        found.pop()
+    return found[-1][0] if found else "none"
 
 
 def mine(folder, cid, sid):
