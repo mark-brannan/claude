@@ -4,9 +4,10 @@ session logs, each day running 8am to 8am so a late night stays whole.
 sittings_html draws today, the week and four weeks, each in the shape that
 answers its own question; hours_html lines the days up by the clock; agents_html
 and window_html are the machine's side: sessions running, dollars spent. Reads
-metrics.db read-only; stdlib only; returns HTML fragments (inline SVG, no
+metrics.db read-only, and presence-export's files for the live clock (radar,
+sat_down); stdlib only; returns HTML fragments (inline SVG, no
 scripts) coloured by the dashboard's CSS variables."""
-import bisect, collections, datetime as dt, html, math, sqlite3, time
+import bisect, collections, datetime as dt, glob, html, json, math, os, sqlite3, time
 try:
     from zoneinfo import ZoneInfo
     TZ = ZoneInfo("America/Los_Angeles")  # PST/PDT: the user's local time, whatever the host says
@@ -68,6 +69,37 @@ def runs(minutes, gap=0):
     return out
 
 
+def stretches(at):
+    """[first, last] minute of each sitting in at, {minute: seconds the radar saw you}."""
+    return runs(sorted(m for m, s in at.items() if s >= THERE), BREAK)
+
+
+def radar(metrics_dir, minute):
+    """{minute: seconds seen at the desk} from presence-export's files for this minute's UTC day
+    and the one before: the minutes Desk.at holds, without the database."""
+    at = {}
+    for m in (minute - 1440, minute):
+        day = dt.datetime.fromtimestamp(m * 60, dt.timezone.utc).strftime("%Y-%m-%d")
+        for path in glob.glob(os.path.join(glob.escape(metrics_dir), "presence", "*", day + ".jsonl")):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    try: r = json.loads(line)
+                    except ValueError: continue
+                    if isinstance(r, dict) and isinstance(r.get("minute"), int) and (r.get("seen") or 0) >= THERE:
+                        at[r["minute"]] = max(at.get(r["minute"], 0), r.get("present") or 0)
+    return at
+
+
+def sat_down(at, now):
+    """When the sitting going on at now began, in unix seconds: now itself when over BREAK empty
+    minutes came before it. None when the radar has been silent that long and can't say."""
+    minute = int(now // 60)
+    known = [m for m in at if m < minute]
+    if not known or minute - max(known) - 1 > BREAK: return None
+    past = stretches({m: at[m] for m in known})
+    return past[-1][0] * 60 if past and minute - past[-1][1] - 1 <= BREAK else int(now)
+
+
 def between(events, lo, hi):
     """The sorted events in [lo, hi)."""
     return events[bisect.bisect_left(events, lo):bisect.bisect_left(events, hi)]
@@ -111,7 +143,7 @@ class Desk:
         self.first_key = min((m for m, k in self.keys.items() if k), default=math.inf)
         unseen = [p for p in prompts if not any(self.keys.get(p - i) for i in range(4))]  # nothing recorded the typing
         self.sittings = []
-        for a, b in runs(sorted(m for m, s in self.at.items() if s >= THERE), BREAK):
+        for a, b in stretches(self.at):
             if b - a + 1 < SHORT: continue
             r = range(a, b + 1)
             self.sittings.append(Sitting(a, b - a + 1, [self.keys.get(m, 0) for m in r], between(self.friction, a, b + 1),

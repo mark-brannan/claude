@@ -746,6 +746,28 @@ class DeskTest(unittest.TestCase):
             with self.subTest(gap=gap):
                 self.assertEqual([s.n for s in self.desk([(-100, 20), (-80 + gap, 20)]).sittings], want)
 
+    def test_the_notice_starts_a_sitting_where_the_page_does(self):
+        """metrics-live.py's start, asked at every minute you were there of a day of all sorts of breaks."""
+        m = self.NOW - 600; at = {m - 1: 0}
+        for there, away in ((50, 1), (20, 5), (30, 6), (3, 5), (9, 40), (1, 7), (70, 5), (45, 90), (20, 0)):
+            at.update({m + i: 60 for i in range(there)}); m += there
+            at.update({m + i: 0 for i in range(away)}); m += away
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, "presence", "desk"))
+            for k, s in at.items():
+                day = dt.datetime.fromtimestamp(k * 60, dt.timezone.utc).strftime("%Y-%m-%d")
+                with open(os.path.join(d, "presence", "desk", day + ".jsonl"), "a") as f:
+                    f.write('{"minute":%d,"present":%d,"seen":60}\n' % (k, s))
+            read = md.lanes.radar(d, m)
+        self.assertEqual(read, at)
+        page = self.desk([(k - self.NOW, 1) for k, s in at.items() if s])
+        starts = {k: s.a for s in page.sittings for k in range(s.a, s.a + s.n) if at[k]}
+        self.assertEqual(len(page.sittings), 4)  # the lone minute is too short to draw
+        for k, a in starts.items():
+            self.assertEqual(md.lanes.sat_down(at, k * 60 + 59) // 60, a)
+        self.assertIsNone(md.lanes.sat_down(at, (m + md.lanes.BREAK + 1) * 60))
+        self.assertIsNone(md.lanes.sat_down({}, m * 60))
+
     def test_half_a_minute_there_keeps_the_minute(self):
         for secs, want in ((30, [45]), (29, [19, 20])):  # the minute lost makes five empty ones six
             with self.subTest(secs=secs):

@@ -74,7 +74,8 @@ class World:
         self.home.mkdir()
         self.bin.mkdir()
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith(("METRICS_", "STOP_VERDICT", "CLAUDE_STATE", "GIT_"))}
+               if not k.startswith(("METRICS_", "STOP_VERDICT", "CLAUDE_STATE", "GIT_",
+                                    "HA_", "HOME_ASSISTANT", "PRESENCE_"))}
         self.env = dict(env, HOME=str(self.home), CLAUDE_STATE_REPO="",
                         METRICS_CONTEXT_LINES="100000 150000 200000", METRICS_CONTEXT_STEP="50000",
                         # Daylight, whatever the wall clock says; the night cases set their own hours.
@@ -363,6 +364,52 @@ class MetricsLiveTest(unittest.TestCase):
         w.hasnt("and gives no instruction either", "stop here|/wrapup", w.msg(out))
         return self.done(w)
 
+    # --- 2a. with the desk radar, five empty minutes end it ----------------------
+    def section_radar(self):
+        w = self.world()
+        tp = w.turn(w.scratch / "radar.jsonl", 1000)
+
+        def prompt(sid, since_start, since_prompt, there, known=1):
+            """A prompt now, the radar having seen you in each (first, last) of
+            there, minutes ago, and knowing every minute up to known ago."""
+            now = int(time.time())
+            for f in glob.glob(f"{w.state}/metrics/presence/desk/*"):
+                os.remove(f)
+            for ago in range(200, known - 1, -1):
+                m = now // 60 - ago
+                f = w.state / "metrics" / "presence" / "desk" / f"{utc(m * 60, '%Y-%m-%d')}.jsonl"
+                f.parent.mkdir(parents=True, exist_ok=True)
+                with open(f, "a") as fh:
+                    fh.write(json.dumps({"minute": m, "seen": 60,
+                                         "present": 60 if any(a >= ago >= b for a, b in there) else 0}) + "\n")
+            w.sitting(sid, since_start, since_prompt)
+            out = w.msg(w.hook(w.payload(tp, sid, w.scratch), "prompt"))
+            return out, round((now - w.sit_start()) / 60)
+
+        out, mins = prompt("r-stay", 61, 40, [(130, 1)])
+        w.has("40 min without a prompt, in the chair all along: still sitting", "⏱ 2h1[01]", out)
+        w.t("and the sitting began when the radar first saw you", True, 129 <= mins <= 131)
+        out, mins = prompt("r-five", 61, 10, [(70, 7), (1, 1)])
+        w.has("five empty minutes do not end it", "⏱ 1h(09|1[01])", out)
+        out, mins = prompt("r-six", 61, 10, [(70, 8), (1, 1)])
+        w.hasnt("six do, though the prompts are 10 min apart", "⏱", out)
+        w.t("and the new one began when you sat back down", True, mins <= 2)
+        out, mins = prompt("r-away", 61, 10, [(70, 8)])
+        w.t("a prompt with nobody at the desk starts from now", 0, mins)
+        out, mins = prompt("r-silent", 61, 10, [(70, 30)], known=30)
+        w.has("a silent radar ends nothing: 10 min between prompts is still a sitting", "⏱ 1h0[0-9]", out)
+        out, mins = prompt("r-silent2", 61, 40, [(70, 30)], known=30)
+        w.t("and 40 min between prompts still ends one", 0, mins)
+
+        # The radar comes back and finds an earlier start for the same sitting.
+        out, mins = prompt("r-other", 65, 10, [(70, 30)], known=30)
+        w.has("one session says the hour while the radar is silent", "⏱ 1h0[56]", out)
+        out, mins = prompt("r-back", 65, 10, [(85, 1)])
+        w.t("another's prompt moves the start earlier", True, 84 <= mins <= 86)
+        w.t("and the first does not say the hour again", "",
+            w.msg(w.hook(w.payload(tp, "r-other", w.scratch), "prompt")))
+        return self.done(w)
+
     # --- 2b. the clock belongs to the prompt -------------------------------------
     # No verdict is planted, so the Stop nag stays out of the way.
     def section_clock_is_the_prompts(self):
@@ -443,11 +490,11 @@ class MetricsLiveTest(unittest.TestCase):
 
         # A restarted clock frees every session to speak again, not only the
         # one whose prompt restarted it.
-        w.clock(61, 10)
+        w.clock(62, 10)
         P("mI")
         w.t("the hour is spent in that session", "", w.msg(P("mI")))
         before_break = w.read(w.sitf)["sitting_start"]
-        w.clock(62, 10)
+        w.clock(61, 10)  # a new sitting starts later, never earlier
         w.t("which is a different sitting", "no",
             "yes" if before_break == w.read(w.sitf)["sitting_start"] else "no")
         w.has("a restarted clock frees the other session to speak again", "⏱ 1h0[0-9]", w.msg(P("mI")))
