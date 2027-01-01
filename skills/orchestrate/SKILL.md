@@ -149,13 +149,13 @@ reported once as `NOPLAN` and held to the base rows.
 ```sh
 D=<project dir>/<session-id>/subagents; seen=""
 PLAN=$D/dispatch-plan   # one line per dispatch: agent-<id> <issue> <offset>
-lim() { python3 ~/.claude/lib/config.py get "limits.orchestrate.$1"; }
+lim() { python3 ~/.claude/lib/config.py get "limits.orchestrate.${1}"; }
 NUDGE=$(lim context_nudge_tokens); CAP=$(lim context_cap_tokens); STOP=$(lim context_stop_tokens)
 # at each dispatch: echo "agent-<id> <issue> <0 or opus_context_offset_tokens>" >> "$PLAN"
 while true; do
   for f in "$D"/agent-*.jsonl; do
     [ -f "$f" ] || continue; n=$(basename "$f" .jsonl)
-    off=$(awk -v n="$n" '$1==n {print $3; exit}' "$PLAN" 2>/dev/null)
+    off=$(awk -v n="$n" '$(1)==n {print $(3); exit}' "$PLAN" 2>/dev/null)
     p=$(jq -rs '[.[] | select(.type=="assistant") | .message.usage
         | (.input_tokens//0)+(.cache_read_input_tokens//0)+(.cache_creation_input_tokens//0)]
         | max // 0' "$f")
@@ -182,9 +182,9 @@ config.json's `limits.orchestrate` sets it (memory: review-band-five-to-ten).
 
 - **The budget cap** is a row in the plan table before wave 1: the order's, else
   `limits.orchestrate.budget_usd`, with the worker count it buys at the measured
-  $0.80–$4.90 each. The dollars are the stop; the worker count is the estimate.
-  Read them at each worker's report, never estimate them: `cost_usd` in this
-  session's live metrics file,
+  0.80 to 4.90 USD each. The dollars are the stop; the worker count is the
+  estimate. Read them at each worker's report, never estimate them: `cost_usd`
+  in this session's live metrics file,
   `python3 ~/.claude/lib/state.py state_shard_path "$(python3 ~/.claude/lib/state.py state_dir)/metrics/live" <session-id>.json <session-id>`,
   this session and its sub-agents together, kept current by
   `hooks/metrics-live.py`. The user changes it with a word. "No new work" means

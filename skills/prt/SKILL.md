@@ -43,13 +43,13 @@ prt prt-20261204T101500Z · every repo of mark-brannan · 58 open in 20 repos, n
   PR             state                  score     next   who    why                                          model   est
   mark-brannan/claude · clone ~/claude
   claude#528     current, green         4 medium  merge  run    finished, and nothing in it waits for the..  -       -
-  claude#531     conflicting, green     2 low     fix    run    resolve conflicts                            sonnet  $1.75
+  claude#531     conflicting, green     2 low     fix    run    resolve conflicts                            sonnet  \$1.75
   claude#530     behind ?, green        6 high    you    user   Serious: a force-push to main now only asks  -       -
   claude#527     behind ?, pending      1 low     wait   day    checks pending                               -       -
-  claude#519     behind ?, red          3 medium  park   queue  spent $5.10 of $5.00 over 4 rounds; left: .. -       -
+  claude#519     behind ?, red          3 medium  park   queue  spent \$5.10 of \$5.00 over 4 rounds; left: .. -       -
 
 next: merge 14 · fix 12 · wait 23 · you 5 · park 4
-batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
+batch: 12 fixers, est \$21.00 (guess: ...) · spent \$0.00 of \$60.00
 ```
 
 - **merge**: `~/.claude/bin/prt queue <ref> --merge`. It checks the PR again and
@@ -177,7 +177,7 @@ under sid <sid>; you release that claim at the end.
    are on <url>, and `~/.claude/bin/pr-blockers --leave-easy <url>` lists
    the rest. Work every fix to the fixup contract,
    ~/.claude/skills/pickup/SKILL.md section 6, read in full. Its stop
-   rule, "one honest attempt or about $1", is 1.5M transcript tokens
+   rule, "one honest attempt or about \$1", is 1.5M transcript tokens
    here: past that, run `~/.claude/bin/prt fixup-hard <ref> "<why>"`, leave
    its one comment and go to step 7. A PR whose head already has the red
    `fixup-hard` status is this round's one retry: a push that clears what
@@ -277,7 +277,7 @@ Remove the agents' worktrees, with the run's scope flags:
 delta:
 
 ```
-prt-<run> · all repos · 58 open in 20 repos · 3 rounds · spent $34 of $60
+prt-<run> · all repos · 58 open in 20 repos · 3 rounds · spent \$34 of \$60
 
 Yours: finished, and waiting for you; say yes and it is queued (2)  pick
   claude#530    Serious: a force-push to main now only asks           yes

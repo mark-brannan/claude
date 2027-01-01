@@ -26,31 +26,34 @@ dialog; see [Difficulty and model](#difficulty-and-model).
      then: -->
 
 Pull candidates from the state repo's items with `owner=human-ruling`
-(`~/.claude/bin/work-item list | awk -F'\t' '$2 == "human-ruling" && ($3 == "ready" || $3 == "open")'`,
-since a held item cannot be claimed and a blocked one waits on its `until=`; the
-card line is the last column, the id the first), anything `/reconcile` flagged
-as an implicit "Pending:" tail, and anything the user names; a candidate with no
-item skips every `work-item` step below. That list is the **agora-docket**.
-Count it before the first question, show the count on every question, and say
-once how many ruling items it left out as blocked or held. <!-- When
+(`~/.claude/bin/agora-docket`, which lists the ready and open ones, since a held
+item cannot be claimed and a blocked one waits on its `until=`; the card line is
+the last column, the id the first), anything `/reconcile` flagged as an implicit
+"Pending:" tail, and anything the user names; a candidate with no item skips
+every `work-item` step below. That list is the **agora-docket**. Count it before
+the first question, show the count on every question, and say once how many
+ruling items it left out as blocked or held. <!-- When
 worklist awake/asleep lands, filter to awake only. -->
 
 **Answers to confirm.** First, the answers taken in pencil; no output, none:
 
 ```bash
-(cd "$(~/.claude/bin/work-item dir)" && ~/.claude/bin/work-item list | cut -f1 | sed 's/$/.md/' |
-  xargs grep -HE '^[^ ]+Z [0-9a-f]{8} (answered|built)=' | sort -sk1,1 |
-  awk '{ i = $1; sub(/:.*/, "", i) } $3 ~ /^built/ { b[i] = b[i] "\n" $0; next } { a[i] = $0 }
-    $3 == "answered=-" { delete a[i]; delete b[i] } END { for (i in a) print a[i] b[i] }')
+~/.claude/bin/agora-docket pencil
 ```
 
 Each card printed skips the docket, Admission and `/sweep`, even if blocked,
-overtaken or another owner's. A row per answer, then ask what is open:
+overtaken or another owner's. Ask them one card at a time, never several in one
+table: each card gets
+[its own story, then the dialog](#the-story-then-the-dialog), told from its
+brief or, with none, from `work-item show <id>` and its `evidence=`; the story
+ends on the answer as it stands:
 
 ```
-A1. May the berth list hide boats under way? Your answer: yes, in pencil, 12-20.
-    Built in: <PR link>. confirm / change / drop
+Your answer: yes, in pencil, 12-20.
+Built in: <PR link>.
 ```
+
+The dialog's options are confirm, change and drop.
 
 The links are its `built=` lines; with none, "No PR logged" and the plan, its
 `evidence=`. Confirmed or changed, it is a ruling, recorded as below; a change

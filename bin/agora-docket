@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The two lists an agora sitting opens with (skills/agora/SKILL.md). They live
+# here because the skill loader replaces a dollar followed by a digit, in a
+# SKILL.md, with the words typed after the skill's name.
+#
+#   agora-docket          the candidates: items owned human-ruling, ready or open
+#   agora-docket pencil   the answers taken in pencil, each with its built= lines
+set -u
+
+WORK_ITEM=${WORK_ITEM:-$(cd "$(dirname "$0")" && pwd)/work-item}
+
+case "$#:${1:-}" in
+  0:)
+    items=$("$WORK_ITEM" list) || exit 1
+    printf '%s\n' "$items" | awk -F'\t' '$2 == "human-ruling" && ($3 == "ready" || $3 == "open")'
+    ;;
+  1:pencil)
+    dir=$("$WORK_ITEM" dir) && cd "$dir" || exit 1
+    items=$("$WORK_ITEM" list) || exit 1
+    printf '%s\n' "$items" | cut -f1 | sed '/./!d; s/$/.md/' |
+      xargs -r grep -HE '^[^ ]+Z [0-9a-f]{8} (answered|built)=' | sort -sk1,1 |
+      awk '{ i = $1; sub(/:.*/, "", i) } $3 ~ /^built/ { b[i] = b[i] "\n" $0; next } { a[i] = $0 }
+        $3 == "answered=-" { delete a[i]; delete b[i] } END { for (i in a) print a[i] b[i] }'
+    ;;
+  *)
+    echo "usage: agora-docket [pencil]" >&2
+    exit 2
+    ;;
+esac
