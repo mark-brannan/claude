@@ -2009,3 +2009,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t161709z
 - backlog: a new area goes in a family called Newly found Undo: FOUND in lib/categories.py, or move the area in map.json ([#902](https://github.com/mark-brannan/claude/pull/902))
+
+### 20270101t161713z
+- backlog: the duplicate check offers six open items to each new card Undo: NEAREST in lib/duplicates.py ([#902](https://github.com/mark-brannan/claude/pull/902))
