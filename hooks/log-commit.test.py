@@ -117,7 +117,10 @@ class LogCommitTest(unittest.TestCase):
         plugins.write_text(PLUGINS.read_text())
         ran = ("git -C . commit -m x", "A=1 git commit -m x", "cd /tmp && git commit -m x", "git -c a=b commit",
                "timeout 5 git commit -m x", "true && \\\n  git commit -m x", "ls # don't\ngit commit -m x",
-               "git commit -F - <<'EOF'\ndon't\nEOF")
+               "git commit -F - <<'EOF'\ndon't\nEOF", "if git commit -m x; then :; fi",
+               "for f in a; do git commit -m x; done", "{ git add .; git commit -m x; }", "x=$(git commit -m x)",
+               "env A=1 git commit -m x", "sudo git commit -m x", "command git commit -m x", "exec git commit -m x",
+               "bash -c 'git commit -m x'")
         mentioned = ("git log --grep=commit", "git log --grep commit", "git show HEAD:commit.py", "echo 'git commit'",
                      "ls # git commit", "cat <<'EOF'\ngit commit -m x\nEOF", "gh pr create --body 'git commit'",
                      "git commit-tree x", "git -C commit status")
