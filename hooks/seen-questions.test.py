@@ -129,6 +129,28 @@ class SeenQuestionsTest(unittest.TestCase):
         self.assertIn("On screen (29)", out)
         self.assertLess(len(out.encode()), 2048)
 
+    def test_two_messages_queued_before_the_questions(self):
+        on, late, _ = self.parts(self.note(
+            "and B", user("12:00:00", "go"), sent("12:01:00", "A"), sent("12:01:05", "and B"), user("12:01:10", "A"),
+            says("12:02:00", RUN + "\n\n" + CHANGE)))
+        self.assertEqual((len(on), len(late)), (0, 2))
+
+    def test_the_same_words_sent_before_are_not_this_message(self):
+        rows = [user("12:00:00", "go"), sent("12:01:00", "yes"), user("12:01:00", "yes"),
+                says("12:02:00", RUN + "\n\n" + CHANGE)]
+        self.assertIn("On screen (2)", self.note("yes", *rows))
+
+    def test_a_list_in_wide_characters_stays_under_the_limit(self):
+        text = "\n".join(f"{i}. {'問' * 150}?" for i in range(1, 12))
+        out = self.note("yes", user("12:00:00", "go"), says("12:01:00", text), sent("12:02:00", "yes"))
+        self.assertLess(len(out.encode()), 2048)
+
+    def test_open_brackets_do_not_slow_it(self):
+        import time
+        t = time.time()
+        self.note("yes", user("12:00:00", "go"), says("12:01:00", "[" * 60000), sent("12:02:00", "yes"))
+        self.assertLess(time.time() - t, 5)
+
     def test_silent_when_there_is_nothing_to_read(self):
         self.assertEqual(self.run_hook({}), "")
         self.assertEqual(self.run_hook({"prompt": "yes", "transcript_path": "/nonexistent"}), "")

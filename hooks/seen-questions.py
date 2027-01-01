@@ -40,10 +40,10 @@ MIN_READ_S = 5  # a guess: nobody reads a question and sends an answer faster
 TAIL_BYTES = 4 << 20  # keeps the cost flat as a session grows; in a longer turn the earliest questions are missed
 MAX_LISTED = 8
 MAX_CHARS = 160
-MAX_TEXT = 1900  # under the 2.3 KB preview Claude Code keeps of a long hook text (docs/token-budget.md)
+MAX_TEXT = 1900  # bytes: under the 2.3 KB preview Claude Code keeps of a long hook text (docs/token-budget.md)
 
 FENCE = re.compile(r"```.*?(```|\Z)", re.S)
-LINK = re.compile(r"\[([^\]\n]*)\]\([^)\s]*\)")
+LINK = re.compile(r"\[([^\[\]\n]*)\]\([^)\s]*\)")
 URL = re.compile(r"https?://\S+")
 QUOTED = re.compile(r"`[^`\n]*`|\"[^\"\n]*\"|“[^”\n]*”")
 LEAD = re.compile(r"^\s*(?:>\s*)*(?:#+\s+|[-*+]\s+)?")
@@ -111,13 +111,25 @@ def is_queued_user(row):
     return isinstance(a.get("prompt"), str) and not a["prompt"].lstrip().startswith("<")
 
 
-def sent_at(rows, prompt, now):
-    """When the user sent prompt: its newest enqueue row, else now."""
-    for row in reversed(rows):
-        if (row.get("type") == "queue-operation" and row.get("operation") == "enqueue"
-                and isinstance(row.get("content"), str) and flat(row["content"]) == flat(prompt)):
-            return when.epoch_or_none(row.get("timestamp")) or now
-    return now
+def said_in(row):
+    """What the user typed in this row, or None when it is not their message."""
+    if is_user(row):
+        return text_of((row.get("message") or {}).get("content"))
+    return text_of(row["attachment"].get("prompt")) if is_queued_user(row) else None
+
+
+def sent_at(rows, start, prompt, now):
+    """When the user sent prompt: its newest enqueue row, else now. One from
+    before rows[start], while an earlier message waited too, counts only when
+    no earlier message with the same words accounts for it."""
+    want = flat(prompt)
+    queued = [i for i, row in enumerate(rows)
+              if row.get("type") == "queue-operation" and row.get("operation") == "enqueue"
+              and isinstance(row.get("content"), str) and flat(row["content"]) == want]
+    earlier = sum(flat(said) == want for said in map(said_in, rows[:start]) if said is not None)
+    if not queued or (queued[-1] < start and len(queued) <= earlier):
+        return now
+    return when.epoch_or_none(rows[queued[-1]].get("timestamp")) or now
 
 
 def window(rows, prompt):
@@ -129,11 +141,8 @@ def window(rows, prompt):
         row = rows[i]
         if row.get("type") == "assistant":
             replied = True
-        if is_user(row):
-            said = text_of(row["message"].get("content"))
-        elif is_queued_user(row):
-            said = text_of(row["attachment"]["prompt"])
-        else:
+        said = said_in(row)
+        if said is None:
             continue
         if not replied and end == len(rows) and flat(said) == flat(prompt):
             end = i
@@ -208,7 +217,8 @@ def note(asked, messages, sent):
     listing(f"Shown less than {MIN_READ_S} s before this message was sent, or after it ({len(late)}):", late)
     listing("Later messages on screen that asked nothing:", after[-3:])
     text = "\n".join(out)
-    return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+    raw = text.encode("utf-8", "replace")
+    return text if len(raw) <= MAX_TEXT else raw[: MAX_TEXT - 3].decode("utf-8", "ignore") + "…"
 
 
 def tail(path):
@@ -231,7 +241,7 @@ def main():
     except OSError:
         return  # no transcript yet: the session's first message
     turn, start = window(rows, prompt)
-    text = note(*shown(turn), sent_at(rows[start:], prompt, time.time()))
+    text = note(*shown(turn), sent_at(rows, start, prompt, time.time()))
     if text:
         lib_state.hookio.emit(lib_state.hookio.context("UserPromptSubmit", text))
 
