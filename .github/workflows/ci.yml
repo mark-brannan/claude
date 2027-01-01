@@ -119,10 +119,16 @@ jobs:
           site=$(python3 -c 'import coverage, os; print(os.path.dirname(os.path.dirname(coverage.__file__)))')
           sudo cp .github/coverage_start.py "$site/"
           echo 'import coverage_start' | sudo tee "$site/coverage_start.pth"
+          # The same paths as the suites' step, for a tool a test runs in an
+          # environment built from scratch.
+          jq -n --arg root "$GITHUB_WORKSPACE" --arg data "$RUNNER_TEMP/coverage/.coverage" \
+            '{COVERAGE_ROOT: $root, COVERAGE_RCFILE: "\($root)/.github/coveragerc", COVERAGE_FILE: $data}' |
+            sudo tee "$site/coverage_start.json"
       # Four at a time on each leg: the suites mostly wait on subprocesses. Every
       # suite runs whatever fails, and bin/run-suites says how a red is named.
       # The limit is twice the default, for what coverage adds; a suite that
-      # fails under coverage runs again without it, and that result counts.
+      # fails under coverage, short of its limit, runs again without it, and that
+      # result counts.
       - name: Test suites
         id: suites
         env:

@@ -80,6 +80,10 @@ class RunSuites(unittest.TestCase):
             code, out, *_ = self.go(many, "--retry-uncovered")
             self.assertEqual(code, 1, "four failures are the change's own")
             self.assertNotIn("running it again", out)
+            code, out, why, _ = self.go({"h.test.sh": "sleep 5\n"}, "--retry-uncovered", "--limit", "0.5")
+            self.assertEqual(code, 1)
+            self.assertIn("timed out", why)
+            self.assertNotIn("running it again", out, "a suite stopped at its limit is not run twice")
 
     def test_every_suite_runs_and_every_failure_is_reported(self):
         code, _, why, _ = self.go({"a.test.sh": "echo 'FAIL: first thing'; exit 1\n", "b.test.sh": "exit 3\n"}, "-j", "1")

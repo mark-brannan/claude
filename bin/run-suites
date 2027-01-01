@@ -20,7 +20,9 @@ that needs longer says so in its first lines, with what was measured:
 
 --retry-uncovered is for a run under coverage, where every process starts slower
 and some tests time the tools they run. A suite that fails runs once more,
-without coverage, side by side with the other failures, after the others; that second result is the one that counts.
+without coverage, side by side with the other failures, after the others; that
+second result is the one that counts. A suite stopped at its limit does not run
+again: a second hang could outlast the job, and the reason would never print.
 When more than three fail, the change is at fault, not the timing: none runs again.
 
 --shard K/N runs the Kth of N parts of the list, so N machines given the same
@@ -213,7 +215,7 @@ def main(argv=None):
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         results = list(pool.map(one, a.suites))
     if a.retry_uncovered and sum(not r.ok for r in results) <= RETRIES:
-        again = [i for i, r in enumerate(results) if not r.ok]
+        again = [i for i, r in enumerate(results) if not r.ok and not r.timed_out]
         for i in again:
             r = results[i]
             text = f"{r.suite} failed under coverage ({r.reason()}); running it again without"
