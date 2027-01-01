@@ -10,7 +10,7 @@ so its bucket's last_updated going QUIET_SECS old means it stopped.
 Speaks only on a machine that has recorded before: for a server that does not
 answer, bin/input-telemetry-export's cursor file (delete it after uninstalling
 ActivityWatch); for one watcher, its bucket. Silent for the first BOOT_SECS of
-uptime, while ActivityWatch is still starting.
+uptime, while ActivityWatch is still starting; not under WSL2, whose uptime is the VM's.
 
 One request to AW_URL (default http://localhost:5600), for bucket names and
 times, never events.
@@ -53,14 +53,15 @@ def last_export(path):
     except (OSError, ValueError):
         return None
 
-
 def buckets(url):
     """ActivityWatch's buckets by name, or None when it does not answer."""
+    import http.client
     try:
         with urllib.request.urlopen(url.rstrip("/") + "/api/0/buckets/", timeout=HTTP_SECS) as r:
             got = json.load(r)
-    except (OSError, ValueError):  # URLError and timeouts are OSErrors
+    except (OSError, ValueError, http.client.HTTPException):  # URLError and timeouts are OSErrors
         return None
+    return got if isinstance(got, dict) else None
     return got if isinstance(got, dict) else None
 
 

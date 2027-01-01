@@ -64,11 +64,14 @@ class Line(unittest.TestCase):
     def exported(self, ago):
         (self.state / "input-telemetry-export.cursor").write_text(f"{int(time.time() - ago)}\n")
 
-    def say(self, uptime=86400, down=False):
+    def say(self, uptime=86400, down=False, wsl=False):
         out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         fail = mock.patch.object(aw.urllib.request, "urlopen", side_effect=TimeoutError) if down else contextlib.nullcontext()
         with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.state), "AW_URL": self.url}), \
              mock.patch.object(aw.time, "monotonic", return_value=uptime), fail, contextlib.redirect_stdout(out):
+            os.environ.pop("WSL_DISTRO_NAME", None)
+            if wsl:
+                os.environ["WSL_DISTRO_NAME"] = "Ubuntu"
             aw.main()
         said = out.buffer.getvalue()
         return json.loads(said)["systemMessage"] if said else None
@@ -108,6 +111,10 @@ class Line(unittest.TestCase):
         self.exported(8 * 3600)
         self.assertIsNone(self.say(uptime=4 * MIN))
         self.assertIsNone(self.say(uptime=4 * MIN, down=True))
+
+    def test_under_wsl2_boot_is_not_silent(self):
+        self.record(input=8 * 3600, afk=3, window=2)
+        self.assertIn("keystrokes for 8h", self.say(uptime=4 * MIN, wsl=True))
 
     def test_a_watcher_never_installed_is_not_missed(self):
         self.record(afk=3, window=2)
