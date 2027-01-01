@@ -224,7 +224,8 @@ title is the question, and its brief says
 write no card. Log `informs=<id>` on it, one line for each card, curia or
 `owner/repo#n` it comes before: `/agora`, `/scoping` and the curia's `measure`
 facet find it by that. Whoever marks it done links the answer in `evidence=`,
-and logs `owner=human-ruling` on a card that was waiting for it.
+and logs `owner=human-ruling` on each card it informs whose log says
+`needs evidence:` with this card's id.
 
 ## The words
 

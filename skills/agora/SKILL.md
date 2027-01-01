@@ -224,9 +224,10 @@ to record a private ruling.
    ```
 
    Then the story names the one number that would change the pick, or says there
-   is none. A few read-only calls will do: get it, marked measured or guessed.
-   It costs more: the pick is **find out first**, with the cost, never a line
-   under *Not known*.
+   is none. If a few read-only calls would get it, the sub-agent makes them
+   before it returns, and gives the number, marked measured or guessed. If it
+   costs more, the pick is **find out first**, with the cost. It is never left
+   as "not measured".
 
 2. The sitting checks the brief is still true: a link it read that changed after
    its `read_at` (`gh ... --json updatedAt`, `git log -1`) sends it back to a
