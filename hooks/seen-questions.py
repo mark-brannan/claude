@@ -40,7 +40,7 @@ MIN_READ_S = 5  # a guess: nobody reads a question and sends an answer faster
 TAIL_BYTES = 4 << 20  # keeps the cost flat as a session grows; in a longer turn the earliest questions are missed
 MAX_LISTED = 8
 MAX_CHARS = 160
-MAX_TEXT = 1900  # Claude Code shows the model only the first 2 KB of a longer hook text
+MAX_TEXT = 1900  # under the 2.3 KB preview Claude Code keeps of a long hook text (docs/token-budget.md)
 
 FENCE = re.compile(r"```.*?(```|\Z)", re.S)
 LINK = re.compile(r"\[([^\]\n]*)\]\([^)\s]*\)")
@@ -95,8 +95,12 @@ def is_user(row):
 def is_queued_user(row):
     """A message typed while the agent worked, as the agent received it."""
     a = row.get("attachment")
-    return (row.get("type") == "attachment" and isinstance(a, dict) and a.get("type") == "queued_command"
-            and isinstance(a.get("prompt"), str) and not a["prompt"].lstrip().startswith("<"))
+    if row.get("type") != "attachment" or not isinstance(a, dict) or a.get("type") != "queued_command" or a.get("isMeta"):
+        return False
+    origin = a.get("origin")
+    if isinstance(origin, dict):
+        return origin.get("kind") == "human"
+    return isinstance(a.get("prompt"), str) and not a["prompt"].lstrip().startswith("<")
 
 
 def sent_at(rows, prompt, now):
@@ -109,22 +113,25 @@ def sent_at(rows, prompt, now):
 
 
 def window(rows, prompt):
-    """The rows after the user's previous message. This message's own row,
-    when Claude Code has written it already, is not the previous one."""
-    end = len(rows)
+    """(the rows after the user's previous message, where they start). This
+    message's own row, when Claude Code has written it already, is the last
+    user row with nothing of the agent's after it."""
+    end, replied = len(rows), False
     for i in range(len(rows) - 1, -1, -1):
         row = rows[i]
+        if row.get("type") == "assistant":
+            replied = True
         if is_user(row):
             said = text_of(row["message"].get("content"))
         elif is_queued_user(row):
             said = row["attachment"]["prompt"]
         else:
             continue
-        if end == len(rows) and said.strip() == prompt.strip():
+        if not replied and end == len(rows) and said.strip() == prompt.strip():
             end = i
             continue
-        return rows[i + 1:end]
-    return rows[:end]
+        return rows[i + 1:end], i + 1
+    return rows[:end], 0
 
 
 def shown(rows):
@@ -142,16 +149,15 @@ def shown(rows):
                 ask = (b.get("input") or {}).get("ask")
                 box = ask.strip() if isinstance(ask, str) and ask.strip() else None
         text = text_of(msg.get("content"))
-        if not text.strip() or at is None:
-            continue
-        found = questions(text)
+        found = questions(text) if text.strip() and at is not None else []
         asked += [(at, q) for q in found]
-        if msg.get("stop_reason") == "end_turn":
+        if msg.get("stop_reason") == "end_turn" and at is not None:
             if box and box not in found:
                 asked.append((at, box))
                 found.append(box)
             box = None
-            messages.append((at, " ".join(LINK.sub(r"\1", text).replace("**", "").split()), bool(found)))
+            if text.strip():
+                messages.append((at, " ".join(LINK.sub(r"\1", text).replace("**", "").split()), bool(found)))
     if box:
         asked.append((None, box))
     newest = {}
@@ -216,7 +222,8 @@ def main():
         rows = tail(path)
     except OSError:
         return  # no transcript yet: the session's first message
-    text = note(*shown(window(rows, prompt)), sent_at(rows, prompt, time.time()))
+    turn, start = window(rows, prompt)
+    text = note(*shown(turn), sent_at(rows[start:], prompt, time.time()))
     if text:
         lib_state.hookio.emit(lib_state.hookio.context("UserPromptSubmit", text))
 
