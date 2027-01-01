@@ -218,6 +218,15 @@ surfaced, not the repo that fixes it — takes `--repo <owner/name>` for the rep
 that fixes it: `worklist` routes a card to the repo it names, and falls back to
 the link's repo without it.
 
+A research card is an `agent` card for a measurement too dear to make now. Its
+title is the question, and its brief says
+`would change: <what each answer would have us do>`; if nothing would change,
+write no card. Log `informs=<id>` on it, one line for each card, curia or
+`owner/repo#n` it comes before: `/agora`, `/scoping` and the curia's `measure`
+facet find it by that. Whoever marks it done links the answer in `evidence=`,
+and logs `owner=human-ruling` on each card it informs whose log says
+`needs evidence:` with this card's id.
+
 ## The words
 
 A card is read cold, by someone who was not in the session and cannot ask it.

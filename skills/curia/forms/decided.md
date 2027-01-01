@@ -5,14 +5,14 @@
      settled it and how firmly (pen / pencil), the date, the reference
      `<id>/roll.md#<stamp>`, and a link to what it produced, if anything.
      Grouped by topic under bold headings. A queue; the archive is `pruned.md`
-     (SKILL.md, The ledger as a queue): lint moves pencil to pen, marked
+     (layers-and-queue.md, The ledger as a queue): lint moves pencil to pen, marked
      as lint's, where the line's link resolves to a merged commit, spec
      row or decisions line, and a pen line leaves for its spec row or
      decisions line, moved never copied. A pen line may carry two
      optional fields after its stamp, `embedded: <guard, hook, test or
      CI check, by path> (<date>)` and `effective when: <count> <from> →
      <to> by <date>`, with `effective: pending, review <date>` until the
-     review (SKILL.md, The ledger as a queue, Embedded and effective); a
+     review (layers-and-queue.md, The ledger as a queue, Embedded and effective); a
      pen line with neither stays legal, and lint counts them from
      `ledger-review`. One line, filled, for the shape, on one physical
      line as `ledger-review` reads it:
