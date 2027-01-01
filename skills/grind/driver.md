@@ -270,9 +270,12 @@ with "hold"), an agent on `sonnet` checks every card the child carries against
 the PR or report and makes the closes. A report is committed and pushed first,
 as the walk is, so its evidence is on main. A card that a child not yet started
 also carries gets no line, a claim or a note included, until that child has
-started: its admission recheck reads any new line on the card as `moved:`. A
-close refused because another session's lease is live is tried again at the next
-child's end, and at the final close.
+started or ended: its admission recheck reads any new line on the card as
+`moved:`. A close held back so, or refused because another session's lease is
+live, is tried again at each later child's end and at the final close. Each card
+left open, a person's included, is logged on the parent for the walk and a
+successor to read:
+`~/.claude/bin/work-item log <parent-id> child=<n> open=<card id> note=<why>`.
 
 ## The watch
 

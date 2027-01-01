@@ -165,16 +165,16 @@ from the rulings to date:
   asked, the driver at once logs that child
   `status=done evidence=<PR or report path>`, and the same on every agent-owned
   card it carries whose whole ask is met. One met in part gets
-  `~/.claude/bin/work-item log <id> note=<what is left>` and stays open. One a
-  person owns is never closed here; the walk names it. A card that is not
-  claimed is claimed first: `work-item` takes `done` from `claimed` only. A PR
-  queued is not merged: as each child ends, the driver reads the state of every
-  PR still queued. A driver that hands over, and the successor that picks the
-  batch up, each make the closes missed so far before anything else. With the
-  walk logged, the driver checks every child for a missed close, and logs each
-  with no merged PR and no report
-  `~/.claude/bin/work-item log <id> status=ready note=<why>`, where it stays a
-  standalone ready item. Then it logs the parent
+  `~/.claude/bin/work-item log <id> note=<what is left>` and stays open; once
+  noted for a child, it is not a missed close of that child's. One a person owns
+  is never closed here; the walk names it. A card that is not claimed is claimed
+  first: `work-item` takes `done` from `claimed` only. A PR queued is not
+  merged: as each child ends, the driver reads the state of every PR still
+  queued. A driver that hands over, and the successor that picks the batch up,
+  each make the closes missed so far before anything else. With the walk logged,
+  the driver checks every child for a missed close, and logs each child neither
+  merged nor closed `~/.claude/bin/work-item log <id> status=ready note=<why>`,
+  where it stays a standalone ready item. Then it logs the parent
   `status=done evidence=<walk path>; ready: <child ids>`, naming every child it
   re-readied. A batch whose parent is not done is one its driver never finished
   (2026-11-02).
