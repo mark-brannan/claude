@@ -261,6 +261,18 @@ timeout, and again while it prints `OPEN` (exit 4) and the stop check is clear.
 `MERGED` is `merged`; still open is `queued`. With no child waiting it reads the
 state once, `--timeout 0`.
 
+**4. Close at once,** by on-the-yes's "The close". The agent that ends a child
+also reads, once each, the PR of every child still `queued`, with step 3's
+`--timeout 0` line. That read and step 3's own are where the driver notices a
+merge; a child found merged is logged again, `outcome=merged`. Then, for each
+child merged and each report whose `note` does not open with "hold", an agent on
+`sonnet` checks every card the child carries against the PR or report and makes
+the closes. A report is committed and pushed first, as the walk is, so its
+evidence is on main. A card that a child not yet ended also carries waits for
+that child, whose recheck would read a new line on it as `moved:`. A close
+refused because another session's lease is live is tried again at the next
+child's end.
+
 ## The watch
 
 A hung agent sends no notification, so the driver never waits on notifications
@@ -340,10 +352,6 @@ again. A grind walk adds:
 - **The stop that ended it:** all done, clock, taper, target, hard stop, budget,
   PR cap or `stop=`.
 
-The close adds the cards a child carries: for each child merged and each report
-written, every agent-owned card it carries is logged
-`status=done evidence=<PR or report path>`; a card owned otherwise is named in
-the walk. A card that is not claimed is claimed before it is logged done:
-`work-item` takes `done` from `claimed` only. Last, once the parent is logged
-done, the watch's line without `--clock` and with `--once` logs the walk's
-dollars too.
+The close is a check for what step 4 missed, made by the same rule, before the
+parent is logged done. Last, once the parent is logged done, the watch's line
+without `--clock` and with `--once` logs the walk's dollars too.

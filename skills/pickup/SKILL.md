@@ -114,7 +114,8 @@ grows fastest.
   call sets `model` explicitly, never the default; on `driver=subagents`, each
   spawn does.
 - **Relay at about 100k context.** The context line the session hook adds at the
-  first rung is the signal. The driver writes the plan state to the parent's log
+  first rung is the signal. The driver makes the closes it has missed
+  (on-the-yes.md, "The close"), then writes the plan state to the parent's log
   with `work-item log` (children and their PRs, rounds spent, what is parked,
   the next step, and each question still open for the user, worded to be read
   cold), then runs `~/.claude/bin/driver-start --relay <parent-id>`, which
@@ -123,7 +124,8 @@ grows fastest.
   successor, which now owns those questions and asks them, since a session that
   ends on a question is listed as needing input for good. Only the session
   holding the parent can relay; it keeps the batch's name. The successor reads
-  the parent card and its log and nothing else.
+  the parent card and its log and nothing else, and first makes any close still
+  missed.
 - **A winding-down driver adds no work.** From the moment the driver says it is
   winding down or wants a hand-off, it starts no new child and no new sub-agent
   for a notice, and resumes none. A running child finishes, its own fix rounds

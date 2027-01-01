@@ -67,7 +67,7 @@ mechanics.
 
 | Ending | Sequence | Written by |
 | -- | -- | -- |
-| Agent work lands | claim → `done evidence=<PR>` | the worker |
+| Agent work lands | claim → `done evidence=<PR>` | the worker; in a batch, the driver, as each PR merges |
 | A ruling, made in agora | claim → `done evidence=<roll or decisions line>` | agora, in the ruling's turn |
 | Click work the user confirms | claim → `done evidence=<their words>` | card-helper, in the confirming turn |
 | Stale, moot or ruled elsewhere | claim → `done evidence=<why moot>` | sweep, on the user's tick; reconcile |
