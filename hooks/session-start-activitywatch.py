@@ -62,7 +62,6 @@ def buckets(url):
     except (OSError, ValueError, http.client.HTTPException):  # URLError and timeouts are OSErrors
         return None
     return got if isinstance(got, dict) else None
-    return got if isinstance(got, dict) else None
 
 
 def last_seen(found, kind):
@@ -83,6 +82,9 @@ def line(found, exported, now):
     seen = [(label, last_seen(found, kind)) for kind, label in WATCHERS]
     quiet = [f"{label} for {when.age(now - t)}" for label, t in seen if t is not None and now - t >= QUIET_SECS]
     if not quiet:
+        if exported is not None and all(t is None for _, t in seen):
+            return ("ActivityWatch: answering, but none of its buckets carries a last_updated time, "
+                    "so whether it records cannot be told. Check this hook against the installed version.")
         return None
     return (f"ActivityWatch: running, but no new data on {', '.join(quiet)}. "
             "Quit it from its tray or menu-bar icon, then start it again.")
