@@ -1,125 +1,76 @@
 # Service levels: how fast, reliable and honest this layer stays
 
-The hooks and tools here run inside every session, so their faults are paid for
-in a person's waiting time and attention. This spec says what good enough means
-for each, so a slow slide is noticed as a miss and not felt as a mood.
+The hooks and tools here run inside every session, so people pay for their
+faults in waiting and attention. This spec says what good enough means, so a
+slow slide shows up as a miss. It covers this layer, and the wait languette's
+guards add to a tool call.
 
-It covers this layer, and the wait languette's guards add to each tool call.
-What each number means and how it is counted is in the
-[metrics dashboard spec](metrics-dashboard-spec.md); this document only says
-which numbers have a target.
-
-A line here is one of three kinds:
-
-| Kind | Says | Example |
-| -- | -- | -- |
-| Service level objective (SLO) | how often a measure must be good enough, over a window | 95% of session starts brief in under 5 s, over 7 days |
-| Invariant | what is always true; one exception is a fault | every run that can spend money records its cost |
-| Watched measure | no target; a real change in it is shown | friction per 100 prompts |
-
-Every set point is a first guess, to be revisited once it has been lived with.
+A **service level objective (SLO)** is how often a measure must be good enough,
+over the last 7 days of real use. An **invariant** is always true; one exception
+is a fault. A **watched** measure has no target. Every set point is a first
+guess.
 
 ## Speed
 
-Measured in real sessions over the last 7 days, on a machine doing its usual
-work. The stores these tools read grow every day, so a tool can slow down with
-no change to its code, and a test on a pull request would not see it.
+| Someone waits for | Counted as | SLO |
+| -- | -- | -- |
+| The brief at session start | each start: the brief hook's run | 95% under 5 s |
+| The end of a turn | each turn: the longest of its Stop hooks | 95% under 10 s |
+| The hooks after a tool call | each call: the longest of its hooks | 95% under 1 s |
+| languette before a tool call | each call: its one run | 95% under 0.5 s |
+| A listing typed by hand | each run, start to exit | 95% under 3 s |
 
-| Someone waits for | SLO |
-| -- | -- |
-| The brief at session start | 95% under 5 s |
-| The save and checks at the end of a turn | 95% under 10 s |
-| The hooks after one tool call | 95% under 1 s |
-| languette's guards before one tool call | 95% under 0.5 s |
-| A listing typed by hand, such as `worklist` | 95% under 3 s |
+Hooks on one event run side by side, so the longest is the wait. A run cut off
+by a time limit is a miss, however soon it ended. The stores these tools read
+grow daily, so a pull request's tests can pass while real use slows down.
 
-A time limit is not an SLO. When a limit cuts something off, that run is a miss,
-however quickly it ended.
+## Reliability and attention
 
-## Reliability
+| Measure | Counted as | SLO |
+| -- | -- | -- |
+| Hook failures | errors and time-outs, swallowed ones too, as a share of each hook's runs | under 1% |
+| Permission dialogs | answered by hand, per 100 typed prompts | under 10 |
+| Noise | alerts that led to nothing, as a share of alerts | not set: not yet counted |
 
-| Measure | SLO |
-| -- | -- |
-| Runs of a hook that end in an error or a time limit, swallowed ones included | under 1% of each hook's runs, over 7 days |
-
-The share is per hook, so one that fails often is not hidden by one that runs
-often.
-
-## Attention
-
-| Measure | SLO |
-| -- | -- |
-| Permission dialogs a person answers by hand | under 10 per 100 sessions, over 7 days |
-| Noise: the share of alerts that led to nothing | set once it is measured |
-
-Hours spent waiting at a dialog are watched, not targeted: most of that time may
-be a person away from the desk.
-
-### Guards: paired indicators
-
-A guard is measured by two numbers that pull against each other, and meets its
-SLO only when both are inside their limits. Tightening a guard to improve one
-shows up in the other.
-
-| Indicator | Counts |
-| -- | -- |
-| Missed | harm the guard exists to stop, that got through |
-| Wrongly stopped | calls it denied or asked about that should have passed |
-
-Both limits are set once wrongly stopped calls are counted, for each guard.
+**Guards have paired indicators:** harm that got through, and calls wrongly
+stopped. A guard meets its SLO only when both are inside their limits, so
+tightening one cannot pass by itself. The limits are not set: wrongly stopped
+calls are not yet counted.
 
 ## Watched: friction and rebukes
 
-These record what a person told the system. They have no target, because the
-cheapest way to meet one is to hide trouble or to make it harder to complain.
+These are what a person told the system. A target on them would reward hiding
+trouble.
 
-- **Rate:** events per 100 typed prompts. Prompts are the chances for friction
-  to happen; hours at the desk also count reading and thinking.
-- **Smoothed average:** an exponentially weighted moving average of the daily
-  rate, each new day weighing 0.2.
-- **Band:** three standard errors either side of the rate over the 28 days
-  before the last 7, widened for how much days really vary. This is a control
-  chart: the top of the band is today's normal plus headroom.
-- **A change is real when the smoothed average leaves the band,** in either
-  direction. A fall is worth knowing too: things got better, or people stopped
-  saying.
+- **Rate:** events per 100 typed prompts, by day.
+- **Chart:** an EWMA control chart, a smoothed average with limits around it.
+  Each new day weighs 0.2. The centre is the rate over the 28 days before the
+  last 7; the limits are three times that period's daily standard deviation,
+  times √(0.2 / 1.8).
+- **Signal:** the average leaves the limits, up or down. The rate of 12 weeks
+  ago is drawn too, since a slow rise carries the limits with it.
 
-The band moves with the baseline, so a slow rise can carry it along. The chart
-therefore also shows the rate of 12 weeks ago.
+## Invariants
 
-## Metrics
-
-| Line | Kind |
+| Always true | Because |
 | -- | -- |
-| A daily measure is less than 26 hours old, 95% of the time | SLO |
-| Missing data is shown as missing, never as zero | invariant |
-| Every measure named in this spec is on the dashboard | invariant |
+| Every program that starts a session or calls a model [records the run's cost](headless-run-costs.md), or that it is unknown | spend nobody sees is not controlled |
+| Missing data shows as missing, never as zero | a broken measure would read as a good week |
+| Hooks run only code merged to `main` | whoever changes the live copy runs commands in every session, with its credentials |
+| No credential is in a tracked file | the repo is public, bots collect keys, and history keeps them |
 
-## Cost
+A security line enters only with the threat it answers.
 
-| Line | Kind |
-| -- | -- |
-| Every program that can start a session, or call a model, leaves that run's cost on record | invariant |
-| A run whose cost could not be read is recorded as unpriced, never as free | invariant |
+## On a miss
 
-What counts as on record, and the list of what runs, is in
-[headless run costs](headless-run-costs.md).
-
-## Security
-
-An invariant enters here with the threat it answers: who, how, what they would
-get, and why it is likely here. One without a threat is left out.
-
-| Invariant | Threat |
-| -- | -- |
-| Hooks run only code that was merged to `main` | Anyone who gets a change into the live copy runs commands in every session, with its credentials, unwatched |
-| No credential is in a tracked file | This repo is public: bots collect keys from public commits, and history keeps what a later commit deletes |
+A miss opens one card for that measure, and a repeat adds to it. A queue can be
+long enough to hide a card, so some misses are also shown louder, where a person
+already looks.
 
 ## Open
 
-- What a missed SLO sets off: a card, or a block on merging.
-- Whether the save at the end of a turn holds people up. If they type past it,
-  10 s is stricter than it needs to be.
+- Which misses are louder. Proposed: a broken invariant, and any miss whose card
+  has waited 7 days.
+- What would make the end of a turn trustworthy, not only quick.
 - Whether every target must name the action its miss leads to.
 - How an alert is known to have led to nothing, and a guard's stop to be wrong.
-- Whether languette and dotfiles state their own service levels in this form.
