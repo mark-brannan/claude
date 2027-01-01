@@ -73,13 +73,28 @@ def load(src=None):
     return out
 
 
+def on_map(labels, m):
+    """labels with project, area and function emptied on each one that names
+    something m no longer has, so its item counts as not labelled and is asked
+    about again. A mark it carries stays. An empty m, one not read, changes none."""
+    fns = {a["name"]: a.get("functions", []) for f in m.get("families", []) for a in f["areas"]}
+
+    def known(t):
+        project, area, fn = (t.get(k) or "" for k in FIELDS[:3])
+        if project != m.get("mapped"):
+            return project in m.get("projects", {}) and (not area or area in m.get("areas", {}))
+        return not area or area in fns and (fn in ("", NEW) or fn in fns[area])
+    return {i: t if not m or known(t) else {**t, "project": "", "area": "", "function": ""} for i, t in labels.items()}
+
+
 def save(rows, at, dest=None):
-    """One run's lines in a file of their own; its path."""
+    """One set of lines in a file of its own; its path. A file is named to the
+    second, so a second set in the same one takes the next, and is the newer."""
     dest = dest or folder()
     os.makedirs(dest, exist_ok=True)
-    path = os.path.join(dest, at.astimezone(grades.dt.timezone.utc).strftime(grades.STAMP) + ".jsonl")
-    if os.path.exists(path):
-        raise FileExistsError(path)
+    name = lambda: os.path.join(dest, at.astimezone(grades.dt.timezone.utc).strftime(grades.STAMP) + ".jsonl")
+    while os.path.exists(path := name()):
+        at += grades.dt.timedelta(seconds=1)
     atomic.write(path, "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     return path
 

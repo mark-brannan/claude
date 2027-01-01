@@ -85,16 +85,22 @@ def board(a):
 
 
 def mark_duplicates(rows, items, model):
-    """Set leftover and twin on the rows of the new cards that repeat an open item."""
+    """(a row for each new card that repeats an open item, with leftover and twin set; whether a call stopped the check).
+    The marked items' left is set too, so a later step this run leaves them out."""
     got = {r["id"]: r for r in rows}
     new = [i for i in items if i["id"] in got and i["kind"] == "Card"]
     if not new:
-        return 0
-    twins = duplicates.find(new, [i for i in items if not i["left"] and i["lane"] != "dead"], model.ask("haiku", "duplicates"),
+        return [], False
+    pairs = duplicates.find(new, [i for i in items if not i["left"] and i["lane"] != "dead"], model.ask("haiku", "duplicates"),
                             model.ask("sonnet", "duplicate pair"), model.lim["nearest_items"], model.lim["new_per_look"])
-    for i, twin in twins.items():
-        got[i].update(leftover="Duplicate", twin=twin)
-    return len(twins)
+    marked, stopped, by = {}, False, {i["id"]: i for i in new}
+    try:
+        for i, twin in pairs:
+            marked[i], by[i]["left"] = {**got[i], "leftover": "Duplicate", "twin": twin}, "Duplicate"
+    except Stopped as e:
+        print(f"backlog: duplicates not all checked: {e}", file=sys.stderr)
+        stopped = True
+    return list(marked.values()), stopped
 
 
 def found():
@@ -135,7 +141,7 @@ def label(a):
     if a.dry_run:
         print(f"{len(todo)} items not labelled, {len(parts)} calls")
         return 0
-    rows, system, stopped, twins = [], topics.prompt(m), False, 0
+    rows, system, stopped = [], topics.prompt(m), False
     for part in parts:
         try:
             reply = model.ask(a.model, f"{len(part)} items")(system, "\n".join(told(i, lim["chars_per_item"]) for i in part))
@@ -144,20 +150,19 @@ def label(a):
             stopped = True
             break
         rows += topics.read(reply, {i["id"] for i in part}, m)
-    try:
-        twins = mark_duplicates(rows, items, model)
-    except Stopped as e:
-        print(f"backlog: duplicates not checked: {e}", file=sys.stderr)
-        stopped = True
-    if rows:
+    if rows:  # before the duplicate check, which can be killed: these are paid for
         print(topics.save(rows, dt.datetime.now(dt.timezone.utc)))
+    marked, cut = mark_duplicates(rows, items, model)
+    stopped = stopped or cut
+    if marked:
+        print(topics.save(marked, dt.datetime.now(dt.timezone.utc)))
     if not a.repo and not stopped and categories.due(found()[1], now, lim["wait_days"]):
         try:
             find_categories(items, m, now, model)
         except Stopped as e:
             print(f"backlog: categories not looked for: {e}", file=sys.stderr)
             stopped = True
-    print(f"{len(rows)} of {len(todo)} labelled, {twins} marked duplicate, ${model.spent:.2f}")
+    print(f"{len(rows)} of {len(todo)} labelled, {len(marked)} marked duplicate, ${model.spent:.2f}")
     return 1 if stopped else 0 if len(rows) == len(todo) else 3
 
 

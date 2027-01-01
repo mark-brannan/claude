@@ -15,7 +15,7 @@ and one with no items, place "run", so a run that found nothing still counts.
 
 A group once added is never added again, so removing a name from map.json
 keeps it out, by its items or its name (a group the model renames between
-sightings is not caught). Names are only added here: renaming and merging are by hand.
+sightings is not caught), and its items are labelled again (topics.on_map). Names are only added here: renaming and merging are by hand.
 
 Stdlib only; ask(system, text) is the caller's model call, and least (the items
 that must share a new category) and wait_days are its config.json limits."""
@@ -108,7 +108,9 @@ def settle(groups, earlier, now, wait_days):
 
 
 def add(m, labels, groups):
-    """(the map with each added group in it, its items' labels moved there)."""
+    """(the map with each added group in it, its items' labels moved there). No
+    item in a group has a mark that holds, so a lapsed one is left behind: the
+    new line's time would bring it back."""
     m, rows = copy.deepcopy(m), []
     for g in groups:
         if g["place"] == "projects":
@@ -124,5 +126,5 @@ def add(m, labels, groups):
         else:
             to = {"function": g["name"]}
             areas(m)[g["place"]].setdefault("functions", []).append(g["name"])
-        rows += [{**{k: v for k, v in labels[i].items() if k != "at"}, **to} for i in g["items"]]
+        rows += [{**{k: v for k, v in labels[i].items() if k not in ("at", "leftover", "twin")}, **to} for i in g["items"]]
     return m, rows

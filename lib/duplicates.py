@@ -44,8 +44,9 @@ class Nearest:
 
 
 def find(new, pool, look, confirm, nearest, per_look):
-    """{new id: its twin's id}. new is also in pool; of two new items only the
-    later one can be marked, so a pair never hides both."""
+    """Each (new id, its twin's id), as it is confirmed, so a call that fails
+    loses none before it. new is also in pool; of two new items only the later
+    one can be marked, so a pair never hides both."""
     by, near = {i["id"]: i for i in pool}, Nearest(pool)
     fresh = {i["id"] for i in new}
     among, picks = [i for i in by if i not in fresh], []
@@ -66,10 +67,8 @@ def find(new, pool, look, confirm, nearest, per_look):
             got, _, k = (x.strip(" .") for x in line.partition("|"))
             if k in number and number[k][0] == got:  # a number from another item's list is a misread
                 picks.append(number[k])
-    out = {}
     for i, c in picks:
         a, b = by[i], by[c]
         said = confirm(CONFIRM, f"A: [{a['repo']}] {a['title']}\n{a['ask'][:1500]}\n\nB: [{b['repo']}] {b['title']}\n{b['ask'][:1500]}")
         if re.match(r"\W*yes\b", said, re.I):
-            out[i] = c
-    return out
+            yield i, c

@@ -658,7 +658,8 @@ the place to rename or add an area. An item opened since the last run shows as
 "Not labelled yet" until the next one. A run also marks a new card that repeats
 an open item, and about once a week adds a category to `map.json` when items
 that fit none have formed the same group twice. Take a name out of `map.json`
-and it stays out. Nothing is renamed, merged or closed:
+and it stays out; the next run labels its items again. Nothing is renamed,
+merged or closed:
 
 ```bash
 backlog label --dry-run    # how many items, how many calls

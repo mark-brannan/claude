@@ -343,7 +343,8 @@ def load(repo=None):
         cards = [c for c in cards if _group(c).lower() == want]
         gh = [g for g in gh if g["id"].partition("#")[0].rsplit("/", 1)[-1].lower() == want]
     cards, gh = _fold(cards, gh)  # after the filter: a page folds only into cards it shows
-    return Board(cards, err, session_rate(), gh, topic_store.load(), topic_store.family(topic_store.load_map()))
+    m = topic_store.load_map()
+    return Board(cards, err, session_rate(), gh, topic_store.on_map(topic_store.load(), m), topic_store.family(m))
 
 
 def _group(c):
