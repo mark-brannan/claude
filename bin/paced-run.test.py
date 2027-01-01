@@ -41,11 +41,12 @@ d = os.environ["FAKE_DIR"]
 n = len([f for f in os.listdir(d) if f.startswith("claude")])
 head = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], capture_output=True, text=True).stdout.strip()
 gate = subprocess.run([sys.executable, os.environ["FAKE_GATE"], "--check"], capture_output=True, text=True).stdout.strip()
-env = {k: os.environ.get(k) for k in ("CLAUDE_STOP_COMMIT", "DISABLE_PROMPT_CACHING", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY")}
+env = {k: os.environ.get(k) for k in ("CLAUDE_STOP_COMMIT", "DISABLE_PROMPT_CACHING", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY", "TMPDIR")}
 open(f"{d}/claude{n:02}", "w").write(json.dumps({"argv": sys.argv, "in": sys.stdin.read(), "cwd": os.getcwd(),
                                                   "head": head, "gate": gate, "env": env}))
 play = (os.environ.get("FAKE_PLAY") or "page").split(",")
 act = play[n] if n < len(play) else play[-1]
+open(os.path.join(os.environ["TMPDIR"], "clone"), "w").write("big\n")
 if os.environ.get("FAKE_MOVE") and n == 0:
     os.rename(os.environ["FAKE_MOVE"], os.environ["FAKE_MOVE"] + ".moved")
 if act == "crash":
@@ -179,7 +180,7 @@ class PacedRunTest(unittest.TestCase):
             (base / "bin" / name).chmod(0o755)
         old = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
-        os.environ.update(CLAUDE_STATE_REPO=str(self.root), HOME=str(base), XDG_STATE_HOME=str(base / "xdg"),
+        os.environ.update(CLAUDE_STATE_REPO=str(self.root), HOME=str(base), XDG_STATE_HOME=str(base / "xdg"), XDG_CACHE_HOME=str(base / "cache"),
                           FAKE_DIR=str(self.calls), PACED_RUN_CLAUDE=str(base / "bin/claude"),
                           FAKE_GATE=str(ENGINE.parent.parent / "hooks" / "branch-home-gate.py"),
                           PACED_RUN_GH=str(base / "bin/gh"), PACED_RUN_BACK_TRANSLATE=str(base / "bin/back"),
@@ -420,6 +421,32 @@ class PacedRunTest(unittest.TestCase):
         self.config["limits"]["paced_run"]["seconds_per_entry"] = 1800
         self.run_()
         self.assertIn("# Your time\n\n30 minutes: at 2026-12-26 18:30Z the session is stopped", self.claude_calls()[0]["in"])
+
+    def test_a_sessions_scratch_is_on_disk_named_writable_and_gone_afterwards(self):
+        root = pr.scratch_root("birds")
+        self.assertEqual(root, self.clone.parent / "cache" / "paced-run" / "birds")
+        os.environ["FAKE_PLAY"] = "page,mute"
+        self.run_()
+        calls = self.claude_calls()
+        self.assertGreater(len(calls), 1)
+        for c in calls:
+            scratch = c["env"]["TMPDIR"]
+            self.assertTrue(scratch.startswith(f"{root}/"), scratch)
+            self.assertIn(f"# Where scratch goes\n\n{scratch}\n", c["in"])
+            self.assertIn(scratch, c["argv"][c["argv"].index("--add-dir") + 1:])
+        self.assertEqual(len({c["env"]["TMPDIR"] for c in calls}), len(calls))
+        self.assertEqual(list(root.iterdir()), [])
+
+    def test_what_a_killed_run_left_in_scratch_is_cleared_by_the_next(self):
+        left = pr.scratch_root("birds") / "paced-run-old" / "scratch"
+        left.mkdir(parents=True)
+        other = pr.scratch_root("fish") / "paced-run-live"
+        other.mkdir(parents=True)
+        self.run_("--dry-run")
+        self.assertTrue(left.exists())
+        self.run_()
+        self.assertFalse(left.exists())
+        self.assertTrue(other.exists())
 
     def test_an_error_result_is_quoted(self):
         fake = self.calls / "erring"
@@ -875,7 +902,7 @@ class PacedRunTest(unittest.TestCase):
         copies = Path(said[0]).parent.parent
         self.assertEqual(Path(said[1]).parent.parent, copies)
         argv = call["argv"]
-        self.assertEqual(argv[argv.index("--add-dir") + 1:argv.index("-n")], [str(copies.parent / "page"), str(copies)])
+        self.assertEqual(argv[argv.index("--add-dir") + 1:argv.index("-n")], [str(copies.parent / n) for n in ("page", "scratch", "reads")])
         self.assertFalse([x for x in argv + said if x.startswith(str(self.root))], argv)
 
     # ------------------------------------------------- one entry going wrong

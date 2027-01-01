@@ -63,8 +63,9 @@
 #      What it is told to read from outside the checkout comes as a copy (a
 #      folder's without its symlinks and only up to READ_BYTES, which the
 #      message says), so
-#      the folders it may write beyond the checkout are its page's and the
-#      copies', never the queue's. The run's own push, below, is the only way
+#      the folders it may write beyond the checkout are its page's, the
+#      copies' and its scratch folder's (on disk, its TMPDIR, deleted after
+#      the entry), never the queue's. The run's own push, below, is the only way
 #      out. A session or check is started in a process group of its own,
 #      killed whole at its time limit or when the job is.
 #   4. a session that committed: its commits get a branch, the worktree is put
@@ -499,6 +500,11 @@ def git(where, *args, check=True, timeout=300):
     return p.stdout.strip()
 
 
+def scratch_root(queue):
+    """Where a queue's runs keep each entry's folder: on disk, since /tmp may be held in memory."""
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / NAME / queue
+
+
 def worktree(clone, name):
     """This tool's own worktree of the clone, kept between runs so a Lean build
     stays built, and locked so prune-worktrees leaves it."""
@@ -591,22 +597,25 @@ def session(e, cap, wt, outdir, caps, sid, effort, env, t):
     named = reads(e, t.root, wt, copies)
     pagedir = pages_of(outdir)
     pagedir.mkdir(exist_ok=True)
+    scratch = outdir / "scratch"
+    scratch.mkdir()
     seconds = caps["seconds_per_entry"]
     text = (f"# The entry\n\n{e.entry_text}\n\n# The proposed run\n\n"
             + (f"{e.run}\n\nRead first: {', '.join(named) or 'nothing named'}" if e.run else
                "None: the ranking does not hold this entry. Take the smallest useful first step it names.")
             + f"\n\n# Your budget\n\n${cap:.2f}, then the session stops."
             + f"\n\n# Your time\n\n{seconds / 60:g} minutes: at {stamp(time.time() + seconds)} the session is stopped, "
-              f"report or none.\n\n# Where a page goes\n\n{pagedir}\n")
+              f"report or none.\n\n# Where a page goes\n\n{pagedir}"
+            + f"\n\n# Where scratch goes\n\n{scratch}\n")
     dirs = [str(copies)] if copies.exists() else []  # the checkout is its cwd already
     cmd = [tool("PACED_RUN_CLAUDE", "claude"), "-p", "--session-id", sid, "--model", e.model, "--effort", effort,
            "--max-budget-usd", f"{cap:.2f}", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
            "--permission-prompts", "none", "--strict-mcp-config", "--disallowedTools", *DENIED,
-           "--add-dir", str(pagedir), *dirs, "-n", f"{NAME} {e.kind}",
+           "--add-dir", str(pagedir), str(scratch), *dirs, "-n", f"{NAME} {e.kind}",
            "--append-system-prompt", PROMPT.read_text(encoding="utf-8")]
     try:
         t.started = True
-        p = group_run(cmd, seconds, input=text, cwd=wt, env=no_push_env(env, outdir))
+        p = group_run(cmd, seconds, input=text, cwd=wt, env={**no_push_env(env, outdir), "TMPDIR": str(scratch)})
         out, errs, how = p.stdout, p.stderr, f"exit {p.returncode}"
     except OSError as err:
         t.started = False
@@ -858,7 +867,9 @@ def one(e, q, cfg, caps, wt, room, n, env, t):
     at(wt, "origin/main")
     sid = str(uuid.uuid4())
     t.branch = f"paced/{time.strftime('%Y%m%d-%H%M')}-{n}"
-    with tempfile.TemporaryDirectory(prefix=f"{NAME}-") as d:
+    root = scratch_root(q.name)
+    root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f"{NAME}-", dir=root, ignore_cleanup_errors=True) as d:
         outdir = Path(d)
         try:
             return worked(e, q, cfg, caps, wt, room, env, t, outdir, sid)
@@ -1064,6 +1075,7 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
     """The ranking, then the entries in order while the budget, the clock and the
     machine hold. One entry going wrong is counted and the next is tried; a
     checkout that cannot be made, or the job ended, stops the run."""
+    shutil.rmtree(scratch_root(a.queue), ignore_errors=True)  # a killed run's leftovers; the lock is held
     r.rank_usd, said, limited = rank(q, cfg, caps, left)
     r.spent = r.other = r.rank_usd
     r.hands += [said] if said else []
