@@ -290,6 +290,10 @@ class CannotVerify(Base):
 
 
 class Bounds(Base):
+    def setUp(self):
+        super().setUp()
+        self.env["COVERAGE_PROCESS_START"] = ""  # timed without coverage's start in each process
+
     @unittest.skipUnless(shutil.which("timeout"), "needs timeout(1)")
     def test_rechecks_run_concurrently(self):
         # Each recheck sleeps 1 s; serially, four PRs would take 4 s of them.
@@ -349,7 +353,7 @@ class NotFoundRepo(Base):
         for i in "1234":
             self.pr("s11", "o/slow", i)
         start = time.monotonic()
-        self.assertBlocks("s11", PR_THREADS_GATE_TIMEOUT="1")
+        self.assertBlocks("s11", PR_THREADS_GATE_TIMEOUT="1", COVERAGE_PROCESS_START="")
         self.assertLess(time.monotonic() - start, 4, "the confirmations ran serially")
         self.says("o/slow#4: repository NOT_FOUND over GraphQL")
         self.lacks("never a PR this agent worked")

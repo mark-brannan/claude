@@ -37,6 +37,7 @@ AT_ONCE = 4
 # A time limit is on worklist, not on how busy the machine is: a run over its
 # limit is timed again, and one that is always over it fails.
 TRIES = 3
+TIMED = {"COVERAGE_PROCESS_START": ""}  # the limits are the tool's own, without coverage's start in each process
 PATH = os.pathsep.join(p for p in (os.environ.get("AWK_PATH"), os.environ["PATH"]) if p)
 
 # --- the board ---------------------------------------------------------------
@@ -698,7 +699,7 @@ class StaleCache(Scene):
         for _ in range(TRIES):
             old = w.cache_view(age=1800)
             w.forget_calls()
-            cls.view = w.run()
+            cls.view = w.run(**TIMED)
             until = time.monotonic() + 15
             while w.written_at() <= old and time.monotonic() < until:
                 time.sleep(0.05)
@@ -1012,7 +1013,7 @@ class Hang(Scene):
     @classmethod
     def play(cls, w):
         for _ in range(TRIES):
-            cls.brief = w.run("--fresh", "--brief", GH_MODE="hang")
+            cls.brief = w.run("--fresh", "--brief", GH_MODE="hang", **TIMED)
             w.stop_strays()
             if cls.brief.secs <= 6:
                 break
