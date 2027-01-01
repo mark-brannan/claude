@@ -1970,3 +1970,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t094824z
 - The Stop hook's pickup-file rule is tested by calling pickup_side() directly, with one real push, not twelve pushes Undo: put the cases back through a Stop each ([#880](https://github.com/mark-brannan/claude/pull/880))
+
+### 20270101t094829z
+- The Stop hook's tests no longer search its source for flock; a stand-in flock that must never run stays Undo: one assertion ([#880](https://github.com/mark-brannan/claude/pull/880))
