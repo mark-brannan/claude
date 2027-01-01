@@ -268,6 +268,10 @@
              "index_repo": "ahmadhassant/riemann-proof-atlas", "index_commit": "ece5284d4fb8b399877ccb276fbf02176e030b0b",
              "keep": "state/complexity/back-translation/grh-lean", "skip": ["New.Reduction.Zeros.Criterion"]}
   },
+  "lean_tools": {
+    "source": "where the tools that write, read back and check Lean are on this machine, a folder of mark-brannan/complexity. bin/paced-run starts its back-translate and reads that tool's caps from the config.json there; bin/project-dashboard reads texts' checks with its prose-check",
+    "dir": "~/complexity/tools"
+  },
   "dashboards": {
     "source": "what bin/project-dashboard writes a page for, by name. queue is a key of queues and record a key of records; seeds and out are inside the state repo: the folder a new seed goes in, and the Markdown file the page is written to",
     "complexity": {"queue": "complexity", "record": "complexity", "seeds": "state/complexity/seeds", "out": "state/complexity/README.md"}
