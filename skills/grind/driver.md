@@ -265,13 +265,13 @@ state once, `--timeout 0`.
 also reads, once each, the PR of every child still `queued`, with step 3's
 `--timeout 0` line. That read and step 3's own are where the driver notices a
 merge; a child found merged is logged again, `outcome=merged`. Then, for each
-child merged and each report with nothing else asked (its `note` does not open with "hold"), an agent on
-`sonnet` checks every card the child carries against the PR or report and makes
-the closes. A report is committed and pushed first, as the walk is, so its
-evidence is on main. A card that a child not yet started also carries gets no
-line, a claim or a note included, until that child has started: its admission
-recheck reads any new line on the card as `moved:`. A close
-refused because another session's lease is live is tried again at the next
+child merged and each report with nothing else asked (its `note` does not open
+with "hold"), an agent on `sonnet` checks every card the child carries against
+the PR or report and makes the closes. A report is committed and pushed first,
+as the walk is, so its evidence is on main. A card that a child not yet started
+also carries gets no line, a claim or a note included, until that child has
+started: its admission recheck reads any new line on the card as `moved:`. A
+close refused because another session's lease is live is tried again at the next
 child's end, and at the final close.
 
 ## The watch
