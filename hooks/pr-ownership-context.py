@@ -71,6 +71,8 @@ sys.dont_write_bytecode = True
 SP = r"[ \t\r\f\v]"  # [[:space:]] in a line: the old grep saw one line at a time
 NOT_WORD = r"[^A-Za-z0-9_./-]"
 SCAN_WORDS = r"(^|/)(gh|gh-agent|gh-resolve-thread|mergify|git|yadm)$"
+# Every name in SCAN_WORDS holds one of these; without one the scanner, a Python start, is skipped.
+SCAN_HINT = re.compile(r"gh|git|yadm|mergify")
 SCAN_TIMEOUT = 10
 # git's global options that take the next word as their value.
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
@@ -240,6 +242,8 @@ def main():
     if tool == "Bash":
         ti = ev.get("tool_input")
         raw = jq_str(ti.get("command")) if isinstance(ti, dict) else ""
+        if not SCAN_HINT.search(re.sub(r"['\"\\\n]", "", raw)):
+            return
         seen = scanned(raw)
         calls = [c for c in (raw_calls(raw) if seen is None else seen) if BASH_MATCH.search(c[0])]
         if not calls:

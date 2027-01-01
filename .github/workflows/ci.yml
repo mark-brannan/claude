@@ -86,7 +86,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sudo apt-get update -q && sudo apt-get install -y -q jq
-      # npm-publish-auth and pr-ownership-context read commands through the
+      # npm-publish-auth, pr-ownership-context and log-commit read commands through the
       # languette plugin's scanner; their suites run it from a pinned languette
       # release (v0.0.2, the first with `scan`), bumped with the plugin, so a
       # push to languette's main never runs here unreviewed.
