@@ -1967,3 +1967,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t073958z
 - log-commit keeps the old text match when languette's scanner is missing or fails Undo: revert the PR ([#876](https://github.com/mark-brannan/claude/pull/876))
+
+### 20270101t094824z
+- The Stop hook's pickup-file rule is tested by calling pickup_side() directly, with one real push, not twelve pushes Undo: put the cases back through a Stop each ([#880](https://github.com/mark-brannan/claude/pull/880))
