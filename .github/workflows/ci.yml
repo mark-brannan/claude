@@ -128,7 +128,8 @@ jobs:
       # suite runs whatever fails, and bin/run-suites says how a red is named.
       # The limit is twice the default, for what coverage adds; a suite that
       # fails under coverage, short of its limit, runs again without it, and that
-      # result counts.
+      # result counts. A tool its test runs in an environment built from scratch
+      # is still measured on that second run.
       - name: Test suites
         id: suites
         env:
