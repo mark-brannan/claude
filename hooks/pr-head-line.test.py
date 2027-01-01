@@ -238,6 +238,17 @@ class PrHeadLineTest(unittest.TestCase):
         self.run_hook("x\n", command="gh pr edit 7 --add-reviewer someone")
         self.assertFalse((self.gh / "calls").exists())
 
+    def test_an_edit_named_by_a_variable_is_found_by_the_url_it_printed(self):
+        url = "https://github.com/mark-brannan/r/pull/7"
+        for command in ('gh pr edit 7 -R "$R" --body x', "gh pr edit $n -R mark-brannan/$r --body x"):
+            with self.subTest(command):
+                self.run_hook("x\n", command=command, response={"stdout": url + "\n"})
+                self.assertIn("PR body check", self.said())
+                self.assertIn(f"pr view {url} --json", (self.gh / "calls").read_text())
+                (self.gh / "calls").unlink()
+                self.run_hook("x\n", command=command, response={"stdout": ""})
+                self.assertFalse((self.gh / "calls").exists())
+
     def test_a_whole_body_says_nothing(self):
         body = "Nothing needed.\n\n<details>\n\n## Pencil: none\n\n</details>\n"
         self.run_hook(body, command="gh pr edit --body x")

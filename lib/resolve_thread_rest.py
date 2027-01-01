@@ -21,6 +21,7 @@ import sys
 # -I drops the script directory from sys.path; ghrest sits beside this file.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import ghrest  # noqa: E402
+import gitrun  # noqa: E402
 from thread_answer import answered  # noqa: E402
 
 HANDLE = re.compile(r"^([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+):(\d+)$")
@@ -52,14 +53,8 @@ def signed(body):
 
 def local_checkout(repo, pr):
     """(ok, why): why names the failed condition when a detached HEAD is refused."""
-    def out(*cmd):
-        p = subprocess.run(cmd, capture_output=True, text=True)
-        return p.stdout.strip() if p.returncode == 0 else ""
-
-    def rc(*cmd):
-        return subprocess.run(cmd, capture_output=True).returncode
-    origin = out("git", "remote", "get-url", "origin")
-    branch = out("git", "symbolic-ref", "--short", "-q", "HEAD")
+    origin = gitrun.out("remote", "get-url", "origin")
+    branch = gitrun.out("symbolic-ref", "--short", "-q", "HEAD")
     # github.com, or a cloud session's local git proxy (.../git/<owner>/<repo>)
     pat = r"(github\.com[:/]|/git/)" + re.escape(repo) + r"(\.git)?/?$"
     if re.search(pat, origin) is None:
@@ -81,14 +76,14 @@ def local_checkout(repo, pr):
         return False, f"the PR's head is in a fork, not {repo}"
     if not re.fullmatch(r"[0-9a-f]{40,64}", sha):
         return False, "GitHub gave no head commit"
-    if rc("git", "rev-parse", "-q", "--verify", base_ref) != 0:
+    if not gitrun.ok("rev-parse", "-q", "--verify", base_ref):
         return False, f"origin/{base} is missing; fetch it"
-    in_head = rc("git", "merge-base", "--is-ancestor", sha, "HEAD")
+    in_head = gitrun.run("merge-base", "--is-ancestor", sha, "HEAD").returncode
     if in_head == 1:
         return False, f"HEAD does not contain the PR's head {sha[:7]}"
     if in_head != 0:
         return False, f"the PR's head {sha[:7]} is not fetched; fetch it"
-    on_base = rc("git", "merge-base", "--is-ancestor", sha, base_ref)
+    on_base = gitrun.run("merge-base", "--is-ancestor", sha, base_ref).returncode
     if on_base == 0:
         return False, f"the PR's head {sha[:7]} is already on origin/{base}"
     if on_base != 1:

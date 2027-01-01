@@ -10,8 +10,9 @@ the block, and hooks/demo-line-gate.py, which refuses any other demo line in
 chat. Stdlib only.
 """
 import re
-import subprocess
 from pathlib import Path
+
+import gitrun
 
 CONFIG = ".github/show-dont-tell.yml"
 
@@ -28,20 +29,12 @@ def parse_config(text):
     return out
 
 
-def _git(cwd, *args):
-    try:
-        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True,
-                              text=True, timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 def origin_name(cwd):
     """The GitHub repository's name, as the CI check reads it from REPO; the
     clone's directory name can differ (~/.claude is mark-brannan/claude)."""
-    url = _git(cwd, "remote", "get-url", "origin").rstrip("/")
+    url = gitrun.out("-C", str(cwd), "remote", "get-url", "origin", timeout=5).rstrip("/")
     name = re.sub(r"\.git$", "", re.split(r"[/:]", url)[-1]) if url else ""
-    return name or Path(_git(cwd, "rev-parse", "--show-toplevel") or cwd).name
+    return name or Path(gitrun.out("-C", str(cwd), "rev-parse", "--show-toplevel", timeout=5) or cwd).name
 
 
 def checkout_of(cfg, cwd):

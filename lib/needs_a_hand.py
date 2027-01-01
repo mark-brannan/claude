@@ -561,8 +561,7 @@ def repo_names(home):
 
 def slug_of(clone):
     url = gitrun.out("config", "--get", "remote.origin.url", cwd=clone)
-    m = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url)
-    return m.group(1) if m else None
+    return gitrun.slug(url) or None
 
 
 ALERTS = (("dependabot", "dependabot/alerts?state=open"),

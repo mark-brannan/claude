@@ -308,8 +308,7 @@ def measure(main, subs):
 
 def origin_repo(cwd):
     p = gitrun.run("-C", cwd or ".", "remote", "get-url", "origin", timeout=10)
-    m = re.search(r"github\.com[:/]([\w.-]+)/([\w.-]+?)(?:\.git)?/?$", p.stdout.strip())
-    return f"{m[1]}/{m[2]}" if p.returncode == 0 and m else None
+    return (p.returncode == 0 and gitrun.slug(p.stdout, github=True)) or None
 
 
 def pr_of(args, cwd):
