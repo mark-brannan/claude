@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """PreToolUse: put the "PR ownership" section of ~/.claude/rules/code.md in
-front of the session the first time it touches a pull request.
+front of an agent the first time it does work on a pull request.
 
 Why: code.md is a path-globbed rule. It loads when a session reads or edits
-a source file, and not otherwise -- so a session that opens with `gh pr
-view`, reads the review comments and starts answering them has never seen
-the section that says answer *and resolve* the threads and never hand over
-red. The one-line pointer in ~/.claude/CLAUDE.md was the stopgap; it relies
-on the model noticing it, which is the failure it was meant to fix. This
-hook is the mechanical version: the text arrives because a PR-shaped tool
-call happened, not because anyone remembered.
+a source file, and not otherwise -- so a session that reads the review
+comments and starts answering them has never seen the section that says
+answer *and resolve* the threads and never hand over red. The one-line
+pointer in ~/.claude/CLAUDE.md was the stopgap; it relies on the model
+noticing it, which is the failure it was meant to fix. This hook is the
+mechanical version: the text arrives because a PR-shaped tool call happened,
+not because anyone remembered.
 
 Also, on every matching Bash call, records the checkout the agent works in
 (see below) so pr-threads-gate.py can check that agent's PR at its finish.
 
-Fires once per agent (the session's own, and each sub-agent's), on its first matching call:
+Matches a PR-shaped call:
   - Bash: `gh pr ...`, or `gh api ...` naming pulls / graphql / reviewThreads; `gh-agent` the same
   - Bash: `mergify queue ...` or `mergify merge ...` -- the mergify CLI
     plugin creates and merges PRs without ever calling gh.
@@ -22,6 +22,13 @@ Fires once per agent (the session's own, and each sub-agent's), on its first mat
     allowed before `push` -- a session that only pushes a PR branch never
     reads a source file, so code.md never loaded for it.
   - MCP:  any GitHub tool whose name mentions a pull request or a review
+The text goes in once per agent (the session's own, and each sub-agent's), on
+its first matching call that does PR work. A read is not work: `gh pr view`,
+`list`, `diff`, `checks` and `status`, a `gh api` GET or graphql query, `mergify
+queue status` and `show`, any of them with `--help`, an MCP get, list, search or
+read. Any other verb is work, one this file has never heard of included. Being
+PreToolUse, the text arrives with that first call's result, not before the
+call is written.
 The section is read live from code.md, so there is one source of truth and
 nothing here to keep in sync. If the file or the heading is missing, say so
 in the injected note rather than exit quietly -- a convenience hook that
@@ -56,7 +63,6 @@ easy-grind/inputs/2026-10-22-confer-sub-agent-stop-gate.md.
 import json
 import os
 import re
-import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -64,6 +70,10 @@ sys.dont_write_bytecode = True
 SP = r"[ \t\r\f\v]"  # [[:space:]] in a line: the old grep saw one line at a time
 NOT_WORD = r"[^A-Za-z0-9_./-]"
 SCAN_WORDS = r"(^|/)(gh|gh-agent|gh-resolve-thread|mergify|git|yadm)$"
+# Every name in SCAN_WORDS holds one of these; without one the scanner, a Python start, is skipped.
+# No word boundary: with quotes and backslashes gone, `$'ls\ngh pr merge'` reads `lsngh`.
+# `$'` always scans: its escapes can spell a name without its letters.
+SCAN_HINT = re.compile(r"gh|git|yadm|mergify")
 SCAN_TIMEOUT = 10
 # git's global options that take the next word as their value.
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
@@ -76,11 +86,40 @@ BASH_MATCH = re.compile(
     rf"|(^|[;&|(`]){SP}*(git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push({SP}|$)", re.M)
 # A call that pushes a branch: what a sub-agent sharing its parent's checkout still owns.
 PUSH = re.compile(rf"(^|[;&|(`]){SP}*(git|yadm)({SP}+-[Cc]{SP}*[^ \t;&|]+)*{SP}+push({SP}|$)", re.M)
+# What a matching call may do and still be only a read.
+PR_READ = re.compile(
+    rf"gh(-agent)?{SP}+pr({SP}+(-R|--repo)[ =]\S+)*{SP}+(view|list|diff|checks|status|([\w-]+{SP}+)?--help)(?={SP}|$)"
+    rf"|mergify{SP}+queue{SP}+(status|show|([\w-]+{SP}+)?--help)(?={SP}|$)", re.M)
+API_CALL = re.compile(rf"gh(-agent)?{SP}+api{SP}.*?(?P<what>pulls|graphql|reviewThreads)", re.M)
+API_METHOD = re.compile(r"\s(?:-X|--method)[\s=]?['\"]?(\w+)")
+API_FIELDS = re.compile(r"\s(-[fF]|--field|--raw-field|--input)")  # fields make gh api a POST
+# A query in a file, on stdin, in a shell variable or behind a `#` comment cannot be seen, so it counts as a mutation.
+MUTATION = re.compile(r"query=['\"]?\s*(mutation\b|[@$#])|\s--input")
+MCP_READ = re.compile(r"^(get|list|search)_|_read$")
 MCP_TOOL = re.compile(r"^mcp__.*github.*__", re.S)
 MCP_PR = re.compile(r"pull_request|review", re.I)
 # The raw command's `git -C <dir> push`, for the no-scanner fallback.
 RAW_GIT_C = re.compile(rf"(?:^|[;&|(`]){SP}*(?:git|yadm)((?:{SP}+-[Cc]{SP}*[^ \t;&|]+)+){SP}+push(?:{SP}|$)", re.M)
 RAW_C_DIR = re.compile(rf"-C{SP}*([^ \t;&|]+)")
+
+
+def api_reads(args, what):
+    """True when a `gh api` call, given as its text, changes nothing."""
+    if what == "graphql":
+        return not MUTATION.search(args)
+    method = API_METHOD.search(args)
+    return method[1].upper() == "GET" if method else not API_FIELDS.search(args)
+
+
+def does_work(line):
+    """True when something PR-shaped is left of a matching line once its reads
+    are taken out. A line is one command, or in the no-scanner fallback the
+    whole raw command, where a read may stand beside work."""
+    line = PR_READ.sub(" ", line)
+    api = API_CALL.search(line)
+    if api and api_reads(line[api.start():], api["what"]):
+        line = line[:api.start()] + " " + line[api.end():]
+    return bool(BASH_MATCH.search(line))
 
 
 def jq_str(v):
@@ -122,17 +161,9 @@ def scanned(cmd):
     or None when there is no scanner to ask (the caller then over-matches on
     the raw command)."""
     import lib_state
-    root = lib_state.languette_root()
-    main = os.path.join(root, "languette", "__main__.py") if root else ""
-    if not main or not os.path.isfile(main):
-        return None
     try:
-        p = subprocess.run([sys.executable, "-I", main, "scan", "--command", SCAN_WORDS],
-                           input=cmd, capture_output=True, text=True, timeout=SCAN_TIMEOUT)
-        if p.returncode:
-            return None
         out = []
-        for seg in json.loads(p.stdout)["segments"]:
+        for seg in lib_state.languette_scan(cmd, SCAN_WORDS, SCAN_TIMEOUT):
             words = seg["words"]
             c = re.sub(r".*/", "", words[0]["text"], count=1)
             dirs = []
@@ -143,7 +174,7 @@ def scanned(cmd):
                 words = [words[0]] + [w for w in words[1:] if w.get("text") == "push"][:1]
             out.append((re.sub(r"\n", " ", " ".join([c] + [w["text"] for w in words[1:]])), dirs))
         return out
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (KeyError, IndexError, TypeError, AttributeError):  # None, or segments of another shape
         return None
 
 
@@ -204,17 +235,22 @@ def main():
     if tool == "Bash":
         ti = ev.get("tool_input")
         raw = jq_str(ti.get("command")) if isinstance(ti, dict) else ""
+        if "$'" not in raw and not SCAN_HINT.search(re.sub(r"['\"\\\n]", "", raw)):
+            return
         seen = scanned(raw)
         calls = [c for c in (raw_calls(raw) if seen is None else seen) if BASH_MATCH.search(c[0])]
         if not calls:
             return
+        work = any(does_work(line) for line, _ in calls)
     elif MCP_TOOL.match(tool):
         if not MCP_PR.search(tool):
             return
+        work = not MCP_READ.search(tool.rsplit("__", 1)[-1])
     else:
         return
 
-    # The record is what the gate runs on at this agent's finish; the text below fires once.
+    # The record is what the gate runs on at this agent's finish, and a read counts
+    # there; the text below goes in once, for work.
     sid = jq_str(ev.get("session_id"))
     if sid:
         import pr_record  # lib/, on sys.path once lib_state is in
@@ -234,6 +270,8 @@ def main():
                 owned[path] = True
         for path in owned:
             append(record, f"cwd\t{path}")
+        if not work:
+            return
         # The marker lives in tmp on purpose: it dies with the machine (cloud
         # VM) or the reboot, and must never land in a state repo.
         # Keyed on the agent too: a sub-agent's context starts empty, so the
@@ -245,6 +283,8 @@ def main():
             open(marker, "w").close()
         except OSError:
             pass
+    elif not work:
+        return
 
     rules = os.path.join(os.path.expanduser("~"), ".claude", "rules", "code.md")
     if not os.path.isfile(rules):
@@ -255,7 +295,7 @@ def main():
     if not section:
         return note(f"pr-ownership-context: no '## PR ownership' heading in {rules}, so the rules could not be injected. "
                     "Until that is fixed: review threads are yours to reply to AND resolve, and never hand over red.")
-    note(f"PR work detected. These are the PR ownership rules from {rules}, injected once per session by "
+    note(f"PR work detected. These are the PR ownership rules from {rules}, injected once per agent by "
          "pr-ownership-context.py because path-globbed rules do not load on a gh call. They apply to this PR from "
          f"here on.\n\n{section}")
 

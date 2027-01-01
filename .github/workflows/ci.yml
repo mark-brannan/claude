@@ -67,10 +67,20 @@ jobs:
           fi
           echo "ok: no \$CLAUDE_PROJECT_DIR hook fallbacks"
 
+  # Four legs, each a quarter of the suites; ci-gate reads the job as one
+  # result, green only when every leg is.
+  # Cost per push: four jobs holding four of the account's concurrent-job slots.
+  # The slowest takes 163 to 185 s under coverage, 97 to 103 s without
+  # (measured, three runs each; claude#870 has the runs).
   tool-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 7 # the slowest leg, one suite's retry to its limit, and setup
+    strategy:
+      fail-fast: false # every suite runs, whatever fails
+      matrix:
+        shard: [1, 2, 3, 4]
     outputs:
-      why: ${{ steps.suites.outputs.why }} # ci-gate names its check with it
+      why: ${{ steps.suites.outputs.why }} # ci-gate names its check with it; of several red legs, the last to finish
     steps:
       - uses: actions/checkout@v7
         with:
@@ -94,16 +104,67 @@ jobs:
           mkdir -p "$HOME/.claude/plugins"
           jq -n --arg p "$d" '{version:2,plugins:{"languette@languette":[{scope:"user",installPath:$p}]}}' \
             > "$HOME/.claude/plugins/installed_plugins.json"
+      # project-dashboard reads texts' checks with the Lean tools' prose-check
+      # (config.json lean_tools); the pin is bumped when those tools change.
+      # Cost per push: one single-commit fetch on each leg, a few seconds.
+      - name: Check out the Lean tools
+        env:
+          COMPLEXITY_SHA: 8c41d5feca0db369e6967495187a691840be140c
+        run: |
+          set -euo pipefail
+          git init -q "$HOME/complexity"
+          git -C "$HOME/complexity" fetch -q --depth 1 https://github.com/mark-brannan/complexity "$COMPLEXITY_SHA"
+          git -C "$HOME/complexity" checkout -q FETCH_HEAD
       # lib/wording.test.py runs config.json's rules in the pinned Vale.
       # Cost per push: one 14 MB release download, about 2 s.
       - run: bin/vale-install
-      # Four at a time: one at a time the Python suites alone took 89s. Every
+      # bin/md-format.test.py skips its real-formatter tests without uv.
+      # Cost per push: one pipx install of uv, a few seconds (estimated).
+      - run: pipx install uv==0.13.6
+      # For every python the suites launch: into the system python, whose
+      # packages a test that moves HOME still sees.
+      - name: Install coverage
+        run: |
+          set -euo pipefail
+          sudo python3 -m pip install -q coverage==7.18.1
+          site=$(python3 -c 'import coverage, os; print(os.path.dirname(os.path.dirname(coverage.__file__)))')
+          sudo cp .github/coverage_start.py "$site/"
+          echo 'import coverage_start' | sudo tee "$site/coverage_start.pth"
+          # The same paths as the suites' step, for a tool a test runs in an
+          # environment built from scratch.
+          jq -n --arg root "$GITHUB_WORKSPACE" --arg data "$RUNNER_TEMP/coverage/.coverage" \
+            '{COVERAGE_ROOT: $root, COVERAGE_RCFILE: "\($root)/.github/coveragerc", COVERAGE_FILE: $data}' |
+            sudo tee "$site/coverage_start.json"
+      # Four at a time on each leg: the suites mostly wait on subprocesses. Every
       # suite runs whatever fails, and bin/run-suites says how a red is named.
+      # The limit is twice the default, for what coverage adds; a suite that
+      # fails under coverage, short of its limit, runs again without it, and that
+      # result counts. A tool its test runs in an environment built from scratch
+      # is still measured on that second run.
       - name: Test suites
         id: suites
+        env:
+          COVERAGE_ROOT: ${{ github.workspace }}
+          COVERAGE_RCFILE: ${{ github.workspace }}/.github/coveragerc
+          COVERAGE_FILE: ${{ runner.temp }}/coverage/.coverage
         run: |
+          mkdir -p "$RUNNER_TEMP/coverage"
           shopt -s nullglob # hooks/ has no shell suite now; one added later still runs
-          python3 bin/run-suites -j 4 bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
+          python3 bin/run-suites -j 4 --limit 180 --retry-uncovered --shard ${{ matrix.shard }}/${{ strategy.job-total }} bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
+      # One data file per leg from the thousands its processes wrote. A
+      # measurement, so a failure here never reds the gate.
+      - name: Join the leg's coverage data
+        continue-on-error: true
+        env:
+          COVERAGE_ROOT: ${{ github.workspace }}
+          COVERAGE_RCFILE: ${{ github.workspace }}/.github/coveragerc
+        run: python3 -m coverage combine -q --data-file="$RUNNER_TEMP/leg-${{ matrix.shard }}.coverage" "$RUNNER_TEMP"/coverage/.coverage.*
+      - continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-data-${{ matrix.shard }}
+          path: ${{ runner.temp }}/leg-${{ matrix.shard }}.coverage
+          retention-days: 1
 
   # Gherkin scenarios on pytest-bdd: features/<hook>.feature, each scenario a
   # row of hooks/<hook>-requirements.md's acceptance table, driven by
@@ -131,18 +192,13 @@ jobs:
       - name: Every languette option in settings.json is defined by the plugin
         run: python3 bin/languette-options-check
 
-  # Every tracked .md is what mdformat would write (.mdformat.toml), so no
-  # review comments on how source wraps. Cost per push: one job, installing uv
-  # and the pinned mdformat, under a minute (estimated).
+  # Every tracked .md is what mdformat would write (.mdformat.toml); the shared
+  # workflow runs this repo's bin/md-format. Cost per push: one job, under a
+  # minute (estimated).
   markdown:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - run: pipx install uv==0.13.6
-      - run: python3 bin/md-format --check
-      - run: python3 bin/md-format.test.py
+    permissions:
+      contents: read
+    uses: mark-brannan/.github/.github/workflows/markdown-wrap.yml@main
 
   nonempty:
     permissions:
@@ -159,6 +215,53 @@ jobs:
       contents: read
       pull-requests: write
     uses: mark-brannan/.github/.github/workflows/complexity.yml@main
+
+  # One Cobertura report from the four legs' data; no test runs here. On main
+  # too: main's report at a PR's merge base is what the total's move is
+  # measured against.
+  coverage-xml:
+    needs: tool-tests
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    env:
+      COVERAGE_ROOT: ${{ github.workspace }}
+      COVERAGE_RCFILE: ${{ github.workspace }}/.github/coveragerc
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install -q coverage==7.18.1
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: coverage-data-*
+          path: coverage-data
+          merge-multiple: true
+      - name: Join the four legs' data
+        run: |
+          shopt -s nullglob
+          legs=(coverage-data/*.coverage)
+          if [ "${#legs[@]}" -ne 4 ]; then
+            echo "::error title=Coverage data missing::${#legs[@]} of 4 legs sent data; the report would undercount"
+            exit 1
+          fi
+          python3 -m coverage combine -q "${legs[@]}"
+      - run: python3 -m coverage xml -q -o coverage.xml
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage
+          path: coverage.xml
+          retention-days: 90
+
+  # Of the lines a pull request changes, the share the tests hit. A
+  # measurement, not a gate, so neither job is in ci-gate's needs.
+  coverage:
+    needs: coverage-xml
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    uses: mark-brannan/.github/.github/workflows/coverage.yml@main
 
   ci-gate:
     needs: [shellcheck, seeded, tool-tests, features, languette-options, markdown, nonempty, pr-title]

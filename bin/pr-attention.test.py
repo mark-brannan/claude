@@ -298,6 +298,7 @@ class Pulls(unittest.TestCase):
         self.assertEqual(cli.checks(head("SUCCESS", None, guard))[1:], ([guard], 1))
         self.assertTrue(cli.finished(head("FAILURE", guard)))
         self.assertFalse(cli.finished(head("FAILURE", guard, None)))
+        self.assertFalse(cli.finished(head("FAILURE", guard, {"name": "tests", "conclusion": "STARTUP_FAILURE"})))
 
     def test_releases_and_bumps_need_no_model(self):
         self.assertEqual(cli.fixed_row(pull(headRefName="release-please--x"))["label"], "release")
@@ -444,6 +445,28 @@ class Scoring(Store):
             code = cli.main(["run"])
         # Every line of an exit 10 is read by the job runner as one thing that needs a hand.
         self.assertEqual((code, [s.split(":")[0] for s in out.getvalue().splitlines()]), (10, ["o/r#1", "1 PRs wait for the next pass"]))
+
+    def test_the_accounts_usage_limit_ends_the_pass_on_one_line(self):
+        d = Path(self.dir) / "bin"
+        d.mkdir()
+        said = {"type": "result", "is_error": True, "api_error": "usage_limit_reached", "result": "You've hit your weekly limit",
+                "total_cost_usd": 0}
+        (d / "claude").write_text(f"#!{sys.executable}\nprint({json.dumps(said)!r})\n")
+        (d / "claude").chmod(0o755)
+        scored = []
+
+        def one(want, *_):
+            scored.append(want)
+            cli.ask(want, [], "s")
+        with mock.patch.dict(os.environ, {"PATH": f"{d}:{os.environ['PATH']}"}), \
+                mock.patch.object(cli, "score_one", one), mock.patch.object(cli.memfloor, "refusal", lambda: None), \
+                mock.patch.object(cli, "Words", lambda since: None), mock.patch.object(cli, "record_outcome"), \
+                mock.patch.object(cli, "todo", lambda *a: ([pull(n) for n in (1, 2, 3)], [])), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            code = cli.main(["run"])
+        self.assertEqual((code, scored), (10, ["o/r#1"]))  # at_once is 1: no second call is made
+        self.assertEqual(out.getvalue(), "3 PRs not scored, the account's usage limit is reached "
+                                         "(You've hit your weekly limit); a later pass takes them\n")
 
     def todo(self, merged=(), waiting=(), heard=()):
         words = mock.Mock(sessions=lambda pr: {"s"}, of_session=lambda s: (s, list(heard)))

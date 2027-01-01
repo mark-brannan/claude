@@ -149,6 +149,16 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(got["usd"], 1)
         self.assertEqual([e["entry"] for e in got["unranked"]], ["notes/wren.md"])
 
+    def test_a_page_a_run_left_is_not_an_entry(self):
+        for name in ("page", "page-2", "mine"):
+            (self.root / f"notes/{name}.md").write_text(f"# {name}")
+        (self.root / "queue" / pq.LEDGER).write_text(
+            json.dumps({"ts": "2026-01-01T00:00:00Z", "event": "start"}) + "\n" + json.dumps({"event": "end", "kept": [
+                "notes/heron.md: its 2 commits on local branch b in /c, not pushed; its page notes/page.md; its page notes/page-2.md",
+                "notes/photo.jpg: its 1 commit on local branch d in /c, not pushed"]}) + "\n")
+        self.assertEqual([e["entry"] for e in self.now()["unranked"]],
+                         ["notes/heron.md", "notes/mine.md", "notes/photo.jpg", "queue/entries/owl"])
+
     def test_an_unusable_reply_keeps_the_old_ranking(self):
         self.run_main("rank", "birds")
         before = (self.root / "queue/queue.json").read_text()
@@ -205,6 +215,12 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("usage limit", err)
         self.assertIn("usage limit", json.loads(out)["failed"])
+
+    def test_the_accounts_usage_limit_is_told_apart_from_another_failure(self):
+        os.environ["FAKE_STREAM"] = json.dumps({"type": "result", "is_error": True, "api_error": "usage_limit_reached",
+                                                "result": "You've hit your weekly limit"})
+        with self.assertRaises(pq.Limited):
+            pq.ask("text", "claude-fable-5-2", "high")
 
     def test_with_no_ranking_the_written_order_stands_and_is_named(self):
         (self.root / "notes/heron.md").rename(self.root / "notes/2026-01-02-heron.md")

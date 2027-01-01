@@ -1,5 +1,9 @@
 """Shared helpers for the Python hooks. Imported, never run directly.
 
+Importing it makes a session's `gh` the wrapper that acts as the agent App
+(lib/ghwho.py), here and in what the hook starts, so a hook that can reach gh
+imports this first, or calls ghwho.route(); lib_state.test.py holds them to it.
+
 A shim: the state-dir lookup lives in lib/state.py, its one home
 (dotfiles#517), and is re-exported here so the hooks that import lib_state
 keep working unchanged. lib/ is found the way lib/libpath.py says.
@@ -12,6 +16,7 @@ stderr says why.
 """
 import json
 import os
+import subprocess
 import sys
 
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -33,6 +38,13 @@ try:
 except ImportError as e:
     print(f"lib_state: lib/hookio.py not importable ({e}); no hook input", file=sys.stderr)
     hookio = None
+
+
+try:
+    import ghwho
+    ghwho.route()  # every gh a hook runs acts as the agent App, not the user
+except ImportError as e:
+    print(f"lib_state: lib/ghwho.py not importable ({e}); gh is PATH's", file=sys.stderr)
 
 
 LAST = {}  # the event last read, so a trace can name its session after a crash
@@ -72,6 +84,22 @@ def languette_root():
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     return ""
+
+
+def languette_scan(cmd, names, timeout=None):
+    """The segments of a shell command that run a program matching the regex
+    names, as languette's scanner reads them. None when there is no install,
+    it fails or outlasts timeout seconds, or its answer is not usable."""
+    root = languette_root()
+    if not root:
+        return None
+    try:
+        p = subprocess.run([sys.executable, "-I", os.path.join(root, "languette", "__main__.py"),
+                            "scan", "--command", names],
+                           input=cmd, capture_output=True, text=True, timeout=timeout)
+        return None if p.returncode else json.loads(p.stdout)["segments"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return None
 
 
 def languette_record():

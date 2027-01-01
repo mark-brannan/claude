@@ -1,39 +1,29 @@
 #!/usr/bin/env python3
 """Stop hook: record the session, then commit and push it. Every time.
 
-This is the load-bearing half of continuity. The standing orders say chats
-are ephemeral executors and durable state lives in files -- but a rule that
-only fires when someone says "wrap up" loses every session that ends any
-other way, which on an ephemeral cloud container is most of them. So this
-runs unconditionally on Stop and needs nothing from the conversation.
-
-It writes seven things, all derived from the transcript and from git:
-(each <dir>/<id>.* below sits in <dir>/<first two of id>/; lib/state.py
-state_shard_path)
-  metrics/sessions/<id>.json    cost and shape of the session
-  metrics/decisions/<id>.jsonl  each decision pushed to the user, typed by cost
-  metrics/friction/<id>.jsonl   each friction event, typed by cost -- see
-                                 <state repo>/state/global/log/
-                                 2026-08-21-friction-metric-spec.md
+Chats are ephemeral and durable state lives in files, so this runs on every
+Stop and needs nothing from the conversation: a session that ends any way at
+all is recorded. stop-continuity-requirements.md, beside this file, says what
+it must do. It writes, under the state dir (each <id>.* in a folder named for
+the id's first two characters; state_shard_path in lib/state.py):
+  metrics/sessions/<id>.json    cost and shape of the session, and its verdict
+  metrics/decisions/<id>.jsonl  each decision pushed to the user
+  metrics/friction/<id>.jsonl   each friction event
   metrics/blocked/<id>.jsonl    each tool call the permission layer refused
-  metrics/critical-review/<id>.jsonl  each /critical-review typed, its cost
-                                 and outcome, via lib/critical_review.py
-  log/auto/<date>-<repo>-<id>.md  a resumable checkpoint the next session reads
-  items/<id>.md                 this session's work item, via stop-item.py
+  metrics/critical-review/<id>.jsonl  each /critical-review, by lib/critical_review.py
+  log/auto/<date>-<repo>-<id>.md  a checkpoint the next session reads
+  items/<id>.md                 the session's work item, by stop-item.py
+One file per session: parallel sessions never write the same file, so they
+never conflict on push.
 
-One file per session, not one shared append-only log: parallel sessions are
-normal here, and per-session paths mean two of them never touch the same
-file and so never conflict on push.
-
-A port of stop-continuity.sh (dotfiles#517), byte for byte in what it
-writes. The transcript is still read by session-metrics.jq, through jq;
-everything after that is plain Python, and the shared answers --
-archivable, the locks, where state lives -- are lib/state.py's.
-
-Always exits 0. A metrics hook that can fail a session is worse than no
+It runs top to bottom: the record, the checkpoint, the salvage of uncommitted
+work, the verdict, the hand-off and item, then the state repo's commit and
+push. Always exits 0: a metrics hook that can fail a session is worse than no
 metrics hook. Stdlib only.
 """
+import contextlib
 import glob
+import itertools
 import json
 import os
 import re
@@ -51,236 +41,74 @@ HOOK_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 
-# The whitespace [[:space:]] matches under gawk and GNU grep in a UTF-8
-# locale (glibc's iswspace), and the ASCII subset tr's byte-wise class takes.
-WS = " \t\n\v\f\r              　"
-WS_ASCII = " \t\n\v\f\r"
-# The state commit's limit on a file outside state/, and the checkpoint
-# section that names what it held back; session-start-continuity.py reads it.
-HELD_BACK_BYTES = 5 * 1024 * 1024
-HELD_HEADING = "## Held back from the state commit"
+HELD_BACK_BYTES = 5 * 1024 * 1024  # the state commit's limit on a file outside state/
+HELD_HEADING = "## Held back from the state commit"  # session-start-continuity.py reads this section
 
 
-# ------------------------------------------------------------ jq, by hand
-# The transcript's metrics come back from jq as one JSON document; every
-# later jq step of the shell hook is done here. Numbers keep the literal
-# text jq printed (jq preserves a literal it did not compute on), so a
-# re-serialized record is jq -c's byte for byte.
-class Num:
-    __slots__ = ("text",)
-
-    def __init__(self, text):
-        self.text = text
-
-
-def parse(text):
-    return json.loads(text, parse_int=Num, parse_float=Num)
-
-
-def parse_stream(text):
-    """Every JSON value in text, as jq reads a file of them."""
-    dec = json.JSONDecoder(parse_int=Num, parse_float=Num)
-    vals, i = [], 0
-    while True:
-        while i < len(text) and text[i] in " \t\n\r":
-            i += 1
-        if i == len(text):
-            return vals
-        v, i = dec.raw_decode(text, i)
-        vals.append(v)
-
-
-def jq_c(v):
-    """jq -c's rendering of one value."""
-    if isinstance(v, Num):
-        return v.text
-    if isinstance(v, str):
-        return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
-    if v is None:
-        return "null"
-    if v is True:
-        return "true"
-    if v is False:
-        return "false"
-    if isinstance(v, int):
-        return str(v)
-    if isinstance(v, list):
-        return "[" + ",".join(jq_c(x) for x in v) + "]"
-    return "{" + ",".join(jq_c(k) + ":" + jq_c(x) for k, x in v.items()) + "}"
-
-
-def jq_pretty(v, ind=0):
-    """jq's default (indented) rendering, which jq -r uses for containers."""
-    pad = "  " * (ind + 1)
-    if isinstance(v, list) and v:
-        return "[\n" + ",\n".join(pad + jq_pretty(x, ind + 1) for x in v) + "\n" + "  " * ind + "]"
-    if isinstance(v, dict) and v:
-        return ("{\n" + ",\n".join(pad + jq_c(k) + ": " + jq_pretty(x, ind + 1) for k, x in v.items())
-                + "\n" + "  " * ind + "}")
-    return jq_c(v)
-
-
-def tostr(v):
-    """A value interpolated into a jq string, \\(v)."""
-    return v if isinstance(v, str) else jq_c(v)
-
-
-def raw(v):
-    """A value as jq -r prints it, less the newline."""
-    return v if isinstance(v, str) else jq_pretty(v)
-
-
-def get(v, *keys):
-    for k in keys:
-        v = v.get(k) if isinstance(v, dict) else None
-    return v
-
-
-def alt(v, default):
-    """v // default"""
-    return default if v is None or v is False else v
-
-
-def each(v):
-    """.[]: an array's elements, an object's values; nothing for the rest."""
-    if isinstance(v, list):
-        return v
-    if isinstance(v, dict):
-        return list(v.values())
-    return []
-
-
-def jq_add(a, b):
-    """a + b for the object cases the hook uses, or None when jq would err."""
-    if a is None:
-        return b
-    if isinstance(a, dict):
-        return {**a, **b}
-    return None
-
-
-# ------------------------------------------------------------ shell, by hand
-def sub(s):
-    """Text as $(...) captures it: NUL bytes dropped, trailing newlines cut."""
-    return s.replace("\0", "").rstrip("\n")
-
-
-def basename(p):
-    s = p.rstrip("/")
-    if not s:
-        return "/" if p else ""
-    return s.rsplit("/", 1)[-1]
-
-
-def records(text):
-    """The lines awk and sed read: split on \\n, no empty last one for a
-    trailing newline."""
-    if text == "":
-        return []
-    lines = text.split("\n")
-    return lines[:-1] if text.endswith("\n") else lines
-
-
-def prefix_lines(text, pre):
-    """sed 's/^/pre/' over text, keeping a missing final newline missing."""
-    lines = records(text)
-    out = "\n".join(pre + ln for ln in lines)
-    return out + "\n" if text.endswith("\n") else out
-
-
-_AWK_ESC = {"\\": "\\", '"': '"', "/": "/", "a": "\a", "b": "\b", "f": "\f",
-            "n": "\n", "r": "\r", "t": "\t", "v": "\v"}
-
-
-def awk_v(s):
-    """A value as gawk's -v assignment sees it, escape sequences processed."""
-    out, i = [], 0
-    while i < len(s):
-        c = s[i]
-        if c != "\\" or i + 1 == len(s):
-            out.append(c)
-            i += 1
-            continue
-        n = s[i + 1]
-        if n in _AWK_ESC:
-            out.append(_AWK_ESC[n])
-            i += 2
-        elif n in "01234567":
-            m = re.match(r"[0-7]{1,3}", s[i + 1:]).group(0)
-            out.append(chr(int(m, 8) & 0xFF))
-            i += 1 + len(m)
-        elif n == "x" and re.match(r"[0-9A-Fa-f]", s[i + 2:i + 3]):
-            m = re.match(r"[0-9A-Fa-f]{1,2}", s[i + 2:]).group(0)
-            out.append(chr(int(m, 16)))
-            i += 2 + len(m)
-        else:
-            out.append(n)
-            i += 2
-    return "".join(out)
-
-
+# ------------------------------------------------------------ files and settings
 def read(path):
-    with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
-        return f.read()
+    """The file's text, every byte kept; "" when it cannot be read."""
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
+            return f.read()
+    except OSError:
+        return ""
 
 
 def write(path, text, mode="w"):
-    with open(path, mode, encoding="utf-8", errors="surrogateescape", newline="") as f:
+    """Best effort: a write that fails never costs the steps after it."""
+    with contextlib.suppress(OSError), \
+            open(path, mode, encoding="utf-8", errors="surrogateescape", newline="") as f:
         f.write(text)
 
 
-def append(path, text):
+def remove(path):
+    with contextlib.suppress(OSError):
+        os.remove(path)
+
+
+def bullets(text):
+    return "".join(f"- {ln}\n" for ln in text.rstrip("\n").split("\n"))
+
+
+def temp_file(kind, sid):
+    """A per-session file under TMPDIR, named as branch-home-gate.py names its own."""
+    return f"{os.environ.get('TMPDIR') or '/tmp'}/claude-{kind}.{re.sub('[^A-Za-z0-9_-]', '_', sid)}"
+
+
+def env_number(name, default):
     try:
-        write(path, text, "a")
-    except OSError:
-        pass
+        return float(os.environ.get(name) or default)
+    except ValueError:
+        return default
 
 
-def rm_f(path):
-    try:
-        os.unlink(path)
-    except OSError:
-        pass
+def is_cloud():
+    return os.environ.get("CLAUDE_CODE_REMOTE") == "true"
 
 
-def tr_name(s):
-    """tr -c 'A-Za-z0-9_-' '_', byte by byte."""
-    return "".join(chr(b) if (chr(b).isascii() and (chr(b).isalnum() or chr(b) in "_-")) else "_"
-                   for b in s.encode("utf-8", "surrogateescape"))
+def inside(path, root):
+    p, r = os.path.realpath(path), os.path.realpath(root)
+    return p == r or p.startswith(r.rstrip("/") + "/")
 
 
-def tmpdir():
-    return os.environ.get("TMPDIR") or "/tmp"
-
-
-def cap(argv, **kw):
-    """$(argv 2>/dev/null): its stdout, byte for byte, as $(...) keeps it."""
-    try:
-        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **kw)
-    except (OSError, subprocess.SubprocessError):
-        return 1, ""
-    return p.returncode, sub(p.stdout.decode("utf-8", "surrogateescape"))
-
-
+# ------------------------------------------------------------ bounded commands
 # The child bounded() is waiting on, if any. It runs in a session of its
 # own, so a signal to this hook's group never reaches it: _bye must stop it
-# before the push lock comes off, or a `git push` or `git fetch` would
-# outlive the lock and race the next Stop's in the same clone.
+# before the push lock comes off, or a `git push` would outlive the lock and
+# race the next Stop's in the same clone.
 _child = None
 # time.monotonic() past which no bounded() step runs; None, no deadline.
 _deadline = None
 DEADLINE_MARGIN = 15  # seconds a caller keeps after the deadline, to clean up
+MIN_STEP_SECS = 5  # a git step started with less is killed mid-write: skip it
 
 
 def set_deadline(secs):
-    """One deadline across every bounded step from here on: each gets what is
-    left of secs, never its own full bound, so together they end before the
-    caller's cap kills one mid-pull."""
+    """One deadline across every bounded step from here on, so together they
+    end before the caller's cap kills one half-done."""
     global _deadline
     _deadline = time.monotonic() + secs
-
-
-MIN_STEP_SECS = 5  # a git step started with less is killed mid-write: skip it
 
 
 def left(secs):
@@ -292,30 +120,23 @@ def stop_group(p, grace=5, collect=True):
     """TERM p's whole process group, KILL it after grace seconds; its output
     when collect. A signal handler passes collect=False: the communicate()
     it interrupted still owns the pipes, so it only waits."""
-    out = b""
     for sig in (signal.SIGTERM, signal.SIGKILL):
-        try:
+        with contextlib.suppress(OSError):
             os.killpg(p.pid, sig)
-        except OSError:
-            pass
-        try:
+        with contextlib.suppress(subprocess.TimeoutExpired):
             if collect:
-                out, _ = p.communicate(timeout=grace)
-            else:
-                p.wait(timeout=grace)
+                return p.communicate(timeout=grace)[0]
+            p.wait(timeout=grace)
             break
-        except subprocess.TimeoutExpired:
-            out = b""
-    return out
+    return b""
 
 
 def bounded(argv, secs, capture=False):
-    """timeout <secs> argv, as timeout(1) runs it: its own process group,
-    signalled whole on expiry, 124 then. (rc, stdout) -- stdout as $(...)
-    keeps it, partial on a timeout, when capture."""
+    """argv in its own process group, killed whole after secs or at the
+    deadline: (rc, stdout when capture), rc 124 on a timeout, 127 unstarted."""
     global _child
-    want, secs = secs, left(secs)
-    if secs < min(want, MIN_STEP_SECS):
+    allowed = left(secs)
+    if allowed < min(secs, MIN_STEP_SECS):
         return 124, ""
     try:
         p = subprocess.Popen(argv, stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
@@ -324,1358 +145,933 @@ def bounded(argv, secs, capture=False):
         return 127, ""
     _child = p
     try:
-        out, _ = p.communicate(timeout=secs)
-        rc = p.returncode
+        out, rc = p.communicate(timeout=allowed)[0], p.returncode
     except subprocess.TimeoutExpired:
-        out = stop_group(p)
-        rc = 124
+        out, rc = stop_group(p), 124
     finally:
         _child = None
-    return rc, sub((out or b"").decode("utf-8", "surrogateescape"))
+    return rc, (out or b"").decode("utf-8", "surrogateescape").rstrip("\n")
 
 
-def git(*args):
-    """git's (returncode, stdout as $(...) keeps it), every byte kept."""
-    p = gitrun.exact(*args)
-    return p.returncode, sub(p.stdout)
+class Git:
+    """git in the repo at root, or in the current directory."""
+
+    def __init__(self, root=""):
+        self.at = ["-C", root] if root else []
+
+    def run(self, *args, **kw):
+        return gitrun.exact(*self.at, *args, **kw)
+
+    def ok(self, *args):
+        return self.run(*args).returncode == 0
+
+    def out(self, *args):
+        return self.run(*args).stdout.rstrip("\n")
+
+    def timed(self, secs, *args):
+        """True when git exits 0 within secs."""
+        return bounded(["git", *self.at, *args], secs)[0] == 0
+
+    def names(self, command, *args):
+        """The paths a listing command prints, read NUL-separated so that any name survives."""
+        p = self.run(command, "-z", *args)
+        return [f for f in p.stdout.split("\0") if f] if p.returncode == 0 else []
+
+    def commit_id(self, rev):
+        """rev's commit, or "" when it names none."""
+        return self.out("rev-parse", "-q", "--verify", f"{rev}^{{commit}}")
+
+    def contains(self, older, newer="HEAD"):
+        return self.ok("merge-base", "--is-ancestor", older, newer)
+
+    def on_paths(self, paths, *verb):
+        """git <verb> over paths, literally; one at a time when the batch
+        fails, as it does over a path gone since."""
+        def run(some):
+            return self.run("--literal-pathspecs", *verb, "--pathspec-from-file=-", "--pathspec-file-nul",
+                            input="\0".join(some).encode("utf-8", "surrogateescape")).returncode == 0
+        if paths and not run(paths):
+            for path in paths:
+                run([path])
 
 
-def git_ok(*args):
-    return gitrun.run(*args, binary=True).returncode == 0
+git = Git()  # the current directory: the state clone, from commit_state() on
 
 
-def git_bounded(secs, *args):
-    return bounded(["git", *args], secs)[0]
+class Place:
+    """A directory's repo: its toplevel ("" outside one), name and branch."""
+
+    def __init__(self, cwd):
+        self.git = Git(cwd)
+        self.root = self.git.out("rev-parse", "--show-toplevel")
+        if self.root:
+            self.git = Git(self.root)
+        self.repo = os.path.basename(os.path.normpath(self.root or cwd))
+        self.read_branch()
+
+    def read_branch(self):
+        self.branch = self.git.out("rev-parse", "--abbrev-ref", "HEAD")
 
 
-# ------------------------------------------------- the work's home, the hand-off
+# ------------------------------------------------------------ the transcript
+TAIL_BYTES = 2 * 1024 * 1024
 # A hand-off given in chat rather than through /handoff: a bare fence in the
 # session's last reply, under a line that names it.
 HANDOFF_LEAD = re.compile(r"(?i)hand-?off|next[- ](session|sitting)|(new|fresh) session|\bpick[- ]?(it )?up\W*$")
-REPLY_TAIL_BYTES = 2 * 1024 * 1024
+# A fence closes on a run of backticks at least as long as its opener's, or never.
+FENCE = re.compile(r"^[^\S\n]*(`{3,})(?!`)(?P<info>[^\n]*)\n(?P<body>.*?)"
+                   r"(?:^[^\S\n]*(?P<close>\1`*)[^\S\n]*$|\Z)", re.M | re.S)
+FENCE_MAX = 8000
 
 
-def inside(path, root):
-    p, r = os.path.realpath(path), os.path.realpath(root)
-    return p == r or p.startswith(r.rstrip("/") + "/")
+def read_metrics(stop, cwd):
+    """What session-metrics.jq derives from the transcript and its
+    sub-agents' (cost, tokens, the blocked count); None when it cannot."""
+    subs = glob.glob(os.path.splitext(stop.tp)[0] + "/subagents/**/agent-*.jsonl", recursive=True)
+    with tempfile.NamedTemporaryFile("w", suffix=".jsonl", encoding="utf-8", errors="surrogateescape",
+                                     newline="") as tf:
+        tf.writelines(read(f) + "\n" for f in sorted(subs))
+        tf.flush()
+        p = subprocess.run(["jq", "-s", "--slurpfile", "subs", tf.name, "--arg", "sid", stop.sid,
+                            "--arg", "repo", stop.work.repo, "--arg", "branch", stop.work.branch,
+                            "--arg", "cwd", cwd, "--arg", "now", when.stamp(stop.at), "--arg", "slug", stop.slug,
+                            "-f", f"{HOOK_DIR}/session-metrics.jq", stop.tp],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else None
 
 
-def _loads(ln):
+def main_thread(records):
+    """The records that are not a sub-agent's."""
+    return (e for e in records if isinstance(e, dict) and not e.get("isSidechain"))
+
+
+def newest_records(tp):
+    """The main thread's records in the transcript's tail, newest first."""
     try:
-        return json.loads(ln)
-    except ValueError:
-        return None
-
-
-def _human_turn(e):
-    """True when a user record is something a person sent, not a tool result."""
-    content = (e.get("message") or {}).get("content")
-    if isinstance(content, str):
-        return bool(content.strip())
-    return isinstance(content, list) and any(
-        isinstance(c, dict) and c.get("type") != "tool_result" for c in content)
+        with open(tp, "rb") as fh:
+            fh.seek(max(0, os.path.getsize(tp) - TAIL_BYTES))
+            lines = fh.read().split(b"\n")
+    except OSError:
+        return iter(())
+    return main_thread(jsonl.rows(reversed(lines)))
 
 
 def last_reply(tp):
-    """The text of the last assistant record that has any in the session's
-    last turn, read from the transcript's tail; '' when the turn has none:
-    the scan stops at the last human record rather than reading an earlier
-    turn's reply."""
-    try:
-        with open(tp, "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, fh.tell() - REPLY_TAIL_BYTES))
-            data = fh.read()
-    except OSError:
-        return ""
-    for ln in reversed(data.split(b"\n")):
-        try:
-            e = json.loads(ln) if b'"assistant"' in ln else None
-        except ValueError:
-            e = None
-        if b'"user"' in ln and isinstance(e := _loads(ln), dict) and e.get("type") == "user" \
-                and not e.get("isSidechain") and _human_turn(e):
-            return ""
-        if isinstance(e, dict) and e.get("type") == "assistant" and not e.get("isSidechain"):
-            content = (e.get("message") or {}).get("content")
-            text = "\n".join(c["text"] for c in content if isinstance(c, dict) and c.get("type") == "text"
-                             and isinstance(c.get("text"), str)) if isinstance(content, list) else ""
+    """The newest assistant text of the session's last turn; "" when that
+    turn has none, rather than an earlier turn's."""
+    for e in newest_records(tp):
+        content = (e.get("message") or {}).get("content")
+        parts = [c for c in content if isinstance(c, dict)] if isinstance(content, list) else []
+        if e.get("type") == "user":
+            typed = content.strip() if isinstance(content, str) else any(c.get("type") != "tool_result" for c in parts)
+            if typed:
+                return ""
+        elif e.get("type") == "assistant":
+            text = "\n".join(c["text"] for c in parts if c.get("type") == "text" and isinstance(c.get("text"), str))
             if text.strip():
                 return text
     return ""
 
 
-FENCE_MAX = 8000
-
-
 def handoff_fence(text):
     """The last bare fence in text whose lead-in line names a hand-off, its
-    content dedented; '' when there is none. A fence closes on a bare run of
-    backticks at least as long as the one that opened it."""
-    found, lead, close, keep, block = "", "", 0, False, []
-    for ln in text.split("\n"):
-        s = ln.strip()
-        if not close:
-            m = re.match(r"(`{3,})(.*)", s)
-            if m:
-                close, block = len(m[1]), []
-                keep = not m[2].strip() and bool(HANDOFF_LEAD.search(lead))
-            elif s:
-                lead = s
-        elif re.fullmatch(f"`{{{close},}}", s):
-            close, lead = 0, ""
-            got = textwrap.dedent("\n".join(block)).strip("\n")
-            if keep and got.strip():
-                found = redact(got)[:FENCE_MAX]
-        else:
-            block.append(ln)
+    content dedented; "" when there is none."""
+    found, end = "", 0
+    for m in FENCE.finditer(text):
+        lead = text[end:m.start()].strip().rpartition("\n")[2]
+        end = m.end()
+        body = textwrap.dedent(m["body"]).strip("\n")
+        if m["close"] and not m["info"].strip() and body.strip() and HANDOFF_LEAD.search(lead):
+            found = redact(body)[:FENCE_MAX]
     return found
 
 
-def last_cwd_outside(tp, root):
-    """The toplevel of the newest record cwd outside root that is still a
-    git work tree; '' when there is none. Git runs in it, so only a folder at
-    or under the one the session started in is taken."""
-    def cwd_of(ln):
-        try:
-            e = json.loads(ln) if b'"cwd"' in ln else None
-        except ValueError:
-            return None
-        d = e.get("cwd") if isinstance(e, dict) and not e.get("isSidechain") else None
-        return d if isinstance(d, str) else None
-
+def last_place_outside(tp, root):
+    """The newest repo outside root that the session worked in, or None. Git
+    runs in it, so only a folder at or under the session's first is taken."""
+    def cwds(records):
+        return (e["cwd"] for e in records if e.get("cwd") and isinstance(e["cwd"], str))
     try:
         with open(tp, "rb") as fh:
-            start = next((d for d in map(cwd_of, fh) if d), "")
-            fh.seek(0, os.SEEK_END)
-            fh.seek(max(0, fh.tell() - REPLY_TAIL_BYTES))
-            cwds = [d for d in map(cwd_of, fh.read().split(b"\n")) if d]
+            start = next(cwds(main_thread(jsonl.rows(fh))), "")
     except OSError:
+        return None
+    for d in dict.fromkeys(cwds(newest_records(tp))):
+        if os.path.isdir(d) and inside(d, start) and not inside(d, root):
+            place = Place(d)
+            if place.root and not inside(place.root, root):
+                return place
+    return None
+
+
+# ------------------------------------------------------------ the record
+class Stop:
+    """One Stop of one session: where it worked, and the two files that carry
+    its verdict, the checkpoint and the session's metrics record."""
+
+    def __init__(self, sid, tp, cwd):
+        self.sid, self.tp, self.at = sid, tp, time.time()
+        self.work = Place(cwd)
+        self.today = time.strftime("%Y-%m-%d", time.gmtime(self.at))
+        self.slug = f"{self.today}-{self.work.repo}-{sid[:8]}"
+        self.dir = state.state_dir()
+        self.checkpoint = self.shard("log/auto", f"{self.slug}.md")
+        self.session_file = self.shard("metrics/sessions", f"{sid}.json")
+        self.session = {}
+        self.reasons = None  # the work repo's reasons not to archive, once asked
+        self.home = None     # and the home line that answer read, for the PR lookup
+
+    def shard(self, folder, name):
+        return state.state_shard_path(f"{self.dir}/{folder}", name, self.sid)
+
+    def note(self, text):
+        write(self.checkpoint, f"\n{text}\n", "a")
+
+    def set_verdict(self, extra=""):
+        """Write the archive verdict, the work repo's reasons and then extra,
+        over the one both files hold. Could not verify is never a pass.
+        metrics-live.py reads it back, so there is one answer."""
+        # Asked once: nothing about the work repo changes between the salvage
+        # and the push, and the home check costs a GitHub round trip.
+        if self.reasons is None:
+            if self.work.root:
+                self.reasons, self.home = state.archivable(self.work.root, self.work.branch, self.sid, HOOK_DIR)
+            else:
+                self.reasons = "not a git repo"
+        reasons = ", ".join(filter(None, (self.reasons, extra)))
+        verdict = f"not archivable: {reasons}" if reasons else "archivable"
+        text = re.sub(r"(?m)^\*\*Verdict:\*\* .*$", lambda _: f"**Verdict:** {verdict}", read(self.checkpoint), count=1)
+        self.session.update(verdict=verdict, verdict_at=int(time.time()))
+        for path, new in ((self.checkpoint, text), (self.session_file, jsonl.dumps(self.session) + "\n")):
+            if os.path.isfile(path):
+                with contextlib.suppress(OSError):
+                    atomic.write(path, new, errors="surrogateescape")
+
+
+def write_metrics(stop, metrics, cwd):
+    # From git, never from the transcript's text: a heredoc that writes a
+    # script containing "git commit" looks the same as running it.
+    commits = stop.work.root and stop.work.git.out("rev-list", "--count", since(stop), "HEAD")
+    stop.session["commits"] = int(commits) if commits.isdigit() else 0
+    rows = {stop.session_file: [stop.session]}
+    for kind in ("decisions", "friction", "blocked"):
+        rows[stop.shard(f"metrics/{kind}", f"{stop.sid}.jsonl")] = metrics.get(kind) or []
+    for path, found in rows.items():
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        write(path, "".join(jsonl.dumps(r) + "\n" for r in found))
+    with contextlib.suppress(Exception):  # a failure there never costs the rest
+        import critical_review
+        critical_review.record_session(stop.sid, stop.tp, cwd)
+
+
+def since(stop):
+    return f"--since={stop.session.get('started_at') or '1 day ago'}"
+
+
+def drop_live_snapshot(stop, lock):
+    """The finished record supersedes the live one. Under the lock
+    metrics-live.py writes it under; without it the delete still goes ahead,
+    since a stale file is the worse failure."""
+    state.state_lock(lock)
+    remove(stop.shard("metrics/live", f"{stop.sid}.json"))
+    state.state_unlock()
+
+
+def checkpoint_text(stop, decisions):
+    s, work = stop.session, stop.work
+
+    def n(group, key):
+        return (s.get(group) or {}).get(key) or 0
+    guards = ", ".join(f"{k} x{v}" for k, v in sorted((n("blocked", "guards") or {}).items()))
+    rate = state.decision_rate(n("decisions", "total"), s.get("prompt_span_seconds") or 0)
+    # The verdict comes first, as the one line a reader needs. It starts as a
+    # refusal, which is the truth if the hook dies before set_verdict().
+    text = f"""# Auto-checkpoint — {work.repo} @ `{work.branch}`
+
+**Verdict:** not archivable: the Stop hook did not finish
+
+Machine-written by `stop-continuity.py`; rewritten on every Stop, so
+this is the session's current state, not a history. Narrative entries
+belong in `log/` proper.
+
+"""
+    if work.root:
+        text += f"- worktree `{work.root}`\n"
+    text += f"""\
+- session `{s.get('session_id')}` · {s.get('model') or '?'} · started {s.get('started_at') or '?'}
+- {s.get('user_turns')} prompts, {s.get('assistant_turns')} turns, {s.get('tool_calls')} tool calls
+- {s.get('output_tokens')} output tokens, context peak {s.get('context_peak')}
+- decisions: {n('decisions', 'total')} total ({n('decisions', 'scoping')} scoping, \
+{n('decisions', 'inline')} inline, {n('decisions', 'gate')} gate)
+- friction: {n('friction', 'total')} total ({n('friction', 'correction')} correction, \
+{n('friction', 'override')} override, {n('friction', 'rebuke')} rebuke, {n('friction', 'pushback')} pushback)
+- blocked: {n('blocked', 'total')} tool calls refused ({n('blocked', 'guard')} languette guard\
+{f' ({guards})' if guards else ''}, {n('blocked', 'rule')} settings rule or other hook, \
+{n('blocked', 'classifier')} classifier, {n('blocked', 'user')} user-declined)
+"""
+    if rate:
+        text += f"- decision rate: {rate}\n"
+    if work.root:
+        commits = work.git.out("log", "--oneline", since(stop), "-20")
+        dirty = "\n".join(state.dirty_paths(work.root).rstrip("\n").split("\n")[:40])
+        ahead = work.git.out("rev-list", "--count", "@{u}..HEAD")
+        text += f"\n## Commits this session\n\n{bullets(commits or 'none')}"
+        text += "\n## Uncommitted at Stop\n\n" + (f"```\n{dirty}\n```\n" if dirty else "clean\n")
+        if ahead not in ("", "0"):
+            text += f"\n**{ahead} commit(s) not pushed.**\n"
+    # The gate's outcomes, one a line, become durable here: this file is
+    # rewritten every Stop, so the gate cannot append to it.
+    gate_lines = read(temp_file("branch-home", stop.sid))
+    if gate_lines:
+        text += f"\n## Branch home\n\n{bullets(gate_lines)}"
+    if decisions:
+        text += "\n## Decisions pushed to the user\n\n"
+        text += "".join(f"- ({d.get('type')}) {d.get('question')}\n" for d in decisions)
+    return text
+
+
+# ------------------------------------------------------------ the salvage
+class Refused(Exception):
+    """Why the salvage left the files where they were."""
+
+
+def salvage(stop):
+    """Commit what the session left uncommitted to its own wip/<session-id>
+    ref and push that, never the branch it works on. Silent when there is
+    nothing to do; any other outcome is named in the checkpoint.
+
+    The refusals are conservative and fixed here: the only outside inputs
+    (CLAUDE_STOP_COMMIT=off, CI) make it do less, never more."""
+    work = stop.work
+    if (not work.root or work.root == state.state_repo() or os.environ.get("CLAUDE_STOP_COMMIT") == "off"
+            or not work.git.out("status", "--porcelain")):
+        return
+    work.read_branch()  # HEAD may have been detached since the hook started
+    held = []
+    try:
+        refuse_checkout(work)
+        refuse_behind(work)
+        base = fetch_base(work.git)
+        if base:
+            refuse_revert(work.git, base)
+            refuse_leftovers(work, base)
+        held = stage_all(work.git)
+        said = commit_to_wip(stop, held)
+    except Refused as e:
+        said = f"refused: {e}"
+    if held:
+        said += ("; held back as secret-shaped, on disk only and never committed: "
+                 + ", ".join(f"`{f}`" for f in held))
+    stop.note(f"## Stop-commit\n\n{said}")
+
+
+def refuse_checkout(work):
+    root, branch = work.root, work.branch
+    for refused, why in (
+            (root == os.environ.get("HOME"), "checkout is $HOME (yadm gate); not committing"),
+            (branch in ("main", "master", "HEAD", ""), f"on `{branch}`; uncommitted work left in place"),
+            ("/.claude/worktrees/" not in root and not branch.startswith("claude/"),
+             f"`{root}` on `{branch}` does not look Claude-made"),
+            (not work.git.ok("remote", "get-url", "origin"), "no origin remote"),
+            # The PR reviewer runs in Actions with a token that can push, on a
+            # checkout whose .claude/ paths its action put back to base's.
+            (os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"),
+             "running under CI (GITHUB_ACTIONS/CI set); a bot's checkout is not a session's work")):
+        if refused:
+            raise Refused(why)
+
+
+def refuse_behind(work):
+    """On a stale base, the note's "push by hand" would be a force-push over newer work."""
+    upstream = f"origin/{work.branch}"
+    if work.git.timed(60, "fetch", "-q", "origin", work.branch) and work.git.commit_id(f"refs/remotes/{upstream}"):
+        behind = work.git.out("rev-list", "--count", f"HEAD..{upstream}")
+        if behind not in ("", "0"):
+            raise Refused(f"`{work.branch}` is {behind} commit(s) behind `{upstream}`; not committing on a stale base")
+
+
+def fetch_base(git):
+    """The remote's default branch as origin/<name>, fetched; "" when there is none."""
+    base = git.out("symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD") or "origin/main"
+    if not git.commit_id(base):
+        base = "origin/master"
+    git.timed(60, "fetch", "-q", "origin", base.removeprefix("origin/"))
+    return base if git.commit_id(base) else ""
+
+
+def refuse_revert(git, base):
+    """A tool that put base's version back over a file the branch changed
+    leaves a dirty tree too, and pushing that reversion is a fast-forward
+    nothing else would catch."""
+    def differ(*revs):
+        return set(git.names("diff", "--name-only", "--no-renames", *revs))
+    reverted = differ("HEAD") & differ(base, "HEAD") - differ(base)
+    if reverted:
+        raise Refused(f"the working tree puts `{base}`'s version back over this branch's changes to: "
+                      f"{' '.join(sorted(reverted))} -- that is a revert, not new work; not committing")
+
+
+def refuse_leftovers(work, base):
+    """A file deleted upstream after this checkout was made is still on disk,
+    untracked. It is a leftover, not new work, when base lacks it and its
+    bytes are the last ones HEAD's history tracked at that path."""
+    git = work.git
+    if (git.out("rev-parse", "--is-shallow-repository") == "true"
+            and not git.timed(60, "fetch", "-q", "--unshallow", "origin")):
+        raise Refused("repo is shallow and could not be unshallowed -- can't tell a real stale leftover "
+                      "from new work; not committing")
+
+    def is_leftover(path):
+        last_kept = git.out("log", "-1", "--diff-filter=d", "--format=%H", "HEAD", "--", path)
+        return (last_kept and not git.ok("cat-file", "-e", f"{base}:{path}")
+                and os.path.isfile(f"{work.root}/{path}")
+                and read(f"{work.root}/{path}") == git.run("show", f"{last_kept}:{path}").stdout)
+    stale = [f for f in git.names("ls-files", "--others", "--exclude-standard") if is_leftover(f)]
+    if stale:
+        raise Refused("untracked path(s) were tracked in this branch's history, are "
+                      f"gone from `{base}` now, and still match their last tracked content -- "
+                      "stale leftovers from before this checkout last synced, not new work; "
+                      f"not committing: {' '.join(stale)}")
+
+
+def unstage(git, why):
+    git.ok("reset", "-q")
+    raise Refused(why)
+
+
+def stage_all(git):
+    """Stage everything; the new files among it shaped like a credential. The
+    wip ref is pushed, and .gitignore is the only other filter on `add -A`."""
+    if not git.ok("add", "-A"):
+        unstage(git, "could not stage the files — files left as they were")
+    added = git.run("diff", "--cached", "-z", "--name-only", "--no-renames", "--diff-filter=A", "HEAD")
+    if added.returncode:
+        unstage(git, "could not list the staged files — nothing committed, files left as they were")
+    return [f for f in added.stdout.split("\0") if f and secret_shaped(f)]
+
+
+def commit_to_wip(stop, held):
+    """Commit what is staged, less held, to the wip ref and push it. Made on
+    the branch, as only there do the repo's own hooks run over it, then moved
+    straight off, which leaves the files as the session left them."""
+    git, branch, wip = stop.work.git, stop.work.branch, f"wip/{stop.sid}"
+    before = git.out("rev-parse", "HEAD")
+    if held and not git.ok("--literal-pathspecs", "reset", "-q", "--", *held):
+        unstage(git, "could not unstage the secret-shaped files — nothing committed, files left as they were")
+    if git.ok("diff", "--cached", "--quiet"):
+        return "nothing salvaged: " + ("every uncommitted file is secret-shaped" if held
+                                       else "`git add -A` staged nothing")
+    # Signed or refused, whatever this machine's setting: unsigned salvage
+    # commits are how open pull requests came to hold them.
+    if not git.timed(30, "-c", "commit.gpgsign=true", "commit", "-q",
+                     "-m", f"wip: session {stop.sid[:8]} at Stop ({stop.today})",
+                     "-m", "Co-Authored-By: Claude <noreply@anthropic.com>"):
+        unstage(git, "commit failed (hook or signing) — files left as they were")
+    made = git.out("rev-parse", "HEAD")
+    wrote_ref = git.ok("update-ref", f"refs/heads/{wip}", made)
+    # Before the ref write is judged: the branch must not keep the commit.
+    if not git.ok("reset", "-q", before):
+        return (f"committed `{made}` but could not put `{branch}` back at `{before}` — that commit is "
+                "sitting on the branch; move or drop it before pushing")
+    if not wrote_ref:
+        raise Refused(f"could not write `refs/heads/{wip}` — nothing committed, files left as they were")
+    # --force, and only ever this ref: it has one writer, and each Stop's
+    # snapshot is a sibling of the last, never a fast-forward.
+    if git.timed(120, "push", "-q", "--force", "origin", "--", f"refs/heads/{wip}:refs/heads/{wip}"):
+        return (f"salvaged to `{wip}` and pushed it (`{made}`); `{branch}` is "
+                "untouched and the files are still in the working tree")
+    return (f"salvaged to `{wip}` (`{made}`) but the push failed — the commit is "
+            f"local only; `{branch}` is untouched")
+
+
+# ------------------------------------------------------------ the PR, the hand-off, the item
+def last_worked(stop):
+    """Where the session's item and hand-off belong: a session that ends in
+    the state repo, having worked elsewhere, is recorded where it last worked."""
+    repo = state.state_repo()
+    if stop.work.root and repo and inside(stop.work.root, repo):
+        return last_place_outside(stop.tp, repo) or stop.work
+    return stop.work
+
+
+def find_pr(stop, place, known):
+    """The session's PR, or "none". Looked up only while unknown and once the
+    branch is on origin; a miss is not asked again for ten minutes."""
+    if known or not place.root:
+        return known or "none"
+    gate, miss = f"{HOOK_DIR}/branch-home-gate.py", temp_file("pr-miss", stop.sid)
+    missed = os.path.isfile(miss) and time.time() - os.path.getmtime(miss) < 600
+    if missed or not os.access(gate, os.X_OK) or state.unpushed_state(place.root, place.branch) != "ahead 0":
+        return "none"
+    home = stop.home if place is stop.work else ""  # the verdict's own check, when it got that far
+    if not home:
+        home = subprocess.run([sys.executable, gate, "--check", place.root], stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, encoding="utf-8", errors="surrogateescape").stdout
+    if home.startswith("home: https://"):
+        return "\n".join(re.findall(r"(?m)^(?:home: )?(https://[^ \n]+)", home))
+    write(miss, "")
+    return "none"
+
+
+def hand_off(stop, place, pr, last_stop):
+    """What the Stop does about a hand-off, in a line, or "". A command writes
+    one (lib/handoff.py); two cases are left to the Stop:
+      - one the last reply gave only as a fence is written. It never rewrites
+        an item the session holds: a fence is often a prompt for other work.
+      - a session that does its own hand-off's work claims the item, or a
+        second session picks the same work up."""
+    import handoff
+    items = f"{stop.dir}/items"
+    sid8 = handoff.sid8_of(stop.sid)
+    if not sid8:
         return ""
-    for d in dict.fromkeys(reversed(cwds)):
-        if not os.path.isdir(d) or inside(d, root) or not inside(d, start):
-            continue
-        rc, top = git("-C", d, "rev-parse", "--show-toplevel")
-        if rc == 0 and top and not inside(top, root):
-            return top
+    last = handoff.handed(items, sid8)
+    fence = handoff_fence(last_reply(stop.tp))
+    if fence and not (last and (last["by"] != "reply" or handoff.brief_lines(fence) in last["brief"])):
+        item = handoff.write(stop.sid, items, fence, held=False, by="reply", root=place.root,
+                             repo=place.repo, model=stop.session.get("model") or "")
+        return f"{item}: written from the last reply"
+    if last and last["status"] == "ready" and last["at"] <= last_stop \
+            and committed_under(place, pr, last["brief"], last_stop):
+        handoff.work_item(handoff.env_for(stop.sid, items), "claim", last["id"])
+        return f"{last['id']} claimed: this session committed under its own hand-off's link"
     return ""
 
 
-# ------------------------------------------------------------ the Stop
-class Stop:
-    def __init__(self, sid, tp, cwd):
-        self.sid, self.tp, self.cwd = sid, tp, cwd
-        t = time.time()
-        self.now = when.stamp(t)
-        self.today = time.strftime("%Y-%m-%d", time.gmtime(t))
-        self.verdict = ""
-        self.held_noted = False
-        self.reasons = None  # archivable's answer, cached across set_verdict calls
-        self.home = None     # and the home line it read, for the PR lookup
-        self.pr = "none"
-        self.last = {}       # what this session's last Stop left: its time and the PR
+def note_hand_off(stop, *args):
+    try:
+        said = hand_off(stop, *args)
+    except Exception as e:  # noqa: BLE001 -- a crash here never fails the Stop
+        said = f"failed: {e}" if type(e).__name__ == "Failed" else f"failed: {type(e).__name__}: {e}"
+        if isinstance(e, Unavailable):  # true of every session here, so said beyond this one's checkpoint
+            import hooktrace
+            hooktrace.trace("stop-continuity", "hand-off", e, stop.sid, "Stop", once=True)
+    if said:
+        stop.note(f"## Hand-off\n\n{said}")
 
-    def s(self, *keys, default=""):
-        """$(printf '%s' "$metrics" | jq -r '.session.<keys> // <default>')"""
-        return sub(raw(alt(get(self.metrics, "session", *keys), default)))
 
-    def run(self):
-        sid, cwd = self.sid, self.cwd
-        jqprog = f"{HOOK_DIR}/session-metrics.jq"
-        if not os.path.isfile(jqprog):
-            return
-
-        # Working repo (the one being worked on), distinct from the state repo.
-        self.work_root = git("-C", cwd, "rev-parse", "--show-toplevel")[1]
-        self.work_repo = basename(self.work_root) if self.work_root else basename(cwd)
-        self.work_branch = git("-C", cwd, "rev-parse", "--abbrev-ref", "HEAD")[1]
-        work_root, work_repo = self.work_root, self.work_repo
-
-        # Sub-agent transcripts feed cost, tokens and the blocked count (session-metrics.jq).
-        subs = sorted(glob.glob(os.path.splitext(self.tp)[0] + "/subagents/**/agent-*.jsonl",
-                               recursive=True))
-        subargs = []
-        if subs:
-            with tempfile.NamedTemporaryFile("wb", suffix=".jsonl", delete=False) as tf:
-                for f in subs:
-                    try:
-                        with open(f, "rb") as fh:
-                            tf.write(fh.read() + b"\n")
-                    except OSError:
-                        continue  # vanished or unreadable: skip that file
-            subargs = ["--slurpfile", "subs", tf.name]
-        rc, out = cap(["jq", "-s", *subargs, "--arg", "sid", sid, "--arg", "repo", work_repo,
-                       "--arg", "branch", self.work_branch, "--arg", "cwd", cwd,
-                       "--arg", "now", self.now,
-                       "--arg", "slug", f"{self.today}-{work_repo}-{sid[:8]}",
-                       "-f", jqprog, self.tp])
-        if subargs:
-            try:
-                os.unlink(subargs[2])
-            except OSError:
-                pass
-        if rc != 0 or not out:
-            return
-        self.metrics = metrics = parse(out)
-
-        self.SD = SD = state.state_dir()
-        LIVE = f"{SD}/metrics/live"
-        self.SESSF = state.state_shard_path(f"{SD}/metrics/sessions", f"{sid}.json", sid)
-        DECF = state.state_shard_path(f"{SD}/metrics/decisions", f"{sid}.jsonl", sid)
-        FRICF = state.state_shard_path(f"{SD}/metrics/friction", f"{sid}.jsonl", sid)
-        BLKF = state.state_shard_path(f"{SD}/metrics/blocked", f"{sid}.jsonl", sid)
-        self.ckpt = ckpt = state.state_shard_path(f"{SD}/log/auto",
-                                                  f"{self.today}-{work_repo}-{sid[:8]}.md", sid)
-        try:
-            for d in (self.SESSF, DECF, FRICF, BLKF, ckpt):
-                os.makedirs(os.path.dirname(d), exist_ok=True)
-            os.makedirs(LIVE, exist_ok=True)
-        except OSError:
-            return
-
-        # The per-session lock metrics-live.py's nag read-modify-write also
-        # takes (dotfiles#161). main() releases whatever is held on every way
-        # out; a failed acquisition degrades to running unlocked rather than
-        # skipping the write -- a metrics hook never blocks Stop.
-
-        # Commit count comes from git, never from grepping the transcript for
-        # "git commit": a heredoc that writes a script containing that string
-        # is indistinguishable from actually running it.
-        self.started = started = self.s("started_at")
-        ncommits = "0"
-        if work_root:
-            rc, ncommits = git("-C", work_root, "rev-list", "--count",
-                               f"--since={started or '1 day ago'}", "HEAD")
-            if rc != 0:  # `|| echo 0`, after whatever git did print
-                ncommits = ncommits + "\n0" if ncommits else "0"
-        try:
-            session = jq_add(get(metrics, "session"), {"commits": parse(ncommits or "0")})
-            write(self.SESSF, "" if session is None else jq_c(session) + "\n")
-        except (ValueError, OSError):
-            try:
-                write(self.SESSF, "")
-            except OSError:
-                pass
-        for path, key in ((DECF, "decisions"), (FRICF, "friction"), (BLKF, "blocked")):
-            try:
-                write(path, "".join(jq_c(x) + "\n" for x in each(get(metrics, key))))
-            except OSError:
-                pass
-        # One row per /critical-review the user typed, to
-        # metrics/critical-review/<id>.jsonl; a failure there never costs the rest.
-        try:
-            import critical_review
-            critical_review.record_session(sid, self.tp, cwd)
-        except Exception:
-            pass
-
-        # The live snapshot has served its purpose; the finished session file
-        # supersedes it, so drop it rather than leaving two records of one
-        # session. Locked against a concurrent metrics-live.py writing the
-        # same path (#161 finding 4); a lock that could not be taken still
-        # gets the delete, just unprotected -- deleting nothing is not a safer
-        # failure than a stale file.
-        state.state_lock(f"{LIVE}/{sid}.lock")
-        rm_f(state.state_shard_path(LIVE, f"{sid}.json", sid))
-        state.state_unlock()
-        try:
-            subprocess.run([sys.executable, f"{HOOK_DIR}/metrics-rollup.py"], stderr=subprocess.DEVNULL)
-        except OSError:
-            pass
-
-        self.checkpoint(LIVE)
-
-        # One pusher at a time. Parallel sessions are the norm, and two
-        # concurrent rebase-and-push loops in the same worktree corrupt each
-        # other's index. main()'s finally releases it.
-        if not state.push_lock_take(left(state.PUSH_LOCK_SECS)):
-            return
-
-        self.sc_salvage()
-        # After the salvage, not before: the verdict has to describe the tree
-        # the salvage leaves behind. It leaves it dirty on purpose -- the work
-        # is safe on the wip ref, not landed on the branch -- so "worktree
-        # dirty" stays the truth and the session is not archivable until a
-        # human lands it.
-        self.set_verdict()
-
-        self.work_home()
-        self.find_pr()
-        self.hand_off()
-        self.session_item()
-        self.state_repo_commit()
-
-    # ---------------------------------------------------------- checkpoint
-    def checkpoint(self, LIVE):
-        m, sid, ckpt, work_root = self.metrics, self.sid, self.ckpt, self.work_root
-        # Locked (#161 finding 2): a reader of this file must not land inside
-        # the truncate below.
-        state.state_lock(f"{LIVE}/{sid}.lock")
-
-        s = get(m, "session")
-        o = [f"# Auto-checkpoint — {self.work_repo} @ `{self.work_branch}`", ""]
-        # The verdict is the first thing in the file because it is the one
-        # line a reader needs: archivable means archive, no wrap-up. It cannot
-        # be computed yet -- the salvage commit and the state-repo push have
-        # not happened -- so it starts as a refusal and set_verdict()
-        # substitutes it below. A Stop that dies in between leaves this line,
-        # which is the truth: nothing was decided.
-        o += ["**Verdict:** not archivable: the Stop hook did not finish", "",
-              "Machine-written by `stop-continuity.py`; rewritten on every Stop, so",
-              "this is the session's current state, not a history. Narrative entries",
-              "belong in `log/` proper.", ""]
-        if work_root:
-            o.append(f"- worktree `{work_root}`")
-
-        def v(*keys, default=None):
-            x = get(s, *keys)
-            return tostr(x if default is None else alt(x, default))
-        gmap = get(s, "blocked", "guards")
-        guard_names = (" (" + ", ".join(f"{k} x{tostr(n)}" for k, n in sorted(gmap.items())) + ")"
-                       if isinstance(gmap, dict) and gmap else "")
-        o += [f"- session `{v('session_id')}` · {v('model', default='?')} · started {v('started_at', default='?')}",
-              f"- {v('user_turns')} prompts, {v('assistant_turns')} turns, {v('tool_calls')} tool calls",
-              f"- {v('output_tokens')} output tokens, context peak {v('context_peak')}",
-              f"- decisions: {v('decisions', 'total')} total ({v('decisions', 'scoping')} scoping, "
-              f"{v('decisions', 'inline')} inline, {v('decisions', 'gate')} gate)",
-              f"- friction: {v('friction', 'total')} total ({v('friction', 'correction')} correction, "
-              f"{v('friction', 'override')} override, {v('friction', 'rebuke')} rebuke, "
-              f"{v('friction', 'pushback')} pushback)",
-              f"- blocked: {v('blocked', 'total', default=Num('0'))} tool calls refused "
-              f"({v('blocked', 'guard', default=Num('0'))} languette guard{guard_names}, "
-              f"{v('blocked', 'rule', default=Num('0'))} settings rule or other hook, "
-              f"{v('blocked', 'classifier', default=Num('0'))} classifier, "
-              f"{v('blocked', 'user', default=Num('0'))} user-declined)"]
-
-        rate = state.decision_rate(self.s("decisions", "total", default=Num("0")),
-                                   self.s("prompt_span_seconds", default=Num("0")))
-        if rate:
-            o.append(f"- decision rate: {rate}")
-
-        if work_root:
-            o += ["", "## Commits this session", ""]
-            c = git("-C", work_root, "log", "--oneline",
-                    f"--since={self.started or '1 day ago'}", "-20")[1]
-            o.append(prefix_lines(c + "\n", "- ").rstrip("\n") if c else "- none")
-
-            o += ["", "## Uncommitted at Stop", ""]
-            u = sub("".join(ln + "\n" for ln in records(state.dirty_paths(work_root))[:40]))
-            o.append(f"```\n{u}\n```" if u else "clean")
-
-            up = git("-C", work_root, "rev-list", "--count", "@{u}..HEAD")[1]
-            if up and up != "0":
-                o += ["", f"**{up} commit(s) not pushed.**"]
-
-        text = "\n".join(o) + "\n"
-
-        # branch-home-gate.py writes one line per outcome to a per-session
-        # file under TMPDIR; this is where it becomes durable. The checkpoint
-        # is rewritten on every Stop, so the gate cannot append to it directly.
-        bh = f"{tmpdir()}/claude-branch-home.{tr_name(sid)}"
-        try:
-            bh_text = read(bh) if os.path.getsize(bh) > 0 else ""
-        except OSError:
-            bh_text = ""
-        if bh_text:
-            text += "\n## Branch home\n\n" + prefix_lines(bh_text, "- ")
-
-        dq = sub("".join(f"- ({tostr(get(d, 'type'))}) {tostr(get(d, 'question'))}\n"
-                         for d in each(get(m, "decisions"))))
-        if dq:
-            text += "\n## Decisions pushed to the user\n\n" + dq + "\n"
-
-        try:
-            write(ckpt, text)
-        except OSError:
-            pass
-        state.state_unlock()
-
-    # ------------------------------------------------------------ work repo
-    # Salvage whatever the session left uncommitted in the repo it worked on:
-    # commit it to this session's own `wip/<session-id>` ref and push that,
-    # never the branch the session is working on. Silent when there is
-    # nothing to do; every refusal after that is named in the checkpoint so
-    # it can carry whatever detail turns out to be useful.
-    def sc_note(self, msg):
-        append(self.ckpt, f"\n## Stop-commit\n\n{msg}\n")
-
-    # Whether a commit made here should be signed: yes exactly when this
-    # machine has a signing key, the same test no-unsigned-push.py uses (`git
-    # config user.signingkey`) so the two can never disagree. A commit made
-    # unsigned on a machine with a key is what that guard then refuses to
-    # push, forcing every other session here to re-sign it; a cloud VM has no
-    # key and stays unsigned. The value for `-c commit.gpgsign=`. (The
-    # work-repo salvage commit below does not use this: it is fail-closed and
-    # forces `true`, keyless or not.)
-    @staticmethod
-    def sign_if_key(d):
-        return "true" if git_ok("-C", d, "config", "user.signingkey") else "false"
-
-    # ------------------------------------------------------------ the verdict
-    # set_verdict [extra reason] -- computes the archive verdict (dotfiles#110)
-    # and writes it into the checkpoint's placeholder line and into the
-    # session's metrics record. Idempotent: it rewrites whatever verdict line
-    # is already there, so it can be called again once the state-repo push
-    # has been tried.
-    #
-    # "wrap up" is expensive and was being paid every session, including
-    # sessions whose work already had a home. Archivable means archive; wrap
-    # up only when the session holds something no issue, PR or card carries.
-    # Four conditions, reasons named in this order:
-    #   1. the branch has a home -- an open PR, or a pointer card/issue (#108).
-    #      branch-home-gate.py --check answers it, so this verdict and that
-    #      gate can never disagree about what counts as a home;
-    #   2. the worktree is clean;
-    #   3. nothing is unpushed;
-    #   4. this session's state is committed to the state repo -- locally is
-    #      enough on a machine that keeps its clone, and the push batches. A
-    #      cloud VM's clone dies with the VM, so there the push must also
-    #      succeed. Other sessions' unpushed commits in the same clone are
-    #      theirs, never a reason here. Passed in by the caller: not known
-    #      until the bottom.
-    # "Could not verify" is never a pass, here as in the gate.
-    #
-    # This is the one verdict. metrics-live.py's 📦 notice runs after this
-    # hook (stop-sequence.py) and reads it back from the metrics record,
-    # verdict_at included, rather than computing its own (dotfiles#149's
-    # second answer).
-    def set_verdict(self, extra=""):
-        # Cached across calls: nothing about work_root changes between the
-        # salvage and the state-repo push below, and the home check costs a
-        # `gh` round trip. archivable() is lib/state.py's -- the
-        # home/dirty/unpushed check shared with metrics-live.py's live nag, so
-        # the two can never disagree about what "archivable" means (#149).
-        if self.reasons is None:
-            if self.work_root:
-                self.reasons, self.home = state.archivable(self.work_root, self.work_branch,
-                                                           self.sid, HOOK_DIR)
-            else:
-                # The label metrics-live.py's notice used before it read this
-                # verdict back; "no PR and no pointer for ``" named a branch
-                # that isn't there.
-                self.reasons = "not a git repo"
-        reasons = ", ".join(r for r in (self.reasons, extra) if r)
-        self.verdict = f"not archivable: {reasons}" if reasons else "archivable"
-
-        # Substitute rather than append: the line is at a known place and a
-        # second verdict line would be a second answer.
-        line = awk_v(f"**Verdict:** {self.verdict}")
-        try:
-            lines = records(read(self.ckpt))
-        except OSError:
-            lines = None
-        if lines is not None:
-            for i, ln in enumerate(lines):
-                if ln.startswith("**Verdict:** "):
-                    lines[i] = line
-                    break
-            tmpc = f"{self.ckpt}.verdict.{os.getpid()}"
-            try:
-                write(tmpc, "".join(ln + "\n" for ln in lines))
-                os.replace(tmpc, self.ckpt)
-            except OSError:
-                rm_f(tmpc)
-
-        sf = self.SESSF
-        if os.path.isfile(sf):
-            tmpj = f"{sf}.{os.getpid()}"
-            try:
-                add = {"verdict": self.verdict, "verdict_at": int(time.time())}
-                vals = [jq_add(x, add) for x in parse_stream(read(sf))]
-                if any(x is None for x in vals):
-                    raise ValueError("not an object")
-                write(tmpj, "".join(jq_c(x) + "\n" for x in vals))
-                os.replace(tmpj, sf)
-            except (ValueError, OSError):
-                rm_f(tmpj)
-
-    def sc_salvage(self):
-        work_root, sid = self.work_root, self.sid
-        # --- silent exits: the normal case for most sessions -----------------
-        # Not inside a git repo at all.
-        if not work_root:
-            return
-        # The state repo is committed by its own section below.
-        if work_root == (state.state_repo() or ""):
-            return
-        # Deliberately switched off.
-        if (os.environ.get("CLAUDE_STOP_COMMIT") or "on") == "off":
-            return
-        # Nothing uncommitted (tracked or untracked).
-        if not git("-C", work_root, "status", "--porcelain")[1]:
-            return
-
-        # Re-read the branch: the value captured at hook start can be stale by
-        # now if anything detached HEAD since (e.g. a hand-run
-        # abandon-branch.py), and pushing the name it used to have would put
-        # an abandoned branch straight back on the remote.
-        self.work_branch = work_branch = git("-C", work_root, "rev-parse", "--abbrev-ref", "HEAD")[1]
-
-        # --- named refusals: something is dirty but we will not touch it -----
-        # Policy, 2026-09-22, issue #61: there is
-        # no policy table and none is coming. The conservative default lives
-        # here, in this public repo, reviewable beside the code it governs;
-        # the only inputs from outside are reduce-only (CLAUDE_STOP_COMMIT=off,
-        # the CI refusal), so nothing outside this file can grant the hook
-        # privilege it does not have. Only the private state repo goes direct
-        # to main -- its own code path at the bottom of this script, not a
-        # policy entry -- and the fallback for everything else is the
-        # `wip/<session>` ref below, never the session's own branch. These
-        # refusals fail closed on purpose: the files stay on disk, with the
-        # reason in the checkpoint.
-        # dotfiles: the worktree is $HOME and only yadm's pre_commit gate may
-        # commit there.
-        if work_root == os.environ.get("HOME", ""):
-            return self.sc_note("refused: checkout is $HOME (yadm gate); not committing")
-        # The default branch is never committed to unattended.
-        if work_branch in ("main", "master", "HEAD", ""):
-            return self.sc_note(f"refused: on `{work_branch}`; uncommitted work left in place")
-        # Only a checkout Claude Code created: a .claude/worktrees path or a
-        # claude/ branch. A human's checkout on a human branch is not ours to
-        # commit into.
-        claude_made = "/.claude/worktrees/" in work_root or work_branch.startswith("claude/")
-        if not claude_made:
-            return self.sc_note(f"refused: `{work_root}` on `{work_branch}` does not look Claude-made")
-        # Nowhere to push.
-        if not git_ok("-C", work_root, "remote", "get-url", "origin"):
-            return self.sc_note("refused: no origin remote")
-        # Never from CI. The shared PR reviewer runs Claude Code inside GitHub
-        # Actions with this hook seeded from main, on a checkout whose .claude/
-        # paths claude-code-action has restored to the base branch's versions,
-        # with an app token that can push. Its Stop has nothing to salvage,
-        # and what it did salvage were the "wip: session ... at Stop" reverts
-        # of dotfiles#196.
-        if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
-            return self.sc_note("refused: running under CI (GITHUB_ACTIONS/CI set); a bot's checkout is not a session's work")
-        # Never on top of a stale base. If the remote has moved since this
-        # checkout last synced (a re-push by hand, another session, anything),
-        # the push below would be rejected as non-fast-forward and the note
-        # would tell a reader to "push by hand" -- and the obvious hand push
-        # of a stale base is a force-push over the newer work. Fetch and
-        # check first.
-        if (git_bounded(60, "-C", work_root, "fetch", "-q", "origin", work_branch) == 0
-                and git_ok("-C", work_root, "rev-parse", "-q", "--verify",
-                           f"refs/remotes/origin/{work_branch}")):
-            behind = git("-C", work_root, "rev-list", "--count", f"HEAD..origin/{work_branch}")[1]
-            if re.fullmatch(r"[ \t]*[0-9]+[ \t]*", behind) and int(behind) > 0:
-                return self.sc_note(f"refused: `{work_branch}` is {behind} commit(s) behind "
-                                    f"`origin/{work_branch}`; not committing on a stale base")
-        # Never a revert of the branch's own work. The tree can be "dirty"
-        # because something put the base branch's version of a file back over
-        # the branch's -- claude-code-action's restore above, a tool writing
-        # from a stale copy -- and committing that publishes a reversion the
-        # push cannot detect: it is a fast-forward. So fetch base (a stale
-        # tracking ref would compare against content nobody restored) and,
-        # for every modified tracked file the branch had changed, refuse if
-        # the working copy now matches base byte for byte, naming the files.
-        # A session that really wants base's content back commits it by hand.
-        base = git("-C", work_root, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")[1]
-        base = base or "origin/main"
-        if not git_ok("-C", work_root, "rev-parse", "-q", "--verify", base):
-            base = "origin/master"
-        git_bounded(60, "-C", work_root, "fetch", "-q", "origin", base[len("origin/"):]
-                    if base.startswith("origin/") else base)
-        if git_ok("-C", work_root, "rev-parse", "-q", "--verify", base):
-            reverted = ""
-            for f in git("-C", work_root, "diff", "--name-only", "HEAD", "--", ".")[1].split("\n"):
-                if not f:
-                    continue
-                # The branch changed this file, and the working copy is base's again.
-                if git_ok("-C", work_root, "diff", "--quiet", base, "HEAD", "--", f):
-                    continue
-                if git_ok("-C", work_root, "diff", "--quiet", base, "--", f):
-                    reverted += f" {f}"
-            if reverted:
-                return self.sc_note(f"refused: the working tree puts `{base}`'s version back over this "
-                                    f"branch's changes to:{reverted} -- that is a revert, not new work; "
-                                    "not committing")
-
-        # dotfiles#280: a worktree checked out before some upstream commit
-        # deleted a file still carries that file on disk, untracked, and `git
-        # add -A` cannot tell it from real new work. Path history alone
-        # doesn't settle it either -- a branch that itself added, deleted and
-        # is now legitimately recreating the same path leaves an identical
-        # trail. What distinguishes the two is content: only when the
-        # untracked file was tracked at some commit in HEAD's own history, is
-        # missing from `$base`, *and* the working copy still matches that
-        # commit's content byte for byte is it the old leftover rather than
-        # new work -- a session's freshly written file essentially never
-        # matches old bytes by chance. A shallow checkout can hide the commit
-        # that first added a long-lived path, so unshallow first; unable to,
-        # refuse rather than guess. Paths are read NUL-delimited so control
-        # characters and non-ASCII names survive intact.
-        if git_ok("-C", work_root, "rev-parse", "-q", "--verify", base):
-            if (git("-C", work_root, "rev-parse", "--is-shallow-repository")[1] == "true"
-                    and git_bounded(60, "-C", work_root, "fetch", "-q", "--unshallow", "origin") != 0):
-                return self.sc_note("refused: repo is shallow and could not be unshallowed -- can't tell "
-                                    "a real stale leftover from new work; not committing")
-            stale = ""
-            untracked = gitrun.exact("-C", work_root, "ls-files", "-z", "--others",
-                                     "--exclude-standard").stdout
-            for f in untracked.split("\0"):
-                if not f:
-                    continue
-                ever_tracked = git("-C", work_root, "log", "-1", "--format=%H", "HEAD", "--", f)[1]
-                if not ever_tracked:
-                    continue
-                if git_ok("-C", work_root, "cat-file", "-e", f"{base}:{f}"):
-                    continue
-                # The last commit to touch the path may be the one that
-                # deleted it, so there is no blob there to compare -- fall
-                # back to its parent, the last commit where the path actually
-                # existed.
-                last_live = ever_tracked
-                if not git_ok("-C", work_root, "cat-file", "-e", f"{last_live}:{f}"):
-                    last_live = f"{last_live}^"
-                blob = gitrun.run("-C", work_root, "show", f"{last_live}:{f}", binary=True).stdout
-                try:
-                    with open(f"{work_root}/{f}", "rb") as fh:
-                        if fh.read() != blob:
-                            continue
-                except OSError:
-                    continue
-                stale += f" {f}"
-            if stale:
-                return self.sc_note("refused: untracked path(s) were tracked in this branch's history, are "
-                                    f"gone from `{base}` now, and still match their last tracked content -- "
-                                    "stale leftovers from before this checkout last synced, not new work; "
-                                    f"not committing:{stale}")
-
-        # --- the commit: repo hooks run as configured, signing is required ---
-        # `commit.gpgsign=true` rather than the machine's setting: a cloud
-        # session has no signing key, so "as configured" meant unsigned, and
-        # the salvage commit is how unsigned commits kept reaching open pull
-        # requests. Fail closed -- the commit is refused and the files are
-        # left for a machine that can sign.
-        #
-        # The commit is made on the current branch because that is the only
-        # way the repo's own hooks and signing config run over it -- and it is
-        # moved straight off again, below, before anything is pushed. The
-        # branch never keeps it.
-        #
-        # A file new since HEAD and shaped like a credential (secret_shaped)
-        # is unstaged again before the commit, however it came to be staged
-        # (untracked, or a session's own `git add`): the wip ref is pushed, and
-        # `.gitignore` is the only other filter on `add -A`. It stays on disk,
-        # and every note from here on names it; the rest of the salvage goes
-        # ahead. A file HEAD already has is in history and salvages as before.
-        wip_ref = f"wip/{sid}"
-        head_before = git("-C", work_root, "rev-parse", "HEAD")[1]
-        if not head_before or not git_ok("-C", work_root, "add", "-A"):
-            git_ok("-C", work_root, "reset", "-q")
-            return self.sc_note("refused: could not stage the files — files left as they were")
-        # Fails closed like the commit: an unread list would hold nothing back.
-        staged = gitrun.exact("-C", work_root, "diff", "--cached", "-z", "--name-only",
-                              "--no-renames", "--diff-filter=A", "HEAD")
-        if staged.returncode != 0:
-            git_ok("-C", work_root, "reset", "-q")
-            return self.sc_note("refused: could not list the staged files — nothing committed, "
-                                "files left as they were")
-        held = [f for f in staged.stdout.split("\0") if f and secret_shaped(f)]
-        held_tail = ("; held back as secret-shaped, on disk only and never committed: "
-                     + ", ".join(f"`{f}`" for f in held)) if held else ""
-
-        def note(msg):
-            return self.sc_note(msg + held_tail)
-
-        if held and not git_ok("--literal-pathspecs", "-C", work_root, "reset", "-q", "--", *held):
-            git_ok("-C", work_root, "reset", "-q")
-            return note("refused: could not unstage the secret-shaped files — nothing committed, "
-                        "files left as they were")
-        if git_ok("-C", work_root, "diff", "--cached", "--quiet"):
-            return note("nothing salvaged: every uncommitted file is secret-shaped" if held
-                        else "nothing salvaged: `git add -A` staged nothing")
-        if git_bounded(30, "-C", work_root, "-c", "commit.gpgsign=true", "commit", "-q",
-                       "-m", f"wip: session {sid[:8]} at Stop ({self.today})",
-                       "-m", "Co-Authored-By: Claude <noreply@anthropic.com>") != 0:
-            git_ok("-C", work_root, "reset", "-q")
-            return note("refused: commit failed (hook or signing) — files left as they were")
-
-        # --- and off the branch again: the destination is this session's wip ref
-        # dotfiles#285, and the #61 ruling behind it. The session's branch is
-        # the head of an open PR; a machine commit pushed there is what #177,
-        # #196 and #280 have in common, and no reader can tell it from work a
-        # human meant to publish. So the commit lands on
-        # `refs/heads/wip/<session-id>` -- a ref no PR points at, named for
-        # the one session that writes it -- and the branch is put back where
-        # it was with a mixed reset, which leaves the files in the working
-        # tree exactly as the session left them. Salvage, not publication:
-        # the next session picks the ref up from the checkpoint.
-        salvaged = git("-C", work_root, "rev-parse", "HEAD")[1]
-        wrote_ref = git_ok("-C", work_root, "update-ref", f"refs/heads/{wip_ref}", salvaged)
-        # Unconditional, and before the ref write is judged: whatever else
-        # happened, the work branch must not be left carrying the commit.
-        if not git_ok("-C", work_root, "reset", "-q", head_before):
-            return note(f"committed `{salvaged or '?'}` but could not put `{work_branch}` back at "
-                        f"`{head_before}` — that commit is sitting on the branch; move or drop it "
-                        "before pushing")
-        if not wrote_ref:
-            return note(f"refused: could not write `refs/heads/{wip_ref}` — nothing committed, "
-                        "files left as they were")
-
-        # --force, and only ever this ref: `wip/<session-id>` has exactly one
-        # writer, and each Stop's snapshot is a sibling of the last (same
-        # parent, supersetting content), so a fast-forward push would fail
-        # from the second Stop of every session onwards.
-        if git_bounded(120, "-C", work_root, "push", "-q", "--force", "origin", "--",
-                       f"refs/heads/{wip_ref}:refs/heads/{wip_ref}") == 0:
-            note(f"salvaged to `{wip_ref}` and pushed it (`{salvaged}`); `{work_branch}` is "
-                 "untouched and the files are still in the working tree")
-        else:
-            note(f"salvaged to `{wip_ref}` (`{salvaged}`) but the push failed — the commit is "
-                 f"local only; `{work_branch}` is untouched")
-
-    # ------------------------------------------------------- the work's home
-    # The repo the session's item and its hand-off name: a session that
-    # ends in the state repo, having worked elsewhere, is recorded where it
-    # last worked.
-    def work_home(self):
-        self.pick_root, self.pick_repo, self.pick_branch = self.work_root, self.work_repo, self.work_branch
-        SR = state.state_repo()
-        if self.work_root and SR and inside(self.work_root, SR):
-            top = last_cwd_outside(self.tp, SR)
-            if top:
-                self.pick_root, self.pick_repo = top, basename(top)
-                self.pick_branch = git("-C", top, "rev-parse", "--abbrev-ref", "HEAD")[1]
-
-    # ------------------------------------------------------------------ the PR
-    # What the session's item names. Looked up only while unknown and only
-    # once the branch is on origin (a PR cannot exist before that), and a miss
-    # is cached ten minutes so a pushed branch with no PR does not pay a gh
-    # call every turn.
-    def find_pr(self):
-        work_root = self.pick_root
-        self.last_path = f"{tmpdir()}/claude-stop-last.{tr_name(self.sid)}"
-        try:
-            self.last = json.loads(read(self.last_path))
-            self.last = self.last if isinstance(self.last, dict) else {}
-        except (OSError, ValueError):
-            self.last = {}
-        self.pr = str(self.last.get("pr") or "none")
-        if not work_root:
-            return
-        ust = state.unpushed_state(work_root, self.pick_branch)
-        miss = f"{tmpdir()}/claude-pr-miss.{tr_name(self.sid)}"
-        gate = f"{HOOK_DIR}/branch-home-gate.py"
-        try:
-            fresh_miss = time.time() - os.stat(miss).st_mtime < 600
-        except OSError:
-            fresh_miss = False
-        if self.pr != "none" or ust != "ahead 0" or not os.access(gate, os.X_OK) or fresh_miss:
-            return
-        # The verdict's own home check (archivable, lib/state.py) kept its
-        # line; reuse it rather than paying the gh round trip twice in one Stop.
-        home = (self.home if work_root == self.work_root else "") \
-            or cap([sys.executable, gate, "--check", work_root])[1]
-        if home.startswith("home: https://"):
-            found = [m.group(0) for ln in home.split("\n")
-                     if (m := re.match(r"https://[^ ]+", ln.removeprefix("home: ")))]
-            self.pr = "\n".join(found) or "none"
-        else:
-            try:
-                write(miss, "")
-            except OSError:
-                pass
-
-    # ------------------------------------------------------------ the hand-off
-    # A hand-off is written by command (lib/handoff.py). Two things are left
-    # to the Stop, and each says what it did in the checkpoint:
-    #   - a hand-off the last reply gave only as a fence is written, unless
-    #     the session wrote one by command. It never rewrites the item the
-    #     session holds: a fence is often a prompt for some other work.
-    #   - a session that does its own hand-off's work claims the item, or a
-    #     second session picks the same work up (card 179093046079e60170):
-    #     the hand-off stood at the last Stop, and since then this checkout
-    #     committed under its link.
-    # It fails open: a refusal is a line in the checkpoint.
-    def hand_off(self):
-        ho, said = None, ""
-        try:
-            import handoff as ho
-            items, sid8, since = f"{self.SD}/items", ho.sid8_of(self.sid), str(self.last.get("at") or "")
-            last = ho.handed(items, sid8) if sid8 else None
-            said = ""
-            fence = handoff_fence(last_reply(self.tp)) if sid8 else ""
-            if fence and not (last and (last["by"] != "reply" or ho.brief_lines(fence) in last["brief"])):
-                item = ho.write(self.sid, items, fence, held=False, by="reply", root=self.pick_root,
-                                repo=self.pick_repo, model=self.s("model"))
-                said = f"{item}: written from the last reply"
-            elif last and last["status"] == "ready" and since and last["at"] <= since \
-                    and self.committed_under(last["brief"], since):
-                ho.work_item(ho.env_for(self.sid, items), "claim", last["id"])
-                said = f"{last['id']} claimed: this session committed under its own hand-off's link"
-        except Exception as e:  # noqa: BLE001 -- a crash here never fails the Stop
-            said = f"failed: {e if isinstance(e, getattr(ho, 'Failed', ())) else f'{type(e).__name__}: {e}'}"
-            if isinstance(e, Unavailable):  # true of every session here, so said beyond this one's checkpoint
-                import hooktrace
-                hooktrace.trace("stop-continuity", "hand-off", e, self.sid, "Stop", once=True)
-        if said:
-            append(self.ckpt, f"\n## Hand-off\n\n{said}\n")
-        try:
-            # now, not self.now: a hand-off written above stood at this Stop
-            write(self.last_path, json.dumps({"at": when.stamp(time.time()), "pr": self.pr}))
-        except OSError:
-            pass
-
-    # The hand-off's link names work in this checkout -- its PR, its branch,
-    # or a path in it -- and since `since` (the last Stop's stamp) this
-    # checkout made a commit under it, still on the branch. Commits are read
-    # from HEAD's reflog, so a pull, a fetch or a fast-forward brings in
-    # nobody's commits as this session's. A link that names nothing here, or anything this hook
-    # cannot read, is no commit: the item stays open.
-    def committed_under(self, body, since):
-        root, branch = self.pick_root, self.pick_branch
-        SR = state.state_repo()
-        if not root or not branch or branch == "HEAD" or (SR and inside(root, SR)):
-            return False
-        try:
-            t0 = when.unstamp(since)
-        except ValueError:
-            return False
-        link = next((m.group(1) for m in (re.match(r"link:[ \t]*(\S+)", ln) for ln in body.split("\n")) if m), "")
-        scope = self.link_scope(link.strip("<>"), root, branch)
-        if scope is None:
-            return False
-        rc, out = git("-C", root, "reflog", "show", "-n", "200", "--date=unix", "--format=%H%x09%gd%x09%gs", "HEAD")
-        if rc != 0:
-            return False
-        for ln in out.split("\n"):
-            sha, _, rest = ln.partition("\t")
-            stamp, _, subject = rest.partition("\t")
-            m = re.search(r"@\{([0-9]+)\}$", stamp)
-            if not m or int(m.group(1)) <= t0:
-                break
-            # A merge, even one resolved by hand and committed (`commit
-            # (merge)`), brings the base in rather than doing the hand-off; a
-            # commit on another branch, or one amended away, is not this
-            # branch's work.
-            if not subject.startswith("commit") or subject.startswith("commit (merge)") \
-                    or not git_ok("-C", root, "merge-base", "--is-ancestor", sha, "HEAD"):
-                continue
-            if not scope:
-                return True
-            rc, files = git("-C", root, "diff-tree", "--no-commit-id", "--name-only", "-r", "--root", sha,
-                            "--", scope)
-            if rc == 0 and files.strip():
-                return True
+def committed_under(place, pr, brief, last_stop):
+    """True when this checkout has committed, since the stamp last_stop, under
+    the brief's link: its PR, its branch or a path in it. Read from HEAD's
+    reflog, so a pull brings in nobody's commits as this session's."""
+    repo = state.state_repo()
+    link = re.search(r"(?m)^link:[ \t]*(\S+)", brief)
+    if not link or not place.root or place.branch in ("", "HEAD") or (repo and inside(place.root, repo)):
         return False
-
-    def link_scope(self, link, root, branch):
-        """The path in root a hand-off's link names ('' for the whole branch),
-        or None when it names no work in this checkout."""
-        if not link:
-            return None
-        pr = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)", link)
-        for u in self.pr.split("\n"):
-            mine = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$", u.strip())
-            if mine and (link == f"{mine.group(1)}#{mine.group(2)}"
-                         or (pr and (pr.group(1).lower(), pr.group(2)) == (mine.group(1).lower(), mine.group(2)))):
-                return ""
-        if link == branch:
-            return ""
-        # A path, absolute or relative to the checkout's top: anything that is not a URL or an owner/repo#n.
-        if link.startswith("/") or not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|[^/#]+/[^/#]+#[0-9]+$", link):
-            p, r = os.path.realpath(os.path.join(root, link)), os.path.realpath(root)
-            return "" if p == r else (p[len(r) + 1:] if p.startswith(r + "/") else None)
-        m = re.match(r"https://github\.com/([^/]+/[^/]+)/(?:tree|blob)/([^?#]+)", link)
-        url = git("-C", root, "config", "--get", "remote.origin.url")[1]
-        slug = re.search(r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url)
-        if not m or not slug or m.group(1).lower() != slug.group(1).lower():
-            return None
-        rest = urllib.parse.unquote(m.group(2)).rstrip("/")
-        if rest == branch:
-            return ""
-        if rest.startswith(branch + "/"):
-            return rest[len(branch) + 1:]
-        # Another ref: only a path in it names work this branch can do.
-        return rest.partition("/")[2] or None
-
-    # ------------------------------------------------------- the session's item
-    # The session's record as one work item in items/ (requirements section
-    # 14): written onto the item it claimed or handed off, or its PR's one
-    # item; a session with none of them gets no item. Before the state commit below, so this Stop commits it. The deciding is
-    # stop-item.py's; every write goes through bin/work-item. It fails open:
-    # its one outcome line, or why it did not run, goes in the checkpoint.
-    # --name=value, not --name value: a prompt of one dash-led word ("-h")
-    # would otherwise be read as a flag, and argparse refuses the whole call.
-    def session_item(self):
-        si_out = bounded(["python3", f"{HOOK_DIR}/stop-item.py", f"--session={self.sid}",
-                          f"--items={self.SD}/items", f"--pr={self.pr}", f"--checkpoint={self.ckpt}",
-                          f"--work-root={self.pick_root}", f"--repo={self.pick_repo}",
-                          f"--prompt={self.s('last_prompt')}",
-                          f"--model={self.s('model')}"], 60, capture=True)[1]
-        append(self.ckpt, f"\n## Session item\n\n{si_out or 'failed: stop-item.py did not run'}\n")
-
-    # ------------------------------------------------------------ state repo
-    def commit(self, msg):
-        return git_bounded(30, "-c", f"user.name={os.environ.get('GIT_AUTHOR_NAME') or 'Claude'}",
-                           "-c", f"user.email={os.environ.get('GIT_AUTHOR_EMAIL') or 'noreply@anthropic.com'}",
-                           "-c", f"commit.gpgsign={self.sign_if_key('.')}",
-                           "commit", "-q", "-m", msg)
-
-    @staticmethod
-    def stage(paths, *verb):
-        """git <verb> over paths, literally, fed NUL-separated on stdin; one at
-        a time when the batch fails, as it does over a path gone since."""
-        def run(ps):
-            return gitrun.run("--literal-pathspecs", *verb, "--pathspec-from-file=-", "--pathspec-file-nul",
-                              input=b"\0".join(x.encode("utf-8", "surrogateescape") for x in ps),
-                              binary=True).returncode == 0
-        if paths and not run(paths):
-            for x in paths:
-                run([x])
-
-    @staticmethod
-    def other_paths():
-        """(paths, over 5 MB): every changed, deleted or untracked path outside
-        state/, .gitignore respected, split by size. A nested repo is left out:
-        git would add it as an embedded gitlink."""
-        p = gitrun.run("ls-files", "-z", "--modified", "--deleted", "--others", "--exclude-standard",
-                       "--", ".", ":(exclude)state/", binary=True)
-        files, big = [], []
-        for x in sorted({x.decode("utf-8", "surrogateescape")
-                         for x in (p.stdout if p.returncode == 0 else b"").split(b"\0") if x}):
-            if x.endswith("/"):
-                continue
-            try:
-                large = os.lstat(x).st_size > HELD_BACK_BYTES
-            except OSError:
-                large = False  # a deletion
-            (big if large else files).append(x)
-        return files, big
-
-    @staticmethod
-    def has_gate():
-        """True when this clone declares a pre-commit hook that refuses a
-        finding (`git config stopContinuity.preCommitGate true`) and that hook
-        is there to run. Nothing in a hook's file says whether it can refuse,
-        so the clone says it."""
-        if gitrun.run("config", "--bool", "stopContinuity.preCommitGate").stdout.strip() != "true":
-            return False
-        p = gitrun.run("rev-parse", "--git-path", "hooks/pre-commit")
-        hook = p.stdout.strip() if p.returncode == 0 else ""
-        return bool(hook) and os.access(hook, os.X_OK)
-
-    def note_held(self, SR, rows):
-        """Name each held-back path in the checkpoint, with the clone that
-        holds it: the next session there reads it (session-start-continuity.py)."""
-        if not rows:
-            return
-        head = "" if self.held_noted else (f"\n{HELD_HEADING}\n\nClone: `{socket.gethostname()}:{SR}`\n\n")
-        self.held_noted = True
-        append(self.ckpt, head + "".join(f"- `{x}` — {why}\n" for x, why in rows))
-
-    # The verdict was set before the second commit. In the cloud, where the
-    # state repo's dirt outside state/ is a reason, the reason goes once that
-    # commit took all of it, so a clean clone is not called dirty. Were it
-    # the only reason, archivable() stopped before the home check, so the
-    # verdict is recomputed instead; any error there errs toward "not
-    # archivable". The checkpoint's copy rides the next Stop's commit.
-    def drop_state_dirt(self):
-        if not re.search(r"(^|, )state repo dirty(, |$)", self.reasons or ""):
-            return
-        if state.dirty_paths(state.state_repo()).rstrip("\n"):
-            return
-        self.reasons = re.sub(r"(^|, )state repo dirty(?=, |$)", "", self.reasons).lstrip(", ") or None
-        self.set_verdict()
-
-    def note_behind(self):
-        """Say so when the push landed but the clone could not catch up to it:
-        a local change in a file origin also changed blocks the fast-forward,
-        and every later push merges from behind while the tree never gets
-        other machines' state. The checkpoint and the verdict are what a
-        person reads; stderr goes nowhere under stop-sequence."""
-        p = gitrun.exact("rev-list", "--count", "HEAD..refs/remotes/origin/main")
-        if p.returncode or not p.stdout.strip().isdigit() or int(p.stdout) == 0:
-            return
-        incoming = set(gitrun.exact("diff", "--name-only", "-z", "HEAD", "refs/remotes/origin/main").stdout.split("\0"))
-        dirty = set(gitrun.exact("diff", "--name-only", "-z", "HEAD").stdout.split("\0"))
-        blocking = sorted((incoming & dirty) - {""})
-        try:
-            noted = "**BEHIND ORIGIN**" in read(self.ckpt)
-        except OSError:
-            noted = False
-        if not blocking:
-            # A work item being written, or the fast-forward out of time:
-            # nothing here for a person to clear.
-            self.set_verdict("state repo: clone behind origin; the next push catches it up")
-            return
-        if not noted:
-            append(self.ckpt,
-                   "\n**BEHIND ORIGIN** — the push landed, but this clone could not fast-forward to it:\n"
-                   f"origin also changed {', '.join(f'`{x}`' for x in blocking)},"
-                   " which this clone holds uncommitted.\nCommit or drop that change in the state clone;"
-                   " the next Stop catches up.\n")
-        self.set_verdict(f"state repo: clone behind origin, a local change in the way"
-                         f" ({', '.join(blocking[:3])})")
-
-    def state_repo_commit(self):
-        SR = state.state_repo()
-        if SR is None:
-            return
-        try:
-            os.chdir(SR)
-        except OSError:
-            return
-
-        # A fresh cloud clone has no git filters wired: the clean/smudge
-        # programs (sops and friends) are not on PATH, so `git add` through an
-        # unconfigured filter writes mangled content and the damage is only
-        # visible later. Refuse instead, and say so in the checkpoint rather
-        # than skipping quietly.
-        try:
-            attrs = records(read(".gitattributes")) if os.path.isfile(".gitattributes") else []
-        except OSError:
-            attrs = []
-        if any(re.search(f"(^|[{WS}])filter=", ln) for ln in attrs):
-            names = set()
-            for ln in attrs:
-                mt = re.fullmatch(f".*[{WS}]filter=([A-Za-z0-9_.-]+).*", ln)
-                if mt:
-                    names.add(mt.group(1))
-            for f in sorted(names):
-                if not git_ok("config", "--get", f"filter.{f}.clean"):
-                    append(self.ckpt,
-                           f"\n**NOT COMMITTED** — git filter `{f}` is declared in .gitattributes\n"
-                           "but not configured in this clone, so committing would mangle content.\n"
-                           "Run the repo's filter setup, or commit by hand from a real machine.\n")
-                    self.set_verdict(f"state repo not committed (git filter `{f}` unconfigured)")
-                    return
-
-        # A clone that cannot take a commit safely says so, every Stop, until
-        # a person clears it; committing anyway wrote conflict markers to main
-        # and lost commits made inside a stopped rebase.
-        cloud = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
-        clear_killed_git(cloud)
-        why = clone_wedge(cloud)
-        if why:
-            self.set_verdict(f"state repo not committed ({why})")
-            return
-
-        # The second commit's paths, listed first: a file over 5 MB is held
-        # back now, so the checkpoint names it in the first commit.
-        files, big = self.other_paths()
-        self.note_held(SR, [(x, "over 5 MB") for x in big])
-        # The second commit's only check is that hook. Without one that can
-        # refuse, nothing outside state/ is committed: a leak would be pushed
-        # before anything scanned it.
-        if files and not self.has_gate():
-            self.note_held(SR, [(x, "no pre-commit gate in this clone") for x in files])
-            files = []
-
-        # Everything under state/ goes in, the board's items/ included. The
-        # commit takes the index as it stands, so a path staged by hand rides
-        # it as staged; the second commit then takes the rest of that file.
-        if not git_ok("add", "state/"):
-            # Read as "nothing staged", a failed add (index.lock held) stopped
-            # this clone without a word.
-            self.set_verdict("state repo not committed (git add failed)")
-            return
-        committed = False
-        if not git_ok("diff", "--cached", "--quiet"):
-            marked = staged_markers()
-            if marked:
-                git_ok("reset", "-q", "--", *marked)
-                self.set_verdict(f"state repo not committed (conflict markers in {', '.join(marked[:3])})")
-                return
-            # Bounded like the salvage commit: signing calls out to gpg or
-            # ssh-agent, and a locked agent must not hang the Stop. A failed
-            # signature is not retried unsigned -- that is the commit the push
-            # guard refuses; the state stays staged for the next Stop and the
-            # verdict says why.
-            if self.commit(f"State: {self.work_repo} session {self.sid[:8]} ({self.today})") != 0:
-                self.set_verdict("state-repo commit failed")
-                return
-            committed = True
-
-        # Then every other changed or untracked path, staged by path and
-        # committed through the clone's own pre-commit hook, its secret scan.
-        # Refused, the paths are unstaged and named; the first commit stands.
-        if files:
-            self.stage(files, "add")
-            if not git_ok("diff", "--cached", "--quiet"):
-                if self.commit(f"State: {self.work_repo} session {self.sid[:8]} files ({self.today})") == 0:
-                    committed = True
-                else:
-                    self.stage(files, "reset", "-q")
-                    self.note_held(SR, [(x, "the second commit refused") for x in files])
-            self.drop_state_dirt()
-        if not cloud:
-            before = gitrun.exact("rev-parse", "HEAD").stdout
-            kept = merge_stranded()
-            committed = committed or gitrun.exact("rev-parse", "HEAD").stdout != before
-            if kept:
-                # stderr is DEVNULL under stop-sequence; the verdict and the
-                # checkpoint are what a person reads.
-                try:
-                    noted = all(k in read(self.ckpt) for k in kept)
-                except OSError:
-                    noted = False
-                if not noted:
-                    append(self.ckpt,
-                           f"\n**NOT MERGED** — main's own commits from a detached-HEAD spell would not\n"
-                           f"merge cleanly and are kept on {', '.join(f'`{k}`' for k in kept)}.\n"
-                           "Merge by hand in the state clone; the Stop retries every time.\n")
-                self.set_verdict(f"state repo: main's commits kept on {', '.join(kept)}")
-        if not committed:
-            return  # nothing changed
-
-        # Debounce the push, not the commit: every Stop still commits locally
-        # (cheap, never lost), but this clone pushes at most once per debounce
-        # window, however many sessions stop. A cloud session pushes on every
-        # Stop, never debounced, so its last commit is never left on a VM about
-        # to be reaped; a local one batches, because its commit is already safe in
-        # the clone and a later Stop carries it.
-        #
-        # The stamp lives in the clone's git dir, never in the tracked tree.
-        # Under state/ it was committed by the next Stop, shared with every
-        # other machine, and rewritten by any pull that brought in another
-        # machine's stamp -- or left as conflict markers,
-        # which read as "never pushed" and let the next Stop push at once. It
-        # records the attempt, not the success: a push that keeps failing is
-        # retried once per window, not on every Stop.
-        cloud = os.environ.get("CLAUDE_CODE_REMOTE") == "true"
-        # "$SR/.git" is the directory state_repo found, not a git query that
-        # can come back empty and put the stamp at the filesystem root.
-        sentinel = f"{SR}/.git/claude-last-state-push"
-        debounce_secs = 300
-        if not cloud and os.path.isfile(sentinel):
-            try:
-                last_push = sub(read(sentinel))
-            except OSError:
-                last_push = "0"
-            if not re.fullmatch(r"[0-9]+", last_push):
-                last_push = "0"
-            if int(time.time()) - int(last_push) < debounce_secs:
-                return  # committed locally; next push (debounced or archivable) carries it
-        try:
-            write(sentinel, f"{int(time.time())}\n")
-        except OSError:
-            pass
-
-        if push_state(SR, cloud):
-            if not cloud:
-                self.note_behind()
-            return
-        # In the cloud the optimistic verdict is now known to be wrong.
-        # Correcting it leaves the checkpoint one commit behind the state repo
-        # -- the next Stop carries both the correction and this commit.
-        # Locally the commit is the promise, and it held.
-        if cloud:
-            self.set_verdict("state-repo push failed")
+    scope = link_scope(link[1].strip("<>"), place, pr)
+    if scope is None:
+        return False
+    began = when.unstamp(last_stop)
+    log = place.git.out("reflog", "show", "-n", "200", "--date=unix", "--format=%H%x09%gd%x09%gs", "HEAD")
+    for sha, at, subject in re.findall(r"(?m)^(\w+)\t.*@\{(\d+)\}\t(.*)$", log):
+        if int(at) <= began:
+            break
+        # A merge, even one resolved by hand, brings base in rather than doing
+        # the work; a commit amended away or on another branch is not here.
+        if (subject.startswith("commit") and not subject.startswith("commit (merge)") and place.git.contains(sha)
+                and (not scope or place.git.out("diff-tree", "--no-commit-id", "--name-only", "-r", "--root",
+                                                sha, "--", scope))):
+            return True
+    return False
 
 
-# An untracked file at a path the clone's catch-up checks out makes git
-# refuse ("untracked working tree files would be overwritten"), and the
-# clone stayed behind on every later Stop. A live metrics file does this
-# routinely: a Stop commits its add or its deletion, the next turn writes it
-# again, and another machine's commit brings that path in.
-def set_aside_collisions(SR, target):
-    """Move each such file into the git dir; returns [(path, aside, only_if_absent)].
-    A killed run's leftover is the oldest copy: dropped where the disk has
-    one, else put back only where the path is still absent after the catch-up."""
-    root = f"{SR}/.git/claude-pull-aside"
-    moved = []
-    for d, _, names in os.walk(root):
-        for n in names:
-            src = os.path.join(d, n)
-            rel = os.path.relpath(src, root).split(os.sep, 1)[-1]
-            if os.path.lexists(f"{SR}/{rel}"):
-                try:
-                    os.remove(src)
-                except OSError:
-                    pass
-            else:
-                moved.append((rel, src, True))
-    incoming = gitrun.exact("diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", "HEAD", target)
-    others = gitrun.exact("ls-files", "-z", "--others", "--exclude-standard")
-    if incoming.returncode or others.returncode:
-        return moved
-    base = f"{root}/{os.getpid()}"
-    for f in sorted(set(incoming.stdout.split("\0")) & set(others.stdout.split("\0")) - {""}):
-        dst = f"{base}/{f}"
-        try:
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            os.replace(f"{SR}/{f}", dst)
-            moved.append((f, dst, False))
-        except OSError:
-            pass
-    return moved
+def pr_ref(url):
+    """A PR's URL as owner/repo#n, in lower case; "" for anything else."""
+    m = re.match(r"https://github\.com/([^/]+/[^/]+)/pull/([0-9]+)", url)
+    return f"{m[1]}#{m[2]}".lower() if m else ""
 
 
-def restore_aside(SR, moved):
-    """Put each file back: untracked again if the catch-up failed, or over the
-    incoming copy as a local change the next Stop commits. The incoming
-    bytes stay in history either way; a file that cannot go back stays
-    aside for the next run."""
-    for f, src, only_if_absent in moved:
-        try:
-            if only_if_absent and os.path.lexists(f"{SR}/{f}"):
-                os.remove(src)
-                continue
-            os.makedirs(os.path.dirname(f"{SR}/{f}"), exist_ok=True)
-            os.replace(src, f"{SR}/{f}")
-        except OSError:
-            pass
-    for d, _, _ in os.walk(f"{SR}/.git/claude-pull-aside", topdown=False):
-        try:
-            os.rmdir(d)  # empty ones only
-        except OSError:
-            pass
+def link_scope(link, place, pr):
+    """The path in this checkout a hand-off's link names, "" for the whole
+    branch, or None when it names no work here."""
+    mine = {pr_ref(u) for u in pr.split()} - {""}
+    if link == place.branch or mine & {link.lower(), pr_ref(link)}:
+        return ""
+    # A path: anything that is not a URL or an owner/repo#n.
+    if not re.match(r"[A-Za-z][A-Za-z0-9+.-]*:|[^/#]+/[^/#]+#[0-9]+$", link):
+        path = os.path.join(place.root, link)
+        rel = os.path.relpath(os.path.realpath(path), os.path.realpath(place.root))
+        return None if not inside(path, place.root) else "" if rel == "." else rel
+    m = re.match(r"https://github\.com/([^/]+/[^/]+)/(?:tree|blob)/([^?#]+)", link)
+    if not m or m[1].lower() != gitrun.slug(place.git.out("config", "--get", "remote.origin.url")).lower():
+        return None
+    ref = urllib.parse.unquote(m[2]).rstrip("/")
+    if ref == place.branch:
+        return ""
+    if ref.startswith(place.branch + "/"):
+        return ref.removeprefix(place.branch + "/")
+    return ref.partition("/")[2] or None  # another ref: only a path in it names work this branch can do
 
 
-def git_paths(*names):
-    """Where this clone keeps each git-dir file; "" for each when git cannot say."""
-    rc, out = git("rev-parse", *(x for n in names for x in ("--git-path", n)))
-    return out.split("\n")[:len(names)] if rc == 0 else [""] * len(names)
+def write_item(stop, place, pr):
+    """The session as one work item, by stop-item.py, before the state commit
+    so that this Stop commits it. --name=value, never two words: a prompt of
+    one dash-led word would be read as a flag."""
+    prompt = str(stop.session.get("last_prompt") or "").replace("\0", "").rstrip("\n")
+    said = bounded(["python3", f"{HOOK_DIR}/stop-item.py", f"--session={stop.sid}", f"--items={stop.dir}/items",
+                    f"--pr={pr}", f"--checkpoint={stop.checkpoint}", f"--work-root={place.root}",
+                    f"--repo={place.repo}", f"--prompt={prompt}", f"--model={stop.session.get('model') or ''}"],
+                   60, capture=True)[1]
+    stop.note(f"## Session item\n\n{said or 'failed: stop-item.py did not run'}")
 
 
-def stopped(names=None):
-    """The first of these the clone is in the middle of, or None; by default
-    each marker in gitrun.IN_PROGRESS."""
-    names = names or tuple(m for m, _ in gitrun.IN_PROGRESS)
-    return next((n for n, p in zip(names, git_paths(*names)) if p and os.path.exists(p)), None)
+# ------------------------------------------------------------ the state repo's commit
+def as_claude(verb, *args):
+    """git commit or commit-tree in the state clone under the hook's name,
+    signed exactly when the clone has a key, as no-unsigned-push.py asks: (rc,
+    stdout). Bounded, as a locked signing agent must not hang the Stop."""
+    sign = "-S" if git.ok("config", "user.signingkey") else "--no-gpg-sign"
+    return bounded(["git", "-c", f"user.name={os.environ.get('GIT_AUTHOR_NAME') or 'Claude'}",
+                    "-c", f"user.email={os.environ.get('GIT_AUTHOR_EMAIL') or 'noreply@anthropic.com'}",
+                    verb, sign, *args], 30, capture=True)
+
+
+def commit_state(stop):
+    """Commit the state clone (the current directory from here on); True when
+    it has something new to push."""
+    blocked = unconfigured_filter(stop)
+    if not blocked:
+        clear_killed_git()
+        blocked = clone_wedge()
+    if blocked:
+        stop.set_verdict(f"state repo not committed ({blocked})")
+        return False
+    held, files = sort_other_paths()
+    note_held(stop, held)  # before the first commit, which carries the checkpoint
+    try:
+        committed = commit_state_dir(stop)
+    except Refused as e:
+        stop.set_verdict(str(e))
+        return False
+    if files:
+        committed |= commit_other_paths(stop, files, heading=not held)
+        drop_state_dirt(stop)
+    return rejoin_stranded(stop) or committed
+
+
+def unconfigured_filter(stop):
+    """A fresh cloud clone lacks the clean filters .gitattributes names, and
+    `git add` through a missing one writes mangled content without a word."""
+    for f in sorted(set(re.findall(r"[ \t]filter=([A-Za-z0-9_.-]+)", read(".gitattributes")))):
+        if not git.ok("config", "--get", f"filter.{f}.clean"):
+            stop.note(f"**NOT COMMITTED** — git filter `{f}` is declared in .gitattributes\n"
+                      "but not configured in this clone, so committing would mangle content.\n"
+                      "Run the repo's filter setup, or commit by hand from a real machine.")
+            return f"git filter `{f}` unconfigured"
+    return ""
+
+
+def sort_other_paths():
+    """Every changed or untracked path outside state/, as (held back with the
+    reason, to commit). A nested repo is neither: git would add a gitlink."""
+    held, files = [], []
+    for f in sorted(set(git.names("ls-files", "--modified", "--deleted", "--others", "--exclude-standard",
+                                  "--", ".", ":(exclude)state/"))):
+        if not f.endswith("/"):
+            big = os.path.lexists(f) and os.lstat(f).st_size > HELD_BACK_BYTES
+            (held if big else files).append(f)
+    held = [(f, "over 5 MB") for f in held]
+    if files and not has_gate():
+        held, files = held + [(f, "no pre-commit gate in this clone") for f in files], []
+    return held, files
+
+
+def has_gate():
+    """True when this clone says its pre-commit hook refuses a leak, which
+    nothing in a hook's file shows, and the hook is there to run. Without
+    one, a leak outside state/ would be pushed before anything scanned it."""
+    return (git.out("config", "--bool", "stopContinuity.preCommitGate") == "true"
+            and os.access(git.out("rev-parse", "--git-path", "hooks/pre-commit"), os.X_OK))
+
+
+def note_held(stop, held, heading=True):
+    """Name each held-back path and the clone that holds it, for the next
+    session there."""
+    if held:
+        head = f"{HELD_HEADING}\n\nClone: `{socket.gethostname()}:{os.getcwd()}`\n\n" if heading else ""
+        write(stop.checkpoint, ("\n" if heading else "") + head + "".join(f"- `{f}` — {why}\n" for f, why in held), "a")
+
+
+def commit_state_dir(stop):
+    """Commit state/, the board's items included; False when nothing changed.
+    A failed signature is never retried unsigned: the state stays staged for
+    the next Stop."""
+    if not git.ok("add", "state/"):
+        raise Refused("state repo not committed (git add failed)")
+    if git.ok("diff", "--cached", "--quiet"):
+        return False
+    marked = staged_markers()
+    if marked:
+        git.ok("reset", "-q", "--", *marked)
+        raise Refused(f"state repo not committed (conflict markers in {', '.join(marked[:3])})")
+    if as_claude("commit", "-q", "-m", f"State: {stop.work.repo} session {stop.sid[:8]} ({stop.today})")[0]:
+        raise Refused("state-repo commit failed")
+    return True
+
+
+def commit_other_paths(stop, files, heading):
+    """Commit files through the clone's own pre-commit hook, its secret scan;
+    refused, they are unstaged and named, and the first commit stands."""
+    git.on_paths(files, "add")
+    if git.ok("diff", "--cached", "--quiet"):
+        return False
+    if as_claude("commit", "-q", "-m", f"State: {stop.work.repo} session {stop.sid[:8]} files ({stop.today})")[0] == 0:
+        return True
+    git.on_paths(files, "reset", "-q")
+    note_held(stop, [(f, "the second commit refused") for f in files], heading)
+    return False
+
+
+def drop_state_dirt(stop):
+    """In the cloud the verdict named the state repo's dirt before the second
+    commit took it. Were it the only reason, the home check never ran, so the
+    verdict is asked again."""
+    reasons = (stop.reasons or "").split(", ")
+    if "state repo dirty" in reasons and not state.dirty_paths(state.state_repo()).strip():
+        reasons.remove("state repo dirty")
+        stop.reasons = ", ".join(reasons) or None
+        stop.set_verdict()
+
+
+def rejoin_stranded(stop):
+    """merge_stranded() on a local clone, what it kept said where a person
+    reads it; True when HEAD moved."""
+    if is_cloud():
+        return False
+    before = git.commit_id("HEAD")
+    kept = merge_stranded()
+    if kept:
+        stop.note("**NOT MERGED** — main's own commits from a detached-HEAD spell would not\n"
+                  f"merge cleanly and are kept on {', '.join(f'`{k}`' for k in kept)}.\n"
+                  "Merge by hand in the state clone; the Stop retries every time.")
+        stop.set_verdict(f"state repo: main's commits kept on {', '.join(kept)}")
+    return git.commit_id("HEAD") != before
+
+
+def staged_markers():
+    """Staged paths whose added lines open or close a conflict. Not `diff
+    --check`, which also flags a markdown heading's underline of seven `=`."""
+    diff = git.run("-c", "core.quotePath=false", "diff", "--cached", "-U0", "--no-color", "--no-ext-diff",
+                   "--no-textconv").stdout
+    marked, path = set(), None
+    for ln in diff.split("\n"):
+        if ln.startswith("diff --git "):
+            path = None
+        elif ln.startswith("+++ b/"):
+            path = ln[6:].rstrip("\t")
+        elif path and re.match(r"\+(<{7}|>{7})( |\r?$)", ln):
+            marked.add(path)
+    return sorted(marked)
+
+
+# ------------------------------------------------------------ the clone's health
+RESCUE = "rescue/main-"
+STALE_LOCK_SECS = 600  # past every bounded git step here, and the Stop's own cap
+REBASING = ("rebase-merge", "rebase-apply")
+
+
+def git_path(name):
+    return git.out("rev-parse", "--git-path", name)
+
+
+def stopped(names):
+    """The first of these git-dir markers the clone holds: an operation stopped part-way."""
+    return next((n for n in names if os.path.exists(git_path(n))), None)
+
+
+def clear_killed_git():
+    """Clear what a killed git left in this clone, and put a local clone back
+    on main. Under the push lock only."""
+    lock, rebase, mark = git_path("index.lock"), git_path("rebase-merge"), git_path("claude-pull-running")
+    if os.path.exists(lock) and time.time() - os.path.getmtime(lock) > STALE_LOCK_SECS:
+        remove(lock)
+    # An older hook marked its own pull, so a rebase under the mark is that
+    # pull's, killed before its --abort; a person's carries none and is kept.
+    if not is_cloud() and os.path.exists(mark):
+        if stopped(REBASING):
+            git.ok("rebase", "--abort")
+        remove(mark)
+    # Killed before it began, a rebase holds only its autostash and --abort
+    # refuses; --quit keeps HEAD and the tree and saves the autostash.
+    if os.path.isdir(rebase) and not os.path.exists(f"{rebase}/head-name"):
+        git.ok("rebase", "--quit")
+    if not is_cloud():  # a cloud clone sits on the harness's branch
+        reattach()
 
 
 def reattach():
-    """Put a detached HEAD back on main, where a `rebase --quit` leaves it
-    off: its commits become main, and what only the old main held is parked
-    on a rescue/ branch first, for merge_stranded(). Never during a rebase."""
-    if git_ok("symbolic-ref", "-q", "HEAD") or stopped(("rebase-merge", "rebase-apply")):
+    """Put a detached HEAD back on main: its commits become main, and what
+    only the old main held is parked on a rescue/ branch for
+    merge_stranded(). Never during a rebase."""
+    if git.ok("symbolic-ref", "-q", "HEAD") or stopped(REBASING):
         return
-    rc, old = git("rev-parse", "-q", "--verify", "refs/heads/main^{commit}")
-    if rc == 0 and not git_ok("merge-base", "--is-ancestor", old.strip(), "HEAD"):
-        # Named by the commit, so a second run parks the same tip the same way.
-        if not git_ok("branch", "-f", f"{RESCUE}{old.strip()[:12]}", old.strip()):
-            return
+    old = git.commit_id("refs/heads/main")
+    # Named by the commit, so a second run parks the same tip the same way.
+    if old and not git.contains(old) and not git.ok("branch", "-f", f"{RESCUE}{old[:12]}", old):
+        return
     # -B with no start point keeps HEAD's commit and the working tree as they are.
-    if git_ok("checkout", "-q", "-B", "main") and not git_ok("rev-parse", "-q", "--verify", "@{u}"):
-        git_ok("branch", "-q", "--set-upstream-to=origin/main", "main")
-
-
-RESCUE = "rescue/main-"
-
-
-def merge_commit(tree, parents, msg):
-    """A commit of tree on parents, named and signed as the Stop's own state
-    commit is; its id, or "" when it could not be made. commit-tree reads no
-    commit.gpgsign, so the key is asked for by flag, and a failed signature
-    is never retried unsigned."""
-    sign = ["-S"] if Stop.sign_if_key(".") == "true" else []
-    rc, out = bounded(["git", "-c", f"user.name={os.environ.get('GIT_AUTHOR_NAME') or 'Claude'}",
-                       "-c", f"user.email={os.environ.get('GIT_AUTHOR_EMAIL') or 'noreply@anthropic.com'}",
-                       "commit-tree", *sign, tree, *(x for p in parents for x in ("-p", p)), "-m", msg],
-                      30, capture=True)
-    return out.strip() if rc == 0 else ""
+    if git.ok("checkout", "-q", "-B", "main") and not git.ok("rev-parse", "-q", "--verify", "@{u}"):
+        git.ok("branch", "-q", "--set-upstream-to=origin/main", "main")
 
 
 def merge_stranded():
     """Merge back what reattach() parked; the rescue branches that would not
-    merge, kept for a person. The merge commit is built off the tree and the
-    clone fast-forwarded to it, so no merge is ever left in progress: one
-    that conflicts, or that touches a file the Stop has not committed, is kept."""
+    merge, kept for a person. Built off the tree, so no merge is ever left in
+    progress, and --ff-only refuses before it touches a local change."""
     kept = []
-    for ref in git("for-each-ref", "--format=%(refname:short)", f"refs/heads/{RESCUE}*")[1].split():
-        if git_ok("merge-base", "--is-ancestor", ref, "HEAD"):
-            git_ok("branch", "-q", "-D", ref)
-            continue
-        head = git("rev-parse", "-q", "--verify", "HEAD^{commit}")[1].strip()
-        # 1 is a conflict; a git older than 2.38 cannot write the tree either.
-        rc, tree = bounded(["git", "merge-tree", "--write-tree", head, ref], 60, capture=True)
-        if not head or rc != 0 or not tree.split():
-            kept.append(ref)
-            continue
-        commit = merge_commit(tree.split()[0], (head, ref), "Merge main's commits stranded while HEAD was detached")
-        # --ff-only refuses before it touches a file a local change would lose.
-        with state.items_lock(".", left(10)) as held:
-            merged = bool(held and commit) and git_bounded(60, "merge", "-q", "--ff-only", commit) == 0
+    for ref in git.out("for-each-ref", "--format=%(refname:short)", f"refs/heads/{RESCUE}*").split():
+        merged = git.contains(ref)
+        if not merged:
+            head = git.commit_id("HEAD")
+            tree, conflicts = merge_tree(head, ref)
+            commit = commit_merge(tree, (head, ref), "Merge main's commits stranded while HEAD was detached") \
+                if tree and not conflicts else ""
+            with state.items_lock(".", left(10)) as held:
+                merged = bool(held and commit) and git.timed(60, "merge", "-q", "--ff-only", commit)
         if merged:
-            git_ok("branch", "-q", "-D", ref)
+            git.ok("branch", "-q", "-D", ref)
         else:
             kept.append(ref)
     return kept
 
 
-STALE_LOCK_SECS = 600  # past every bounded git step here, and the Stop's own cap
-PULL_MARK = "claude-pull-running"
-
-
-def clear_killed_git(cloud):
-    """Clear what a killed git left in this clone, and put a local clone back
-    on main. Under the push lock only: a pull mark is a running pull's while
-    the lock is held, and its rebase must not be backed out under it."""
-    lock, rebase, mark = git_paths("index.lock", "rebase-merge", PULL_MARK)
-    try:
-        # A SIGKILLed git leaves index.lock, and every later `add` fails.
-        if time.time() - os.path.getmtime(lock) > STALE_LOCK_SECS:
-            os.remove(lock)
-    except OSError:
-        pass
-    # The mark was written before the hook's old `pull --rebase` and taken off
-    # once its failure was handled: a rebase under it is that pull's, killed
-    # before its --abort. One a person stopped carries no mark and is never
-    # touched. The push no longer pulls, so only a clone the old hook left
-    # carries one.
-    if not cloud and mark and os.path.exists(mark):
-        if stopped(("rebase-merge", "rebase-apply")):
-            git_ok("rebase", "--abort")
-        rm_f(mark)
-    # Killed before it began, a rebase holds only its autostash and --abort
-    # refuses; --quit keeps HEAD and the tree and saves the autostash.
-    if os.path.isdir(rebase) and not os.path.exists(f"{rebase}/head-name"):
-        git_ok("rebase", "--quit")
-    # A cloud clone sits on the harness's branch and pushes HEAD:main.
-    if not cloud:
-        reattach()
-
-
-def clone_wedge(cloud):
-    """Why this clone must not take a commit or a pull now, or None."""
-    if gitrun.exact("ls-files", "-u").stdout.strip():
+def clone_wedge():
+    """Why this clone must not take a commit or a push now, or None."""
+    if git.out("ls-files", "-u"):
         return "unresolved conflict in the clone"
-    d = stopped()
-    if d:
-        return f"{d} in progress in the clone"
-    if not cloud:
-        # On another branch a local push lands on origin/<branch> with exit
-        # 0 while main never moves.
-        rc, ref = git("symbolic-ref", "-q", "--short", "HEAD")
-        if rc != 0:
-            return "HEAD detached in the clone"
-        if ref.strip() != "main":
-            return f"clone on {ref.strip()}, not main"
+    marker = stopped(m for m, _ in gitrun.IN_PROGRESS)
+    if marker:
+        return f"{marker} in progress in the clone"
+    if not is_cloud():
+        branch = git.out("symbolic-ref", "-q", "--short", "HEAD")
+        if branch != "main":
+            return f"clone on {branch}, not main" if branch else "HEAD detached in the clone"
     return None
 
 
-def staged_markers():
-    """Staged paths whose added lines open or close a conflict; `--check`
-    also flags a bare seven-`=` line, a setext underline in any markdown
-    file, so only `<<<<<<< ` and `>>>>>>> ` count."""
-    out = gitrun.exact("-c", "core.quotePath=false", "diff", "--cached", "-U0",
-                       "--no-color", "--no-ext-diff", "--no-textconv").stdout
-    marked, path = set(), None
-    for ln in out.splitlines():
-        if ln.startswith("diff --git "):
-            path = None
-        elif ln.startswith("+++ b/"):
-            path = ln[6:]
-        elif path and re.match(r"\+(<{7}|>{7})( |$)", ln):
-            marked.add(path)
-    return sorted(marked)
-
-
-# Append-only logs: where both sides added lines at the same place (two
-# machines appending to commits.jsonl), the merge keeps every line of both,
-# as git's own union driver does.
-UNION_SUFFIXES = (".jsonl",)
-# A pickup item is rewritten whole by its session's every Stop, and a /pickup
-# in another clone marks it taken: two clones can each commit it. Left as a
-# conflict, one such item stopped every push from the clone.
+# ------------------------------------------------------------ the merge, off the tree
+# Append-only logs: where both sides added lines, the merge keeps both's.
+UNION_SUFFIX = ".jsonl"
+# An old pickup file was rewritten whole by its session's every Stop, so two
+# clones can each have committed it.
 PICKUP_ITEM = re.compile(r"(^|/)state/[^/]+/pickup/[^/]+\.md$")
 PICKUP_RANK = {"open": 0, "taken": 1, "done": 2}
-# A session's live snapshot and nag state: disposable, deleted once the session
-# is done. Deleted in one clone and written in another, it stays deleted.
+# A session's live snapshot is disposable: deleted in one clone and written in
+# another, it stays deleted.
 LIVE_FILE = re.compile(r"^state/[^/]+/metrics/live/")
+
+
+class ScratchIndex:
+    """A throwaway index a merge is settled in, path by path. Any git failure
+    in it raises CalledProcessError."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.env = {**os.environ, "GIT_INDEX_FILE": f"{folder}/index"}
+
+    def git(self, *args, **kw):
+        return gitrun.run(*args, env=self.env, check=True, binary=True, **kw).stdout
+
+    def sides(self, stages):
+        """(base, ours, theirs) as bytes; an add/add has no base."""
+        return [self.git("cat-file", "blob", stages[s][1]) if s in stages else b"" for s in "123"]
+
+    def merge_file(self, sides, *flags):
+        """The three sides merged line by line, or None when they conflict."""
+        base, ours, theirs = (f"{self.folder}/{name}" for name in ("base", "ours", "theirs"))
+        for path, data in zip((base, ours, theirs), sides):
+            with open(path, "wb") as fh:
+                fh.write(data)
+        p = gitrun.run("merge-file", "-p", *flags, ours, base, theirs, binary=True)
+        return None if p.returncode else p.stdout
+
+    def put(self, path, data):
+        blob = self.git("hash-object", "-w", "--stdin", input=data).decode().strip()
+        self.git("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+
+    def drop(self, path):
+        self.git("update-index", "--force-remove", "--", path)
+
+    def tree(self):
+        return self.git("write-tree").decode().strip()
+
+
+def conflicts_in(listing):
+    """{path: {stage: (mode, blob)}} from a NUL-separated list of unmerged
+    entries, which ends at its first empty one."""
+    found = {}
+    for entry in itertools.takewhile(bool, listing):
+        meta, _, path = entry.partition("\t")
+        mode, blob, stage = meta.split()
+        found.setdefault(path, {})[stage] = (mode, blob)
+    return found
+
+
+def regular(stages):
+    return all(mode == "100644" for mode, _ in stages.values())
+
+
+def merge_tree(tip, head):
+    """(tree, conflicts) of merging head into tip, conflicts as
+    conflicts_in() gives them; ("", {}) when git cannot: one before 2.38."""
+    p = git.run("merge-tree", "--write-tree", "-z", tip, head, timeout=max(1, left(60)))
+    tree, *listing = p.stdout.split("\0")
+    conflicts = conflicts_in(listing) if p.returncode == 1 else {}
+    # A conflict with no path listed is not one to settle.
+    return (tree.strip(), conflicts) if p.returncode == 0 or conflicts else ("", {})
+
+
+def merge_paths(tip, head):
+    """merge_tree() with rename detection off: each path is merged with the
+    same path on the other side. (`merge-tree -X no-renames` is missing from
+    the git Apple ships.) The tree leaves out the paths still in conflict."""
+    bases = git.out("merge-base", "--all", tip, head).split()
+    if len(bases) != 1:
+        return "", {}
+    with tempfile.TemporaryDirectory() as folder, contextlib.suppress(subprocess.CalledProcessError):
+        index = ScratchIndex(folder)
+        index.git("read-tree", "-i", "-m", "--aggressive", bases[0], tip, head, timeout=max(1, left(60)))
+        listing = index.git("ls-files", "-u", "-z").decode("utf-8", "surrogateescape")
+        conflicts = {}
+        for path, stages in conflicts_in(listing.split("\0")).items():
+            index.drop(path)
+            merged = None
+            if {"2", "3"} <= stages.keys() and regular(stages):
+                union = git.out("check-attr", "merge", "--", path).endswith(": merge: union")
+                merged = index.merge_file(index.sides(stages), *(["--union"] if union else []))
+            if merged is None:
+                conflicts[path] = stages
+            else:
+                index.put(path, merged)
+        return index.tree(), conflicts
+    return "", {}
+
+
+def settle(tree, conflicts):
+    """tree with each conflicted path settled: a log as a union of its lines,
+    a pickup item as the side pickup_side() picks, a live file one side
+    deleted as deleted. "" when any conflict is none of these. A live file's
+    must come from merge_paths(), where a missing stage is a deletion."""
+    with tempfile.TemporaryDirectory() as folder, contextlib.suppress(subprocess.CalledProcessError):
+        index = ScratchIndex(folder)
+        index.git("read-tree", tree)
+        for path, stages in conflicts.items():
+            if not regular(stages):
+                return ""
+            if LIVE_FILE.search(path) and stages.keys() in ({"1", "2"}, {"1", "3"}):
+                index.drop(path)
+                continue
+            merged = None
+            if {"2", "3"} <= stages.keys():
+                if PICKUP_ITEM.search(path):
+                    merged = pickup_side(*index.sides(stages))
+                elif path.endswith(UNION_SUFFIX):
+                    merged = index.merge_file(index.sides(stages), "--union")
+            if merged is None:
+                return ""
+            index.put(path, merged)
+        return index.tree()
+    return ""
 
 
 def pickup_fields(data):
@@ -1687,11 +1083,10 @@ def pickup_fields(data):
 
 def pickup_side(base, origin, local):
     """The bytes that stand of origin's and local's, or None when either has
-    no `updated:`. The rule is the one a Stop applies in a single clone:
-    a status change stands over a write that only carried the old status, and
-    a new prompt since then reopens the item unless it was handed off. A
-    hand-off only the other side wrote moves under the header that stands.
-    base is the version both started from, b"" when there was none."""
+    no `updated:`. A status change stands over a write that only carried the
+    old status, and a new prompt since then reopens the item unless it was
+    handed off. A hand-off only the other side wrote moves under the header
+    that stands. base is b"" when there was none."""
     was, o, n = (pickup_fields(d) for d in (base, origin, local))
     if not (o.get("updated") and n.get("updated")):
         return None
@@ -1704,200 +1099,109 @@ def pickup_side(base, origin, local):
         else:  # both changed it, or there is no base
             keep = max(o, n, key=lambda f: PICKUP_RANK.get(f.get("status"), 0))
         handed_off = keep.get("status") == "taken" and keep["---"] != keep.get("prompt", "")
-        if (later is not keep and later.get("status") == "open"
-                and later.get("prompt") != keep.get("prompt") and not handed_off):
+        if later.get("status") == "open" and later.get("prompt") != keep.get("prompt") and not handed_off:
             keep = later
     kept, other, lost = (local, origin, o) if keep is n else (origin, local, n)
-    if (keep["---"] in (was["---"], keep.get("prompt", ""))
-            and lost["---"] not in (was["---"], lost.get("prompt", ""))):
+
+    def own_body(f):
+        return f["---"] not in (was["---"], f.get("prompt", ""))
+    if own_body(lost) and not own_body(keep):
         return kept.partition(b"\n---\n")[0] + b"\n---\n" + other.partition(b"\n---\n")[2]
     return kept
 
 
-def union_tree(tree, conflicts):
-    """tree, with each conflicted path settled, built in a temporary index:
-    an append-only log as a union of its lines, a pickup item as the side
-    pickup_side() picks, a live metrics file one side deleted as deleted.
-    "" when any conflict is none of these, or not a regular file. conflicts
-    maps a path to its stages, {"1"|"2"|"3": (mode, blob)}, as
-    `merge-tree -z` lists them; a live file's must come from a merge with
-    rename detection off, where a missing stage is a deletion."""
-    if not conflicts:
-        return ""
-    with tempfile.TemporaryDirectory() as d:
-        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
-        if gitrun.run("read-tree", tree, env=env).returncode:
-            return ""
-        for path, stages in conflicts.items():
-            if (LIVE_FILE.search(path) and stages.keys() in ({"1", "2"}, {"1", "3"})
-                    and all(mode == "100644" for mode, _ in stages.values())):
-                if gitrun.run("update-index", "--force-remove", "--", path, env=env).returncode:
-                    return ""
-                continue
-            pickup = bool(PICKUP_ITEM.search(path))
-            if ((not path.endswith(UNION_SUFFIXES) and not pickup) or not {"2", "3"} <= stages.keys()
-                    or any(mode != "100644" for mode, _ in stages.values())):
-                return ""
-            data = {}
-            for s in ("2", "1", "3"):  # ours, base, theirs; an add/add has no base
-                blob = gitrun.run("cat-file", "blob", stages[s][1], binary=True) if s in stages else None
-                if blob is not None and blob.returncode:
-                    return ""
-                data[s] = blob.stdout if blob else b""
-            if pickup:
-                # Stage 2 is origin's tip (onto() passes it first).
-                result = pickup_side(data["1"], data["2"], data["3"])
-                if result is None:
-                    return ""
-            else:
-                sides = []
-                for s in ("2", "1", "3"):
-                    sides.append(os.path.join(d, s))
-                    with open(sides[-1], "wb") as fh:
-                        fh.write(data[s])
-                merged = gitrun.run("merge-file", "-p", "--union", *sides, binary=True)
-                if merged.returncode:
-                    return ""
-                result = merged.stdout
-            oid = gitrun.run("hash-object", "-w", "--stdin", input=result, binary=True)
-            if oid.returncode or gitrun.run("update-index", "--add", "--cacheinfo",
-                                            f"100644,{oid.stdout.decode().strip()},{path}",
-                                            env=env).returncode:
-                return ""
-        out = gitrun.run("write-tree", env=env)
-    return out.stdout.strip() if out.returncode == 0 else ""
-
-
-def merge_tree(tip, head):
-    """(tree, conflicts) of merging head into tip off the tree, conflicts as
-    union_tree() takes them, {} when clean. ("", {}) when git cannot: one
-    older than 2.38."""
-    # gitrun, not bounded(): its output keeps the NULs that `-z` separates by.
-    p = gitrun.exact("merge-tree", "--write-tree", "-z", tip, head, timeout=max(1, left(60)))
-    if p.returncode not in (0, 1):  # 1 is a conflict
-        return "", {}
-    parts = p.stdout.split("\0")
-    conflicts = {}
-    for entry in parts[1:] if p.returncode else ():
-        if not entry:
-            break  # the end of the conflicted-file list; messages follow
-        meta, _, path = entry.partition("\t")
-        mode, blob, stage = (meta.split() + ["", "", ""])[:3]
-        conflicts.setdefault(path, {})[stage] = (mode, blob)
-    # A conflict with no path listed is not one to settle.
-    return ("", {}) if p.returncode and not conflicts else (parts[0].strip(), conflicts)
-
-
-def merge_paths(tip, head):
-    """merge_tree() with rename detection off: each path is merged with the
-    same path on the other side. `merge-tree -X no-renames` would do, but the
-    git Apple ships (2.39) has no -X there. ("", {}) when git cannot, or when
-    tip and head have more than one merge base. The tree leaves out the paths
-    in conflicts; union_tree() puts back each one it settles."""
-    bases = gitrun.out("merge-base", "--all", tip, head).split()
-    if len(bases) != 1:
-        return "", {}
-    with tempfile.TemporaryDirectory() as d:
-        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
-        if gitrun.run("read-tree", "-i", "-m", "--aggressive", bases[0], tip, head, env=env,
-                      timeout=max(1, left(60))).returncode:
-            return "", {}
-        unmerged = gitrun.exact("ls-files", "-u", "-z", env=env)
-        if unmerged.returncode:
-            return "", {}
-        conflicts = {}
-        for entry in filter(None, unmerged.stdout.split("\0")):
-            meta, _, path = entry.partition("\t")
-            mode, blob, stage = meta.split()
-            conflicts.setdefault(path, {})[stage] = (mode, blob)
-        for path, stages in list(conflicts.items()):
-            if gitrun.run("update-index", "--force-remove", "--", path, env=env).returncode:
-                return "", {}
-            if not {"2", "3"} <= stages.keys() or any(mode != "100644" for mode, _ in stages.values()):
-                continue
-            sides = []
-            for s in ("2", "1", "3"):  # ours, base, theirs; an add/add has no base
-                blob = gitrun.run("cat-file", "blob", stages[s][1], binary=True) if s in stages else None
-                if blob is not None and blob.returncode:
-                    return "", {}
-                sides.append(os.path.join(d, s))
-                with open(sides[-1], "wb") as fh:
-                    fh.write(blob.stdout if blob else b"")
-            # .gitattributes gives some records git's union driver.
-            union = gitrun.out("check-attr", "merge", "--", path).endswith(": merge: union")
-            merged = gitrun.run("merge-file", "-p", *(["--union"] if union else []), *sides, binary=True)
-            if merged.returncode:
-                continue  # a conflict inside the file
-            oid = gitrun.run("hash-object", "-w", "--stdin", input=merged.stdout, binary=True)
-            if oid.returncode or gitrun.run("update-index", "--add", "--cacheinfo",
-                                            f"100644,{oid.stdout.decode().strip()},{path}",
-                                            env=env).returncode:
-                return "", {}
-            del conflicts[path]
-        out = gitrun.run("write-tree", env=env)
-    return (out.stdout.strip(), conflicts) if out.returncode == 0 else ("", {})
+def commit_merge(tree, parents, msg):
+    """A commit of tree on parents; its id, or "" when it could not be made."""
+    rc, commit = as_claude("commit-tree", tree, *(x for p in parents for x in ("-p", p)), "-m", msg)
+    return commit if rc == 0 else ""
 
 
 def onto(tip):
-    """The commit to push as origin's main, given origin's tip: tip itself
-    when HEAD is already in it, HEAD when it holds tip, else a merge of the
-    two built off the tree -- `merge-tree` writes it, union_tree() settles
-    what it can -- with tip as first parent, so HEAD stays an
-    ancestor and the clone fast-forwards to it. "" when they conflict."""
-    rc, head = git("rev-parse", "-q", "--verify", "HEAD^{commit}")
-    head = head.strip()
-    if rc or not head:
+    """The commit to push as origin's main, given origin's tip: whichever of
+    tip and HEAD holds the other, else a merge of the two with tip as first
+    parent, so the clone fast-forwards to it. "" when they conflict."""
+    head = git.commit_id("HEAD")
+    if not head or not tip:
         return ""
-    if git_ok("merge-base", "--is-ancestor", head, tip):
+    if git.contains(head, tip):
         return tip
-    if git_ok("merge-base", "--is-ancestor", tip, head):
+    if git.contains(tip, head):
         return head
     tree, conflicts = merge_tree(tip, head)
-    if any(LIVE_FILE.search(p) for p in conflicts):
+    others = {p: s for p, s in conflicts.items() if not LIVE_FILE.search(p)}
+    if len(others) < len(conflicts):
         # Live files look alike, so git pairs a deleted one with another
         # session's new one as a rename. Merge again path by path, but only
-        # once every other conflict is one union_tree() settles: without
-        # renames, a record's real conflict could pass for a clean merge.
-        others = {p: s for p, s in conflicts.items() if not LIVE_FILE.search(p)}
-        if others and not union_tree(tree, others):
+        # once every other conflict is one settle() takes: without renames, a
+        # record's real conflict could pass for a clean merge.
+        if others and not settle(tree, others):
             return ""
         tree, conflicts = merge_paths(tip, head)
     if conflicts:
-        tree = union_tree(tree, conflicts)
-    if not tree:
-        return ""
-    return merge_commit(tree, (tip, head), f"State: merge {socket.gethostname()} onto main")
+        tree = settle(tree, conflicts)
+    return commit_merge(tree, (tip, head), f"State: merge {socket.gethostname()} onto main") if tree else ""
+
+
+# ------------------------------------------------------------ the push
+def set_aside_collisions(SR, target):
+    """Move each untracked file target would check out over into the git dir,
+    since git refuses to overwrite one (a live metrics file is often in the
+    way); [(path, aside, only_if_absent)]. A killed run's leftover is the
+    oldest copy: dropped where the disk has one, else put back only where the
+    path is still absent after the catch-up."""
+    root, moved = f"{SR}/.git/claude-pull-aside", []
+    for d, _, names in os.walk(root):
+        for src in (os.path.join(d, n) for n in names):
+            rel = os.path.relpath(src, root).partition(os.sep)[2]
+            if os.path.lexists(f"{SR}/{rel}"):
+                remove(src)
+            else:
+                moved.append((rel, src, True))
+    incoming = git.names("diff", "--name-only", "--no-renames", "--diff-filter=A", "HEAD", target)
+    for f in sorted({*incoming} & {*git.names("ls-files", "--others", "--exclude-standard")}):
+        aside = f"{root}/{os.getpid()}/{f}"
+        if move(f"{SR}/{f}", aside):
+            moved.append((f, aside, False))
+    return moved
+
+
+def move(src, dst):
+    try:
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        os.replace(src, dst)
+    except OSError:
+        return False
+    return True
+
+
+def restore_aside(SR, moved):
+    """Put each file back, over the incoming copy as a local change the next
+    Stop commits. One that cannot go back stays aside for the next run."""
+    for f, aside, only_if_absent in moved:
+        if only_if_absent and os.path.lexists(f"{SR}/{f}"):
+            remove(aside)
+        else:
+            move(aside, f"{SR}/{f}")
+    for d, _, _ in os.walk(f"{SR}/.git/claude-pull-aside", topdown=False):
+        with contextlib.suppress(OSError):
+            os.rmdir(d)  # empty ones only
 
 
 def catch_up(SR, new, cloud):
-    """Bring the clone to new, the commit just pushed, which holds HEAD: a
-    fast-forward that rewrites only what new changed, with an untracked file
-    in its way set aside and put back over it. True when the clone is there.
-    One a local change still blocks leaves the clone behind, its commits safe
-    on origin; the next push merges from where it stands. None, not False,
-    when a work item was being written past the wait for it."""
+    """Fast-forward the clone to new, the commit just pushed. Why it stays
+    behind, its commits safe on origin, or "" when it is there."""
     with state.items_lock(SR, left(10)) as held:
         if not held:
-            return None
+            return "a work item was being written"
         aside = set_aside_collisions(SR, new)
         try:
-            if cloud:
-                # Park the clone on main so the harness's own stop check sees
-                # nothing unpushed.
-                return git_ok("checkout", "-q", "-B", "main", new)
-            return git_bounded(60, "merge", "-q", "--ff-only", new) == 0
+            # A cloud clone is parked on main, so the harness's own stop check
+            # sees nothing unpushed.
+            there = git.ok("checkout", "-q", "-B", "main", new) if cloud \
+                else git.timed(60, "merge", "-q", "--ff-only", new)
         finally:
             restore_aside(SR, aside)
-
-
-def push_backoff():
-    """The pause between push attempts, in seconds; STOP_PUSH_BACKOFF_SECS
-    exists for the test suites, which fail pushes on purpose and need not
-    wait them out."""
-    try:
-        return float(os.environ.get("STOP_PUSH_BACKOFF_SECS") or 3)
-    except ValueError:
-        return 3
+    return "" if there else "a local change in the way"
 
 
 def push_state(SR, cloud):
@@ -1905,103 +1209,172 @@ def push_state(SR, cloud):
     up to what was pushed; True once pushed. Run under the push lock with cwd
     at SR. bin/state-push calls it too.
 
-    No pull, rebase or stash: the commit pushed is built on origin's tip off
-    the tree (onto()), as bin/scoping-lock builds its own, so nothing touches
-    the clone's tree, index or stash list before the push lands, and after
-    it only a fast-forward does. Other sessions write in that tree; an
-    autostash a failed pull left behind was their work orphaned, and an
-    untracked file in a pull's way stopped every push."""
-    # A killed catch-up's leftover comes back on every push, not only where
-    # a catch-up follows: with HEAD as the target this only sweeps.
+    No pull, rebase or stash: other sessions write in that tree, so the
+    commit is built on origin's tip off the tree (onto()), and only a
+    fast-forward touches the clone, after the push lands."""
+    # A killed catch-up's leftover comes back on every push, not only where a
+    # catch-up follows: with HEAD as the target this only sweeps.
     restore_aside(SR, set_aside_collisions(SR, "HEAD"))
     for attempt in (1, 2):
-        # state-push reaches here without the commit step's clearing or its
-        # check: a local clone still mid-rebase or off main is never pushed.
+        # state-push comes straight here: a local clone is cleared and checked
+        # as it is before a commit.
         if not cloud:
-            clear_killed_git(cloud)
-            why = clone_wedge(cloud)
+            clear_killed_git()
+            why = clone_wedge()
             if why:
-                print(f"state repo: not pushed ({why})", file=sys.stderr)
-                state.note_push(SR, why)
-                return False
-            # The cron job finds a detached clone before any Stop does: the
-            # push carries the merge, and what would not merge is said.
+                break
             for ref in merge_stranded():
                 print(f"state repo: main's commits kept on {ref}", file=sys.stderr)
-        # A cloud clone is checked out on the harness's claude/* branch;
-        # ordinary state never goes by PR, so the destination is main. main
-        # is fetched by name: a single-branch clone's refspec never maps it.
+        # main by name: a cloud clone is on the harness's branch, and a
+        # single-branch clone's refspec never maps it.
         why = "fetch of origin's main failed"
-        if git_bounded(60, "fetch", "-q", "origin", "main") == 0:
-            rc, tip = git("rev-parse", "-q", "--verify", "FETCH_HEAD^{commit}")
-            new = onto(tip.strip()) if rc == 0 and tip.strip() else ""
+        if git.timed(60, "fetch", "-q", "origin", "main"):
+            tip = git.commit_id("FETCH_HEAD")
+            new = onto(tip)
             why = ("push refused" if new else
-                   "no commit to push: a conflict beyond two appends to a log or two writes of a pickup item or a deleted live metrics file, a failed signature, or git before 2.38")
-            # A conflict, or a push lost to a moved tip, is tried once more
-            # on a fresh fetch.
-            if new and (new == tip.strip() or git_bounded(120, "push", "-q", "origin", f"{new}:refs/heads/main") == 0):
-                git_ok("update-ref", "refs/remotes/origin/main", new)
+                   "no commit to push: a conflict beyond two appends to a log or two writes of a pickup item "
+                   "or a deleted live metrics file, a failed signature, or git before 2.38")
+            if new and (new == tip or git.timed(120, "push", "-q", "origin", f"{new}:refs/heads/main")):
+                git.ok("update-ref", "refs/remotes/origin/main", new)
                 state.note_push(SR)
-                if cloud or git("rev-parse", "HEAD")[1].strip() != new:
-                    caught = catch_up(SR, new, cloud)
-                    if not caught:
-                        why = "a work item was being written" if caught is None else "a local change in the way"
-                        print(f"state repo: pushed; the clone stays behind origin ({why})", file=sys.stderr)
+                behind = catch_up(SR, new, cloud) if cloud or git.commit_id("HEAD") != new else ""
+                if behind:
+                    print(f"state repo: pushed; the clone stays behind origin ({behind})", file=sys.stderr)
                 return True
-        time.sleep(max(0, left(attempt * push_backoff())))
-    # bin/state-push's caller reads this; the Stop's own stderr goes nowhere,
-    # so the failure is counted too, and needs-a-hand lists a run of them.
+        # Once more, on a fresh fetch: the tip may have moved.
+        time.sleep(max(0, left(attempt * env_number("STOP_PUSH_BACKOFF_SECS", 3))))
+    # The Stop's own stderr goes nowhere, so the failure is counted too, and
+    # needs-a-hand lists a run of them.
     print(f"state repo: not pushed ({why})", file=sys.stderr)
     state.note_push(SR, why)
     return False
 
 
-def _bye(signum, frame):
-    # The child first, then the lock (main's finally): see _child.
-    if _child is not None:
-        try:
-            stop_group(_child, grace=2, collect=False)
-        except Exception:
-            pass
-    raise SystemExit(0)
+PUSH_WINDOW_SECS = 300
+
+
+def push_due(SR):
+    """True when this clone has not tried to push within the window, or in
+    the cloud, where the VM may be reaped. Stamps the attempt, not the
+    success, in the git dir: a tracked stamp would be rewritten by other
+    machines' commits."""
+    stamp = f"{SR}/.git/claude-last-state-push"
+    last = read(stamp).strip()
+    if not is_cloud() and last.isdigit() and time.time() - int(last) < PUSH_WINDOW_SECS:
+        return False
+    write(stamp, f"{int(time.time())}\n")
+    return True
+
+
+def note_behind(stop):
+    """Say so when the push landed but a local change kept the clone from
+    catching up: until a person clears it, the tree never gets other
+    machines' state."""
+    if git.out("rev-list", "--count", "HEAD..refs/remotes/origin/main") in ("", "0"):
+        return
+    incoming = git.names("diff", "--name-only", "HEAD", "refs/remotes/origin/main")
+    blocking = sorted({*incoming} & {*git.names("diff", "--name-only", "HEAD")})
+    if not blocking:  # a work item being written, or out of time
+        stop.set_verdict("state repo: clone behind origin; the next push catches it up")
+        return
+    stop.note("**BEHIND ORIGIN** — the push landed, but this clone could not fast-forward to it:\n"
+              f"origin also changed {', '.join(f'`{f}`' for f in blocking)},"
+              " which this clone holds uncommitted.\nCommit or drop that change in the state clone;"
+              " the next Stop catches up.")
+    stop.set_verdict(f"state repo: clone behind origin, a local change in the way ({', '.join(blocking[:3])})")
+
+
+# ------------------------------------------------------------ the run
+def record(stop, cwd):
+    """The metrics and the checkpoint; False when there is nothing to record
+    or nowhere to record it."""
+    metrics = read_metrics(stop, cwd)
+    if not metrics:
+        return False
+    stop.session = metrics["session"]
+    live = f"{stop.dir}/metrics/live"
+    try:
+        os.makedirs(live, exist_ok=True)
+        os.makedirs(os.path.dirname(stop.checkpoint), exist_ok=True)
+        write_metrics(stop, metrics, cwd)
+    except OSError:
+        return False
+    lock = f"{live}/{stop.sid}.lock"
+    drop_live_snapshot(stop, lock)
+    subprocess.run([sys.executable, f"{HOOK_DIR}/metrics-rollup.py"], stderr=subprocess.DEVNULL)
+    text = checkpoint_text(stop, metrics.get("decisions"))
+    state.state_lock(lock)  # a reader must not land inside the truncate
+    write(stop.checkpoint, text)
+    state.state_unlock()
+    return True
+
+
+def settle_work(stop):
+    """The salvage, the verdict on the tree it leaves, and the session's item."""
+    salvage(stop)
+    stop.set_verdict()
+    place = last_worked(stop)
+    last_path = temp_file("stop-last", stop.sid)  # what this session's last Stop left: its time and PR
+    try:
+        last = dict(json.loads(read(last_path)))
+    except (TypeError, ValueError):
+        last = {}
+    known = str(last.get("pr") or "none")
+    pr = find_pr(stop, place, "" if known == "none" else known)
+    note_hand_off(stop, place, pr, str(last.get("at") or ""))
+    # The time now, not the Stop's: a hand-off written above stood at this Stop.
+    write(last_path, json.dumps({"at": when.stamp(), "pr": pr}))
+    write_item(stop, place, pr)
 
 
 def main():
     if shutil.which("jq") is None:
         return
-    try:
-        ev = parse(sys.stdin.buffer.read().decode("utf-8", "surrogateescape"))
-    except ValueError:
-        ev = None
-
-    def field(k):
-        return sub(raw(alt(get(ev, k), "")))
-    tp, sid, cwd = field("transcript_path"), field("session_id"), field("cwd")
-    if not (tp and os.path.isfile(tp)) or not sid:
+    event = hookio.read()
+    tp, sid, cwd = (str(event.get(k) or "") for k in ("transcript_path", "session_id", "cwd"))
+    if not sid or not os.path.isfile(tp):
         return
     # stop-sequence kills this hook at its cap; the git steps end first, with
     # time left to put set-aside files back and come off the lock.
-    try:
-        set_deadline(int(os.environ.get("STOP_CONTINUITY_SECS") or 290) - DEADLINE_MARGIN)
-    except ValueError:
-        set_deadline(290 - DEADLINE_MARGIN)
-    if not cwd:
-        cwd = os.environ.get("PWD", "")
-        try:
-            if not cwd or not os.path.samefile(cwd, "."):
-                cwd = os.getcwd()
-        except OSError:
-            cwd = os.getcwd()
-    Stop(sid, tp, cwd).run()
+    set_deadline(env_number("STOP_CONTINUITY_SECS", 290) - DEADLINE_MARGIN)
+    cwd = cwd or os.getcwd()
+    stop = Stop(sid, tp, cwd)
+    # One pusher at a time in the state clone; the exit below releases it.
+    if not record(stop, cwd) or not state.push_lock_take(left(state.PUSH_LOCK_SECS)):
+        return
+    settle_work(stop)
+    SR = state.state_repo()
+    if SR is None:
+        return
+    os.chdir(SR)
+    if commit_state(stop) and push_due(SR):
+        if not push_state(SR, is_cloud()):
+            if is_cloud():  # locally the commit is the promise, and it held
+                stop.set_verdict("state-repo push failed")
+        elif not is_cloud():
+            note_behind(stop)
+
+
+def _bye(signum, frame):
+    # The child first, then the lock (the exit below): see _child.
+    if _child is not None:
+        with contextlib.suppress(Exception):
+            stop_group(_child, grace=2, collect=False)
+    raise SystemExit(0)
 
 
 if __name__ == "__main__":
-    # One exit path, so a later step extends it rather than retyping it: any
-    # lock still held comes off however the hook ends, and every ending is 0.
+    # One exit path: any lock still held comes off however the hook ends, and
+    # every ending is 0.
     signal.signal(signal.SIGTERM, _bye)
     signal.signal(signal.SIGINT, _bye)
     try:
+        import ghwho
+        ghwho.route()  # gh acts as the agent App, not the user
+        import atomic
         import gitrun
+        import hookio
+        import jsonl
         import state
         import when
         from redaction import Unavailable, redact
@@ -2010,15 +1383,11 @@ if __name__ == "__main__":
     except SystemExit:
         pass
     except BaseException as e:
-        try:
+        with contextlib.suppress(BaseException):
             import lib_state  # beside this file
             lib_state.trace_failure("stop-continuity", "Stop", e)
-        except BaseException:
-            pass
     finally:
-        try:
+        with contextlib.suppress(Exception):
             state.state_unlock()
             state.push_lock_release()
-        except Exception:
-            pass
     sys.exit(0)

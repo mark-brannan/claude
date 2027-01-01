@@ -524,6 +524,38 @@ class TypingTest(FixtureTest):
         self.assertEqual(self.fx.q("select count(*) from typing"), [(0,)])
 
 
+class SdkSessionsTest(FixtureTest):
+    def transcript(self, name, entry, prompt, day="2026-10-05"):
+        rows = [{"type": "queue-operation", "timestamp": f"{day}T01:00:00Z"},
+                {"type": "user", "entrypoint": entry, "cwd": "/w", "timestamp": f"{day}T01:00:01Z",
+                 "message": {"role": "user", "content": prompt}}]
+        p = self.fx.projects / "-fixture-cwd" / f"{name}.jsonl"
+        p.write_text("".join(json.dumps(r) + "\n" for r in rows))
+        return p
+
+    def test_only_sdk_sessions_count_grouped_by_what_started_them(self):
+        self.transcript("a", "sdk-cli", "Grade answer 1.\nmore")
+        self.transcript("b", "sdk-cli", "Grade answer 22.\nother")
+        self.transcript("c", "sdk-cli", "<command-message>x</command-message> <command-name>/x</command-name>")
+        self.transcript("d", "sdk-py", "<system-reminder>\nnoise\n</system-reminder>\nReview this change")
+        self.transcript("e", "claude-desktop", "typed by a person")
+        sub = self.fx.projects / "-fixture-cwd" / "a" / "subagents"
+        sub.mkdir(parents=True)
+        self.transcript("a/subagents/agent-1", "sdk-cli", "a sub-agent's prompt")
+        self.build("--quiet")
+        self.assertEqual(self.fx.q("select * from sdk_starts order by entrypoint, started_by"), [
+            ("2026-10-05", "sdk-cli", "/x", 1), ("2026-10-05", "sdk-cli", "Grade answer N.", 2),
+            ("2026-10-05", "sdk-py", "Review this change", 1)])
+
+    def test_a_session_outlives_its_transcript_and_is_never_counted_twice(self):
+        p = self.transcript("a", "sdk-cli", "Reply with: ok")
+        self.build("--quiet")
+        self.build("--quiet")
+        p.unlink()
+        self.build("--quiet")
+        self.assertEqual(self.fx.q("select session_id, started_by from sdk_sessions"), [("a", "Reply with: ok")])
+
+
 class TypingCacheTest(FixtureTest):
     """The cache is keyed by transcript path: two files can carry one session id."""
 
@@ -814,6 +846,82 @@ class DecisionFlowTest(FixtureTest):
                          [("2026-10-03T12:00:00Z", "one"), ("2026-10-04T09:00:00Z", "one")])
 
 
+class FixerTest(unittest.TestCase):
+    """load_fixer over a database of its own, the GraphQL read replaced."""
+    def setUp(self):
+        self.cx = sqlite3.connect(":memory:")
+        self.cx.executescript(mdb.SCHEMA)
+        self.fa, self.asked, self.pages = mdb.fixer_audit(), [], {}
+        self.fa.gh_graphql = self.fetch
+        real = mdb.fixer_audit
+        mdb.fixer_audit = lambda: self.fa
+        self.addCleanup(setattr, mdb, "fixer_audit", real)
+        self.addCleanup(self.cx.close)
+
+    def fetch(self, repo, after, first):
+        self.asked.append((repo, first))
+        if repo not in self.pages:
+            raise RuntimeError("HTTP 502")
+        return {"data": {"rateLimit": {"cost": 3}, "repository": {"pullRequests": {
+            "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": self.pages[repo]}}}}
+
+    def repo(self, name, touched, *prs, archived=0):
+        self.cx.execute("insert or replace into gh_repos values (?, '', ?, 0)", (name, archived))
+        self.cx.execute("insert or replace into gh_touched values (?, ?)", (name, touched))
+        self.pages[name] = list(prs)
+
+    def pr(self, n, updated, *said, resolved=True):
+        sign = "\n\n🤖 claude-fixer · claude-haiku-5-5 · low · run 9"
+        return {"number": n, "updatedAt": updated, "commits": {"nodes": []}, "reviewThreads": {"nodes": [
+            {"isResolved": resolved, "comments": {"nodes": [
+                {"url": "f", "body": "[nit] x", "createdAt": updated, "author": None},
+                {"url": f"{n}-{i}", "body": f"🤖 {s}{sign}", "createdAt": updated,
+                 "author": {"login": "github-actions", "__typename": "Bot"}}]}} for i, s in enumerate(said)]}}
+
+    def rows(self):
+        return self.cx.execute("select repo, pr, outcome from fixer_threads order by repo, pr, url").fetchall()
+
+    def test_a_changed_pull_request_is_read_again_and_its_rows_replaced(self):
+        self.repo("a/one", "2026-12-02T00:00:00Z", self.pr(2, "2026-12-02T00:00:00Z", "Left for the author: x.", "Deferred: y"),
+                  self.pr(1, "2026-12-01T00:00:00Z", "Fixed in abc (agent edit)."), self.pr(0, "2026-10-01T00:00:00Z", "Left for the author: old."))
+        self.assertEqual(mdb.load_fixer(self.cx), (3, [], []))
+        self.assertEqual(self.rows(), [("a/one", 1, "fixed"), ("a/one", 2, "failed"), ("a/one", 2, "deferred")])
+        self.assertEqual(mdb.load_fixer(self.cx), (0, [], []))  # nothing changed since: not asked
+        self.repo("a/one", "2026-12-03T00:00:00Z", self.pr(2, "2026-12-03T00:00:00Z", "Fixed in def (agent edit)."), self.pr(1, "2026-12-01T00:00:00Z"))
+        mdb.load_fixer(self.cx)
+        self.assertEqual(self.rows(), [("a/one", 1, "fixed"), ("a/one", 2, "fixed")])
+        self.assertEqual(self.asked, [("a/one", 50), ("a/one", 5)])
+
+    def test_a_deferral_whose_thread_stayed_open_is_a_failure_until_it_is_resolved(self):
+        self.repo("a/one", "2026-12-02T00:00:00Z", self.pr(2, "2026-12-02T00:00:00Z", "Deferred: y", resolved=False))
+        mdb.load_fixer(self.cx)
+        self.assertEqual(self.rows(), [("a/one", 2, "failed")])
+        self.repo("a/one", "2026-12-03T00:00:00Z", self.pr(2, "2026-12-03T00:00:00Z", "Deferred: y"))
+        mdb.load_fixer(self.cx)
+        self.assertEqual(self.rows(), [("a/one", 2, "deferred")])
+
+    def test_a_failed_read_keeps_its_rows_and_is_named(self):
+        self.repo("a/one", "2026-12-02T00:00:00Z", self.pr(2, "2026-12-02T00:00:00Z", "Left for the author: x."))
+        mdb.load_fixer(self.cx)
+        self.repo("a/one", "2026-12-04T00:00:00Z")
+        del self.pages["a/one"]
+        self.assertEqual(mdb.load_fixer(self.cx)[1], ["a/one"])
+        self.assertEqual(self.rows(), [("a/one", 2, "failed")])
+        self.assertEqual(self.cx.execute("select value from meta where key='fixer_unread'").fetchone(), ("a/one",))
+        self.assertEqual(self.cx.execute("select through from fixer_read").fetchone(), ("2026-12-02T00:00:00Z",))
+
+    def test_out_of_time_leaves_the_rest_for_the_next_run(self):
+        for name in ("a/one", "a/two"):
+            self.repo(name, "2026-12-02T00:00:00Z", self.pr(2, "2026-12-02T00:00:00Z", "Left for the author: x."))
+        self.assertEqual(mdb.load_fixer(self.cx, seconds=-1), (0, ["a/one", "a/two"], []))
+        self.assertEqual(mdb.load_fixer(self.cx)[1], [])
+
+    def test_an_archived_repo_is_not_read(self):
+        self.repo("a/old", "2026-12-02T00:00:00Z", archived=1)
+        mdb.load_fixer(self.cx)
+        self.assertEqual(self.asked, [])
+
+
 class GithubTest(FixtureTest):
     def test_github_flag_loads_repos_issues_and_prs(self):
         r = self.build("--github")
@@ -985,7 +1093,7 @@ class StateRepoTest(unittest.TestCase):
             old = os.environ.get("CLAUDE_STATE_REPO")
             os.environ["CLAUDE_STATE_REPO"] = d
             try:
-                self.assertEqual(mdb.state_dir(), os.path.join(d, "state", "global"))
+                self.assertEqual(mdb.state.state_dir_or_none(), os.path.join(d, "state", "global"))
             finally:
                 if old is None:
                     del os.environ["CLAUDE_STATE_REPO"]

@@ -6,6 +6,8 @@ neither ~ nor ${HOME} in env or pluginConfigs values. A cloud session's setup
 and a CI job's seeded home run this on their copy:
 
 - env.PROSE_BUDGET becomes $HOME/.claude/bin/prose-budget.
+- env's GH_CONFIG_DIR and GIT_CONFIG_* go: they hide the user's gh login from
+  agents, and these machines have no agent App to use instead.
 - languette's redacted_terms_file and blocked_terms_file become the state
   repo's lists where the state repo is here. languette expands a leading ~ in
   these two itself, but a state repo need not sit at ~/<its name>,
@@ -35,6 +37,8 @@ def localise(settings, home, state_repo):
     """settings with this machine's paths, and a line saying what changed."""
     if "PROSE_BUDGET" in settings.get("env", {}):
         settings["env"]["PROSE_BUDGET"] = f"{home}/.claude/bin/prose-budget"
+    for k in [k for k in settings.get("env", {}) if k == "GH_CONFIG_DIR" or k.startswith("GIT_CONFIG_")]:
+        del settings["env"][k]
     options = settings.get("pluginConfigs", {}).get("languette@languette", {}).get("options", {})
     keys = [k for k in TERMS if k in options]
     if not keys:

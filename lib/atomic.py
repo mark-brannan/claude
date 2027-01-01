@@ -9,12 +9,13 @@ sibling behind and raises its OSError to the caller.
 import os
 
 
-def write(path, text):
-    """Write text to path atomically; the directory must exist."""
+def write(path, text, errors="strict"):
+    """Write text to path atomically; the directory must exist. errors is
+    open()'s error handler, for text UTF-8 cannot encode (a lone surrogate)."""
     path = os.fspath(path)
     tmp = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.tmp.{os.getpid()}")
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        with open(tmp, "w", encoding="utf-8", errors=errors) as fh:
             fh.write(text)
         os.replace(tmp, path)
     finally:

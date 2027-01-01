@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # project-dashboard -- one Markdown page a person reads and steers a project
 # from: a priced queue (bin/priced-queue) and a record of the statements it
-# leaves (bin/statement-record). Written whole each time, so it opens from
+# leaves (statement-record, of config.json `lean_tools`). Written whole each time, so it opens from
 # GitHub on a phone with nothing running, and weeks away leave one page, not a
 # backlog.
 #
@@ -22,7 +22,7 @@
 #   - what happened since the last look: runs, statements new or changed, checks,
 #     texts screened, entries added, rankings and refusals; counts, and the
 #     newest few of each
-#   - what is in red: high-risk statements, texts bin/prose-check put in red,
+#   - what is in red: high-risk statements, texts prose-check put in red,
 #     refusals; what could not be read is named apart, above
 #   - the statements not read as they stand, riskiest first, each with a link
 #     that opens a new reading naming it at its fingerprint
@@ -42,8 +42,6 @@
 # state repo, or the page could not be written; 2 usage. Python stdlib only.
 import argparse
 import hashlib
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
@@ -59,6 +57,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 import atomic  # noqa: E402
 import config  # noqa: E402
 import jsonl  # noqa: E402
+import libpath  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
 
@@ -68,15 +67,12 @@ FEW, MANY = 5, 10  # newest of a kind since the last look; rows of a long list
 NL = "\n"
 
 
-def tool(name):
-    """A sibling tool of bin/ as a module, so its own reading of its files is the one used here."""
-    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, str(HERE / name)))
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
-pq, pc = tool("priced-queue"), tool("prose-check")
+# The tools as modules, so their own reading of their files is the one used here.
+pq = libpath.load(HERE / "priced-queue")
+try:
+    pc = libpath.load(os.path.join(config.lean_tools(), "bin", "prose-check"))
+except (OSError, ImportError, config.ConfigError) as e:
+    sys.exit(f"{NAME}: the Lean tools (config.json lean_tools) cannot be read: {e}")
 
 
 # ---------------------------------------------------------------- what is read
@@ -122,13 +118,14 @@ def added(root, folders, since):
     return {k: when.stamp(when.epoch(t)) for k, t in out.items() if t and later(t, since)}
 
 
-def read_record(root, cfg):
+def read_record(root, cfg, name):
     """(the record statement-record kept, its versions rows, why there is none)."""
     d = Path(root) / cfg["dir"]
     try:
         record = json.loads((d / "record.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        return None, [], f"no record kept yet ({type(e).__name__}); run `statement-record update`"
+        tool = config.get("lean_tools.dir") + "/bin/statement-record"  # in full: that folder is not on PATH
+        return None, [], f"no record kept yet ({type(e).__name__}); run `{tool} update {name}`"
     v = d / "versions.jsonl"
     return record, [r for r in jsonl.read(v) if isinstance(r, dict) and {"id", "fp", "ts"} <= r.keys()] if v.exists() else [], ""
 
@@ -149,7 +146,7 @@ def facts(name, now=None):
     except (pq.Unranked, config.ConfigError, OSError, ValueError, KeyError) as e:
         out["queue"], out["runs"] = None, []
         out["missing"].append(f"the queue: {e}")
-    out["record"], out["versions"], why = read_record(root, rcfg)
+    out["record"], out["versions"], why = read_record(root, rcfg, cfg["record"])
     if why:
         out["missing"].append(f"the record: {why}")
     out["missing"] += [f"the record's package {p['package']}, so its statements are as an earlier update read them: {p['why']}"

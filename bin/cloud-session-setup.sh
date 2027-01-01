@@ -87,6 +87,7 @@ skills/curia/layers-and-queue.md
 skills/curia/gates.md
 skills/curia/form.md
 skills/curia/facet-table.md
+skills/curia/closing-draft.md
 skills/curia/survey-first.md
 skills/curia/forms/agent-notes.md
 skills/curia/forms/working-backwards.md
@@ -106,7 +107,6 @@ lib/claude_costing/__main__.py
 lib/claude_costing/prices.json
 lib/sidlive.py
 lib/ids.py
-lib/lean_source.py
 lib/lock.py
 lib/gitrun.py
 lib/lease.py
@@ -124,9 +124,11 @@ lib/resolve_thread_rest.py
 lib/thread_answer.py
 lib/sign_reply.py
 lib/when.py
+lib/headless.py
 lib/jsonl.py
 lib/redaction.py
 lib/refusals.py
+lib/usage_limit.py
 lib/gitleaks/gitleaks.toml
 lib/gitleaks/LICENSE
 lib/handoff.py
@@ -137,15 +139,19 @@ lib/memfloor.py
 lib/memsample.py
 lib/pace.py
 lib/status.py
+lib/testkit.py
 lib/ghquota.py
+lib/ghwho.py
 lib/pr_record.py
 lib/needs_a_hand.py
 lib/stalls.py
 lib/board_page.py
+lib/agora_page.py
 lib/pr_attention.py
 lib/backlog.py
 lib/backlog_page.html
 lib/grades.py
+lib/topics.py
 lib/view_server.py
 lib/secret_names.py
 lib/try_it.py
@@ -171,9 +177,11 @@ hooks/pr-ownership-context.py
 hooks/pr-threads-gate.py
 hooks/pr-blockers-prompt.py
 hooks/takeover-notice.py
+hooks/seen-questions.py
 hooks/scratch-mirror.py
 hooks/npm-publish-auth.py
 hooks/no-prose-gate.py
+hooks/reply-wording.py
 hooks/demo-line-gate.py
 hooks/no-unsigned-push.py
 hooks/andon-halt.py
@@ -181,6 +189,7 @@ hooks/no-update-branch.py
 hooks/spend-gate.py
 hooks/dispatch-room-gate.py
 hooks/md-format.py
+hooks/session-start-path.py
 hooks/session-start-seed-refresh.py
 hooks/guard-add-repo.py
 hooks/gh-api-ruleset-allow.py
@@ -197,6 +206,7 @@ hooks/connector-budget.py
 hooks/session-start-sync-status.py
 hooks/session-start-jobs.py
 hooks/session-start-github-limits.py
+hooks/session-start-activitywatch.py
 hooks/session-start-hook-errors.py
 hooks/prose-budget-edit.py
 hooks/branch-home-gate.py
@@ -211,6 +221,8 @@ bin/pickup-list
 bin/card-id
 bin/work-item
 bin/scoping-lock
+bin/curia-sitting
+bin/ledger-review
 bin/gh-resolve-thread
 bin/pr-label-audit
 bin/npm-publish-bg

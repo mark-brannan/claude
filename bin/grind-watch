@@ -276,6 +276,7 @@ try:
     import refusals  # noqa: E402
     import sidlive  # noqa: E402
     import state  # noqa: E402
+    from when import stamp as iso  # noqa: E402
     from status import FAIL, OK  # noqa: E402
 except ImportError:
     sys.exit("grind-watch: lib/ not found (looked beside the tool and in ~/.claude/lib)")
@@ -1287,10 +1288,6 @@ def short_detail(job):
     except redaction.Unavailable:  # no filter, so no text
         return ""
     return " ".join(text.replace("=", " ").split())[:60].rstrip()
-
-
-def iso(at):
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
 
 
 def stuck_lines(log, now, liveness=driver_liveness, job=driver_job, status_at=sidlive.status_at,

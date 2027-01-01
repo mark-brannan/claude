@@ -8,26 +8,19 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from testkit import GITENV, git, tmpdir  # noqa: E402
 HOOK = Path(__file__).resolve().parent / "clone-sync.py"
-GITENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-          "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-          "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-
-
-def git(cwd, *args, check=True):
-    return subprocess.run(["git", "-C", str(cwd), *args], check=check, capture_output=True,
-                          text=True, env=GITENV)
+ENV = {**os.environ, **GITENV}
 
 
 class CloneSyncTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name).resolve()
+        root = self.root = tmpdir(self)
         self.remote, self.top, self.agent = root / "r.git", root / "top", root / "agent"
         git(root, "init", "-q", "--bare", "-b", "main", str(self.remote))
         git(root, "clone", "-q", str(self.remote), str(self.top))
@@ -41,9 +34,6 @@ class CloneSyncTest(unittest.TestCase):
         self.cfg = root / "config.json"
         (root / "state" / ".git").mkdir(parents=True)  # traces land here, not in the real state repo
         self.policy("keep")
-
-    def tearDown(self):
-        self.tmp.cleanup()
 
     def policy(self, p):
         self.cfg.write_text(json.dumps({"clone_sync": {"clones": {str(self.top): p}}}))
@@ -61,16 +51,16 @@ class CloneSyncTest(unittest.TestCase):
         ev = {"hook_event_name": event, "cwd": str(cwd or self.top), "tool_name": "Bash",
               "tool_input": {"command": command}, **extra}
         p = subprocess.run([sys.executable, str(HOOK)], input=json.dumps(ev), text=True,
-                           capture_output=True, env={**GITENV, "CLONE_SYNC_CONFIG": str(self.cfg),
-                                                 "CLAUDE_STATE_REPO": str(Path(self.tmp.name) / "state")})
+                           capture_output=True, env={**ENV, "CLONE_SYNC_CONFIG": str(self.cfg),
+                                                 "CLAUDE_STATE_REPO": str(self.root / "state")})
         return json.loads(p.stdout) if p.stdout.strip() else None
 
     def head(self, repo):
-        return git(repo, "rev-parse", "HEAD").stdout.strip()
+        return git(repo, "rev-parse", "HEAD")
 
     def clean_state(self):
         """No rebase or merge left half-done in the top clone."""
-        gd = Path(git(self.top, "rev-parse", "--absolute-git-dir").stdout.strip())
+        gd = Path(git(self.top, "rev-parse", "--absolute-git-dir"))
         return not any((gd / m).exists() for m in ("rebase-merge", "rebase-apply", "MERGE_HEAD"))
 
     def test_clean_clone_fast_forwards_after_a_push(self):
@@ -80,7 +70,7 @@ class CloneSyncTest(unittest.TestCase):
         self.assertIn("fast-forward", out["systemMessage"])
 
     def test_merge_from_a_worktree_of_the_clone_syncs_it(self):
-        wt = Path(self.tmp.name) / "wt"
+        wt = self.root / "wt"
         git(self.top, "worktree", "add", "-q", "-b", "feature", str(wt))
         self.land()
         self.fire(cwd=wt, command="gh pr merge 7 --squash")
@@ -93,8 +83,8 @@ class CloneSyncTest(unittest.TestCase):
         self.assertEqual(self.head(self.top), before)
 
     def test_another_repo_does_not_touch_the_clone(self):
-        other = Path(self.tmp.name) / "other"
-        git(Path(self.tmp.name), "init", "-q", str(other))
+        other = self.root / "other"
+        git(self.root, "init", "-q", str(other))
         self.land()
         before = self.head(self.top)
         self.fire(cwd=other)
@@ -136,9 +126,9 @@ class CloneSyncTest(unittest.TestCase):
         self.fire()
         self.assertEqual(self.head(self.top), self.head(self.agent))
         self.assertEqual((self.top / "a.txt").read_text(), "upstream\n")
-        refs = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").stdout.split()
+        refs = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").split()
         self.assertEqual(len(refs), 1)
-        self.assertEqual(git(self.top, "show", f"{refs[0]}:a.txt").stdout, "mine\n")
+        self.assertEqual(git(self.top, "show", f"{refs[0]}:a.txt"), "mine")
         git(self.top, "checkout", refs[0], "--", "a.txt")  # the command the hook's line prints
         self.assertEqual((self.top / "a.txt").read_text(), "mine\n")
 
@@ -147,7 +137,7 @@ class CloneSyncTest(unittest.TestCase):
         git(self.top, "commit", "-qam", "local")
         self.land("a.txt")
         self.fire()
-        log = git(self.top, "log", "--format=%s", "-2").stdout.split("\n")[:2]
+        log = git(self.top, "log", "--format=%s", "-2").split("\n")[:2]
         self.assertEqual(log, ["local", "change a.txt"])
 
     def test_conflicting_local_commit_aborts_and_leaves_the_clone_as_it_was(self):
@@ -175,12 +165,12 @@ class CloneSyncTest(unittest.TestCase):
         git(self.top, "merge", "-q", "origin/main", check=False)
         out = self.fire()
         self.assertIn("half-done", out["systemMessage"])
-        gd = Path(git(self.top, "rev-parse", "--absolute-git-dir").stdout.strip())
+        gd = Path(git(self.top, "rev-parse", "--absolute-git-dir"))
         self.assertTrue((gd / "MERGE_HEAD").exists())
 
     def test_autostash_that_will_not_reapply_is_reported(self):
         self.write(self.top, "b.txt", "mine\n")
-        hook = Path(git(self.top, "rev-parse", "--absolute-git-dir").stdout.strip()) / "hooks" / "post-merge"
+        hook = Path(git(self.top, "rev-parse", "--absolute-git-dir")) / "hooks" / "post-merge"
         hook.parent.mkdir(exist_ok=True)
         hook.write_text("#!/bin/sh\necho racer > b.txt\n")  # a live writer between merge and pop
         hook.chmod(0o755)
@@ -189,7 +179,7 @@ class CloneSyncTest(unittest.TestCase):
         self.assertEqual(self.head(self.top), self.head(self.agent))
         self.assertIn("WARNING", out["systemMessage"])
         self.assertIn("stash pop", out["systemMessage"])
-        traced = list((Path(self.tmp.name) / "state").rglob("*.jsonl"))
+        traced = list((self.root / "state").rglob("*.jsonl"))
         self.assertTrue(traced and "did not reapply" in traced[0].read_text())
 
     def test_upstream_policy_backs_up_an_untracked_file_upstream_adds(self):
@@ -206,10 +196,10 @@ class CloneSyncTest(unittest.TestCase):
         out = self.fire()
         self.assertEqual(self.head(self.top), self.head(self.agent))
         self.assertEqual((self.top / "c.txt").read_text(), "upstream\n")
-        self.assertEqual(git(self.top, "status", "--porcelain").stdout, "")
-        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").stdout.split()[0]
-        self.assertEqual(git(self.top, "show", f"{ref}:c.txt").stdout, "mine\n")
-        self.assertEqual(git(self.top, "show", f"{ref}:a.txt").stdout, "mine\n")
+        self.assertEqual(git(self.top, "status", "--porcelain"), "")
+        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").split()[0]
+        self.assertEqual(git(self.top, "show", f"{ref}:c.txt"), "mine")
+        self.assertEqual(git(self.top, "show", f"{ref}:a.txt"), "mine")
         self.assertIn(ref, out["systemMessage"])
 
     def test_keep_and_mine_policies_name_an_untracked_file_upstream_adds(self):
@@ -245,7 +235,7 @@ class CloneSyncTest(unittest.TestCase):
         self.assertEqual(self.head(self.top), before)
         self.assertEqual((self.top / "a.txt").read_text(), "mine\n")
         self.assertIn("a.txt", out["systemMessage"])
-        self.assertEqual(git(self.top, "for-each-ref", "refs/clone-sync").stdout, "")
+        self.assertEqual(git(self.top, "for-each-ref", "refs/clone-sync"), "")
 
     def test_mine_policy_replaces_a_rebuilt_output_of_unchanged_sources(self):
         # ~/workshop sat 61 commits behind for a day on rebuilt and archived outputs
@@ -263,8 +253,8 @@ class CloneSyncTest(unittest.TestCase):
         self.assertEqual(self.head(self.top), self.head(self.agent))
         self.assertEqual((self.top / "p/out/p.3mf").read_text(), "build2\n")
         self.assertEqual((self.top / "b.txt").read_text(), "my unrelated edit\n")
-        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").stdout.split()[0]
-        self.assertEqual(git(self.top, "show", f"{ref}:p/out/printed/x.3mf").stdout, "archived\n")
+        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").split()[0]
+        self.assertEqual(git(self.top, "show", f"{ref}:p/out/printed/x.3mf"), "archived")
 
     def test_mine_policy_keeps_an_output_built_from_edited_sources(self):
         self.policy("mine")
@@ -291,7 +281,7 @@ class CloneSyncTest(unittest.TestCase):
         out = self.fire()
         self.assertEqual(self.head(self.top), before)
         self.assertEqual((self.top / "p/out/p.3mf").read_text(), "hand work\n")
-        self.assertEqual(git(self.top, "for-each-ref", "refs/clone-sync").stdout, "")
+        self.assertEqual(git(self.top, "for-each-ref", "refs/clone-sync"), "")
         self.assertIn("p/out/p.3mf", out["systemMessage"])
 
     def test_mine_policy_replaces_a_marked_output_whatever_its_folder_is_called(self):
@@ -304,8 +294,8 @@ class CloneSyncTest(unittest.TestCase):
         self.fire()
         self.assertEqual(self.head(self.top), self.head(self.agent))
         self.assertEqual((self.top / "q/fab/gerbers/top.gbr").read_text(), "g2\n")
-        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").stdout.split()[0]
-        self.assertEqual(git(self.top, "show", f"{ref}:q/fab/gerbers/top.gbr").stdout, "local rebuild\n")
+        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").split()[0]
+        self.assertEqual(git(self.top, "show", f"{ref}:q/fab/gerbers/top.gbr"), "local rebuild")
 
     def test_mine_policy_keeps_a_build_of_edited_sources_when_a_plain_file_sits_beside_it(self):
         self.policy("mine")
@@ -322,7 +312,7 @@ class CloneSyncTest(unittest.TestCase):
         self.assertIn("q/fab/gerbers/top.gbr", out["systemMessage"])
 
     def test_stop_is_silent_when_offline(self):
-        git(self.top, "remote", "set-url", "origin", str(Path(self.tmp.name) / "gone.git"))
+        git(self.top, "remote", "set-url", "origin", str(self.root / "gone.git"))
         self.assertIsNone(self.fire(event="Stop"))
         self.assertIn("fetch failed", self.fire()["systemMessage"])
 
@@ -337,8 +327,8 @@ class CloneSyncTest(unittest.TestCase):
         self.fire()
         self.assertEqual(self.head(self.top), self.head(self.agent))
         self.assertEqual((self.top / "c.txt").read_text(), "upstream\n")
-        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").stdout.split()[0]
-        self.assertEqual(git(self.top, "show", f"{ref}:c.txt").stdout, "mine\n")
+        ref = git(self.top, "for-each-ref", "--format=%(refname)", "refs/clone-sync").split()[0]
+        self.assertEqual(git(self.top, "show", f"{ref}:c.txt"), "mine")
 
     def test_upstream_policy_puts_edits_back_when_the_rebase_aborts(self):
         self.policy("upstream")
@@ -362,13 +352,13 @@ class CloneSyncTest(unittest.TestCase):
         git(self.agent, "add", "c.txt")
         git(self.agent, "commit", "-qm", "add c.txt")
         git(self.agent, "push", "-q", "origin", "main")
-        before = git(self.top, "status", "--porcelain").stdout
+        before = git(self.top, "status", "--porcelain")
         self.land("a.txt")
         out = self.fire()
         self.assertIn("as it was", out["systemMessage"])
         self.assertEqual((self.top / "c.txt").read_text(), "mine\n")
-        self.assertEqual(git(self.top, "status", "--porcelain").stdout, before)
-        self.assertEqual(before, " M a.txt\n?? c.txt\n")
+        self.assertEqual(git(self.top, "status", "--porcelain"), before)
+        self.assertEqual(before, " M a.txt\n?? c.txt")
 
     def test_already_current_says_nothing(self):
         self.assertIsNone(self.fire())

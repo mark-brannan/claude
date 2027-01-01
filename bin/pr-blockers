@@ -48,6 +48,12 @@
 # the flag neither is read, so a PR the review skipped is not held from its
 # author's hand-over. The triage job is mark-brannan/.github's claude-review.yml.
 #
+# A check that failed and was then rerun under another name (a job whose name
+# carries its verdict) leaves the failure on the head: GitHub's own list drops
+# it, Mergify keeps counting it, and the PR never enters the merge queue. When
+# every listed check has settled without a failure and Mergify's queue check
+# still shows `#check-failure=0` unmet, each such leftover gets a line.
+#
 # Lines come in priority order: open conversations (unresolved review threads,
 # requested changes) first, then merge conflicts, then everything else
 # (signatures, draft, checks). Both need a human or a merge before the checks
@@ -90,7 +96,6 @@ except ImportError:
     sys.stderr.write("pr-blockers: lib/ghrest.py or lib/sigfix.py not found (looked beside the tool and in ~/.claude/lib)\n")
     sys.exit(2)
 
-FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
 PENDING = {"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"}
 
 
@@ -214,6 +219,15 @@ def job_named(r, job):
     """A check run of the job, called directly or through a reusable workflow (`<caller job> / <job>`)."""
     name = r.get("name") or ""
     return name == job or name.endswith(f"/ {job}")
+
+
+def gate_cause(name, checks):
+    """What a failed `<caller> / gate` found: the shared ci-gate says it in the name of a passing check beside it."""
+    caller, _, job = name.rpartition(" / ")
+    told = f"{caller} / not green: "
+    causes = [r["name"][len(told):] for r in checks if job == "gate" and (r.get("name") or "").startswith(told)
+              and r.get("conclusion") == "SUCCESS"]
+    return f", not green: {oneline(causes[-1], 200)}" if causes else ""
 
 
 def fixers(t, head):
@@ -370,6 +384,60 @@ def edits_workflows(owner, repo, n):
     return any(p.startswith(".github/workflows/") for p in paths)
 
 
+QUEUE_CHECK = "Mergify Merge Queue"  # its summary lists the queue's conditions as nested checkboxes
+LEFTOVERS = """query($o:String!,$r:String!,$oid:GitObjectID!){repository(owner:$o,name:$r){
+object(oid:$oid){... on Commit{checkSuites(first:50){pageInfo{hasNextPage} nodes{
+failed:checkRuns(first:50,filterBy:{checkType:ALL,conclusions:[%s]}){
+pageInfo{hasNextPage} nodes{name}}
+queue:checkRuns(first:1,filterBy:{checkName:"Mergify Merge Queue"}){nodes{summary}}}}}}}}""" % ",".join(ghrest.FAILED_CONCLUSIONS)
+CONDITION = re.compile(r"^( *)- \[([ X])\] (.*)$", re.M)
+
+
+def failures_hold_queue(summary):
+    """Whether Mergify's condition list shows `#check-failure=0` unmet, with no met group above it to excuse it."""
+    above = []  # (indent, met) of the groups the current line sits in
+    for indent, met, text in CONDITION.findall(summary or ""):
+        above = [g for g in above if g[0] < len(indent)]
+        if text.startswith("`#check-failure=0`") and met == " " and not any(m for _, m in above):
+            return True
+        above.append((len(indent), met == "X"))
+    return False
+
+
+def every_failure(owner, repo, sha):
+    """(the names of all the head's failed check runs, replaced ones too; Mergify's condition list)."""
+    try:
+        reply = json.loads(gh("api", "graphql", "-f", f"query={LEFTOVERS}", "-f", f"o={owner}", "-f", f"r={repo}",
+                              "-f", f"oid={sha}"))["data"]["repository"]
+        if not reply["object"]:  # the head moved between reads; the next tick reads the new one
+            return [], ""
+        suites = reply["object"]["checkSuites"]
+        if suites["pageInfo"]["hasNextPage"] or any(s["failed"]["pageInfo"]["hasNextPage"] for s in suites["nodes"]):
+            raise NoGraphQL()  # a full connection may hide the leftover; the REST route pages everything
+        return ([r["name"] for s in suites["nodes"] for r in s["failed"]["nodes"]],
+                "".join(q["summary"] or "" for s in suites["nodes"] for q in s["queue"]["nodes"]))
+    except NoGraphQL:
+        runs = ghrest.rest_pages(run_gh, f"repos/{owner}/{repo}/commits/{sha}/check-runs?filter=all", "check_runs")
+        queue = [r for r in runs if r["name"] == QUEUE_CHECK]
+        latest = max(queue, key=lambda r: r.get("started_at") or "", default={})
+        return ([r["name"] for r in runs if (r["conclusion"] or "").upper() in ghrest.FAILED],
+                (latest.get("output") or {}).get("summary") or "")
+
+
+def leftovers(owner, repo, sha, checks):
+    """A line per failed check no listed check has the name of, when it is what keeps the PR out of the queue.
+    checks: the head's settled checks, none of them failed."""
+    listed = {r.get("name") or r.get("context") for r in checks}
+    if QUEUE_CHECK not in listed:
+        return []
+    failed, summary = every_failure(owner, repo, sha)
+    if not failures_hold_queue(summary):
+        return []
+    return [f"leftover failed check: {oneline(name, 120)}; its rerun passed under another name, so Mergify still counts "
+            "the failure and will not queue the PR; fix: push a new head commit, an empty signed one will do"
+            for name in sorted(set(failed) - listed)]
+
+
 def must_be_open(state, merged=False):
     """state as GitHub spells it, any case; a read without one is open, the old contract."""
     if merged or (state or "OPEN").upper() != "OPEN":
@@ -460,13 +528,17 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
     # a branch that is merely behind its base alone, the queue updates it.
     if state == "DRAFT":
         out.append("the PR is a draft; fix: mark it ready for review")
-    for r in superseded(pr.get("statusCheckRollup") or []):
+    checks = superseded(pr.get("statusCheckRollup") or [])
+    for r in checks:
         name = r.get("name") or r.get("context") or "?"
         done = r.get("conclusion") or r.get("state") or ""
         if is_pending(r):
             out.append(f"check pending: {name}; fix: wait for it, or read why it hangs")
-        elif done in FAILED:
-            out.append(f"check failing: {name} ({done.lower()}); fix: read its log and repair the cause")
+        elif done in ghrest.FAILED:
+            out.append(f"check failing: {name} ({done.lower()}){gate_cause(name, checks)}; "
+                       "fix: read its log and repair the cause")
+    if not any(is_pending(r) or (r.get("conclusion") or r.get("state")) in ghrest.FAILED for r in checks):
+        out += leftovers(owner, repo, pr["headRefOid"], checks)
     if state == "UNKNOWN" or pr["mergeable"] == "UNKNOWN":
         out.append("GitHub has not yet computed whether the PR can merge; fix: run pr-blockers again in a minute")
     if review:

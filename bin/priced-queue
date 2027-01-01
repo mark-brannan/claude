@@ -10,7 +10,10 @@
 #
 # <queue> is a key of config.json `queues`; its paths are inside the state repo:
 #   entries  folders. Every text file in one is an entry, in any shape, named by
-#            its path; dropping a file in adds it. README.md is not one.
+#            its path; dropping a file in adds it. README.md is not one, nor is a page
+#            a paced run left there (the `kept` of paced-runs.jsonl in dir names
+#            them): what it found is in its entry's past runs. A copy under
+#            another name is an entry.
 #   dir      queue.json   the last ranking, whole; `rank` alone writes it
 #            runs.jsonl   a row a run, only added
 #            prices.json  what one unit of work costs: {unit: {what, usd, guess, from, minutes?}}
@@ -65,16 +68,18 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import atomic  # noqa: E402
 import config  # noqa: E402
+import headless  # noqa: E402
 import jsonl  # noqa: E402
 import refusals  # noqa: E402
 import state  # noqa: E402
+import usage_limit  # noqa: E402
 import when  # noqa: E402
 
 NAME = "priced-queue"
+ENV = headless.ENV  # bin/paced-run reads it here
 PROMPT = Path(__file__).resolve().parent.parent / "lib" / "priced_queue.md"
-# Both turn off what Claude Code does by itself after a refusal: another model, another try.
-ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
 KINDS = ("breadth", "depth")
+LEDGER = "paced-runs.jsonl"  # bin/paced-run writes it
 
 
 class Unranked(Exception):
@@ -83,6 +88,10 @@ class Unranked(Exception):
 
 class Failed(Unranked):
     """The model gave no usable ranking. The queue still has an order."""
+
+
+class Limited(Failed):
+    """The account's usage limit is reached (lib/usage_limit.py); the text is the line that said so."""
 
 
 class Refused(Failed):
@@ -115,13 +124,19 @@ class Queue:
                 out.setdefault(r["entry"], []).append(r)
         return out
 
+    def pages(self):
+        """The pages paced runs left beside their entries, as bin/paced-run's where() names them."""
+        file = self.dir / LEDGER
+        return {page for r in (jsonl.read(file) if file.exists() else ()) if isinstance(r, dict)
+                for kept in r.get("kept") or () for page in re.findall(r"\bits page (.+?)(?=; its page |$)", kept)}
+
     def entries(self):
-        """{entry: its text} for every one not done, by path."""
-        runs, out = self.runs(), {}
+        """{entry: its text} for every one not done and not a run's page, by path."""
+        runs, pages, out = self.runs(), self.pages(), {}
         for d in self.folders:
             if not d.is_dir():
                 raise Unranked(f"no folder {d}")
-            out.update({k: t for k, t in self.texts(d).items() if not any(r.get("done") for r in runs.get(k, ()))})
+            out.update({k: t for k, t in self.texts(d).items() if k not in pages and not any(r.get("done") for r in runs.get(k, ()))})
         return out
 
     def texts(self, folder):
@@ -236,18 +251,18 @@ def ask(text, model, effort):
             out, how, said = out if isinstance(out, str) else out.decode("utf-8", "replace"), "timeout", ""
     events = [e for e in jsonl.rows(out.splitlines()) if isinstance(e, dict)]
     end = next((e for e in reversed(events) if e.get("type") == "result"), {})
-    row = {"ts": when.stamp(), "what": NAME, "model": ",".join(end.get("modelUsage") or [model]),
-           "total_cost_usd": end.get("total_cost_usd"), "usage": end.get("usage"), "duration_ms": end.get("duration_ms"),
-           "outcome": end.get("subtype") or how}
+    row = headless.row(NAME, end, model, end.get("subtype") or how)
     no = refusal(events)
     if no:
         row.update(outcome="refusal", request_id=no["request_id"], category=no["category"])
-    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{NAME}.jsonl", row)
+    headless.log(NAME, row)
     if no:  # logged here because the session runs no hooks
         refusals.record(state.state_dir(), session, [{
             "ts": row["ts"], **no, "model": no["model"] or model, "fallback_model": "", "cost_usd": row["total_cost_usd"],
             "cut_off": "reply", "agent_id": "", "mode": "headless", "title": NAME, "item": "", "branch": "", "cwd": ""}])
         raise Refused(no["request_id"])
+    if line := usage_limit.reached(events):
+        raise Limited(line)
     reply = str(end.get("result") or "").strip()
     if end.get("is_error") or not reply:
         raise Failed(f"no answer from the model: {reply or said or row['outcome']}"[:300])
@@ -424,7 +439,7 @@ def main(argv=None):
     for n in ("show", "rank"):
         cmds[n].add_argument("--json", action="store_true")
     cmds["rank"].add_argument("--again", action="store_true", help="rank though nothing changed")
-    # The full id: the bare name `opus` follows the newest Opus, and 5.6 refused work of this kind (bin/prose-check, MODEL).
+    # The full id: the bare name `opus` follows the newest Opus, and 5.6 refused work of this kind (the Lean tools' prose-check, MODEL).
     cmds["rank"].add_argument("--model", default="claude-opus-5-5")
     cmds["rank"].add_argument("--effort", default="high")
     cmds["ran"].add_argument("entry")

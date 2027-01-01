@@ -24,14 +24,11 @@ Convenience, not a gate: a missing languette plugin, a languette too old to
 have `scan`, a command its scanner refuses, or a payload that won't parse,
 exits 0 and the publish proceeds exactly as before.
 """
-import json
-import os
-import subprocess
 import sys
 
 sys.dont_write_bytecode = True
 
-import lib_state  # noqa: E402,F401  (puts lib/ on sys.path)
+import lib_state  # noqa: E402  (puts lib/ on sys.path)
 import hookio  # noqa: E402
 
 REASON = (
@@ -42,18 +39,6 @@ REASON = (
     "that URL to the user directly (browser, notification, terminal); you will never see it, by "
     "design, so don't ask for it or try to print it. It returns a pid and a logfile -- tail the log, "
     "and confirm with `npm view <pkg> dist-tags`. See ~/.claude/rules/code.md, 'Publishing'.")
-
-
-def scanner():
-    """Path of the languette plugin's scanner at the user-scope install Claude
-    Code records in installed_plugins.json (a hook in settings.json gets no
-    CLAUDE_PLUGIN_ROOT; that is set only for the plugin's own hooks). None
-    when it cannot be found."""
-    root = lib_state.languette_root()
-    if not root:
-        return None
-    path = os.path.join(root, "languette", "__main__.py")
-    return path if os.access(path, os.R_OK) else None
 
 
 def publishes(segments):
@@ -77,9 +62,6 @@ def publishes(segments):
 
 
 def main():
-    scan = scanner()
-    if not scan:
-        return 0
     ev = hookio.read()
     ti = ev.get("tool_input")
     cmd = ti.get("command") if isinstance(ti, dict) else ""
@@ -92,12 +74,8 @@ def main():
     # so a commit message or PR body that merely mentions "npm publish" does
     # not match, and `npm-publish-bg` is a different command word.
     try:
-        p = subprocess.run([sys.executable, "-I", scan, "scan", "--command", "(^|/)npm$"],
-                           input=cmd, capture_output=True, text=True)
-        if p.returncode != 0:
-            return 0
-        matched = publishes(json.loads(p.stdout)["segments"])
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        matched = publishes(lib_state.languette_scan(cmd, "(^|/)npm$"))
+    except (KeyError, TypeError, AttributeError):  # None, or segments of another shape
         return 0
     if matched:
         hookio.emit(hookio.deny(REASON), ascii=False, compact=True)

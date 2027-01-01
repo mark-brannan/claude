@@ -32,7 +32,8 @@ import needs_a_hand  # noqa: E402 -- in lib/, which paced-run put on the path
 # and a page, then the job ended), "mute" (no report), "dirtymute" (files
 # changed and not committed, then no report), "crash" (no output, a reason on stderr),
 # "hang" (past the time limit, a child under it) or "unpriced" (a refusal with
-# no cost). FAKE_WORD goes into what a "lean" call leaves, at
+# no cost), "limit" (the account's usage limit, nothing spent) or "leanlimit"
+# (the commits, then the limit). FAKE_WORD goes into what a "lean" call leaves, at
 # FAKE_WHERE. FAKE_DONE has it report done; FAKE_MOVE renames the entry file.
 CLAUDE = r'''#!/usr/bin/env python3
 import json, os, signal, subprocess, sys, time
@@ -75,7 +76,7 @@ if act in ("page", "pagemute", "leankill"):
     out = sys.argv[sys.argv.index("--add-dir") + 1]
     open(f"{out}/notes.md", "w").write("# Notes\n\nA page.\n")
     report["page"] = "notes.md"
-if act in ("lean", "leanmute", "leanrefuse", "leankill"):
+if act in ("lean", "leanmute", "leanrefuse", "leankill", "leanlimit"):
     word, where = os.environ.get("FAKE_WORD", ""), os.environ.get("FAKE_WHERE", "")
     at = lambda place: f" {word}" if where == place else ""
     name = f"{word}.lean" if where == "file name" else "Thing.lean"
@@ -97,6 +98,13 @@ if act in ("refuse", "leanrefuse"):
     print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
     print(json.dumps({"type": "result", "subtype": "success", "result": "", "total_cost_usd": 0.25}))
     sys.exit(0)
+if act in ("limit", "leanlimit"):  # cut down from claude 2.1.358's stream at a weekly limit
+    said = "You've hit your weekly limit"
+    print(json.dumps({"type": "assistant", "error": "rate_limit", "is_api_error_message": True, "api_error": "usage_limit_reached",
+                      "message": {"model": "<synthetic>", "content": [{"type": "text", "text": said}]}}))
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "api_error": "usage_limit_reached",
+                      "result": said, "total_cost_usd": 0 if act == "limit" else 0.5}))
+    sys.exit(1)
 if act == "leankill":  # the job is ended while the session runs
     os.kill(os.getppid(), signal.SIGTERM)
     time.sleep(30)
@@ -127,6 +135,7 @@ for bad, why in ((os.environ.get("FAKE_NEED") and not os.path.exists(os.environ[
 print("complexity\\n  build      1 s  ok\\n  refuto     2 s  nothing refuted")
 '''
 CONFIG = {
+    "lean_tools": {"dir": "~/lean"},
     "plan": {"week_usd": 700, "resets": "Tuesday 14:00 UTC", "shares": {"birds": 10}},
     "queues": {"birds": {"entries": ["notes"], "dir": "queue", "repo": "o/r", "clone": "CLONE",
                          "checks": ["python3", "check.py"], "effort": "high",
@@ -284,18 +293,46 @@ class PacedRunTest(unittest.TestCase):
         self.assertEqual((code, self.claude_calls()), (1, []))
         self.assertIn("full model id", out)
 
-    def test_on_pace_spends_nothing_and_says_so(self):
-        (self.root / "queue/runs.jsonl").write_text(json.dumps({"ts": "2026-12-26T12:00:00Z", "entry": "x", "usd": 50}) + "\n")
+    def test_a_share_that_is_gone_spends_nothing_and_says_so(self):
+        (self.root / "queue/runs.jsonl").write_text(json.dumps({"ts": "2026-12-26T12:00:00Z", "entry": "x", "usd": 70}) + "\n")
         code, out = self.run_()
         self.assertEqual((code, self.claude_calls()), (0, []))
         self.assertIn("nothing to spend", out)
         self.assertEqual(self.ledger()[-1]["event"], "end")
 
-    def test_the_day_cap_counts_the_last_24_hours(self):
+    def test_a_second_run_counts_the_last_24_hours_against_the_day_cap(self):
+        (self.root / "queue" / pr.LEDGER).write_text("".join(json.dumps(
+            {"ts": f"2026-12-26T{t}:00Z", "run": "a", "event": e, "budget": 6, "other_usd": 0}) + "\n" for t, e in (("09:00", "start"), ("10:30", "end"))))
         (self.root / "queue/runs.jsonl").write_text(json.dumps({"ts": "2026-12-26T10:00:00Z", "entry": "x", "usd": 6.5}) + "\n")
         code, out = self.run_("--dry-run")
         self.assertIn("budget $1.50", out)
         self.assertIn("would take 1 of 3", out)
+
+    def test_a_step_taken_since_the_order_was_made_is_not_taken_again(self):
+        rows = [("heron", "2026-12-26T01:00:00Z", 1.5), ("wren", "2026-12-26T01:00:00Z", 1.5),
+                ("owl", "2026-12-25T23:00:00Z", 1.5), ("owl", "2026-12-26T02:00:00Z", 0)]  # before the order; at no cost
+        (self.root / "queue/runs.jsonl").write_text("".join(json.dumps(
+            {"ts": t, "entry": f"notes/{n}.md", "usd": usd, "found": "f", "done": False}) + "\n" for n, t, usd in rows))
+        self.assertIn("The heron: run since this order was made", self.run_("--dry-run")[1])
+
+        def fail(q, a):
+            raise pr.pq.Failed("over its cap")
+
+        with mock.patch.object(pr.pq, "rank", fail):
+            self.run_()
+        self.assertEqual([r["entry"] for r in self.runs()[len(rows):]], ["notes/owl.md"])
+
+    def test_a_fresh_order_takes_every_entry_again(self):
+        (self.root / "queue/runs.jsonl").write_text(json.dumps(
+            {"ts": "2026-12-26T01:00:00Z", "entry": "notes/heron.md", "usd": 1.5, "found": "f", "done": False}) + "\n")
+
+        def fresh(q, a):
+            file = self.root / "queue/queue.json"
+            file.write_text(json.dumps({**json.loads(file.read_text()), "ranked": "2026-12-26T18:00:00Z"}))
+
+        with mock.patch.object(pr.pq, "rank", fresh):
+            self.run_()
+        self.assertEqual([r["entry"] for r in self.runs()[1:]], ["notes/heron.md", "notes/owl.md", "notes/wren.md"])
 
     def test_a_run_that_never_ended_counts_at_its_whole_budget(self):
         (self.root / "queue" / pr.LEDGER).write_text(json.dumps({"ts": "2026-12-26T10:00:00Z", "run": "a", "event": "start", "budget": 8}) + "\n")
@@ -354,6 +391,36 @@ class PacedRunTest(unittest.TestCase):
         self.assertIn("stopped starting entries: the session for notes/heron.md exited before its first event", out)
         self.assertEqual([r["usd"] for r in self.runs()], [2.0])
 
+    def test_the_accounts_usage_limit_stops_the_run_on_one_line(self):
+        os.environ["FAKE_PLAY"] = "limit"
+        code, out = self.run_()
+        self.assertEqual((code, len(self.claude_calls()), self.runs()), (pr.NEEDS_A_HAND, 1, []), out)
+        self.assertEqual(out, "stopped starting entries: the account's usage limit is reached (You've hit your weekly limit), "
+                              "at notes/heron.md\n")
+        self.assertIn("spent $0.00 of $6.00 on 0 entries", self.ledger()[-1]["line"])
+
+    def test_a_session_cut_short_by_the_limit_is_recorded_and_its_work_named(self):
+        os.environ["FAKE_PLAY"] = "leanlimit"
+        code, out = self.run_()
+        self.assertEqual((code, len(self.claude_calls()), len(out.splitlines())), (pr.NEEDS_A_HAND, 1, 1), out)
+        self.assertIn("usage limit is reached", out)
+        self.assertIn("on local branch paced/", out)
+        self.assertEqual([(r["usd"], r["done"]) for r in self.runs()], [(0.5, False)])
+
+    def test_a_ranking_that_meets_the_limit_starts_nothing(self):
+        def limit(q, a):
+            raise pr.pq.Limited("You've hit your weekly limit")
+
+        with mock.patch.object(pr.pq, "rank", limit):
+            code, out = self.run_()
+        self.assertEqual((code, self.claude_calls()), (pr.NEEDS_A_HAND, []))
+        self.assertEqual(out, "nothing started: the account's usage limit is reached (You've hit your weekly limit)\n")
+
+    def test_a_session_is_told_its_time_limit_beside_its_budget(self):
+        self.config["limits"]["paced_run"]["seconds_per_entry"] = 1800
+        self.run_()
+        self.assertIn("# Your time\n\n30 minutes: at 2026-12-26 18:30Z the session is stopped", self.claude_calls()[0]["in"])
+
     def test_an_error_result_is_quoted(self):
         fake = self.calls / "erring"
         event = {"type": "result", "subtype": "success", "is_error": True, "result": "API Error: 400 bad flag",
@@ -382,6 +449,21 @@ class PacedRunTest(unittest.TestCase):
             self.cost_log(name).write_text('{"ts": "2026-12-26T12:00:00Z", "total_cost_usd": null}\n'
                                            '{"ts": "2026-12-26T12:00:00Z", "total_cost_usd": 0.25}\n')
             self.assertEqual(pr.headless_since(name, "2026-12-26"), cap + 0.25)
+
+    def test_back_translates_caps_come_from_the_lean_tools_own_config(self):
+        asked = []
+        with mock.patch.object(pr.config, "load", lambda *a: asked.append(a[0]) or self.config):
+            pr.limit("back_translate.usd_per_call")
+            pr.limit("back_translate_check.flags")
+            pr.limit("priced_queue.usd_per_call")
+        own = (str(self.calls.parent / "lean/config.json"),)
+        self.assertEqual([p for p in asked if p != pr.config.PLACES], [own, own])
+
+    def test_no_lean_tools_here_spends_nothing(self):
+        del self.config["lean_tools"]
+        code, out = self.run_()
+        self.assertEqual((code, self.claude_calls()), (1, []))
+        self.assertIn("lean_tools.dir", out)
 
     def test_a_cost_log_that_cannot_be_read_spends_nothing(self):
         for name in ("priced-queue", "back-translate"):
@@ -751,6 +833,34 @@ class PacedRunTest(unittest.TestCase):
                 said, _, problem = pr.back_translate(self.clone, self.calls, one, left, dict(os.environ), 60)
                 self.assertEqual((bool(said), "no budget left" in problem), (read, not read))
 
+    def test_a_read_back_cut_off_is_charged_and_one_that_never_started_is_not(self):
+        wt = Path(tempfile.mkdtemp(dir=self.calls))
+        targets = [{"package": ".", "target": "Thing:t"}]
+        os.environ["FAKE_BACK_HANG"] = "1"
+        _, usd, problem = pr.back_translate(wt, wt, targets, 6, dict(os.environ), 0.5)
+        self.assertEqual((usd, "timed out" in problem), (1, True), problem)
+        os.environ["PACED_RUN_BACK_TRANSLATE"] = str(wt / "none")
+        _, usd, problem = pr.back_translate(wt, wt, targets, 6, dict(os.environ), 0.5)
+        self.assertEqual((usd, "did not finish" in problem), (0, True), problem)
+
+    def test_a_folder_is_copied_without_its_symlinks_and_only_up_to_the_cap(self):
+        base = Path(tempfile.mkdtemp(dir=self.calls))
+        src, wt, into = base / "src", base / "wt", base / "into"
+        for d in (src / "sub", wt):
+            d.mkdir(parents=True)
+        (base / "secret").write_text("s")
+        (src / "a.txt").write_text("aaaa")
+        (src / "b.txt").write_text("b" * 20)
+        (src / "sub" / "c.txt").write_text("cc")
+        os.symlink(base / "secret", src / "link")
+        os.symlink(base, src / "linked-folder")
+        e = pr.SimpleNamespace(entry="notes/heron.md", reads=[str(src)])
+        with mock.patch.object(pr, "READ_BYTES", 10):
+            [said] = pr.reads(e, self.root, wt, into)
+        copy = into / "0" / "src"
+        self.assertEqual(said, f"{copy} (left out of this copy: 2 symlinked, 1 over the 1e-05 MB copied)")
+        self.assertEqual(sorted(str(p.relative_to(copy)) for p in copy.rglob("*")), ["a.txt", "sub", "sub/c.txt"])
+
     def test_what_to_read_first_is_handed_over_as_paths_that_open(self):
         self.ranked(("heron", "breadth"), ("owl", "depth"),
                     reads=["notes/owl.md", "../queue/prices.json", "check.py", "https://example.org/a", "nowhere.md"])
@@ -857,6 +967,25 @@ class PacedRunTest(unittest.TestCase):
         for usd, even in zip(got, [44.05, 28.57, 28.57, 28.57, 28.57, 28.57, 13.10]):  # to the cent, as budget() rounds
             self.assertAlmostEqual(usd, even, delta=0.011)
         self.assertAlmostEqual(sum(got), 200, delta=0.02)
+
+    def test_the_first_run_of_a_period_gets_the_days_part_whatever_was_spent(self):
+        caps = {**self.config["limits"]["paced_run"], "usd_per_run": 50, "usd_per_day": 50}
+        qdir, now = self.root / "queue", calendar.timegm(time.strptime("2026-12-28T03:00", "%Y-%m-%dT%H:%M"))
+        for name, at, spent, per_run, second, want in (
+                ("the day's cap already spent", "2026-12-27T20:00:00Z", 50.62, 50, False, 28.57),
+                ("the week ahead of its pace", "2026-12-25T20:00:00Z", 165, 50, False, 28.57),
+                ("the week behind", "2026-12-25T20:00:00Z", 150, 50, False, 36.9),
+                ("$10 left of the week", "2026-12-25T20:00:00Z", 190, 50, False, 10),
+                ("nothing left of the week", "2026-12-25T20:00:00Z", 201, 50, False, 0),
+                ("a run's own cap under it", "2026-12-27T20:00:00Z", 50.62, 20, False, 20),
+                ("a second run in the period", "2026-12-27T20:00:00Z", 50.62, 50, True, 0)):
+            with self.subTest(name):
+                (qdir / "runs.jsonl").write_text(json.dumps({"ts": at, "entry": "x", "usd": spent}) + "\n")
+                (qdir / pr.LEDGER).write_text("".join(json.dumps(
+                    {"ts": f"2026-12-27T{t}:00Z", "run": "a", "event": e, "budget": 1, "other_usd": 0}) + "\n"
+                    for t, e in (("19:00", "start"), ("20:30", "end"))) if second else "")
+                _, usd, _, _ = pr.allowance(qdir, 200, {**caps, "usd_per_run": per_run}, "Tuesday 14:00 UTC", now)
+                self.assertAlmostEqual(usd, want, delta=0.011)
 
     def test_a_second_run_in_one_period_shares_the_day_cap(self):
         caps = {**self.config["limits"]["paced_run"], "usd_per_run": 50, "usd_per_day": 50}

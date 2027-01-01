@@ -111,6 +111,7 @@ try:
     import atomic  # noqa: E402
     import when  # noqa: E402
     from ids import is_item_id  # noqa: E402
+    from when import stamp as iso  # noqa: E402
 except ImportError:
     sys.exit("work-item: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -161,10 +162,6 @@ def state_dir():
 def items_dir():
     d = os.environ.get("WORK_ITEM_DIR")
     return Path(d) if d else state_dir() / "items"
-
-
-def iso(t):
-    return when.stamp(t)
 
 
 def me():
@@ -472,9 +469,12 @@ def log_on_origin(it, sid, line):
     return not why
 
 
-def fold(path, cutoff=""):
-    """An item's state, folded from its file: (key, value) pairs, the last
-    value of each log fact winning. The log is `<iso> <sid8> <words>`; a word
+TITLE = re.compile(r"[ \t]*title:[ \t]*(.*\S)", re.I)
+
+
+def fold(path, cutoff="", text=None):
+    """An item's state, folded from its file, or from text when the caller has
+    read it: (key, value) pairs, the last value of each log fact winning. The log is `<iso> <sid8> <words>`; a word
     `k=v` sets fact k, a line that omits a fact changes nothing. The holder is
     the session of the newest `status=claimed` line while the status is
     claimed or blocked; it is stale when it has let go (holder_gone: a grind
@@ -494,28 +494,21 @@ def fold(path, cutoff=""):
     handed = False
     ctok = cusd = 0.0
     log = []
-    for line in path.read_text().splitlines():
+    for line in (path.read_text() if text is None else text).splitlines():
         if sec == "" and line.startswith("# ") and title == "":
             title = line[2:]
             continue
-        if re.fullmatch(r"## Brief[ \t]*", line):
-            sec = "brief"
-            continue
-        if re.fullmatch(r"## Log[ \t]*", line):
-            sec = "log"
-            continue
         if line.startswith("## "):
-            sec = "other"
+            sec = {"## Brief": "brief", "## Log": "log"}.get(line.rstrip(" \t"), "other")
             continue
         if sec == "brief" and line.startswith("points:"):
             points = line[len("points:"):].lstrip(" \t").rstrip(" \t\r")
             continue
         if sec == "brief":
             first = first or line.strip()
-            m = re.match(r"[ \t]*title:[ \t]*(.*\S)", line, re.I)
+            m = TITLE.match(line)
             named = named or (m[1] if m else "")
-        f = line.split()
-        if sec == "log" and len(f) >= 3:
+        if sec == "log" and len(f := line.split()) >= 3:
             log.append(f)
     for f in sorted(log, key=lambda f: f[0]):
         t, s = f[0], f[1]
@@ -669,11 +662,11 @@ class Item:
             refuse(f"could not write {self.path}")
 
 
-def brief_text(path):
+def brief_text(text):
     """The brief folded onto one line: its lines bar `points:`, joined by a
     space, tabs made spaces so the text fits one TSV column."""
     out, sec = [], ""
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         if line.startswith("## "):
             sec = "brief" if re.fullmatch(r"## Brief[ \t]*", line) else "other"
         elif sec == "brief" and line.strip() and not line.startswith("points:"):
@@ -688,14 +681,14 @@ def card_line(f, brief):
     `**title**: brief`, then its home link and the facts the brief does not
     already name, then `id:` last."""
     i = f["id"]
-    if re.search(r"(^|[ (])id:[ \t]*" + i + r"([^0-9a-z]|$)", brief):
+    if i in brief and re.search(r"(^|[ (])id:[ \t]*" + i + r"([^0-9a-z]|$)", brief):
         return brief
     line = f"**{f['title']}**" + (f": {brief}" if brief else "")
     m = re.fullmatch(r"([\w.-]+)/([\w.-]+)#(\d+)", f["home"])
     if m and f["home"] not in brief:
         line += f" ([{f['home']}](https://github.com/{m[1]}/{m[2]}/issues/{m[3]}))"
     for k in ("repo", "model", "effort", "until"):
-        if f[k] not in ("", "-") and not re.search(rf"(^|[ (]){k}:", brief):
+        if f[k] not in ("", "-") and not (f"{k}:" in brief and re.search(rf"(^|[ (]){k}:", brief)):
             line += f" {k}: {f[k]}"
     return f"{line} id: {i}"
 
@@ -788,8 +781,8 @@ def _list_items(args):
         if not is_item_id(p.name[:-3]):
             continue
         try:
-            f = dict(fold(p, cutoff))
-            brief = brief_text(p)
+            text = p.read_text()
+            f = dict(fold(p, cutoff, text))
         except OSError:
             continue  # a reader lists what it can read
         status, holder = f["status"], f["holder"]
@@ -798,7 +791,7 @@ def _list_items(args):
         if not args and status in ("done", "closed"):
             continue
         row = (f["id"], f["owner"] or "agent", status, holder, f["updated"],
-               f["repo"], card_line(f, brief))
+               f["repo"], card_line(f, brief_text(text)))
         print("\t".join(re.sub(LINE_BREAK, " ", v) for v in row))
 
 

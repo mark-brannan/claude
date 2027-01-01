@@ -4,6 +4,10 @@
     "showThinkingSummaries": true,
     "FORCE_AUTOUPDATE_PLUGINS": "1",
     "CLAUDE_CODE_REPORT_FINDINGS": "1",
+    "GH_CONFIG_DIR": "/var/empty/no-github-login",
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "credential.https://github.com.helper",
+    "GIT_CONFIG_VALUE_0": "!GH_CONFIG_DIR= gh auth git-credential",
     "PROSE_BUDGET": "/home/solace/.claude/bin/prose-budget",
     "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
     "OTEL_METRICS_EXPORTER": "otlp",
@@ -38,6 +42,7 @@
       "Bash(~/.claude/bin/card-id *)",
       "Bash(~/.claude/bin/pickup-list find *)",
       "Bash(~/.claude/bin/scoping-lock check *)",
+      "Bash(~/.claude/bin/curia-sitting *)",
       "Bash(~/.claude/bin/driver-start *)",
       "Bash(~/.claude/bin/confer-start *)",
       "Bash(~/.claude/bin/pickup-list)",
@@ -386,9 +391,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.claude/hooks/no-prose-gate.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "command": "h=\"$HOME/.claude/hooks/demo-line-gate.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
             "timeout": 30,
-            "statusMessage": "Checking the turn does not end asking permission"
+            "statusMessage": "Checking any PR demo line is the exact Try it line"
           }
         ]
       },
@@ -396,9 +401,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.claude/hooks/demo-line-gate.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "command": "h=\"$HOME/.claude/hooks/reply-wording.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
             "timeout": 30,
-            "statusMessage": "Checking any PR demo line is the exact Try it line"
+            "statusMessage": "Checking the reply's length and wording"
           }
         ]
       },
@@ -567,6 +572,11 @@
         "hooks": [
           {
             "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/session-start-path.py\"; [ -f \"$h\" ] && python3 \"$h\" || true",
+            "timeout": 5
+          },
+          {
+            "type": "command",
             "command": "h=\"$HOME/.claude/hooks/session-start-seed-refresh.py\"; [ -f \"$h\" ] && python3 \"$h\" || true",
             "timeout": 60
           },
@@ -597,6 +607,11 @@
           {
             "type": "command",
             "command": "h=\"$HOME/.claude/hooks/session-start-github-limits.py\"; [ -f \"$h\" ] && python3 \"$h\" || true",
+            "timeout": 5
+          },
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/session-start-activitywatch.py\"; [ -f \"$h\" ] && python3 \"$h\" || true",
             "timeout": 5
           },
           {
@@ -636,6 +651,11 @@
             "type": "command",
             "timeout": 5,
             "command": "h=\"$HOME/.claude/hooks/takeover-notice.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null; true"
+          },
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/seen-questions.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "timeout": 10
           },
           {
             "type": "command",
@@ -746,6 +766,7 @@
         "guard_worktrees_foreign": false,
         "guard_review_threads": true,
         "review_thread_logins": "mark-brannan-agent[bot]",
+        "review_thread_resolve_command": "~/.claude/bin/gh-resolve-thread {thread}  # not answered yet: add --reply '<signed body naming a commit or link>'",
         "signed_comments_signature": "🤖 .+ · [^ ]+ · {session}",
         "record_decisions": true
       }

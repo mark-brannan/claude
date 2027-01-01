@@ -172,8 +172,8 @@ def remote_owner(work_root, remote):
     """The lowercased owner in a remote's URL, or ""."""
     if not remote:
         return ""
-    m = re.search(r"[:/]([^/:]+)/[^/]+?(?:\.git)?/?$", git(work_root, "remote", "get-url", remote)[1])
-    return m.group(1).lower() if m else ""
+    import gitrun
+    return gitrun.slug(git(work_root, "remote", "get-url", remote)[1]).partition("/")[0].lower()
 
 
 def on_default(work_root, oid, base):

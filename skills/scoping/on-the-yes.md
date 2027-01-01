@@ -41,10 +41,10 @@ batch exactly as proposed, cards and the issues the proposal showed:
   card with several questions it names each one answered, with `answered=part`
   while one is open; a later line repeats those still in pencil, each with its
   date and link. Only the next agora records an answer as a ruling and closes
-  the card. A question answered neither way (not listed, no pick, "not A1", an
-  unattended run) stays open. Items resting on it are not filed, nor any an
-  answer rules out. The reply names each pencil answer, that the next agora
-  confirms it, each question still open, and each item not filed; an agent
+  the card. A question answered neither way (not listed, no pick, "not that
+  one", an unattended run) stays open. Items resting on it are not filed, nor
+  any an answer rules out. The reply names each pencil answer, that the next
+  agora confirms it, each question still open, and each item not filed; an agent
   filing for that session is given the user's reply and hands this back;
 - an item vetoed, or held on a new word (§4.5), is not filed, and the proposal
   says so.
@@ -74,6 +74,10 @@ one at a time. The driver only dispatches, and relays to a successor at about
 100k context (`/pickup`, the batch parent); the brief says so. The brief holds,
 from the rulings to date:
 
+- **Names.** The brief, and everything the driver writes from it (workflow
+  labels, logs, the walk), names each child by its issue number where it plans
+  one, else by its card's id and title (SKILL.md §4); a place in the order may
+  ride beside that, never stand for it.
 - **The plan's order.** Serial or parallel is scoping's call, made in the
   proposal before anything launches (§4: dependencies named, and why that
   order), never the driver's mid-run. Children the plan names no dependency
@@ -92,9 +96,18 @@ from the rulings to date:
   plan figures read from config as in SKILL.md §4. A child reads `running` until
   its worker's Stop writes its cost. Its actual is its sessions' priced
   `cost_usd`, or `~/.claude/bin/spend --by pr` once the PR is in the metrics.
-  Running over is reported, never a reason to stop. The walk logs the batch's
-  actual on the parent the same way, `actual=<n>usd`. An actual nobody measured
-  is logged `actual=unmeasured`, never a typed guess;
+  Running over is reported, never a reason to stop. One report comes mid-batch
+  whatever else has been shown (2026-11-10), at the first of: the first three
+  workers ended, or the sixth sub-agent started, workers and fixers counted
+  together; PRs need not have landed. It is the cost table with Est., Actual and
+  Status for every child, then two lines: actual over estimate for the children
+  whose workers have ended, as a ratio; and the batch total if that ratio holds
+  for the rest, marked a projection. The driver prints it whole in its own
+  session, since the user cannot open a state-repo path, writes it beside the
+  proposal as `<date>-midpoint-<parent-id>.md` and logs `midpoint=<path>` on the
+  parent. It is a report, never a gate: no sub-agent waits for it. The walk logs
+  the batch's actual on the parent the same way, `actual=<n>usd`. An actual
+  nobody measured is logged `actual=unmeasured`, never a typed guess;
   `python3 ~/.claude/lib/agent_est.py actual <id>` prints the sessions' share.
 - **Reviews,** after the PR opens, as the human cycle runs (2026-10-23). The
   worker builds, tests, gets the gates green, posts the PR, sees CI green and
@@ -103,7 +116,7 @@ from the rulings to date:
   a head the bot skipped has had no round. A fresh fixer, spawned on `sonnet`,
   works the comments to `/pickup` §6; the review stays on the tier CI picks,
   whatever the fixer ran on. A round is one review and one fixer pass; three
-  rounds at most. A PR past the third, or one a fixer labels `fixup-hard`, is
+  rounds at most. A PR past the third, or one a fixer marks `fixup-hard`, is
   parked on an agora card and the driver moves on. The cap (pencil, 2026-10-23)
   and the park (pencil, 2026-10-24) are short-term: what a PR past the cap
   should do is open, and it is never an andon pull.
@@ -147,10 +160,21 @@ from the rulings to date:
   table in the form above, and per batch: hours from `/pickup` to the last merge
   on main, idle hours, sessions used, the user's turns, and dollars per merged
   PR (2026-10-24).
-- **The close.** With the walk logged, the driver logs each child whose PR
-  merged `status=done evidence=<PR>`, and each that did not
-  `~/.claude/bin/work-item log <id> status=ready note=<why>`, where it stays a
-  standalone ready item. Then it logs the parent
+- **The close.** A card closes when its work lands, not when the batch ends.
+  Once a child's PR has merged, or its report is written and nothing else is
+  asked, the driver at once logs that child
+  `status=done evidence=<PR or report path>`, and the same on every agent-owned
+  card it carries whose whole ask is met. One met in part gets
+  `~/.claude/bin/work-item log <id> note=<what is left>` and stays open; once
+  noted for a child, it is not a missed close of that child's. One a person owns
+  is never closed here; the walk names it. A card that is not claimed is claimed
+  first: `work-item` takes `done` from `claimed` only. A PR queued is not
+  merged: as each child ends, the driver reads the state of every PR still
+  queued. A driver that hands over, and the successor that picks the batch up,
+  each make the closes missed so far before anything else. With the walk logged,
+  the driver checks every child for a missed close, and logs each child neither
+  merged nor closed `~/.claude/bin/work-item log <id> status=ready note=<why>`,
+  where it stays a standalone ready item. Then it logs the parent
   `status=done evidence=<walk path>; ready: <child ids>`, naming every child it
   re-readied. A batch whose parent is not done is one its driver never finished
   (2026-11-02).

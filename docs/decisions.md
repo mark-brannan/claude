@@ -5,6 +5,13 @@ the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2027-01-01 — a pull request may mix rule text and code without a label, its
+  body saying which rule text changes, and the mixed-loops workflow is disabled,
+  not deleted, for now, because over three months the check mostly cost a wait
+  for a label that was then added
+  ([claude#897](https://github.com/mark-brannan/claude/pull/897),
+  [standing orders](../CLAUDE.md#double-loop-learning)).
+
 - 2026-12-30 — the skills, hooks and rules here (current thinking): they stay
   folders in this one repo, with no split into plugins for now, because a plugin
   cannot carry the standing orders, the rules files or most settings, so this

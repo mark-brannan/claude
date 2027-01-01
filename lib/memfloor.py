@@ -92,11 +92,7 @@ def pressure_avg10(proc=None):
 
 def floor_gb():
     """memory.floor_gb from config.json, or None when absent or not a number."""
-    try:
-        v = config.get("memory.floor_gb")
-    except config.ConfigError:
-        return None
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return config.number("memory.floor_gb")
 
 
 def gb(kb):
@@ -158,11 +154,7 @@ def row(proc=None, floor=None):
 
 def _limit(key):
     """A number at limits.dispatch.<key> in config.json, or None."""
-    try:
-        v = config.get("limits.dispatch." + key)
-    except config.ConfigError:
-        return None
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+    return config.number("limits.dispatch." + key)
 
 
 def loadavg(proc=None):

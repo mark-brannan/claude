@@ -82,6 +82,7 @@ import lib_state  # noqa: E402
 import when  # noqa: E402
 import lock  # noqa: E402
 import ids  # noqa: E402
+import jsonl  # noqa: E402
 
 HEADER = """# Agent decisions
 
@@ -366,11 +367,9 @@ def log_run(tag, out, rc):
     rec = {**out, "ts": when.stamp(), "what": "agent-decision judge",
            "repo": pr and pr.group(1).split("github.com/")[1], "pr": pr and int(pr.group(2)), "exit": rc,
            "model": ",".join(out.get("modelUsage") or [JUDGE[JUDGE.index("--model") + 1]]), "outcome": out.get("subtype") or f"exit {rc}"}
-    d = os.path.join(lib_state.state_dir(), "metrics", "headless-runs")
+    path = os.path.join(lib_state.state_dir(), "metrics", "headless-runs", "agent-decision.jsonl")
     try:
-        os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, "agent-decision.jsonl"), "a") as f:
-            f.write(json.dumps(rec) + "\n")
+        jsonl.append(path, rec)
     except OSError:
         pass  # the cost log never blocks a decision
 
