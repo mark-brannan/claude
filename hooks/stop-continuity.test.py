@@ -32,6 +32,7 @@ HOOK = HOOKS / "stop-continuity.py"
 WORK_ITEM = ROOT / "bin" / "work-item"
 sys.path.insert(0, str(ROOT / "lib"))
 import lock  # noqa: E402
+import testkit  # noqa: E402
 
 GIT = shutil.which("git")  # the real one, past any stand-in a test puts on PATH
 TP = str(HOOKS / "fixtures" / "friction-calm.jsonl")
@@ -130,8 +131,7 @@ class Repo(os.PathLike):
         return self.path / rel
 
     def run(self, *args, **env):
-        return subprocess.run([GIT, "-C", str(self), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                               "-c", "commit.gpgsign=false", *args], env={**self.env, **env},
+        return subprocess.run([GIT, "-C", str(self), *args], env={**testkit.GITENV, **self.env, **env},
                               capture_output=True, text=True)
 
     def git(self, *args, **env):
@@ -309,14 +309,11 @@ class World:
         """Put a git on the hook's PATH that runs script first."""
         self.program("git", f'#!/bin/sh\n{script}\nexec {GIT} "$@"\n')
 
-    def repo(self, name, branch="main"):
+    def repo(self, name):
         """A new repo whose origin is a bare one beside it."""
         origin = Repo(self.S / f"{name}-origin.git", self.base)
-        subprocess.run([GIT, "init", "-q", "--bare", "-b", "main", str(origin)], env=self.base, check=True)
-        subprocess.run([GIT, "init", "-q", "-b", branch, str(self.S / name)], env=self.base, check=True)
-        repo = Repo(self.S / name, self.base, origin)
-        repo.git("remote", "add", "origin", str(origin))
-        return repo
+        testkit.origin_and_work(origin, self.S / name)
+        return Repo(self.S / name, self.base, origin)
 
     def clone(self, origin, name, *args):
         subprocess.run([GIT, "clone", "-q", *(args or ("-b", "main")), f"file://{origin}", str(self.S / name)],
@@ -387,9 +384,7 @@ class StopTest(unittest.TestCase):
     def setUp(self):
         if any(os.path.isdir(d + "/.git") for d in CLOUD_CLONES):
             self.skipTest("a cloud path holds a state repo here; the hook would commit to it")
-        tmp = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
-        self.w = World(Path(tmp) / "w")
+        self.w = World(testkit.tmpdir(self) / "w")
         self.origin, self.work = self.w.make_work()
         self.items = self.w.items
 
