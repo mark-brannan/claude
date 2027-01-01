@@ -90,7 +90,7 @@ def mark_duplicates(rows, items, model):
     new = [i for i in items if i["id"] in got and i["kind"] == "Card"]
     if not new:
         return 0
-    twins = duplicates.find(new, [i for i in items if not i["left"]], model.ask("haiku", "duplicates"),
+    twins = duplicates.find(new, [i for i in items if not i["left"] and i["lane"] != "dead"], model.ask("haiku", "duplicates"),
                             model.ask("sonnet", "duplicate pair"), model.lim["nearest_items"], model.lim["new_per_look"])
     for i, twin in twins.items():
         got[i].update(leftover="Duplicate", twin=twin)
