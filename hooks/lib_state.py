@@ -16,6 +16,7 @@ stderr says why.
 """
 import json
 import os
+import subprocess
 import sys
 
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -83,6 +84,26 @@ def languette_root():
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
     return ""
+
+
+# git's global options that take the next word as their value.
+GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
+
+
+def languette_scan(cmd, names, timeout=None):
+    """The segments of a shell command that run a program matching the regex
+    names, as languette's scanner reads them. None when there is no install,
+    it fails or outlasts timeout seconds, or its answer is not usable."""
+    root = languette_root()
+    if not root:
+        return None
+    try:
+        p = subprocess.run([sys.executable, "-I", os.path.join(root, "languette", "__main__.py"),
+                            "scan", "--command", names],
+                           input=cmd, capture_output=True, text=True, timeout=timeout)
+        return None if p.returncode else json.loads(p.stdout)["segments"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return None
 
 
 def languette_record():

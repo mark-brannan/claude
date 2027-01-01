@@ -63,7 +63,6 @@ easy-grind/inputs/2026-10-22-confer-sub-agent-stop-gate.md.
 import json
 import os
 import re
-import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -74,8 +73,6 @@ SCAN_WORDS = r"(^|/)(gh|gh-agent|gh-resolve-thread|mergify|git|yadm)$"
 # Every name in SCAN_WORDS holds one of these; without one the scanner, a Python start, is skipped.
 SCAN_HINT = re.compile(r"gh|git|yadm|mergify")
 SCAN_TIMEOUT = 10
-# git's global options that take the next word as their value.
-GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
 
 # What makes a Bash call PR-shaped. MULTILINE and no DOTALL: each line alone.
 BASH_MATCH = re.compile(
@@ -137,11 +134,12 @@ def note(text):
 def git_push(words):
     """(True, [-C dirs]) when a git/yadm segment's subcommand is push, else
     (False, []). Global options before the subcommand are skipped."""
+    import lib_state
     dirs, i = [], 1
     while i < len(words):
         w = words[i]
         text = w.get("text", "")
-        if text in GIT_VALUE_OPTS:
+        if text in lib_state.GIT_VALUE_OPTS:
             if text == "-C" and i + 1 < len(words):
                 dirs.append(words[i + 1].get("text", ""))
             i += 2
@@ -160,17 +158,9 @@ def scanned(cmd):
     or None when there is no scanner to ask (the caller then over-matches on
     the raw command)."""
     import lib_state
-    root = lib_state.languette_root()
-    main = os.path.join(root, "languette", "__main__.py") if root else ""
-    if not main or not os.path.isfile(main):
-        return None
     try:
-        p = subprocess.run([sys.executable, "-I", main, "scan", "--command", SCAN_WORDS],
-                           input=cmd, capture_output=True, text=True, timeout=SCAN_TIMEOUT)
-        if p.returncode:
-            return None
         out = []
-        for seg in json.loads(p.stdout)["segments"]:
+        for seg in lib_state.languette_scan(cmd, SCAN_WORDS, SCAN_TIMEOUT):
             words = seg["words"]
             c = re.sub(r".*/", "", words[0]["text"], count=1)
             dirs = []
@@ -181,7 +171,7 @@ def scanned(cmd):
                 words = [words[0]] + [w for w in words[1:] if w.get("text") == "push"][:1]
             out.append((re.sub(r"\n", " ", " ".join([c] + [w["text"] for w in words[1:]])), dirs))
         return out
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (KeyError, IndexError, TypeError, AttributeError):  # None, or segments of another shape
         return None
 
 

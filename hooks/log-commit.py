@@ -21,10 +21,8 @@ Prints nothing. Fails open: any error exits 0 and the call is untouched, but
 it is traced to the state repo's metrics/hook-errors/ (lib/hooktrace.py). A quiet exit (no cwd, not a repo, no commit yet) is
 not an error.
 """
-import json
 import os
 import re
-import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -32,25 +30,15 @@ sys.dont_write_bytecode = True
 import lib_state  # noqa: E402  (puts lib/ on sys.path; reads the state dir and the event)
 
 COMMIT = re.compile(r"\bgit\b.*\bcommit\b")  # per line: `.` does not cross a newline
-# git's global options that take the next word as their value.
-VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
 SCAN_TIMEOUT = 10
 
 
 def commits(cmd):
     """True when the command runs `git commit`, or there is no scanner to ask."""
-    root = lib_state.languette_root()
-    if not root:
-        return True
-    scanner = os.path.join(root, "languette", "__main__.py")
     try:
-        p = subprocess.run([sys.executable, "-I", scanner, "scan", "--command", "(^|/)git$"],
-                           input=cmd, capture_output=True, text=True, timeout=SCAN_TIMEOUT)
-        if p.returncode:
-            return True
-        segments = json.loads(p.stdout)["segments"]
-        return any(subcommand([w["text"] for w in seg["words"][1:]]) == "commit" for seg in segments)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        return any(subcommand([w["text"] for w in seg["words"][1:]]) == "commit"
+                   for seg in lib_state.languette_scan(cmd, "(^|/)git$", SCAN_TIMEOUT))
+    except (KeyError, TypeError, AttributeError):  # None, or segments of another shape
         return True
 
 
@@ -58,7 +46,7 @@ def subcommand(args):
     """git's subcommand, past its global options; "" when there is none."""
     args = iter(args)
     for a in args:
-        if a in VALUE_OPTS:
+        if a in lib_state.GIT_VALUE_OPTS:
             next(args, None)
         elif not a.startswith("-"):
             return a
