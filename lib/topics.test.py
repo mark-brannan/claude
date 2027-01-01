@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for topics.py, and for `backlog label`, which fills its store. Run: python3 lib/topics.test.py
+# Tests for topics.py, categories.py and duplicates.py, and for `backlog label`, which runs them. Run: python3 lib/topics.test.py
 import contextlib
 import datetime as dt
 import importlib.machinery
@@ -15,6 +15,8 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import backlog  # noqa: E402
+import categories  # noqa: E402
+import duplicates  # noqa: E402
 import headless  # noqa: E402
 import topics  # noqa: E402
 
@@ -84,8 +86,9 @@ class Label(Store):
 
     def test_only_the_unlabelled_are_asked_about_and_the_answer_is_kept(self):
         code, call, out = self.run_label(lambda *a, **k: ("c1|boat|hardware|-|bug|none|x", 0.04))
-        self.assertEqual((code, call.call_count), (0, 1), out)
-        self.assertNotIn("c2", call.call_args.args[1])
+        labelling = [c for c in call.call_args_list if c.kwargs["model"] == "sonnet"]
+        self.assertEqual((code, len(labelling)), (0, 1), out)
+        self.assertNotIn("c2", labelling[0].args[1])
         self.assertEqual(topics.load(self.dir)["c1"]["project"], "boat")
 
     def test_a_dry_run_calls_nothing(self):
@@ -99,6 +102,111 @@ class Label(Store):
             code, _, out = self.run_label(answer)
             self.assertEqual((code, topics.load(self.dir)), (want, {}))
             self.assertIn("0 of 1 labelled", out)
+
+    def test_a_new_card_that_repeats_an_open_one_is_marked_with_its_twin(self):
+        def answer(system, text, *a, **k):
+            return ("c1|1" if system == duplicates.LOOK else "yes|the same" if system == duplicates.CONFIRM else "c1|boat|hardware|-|bug|none|x"), 0.01
+        code, _, out = self.run_label(answer)
+        self.assertIn("1 marked duplicate", out)
+        self.assertEqual((code, topics.load(self.dir)["c1"]["leftover"], topics.load(self.dir)["c1"]["twin"]), (0, "Duplicate", "c2"))
+
+    def test_a_duplicate_check_cut_off_keeps_the_labels_and_exits_1(self):
+        def answer(system, text, *a, **k):
+            if system == duplicates.LOOK:
+                raise k["failed"]("out of time")
+            return "c1|boat|hardware|-|bug|none|x", 0.01
+        code, _, out = self.run_label(answer)
+        self.assertEqual((code, topics.load(self.dir)["c1"]["project"]), (1, "boat"), out)
+
+
+def item(i, title, ask=""):
+    return {"id": i, "title": title, "ask": ask, "repo": "claude"}
+
+
+class Duplicates(unittest.TestCase):
+    POOL = [item("a", "Delete the old work-item page"), item("b", "Swap the bilge fuse"), item("n1", "Remove the old work-item page"),
+            item("n2", "Delete the work-item page that is old")]
+
+    def find(self, look, confirm=lambda s, t: "yes|same"):
+        return duplicates.find(self.POOL[2:], self.POOL, look, confirm)
+
+    def test_of_two_new_twins_only_the_later_is_offered_the_other(self):
+        seen = []
+        self.find(lambda s, t: seen.append(t) or "")
+        first, second = seen[0].split("### n2")
+        self.assertNotIn("that is old", first)
+        self.assertIn("Remove the old", second)
+
+    def test_only_a_confirmed_pick_counts(self):
+        pick = lambda s, t: "n1|1\nn2|none"
+        self.assertEqual(self.find(pick), {"n1": "a"})
+        self.assertEqual(self.find(pick, lambda s, t: "no|the index link"), {})
+
+    def test_a_number_from_another_items_list_is_dropped(self):
+        self.assertEqual(self.find(lambda s, t: "n2|1\nn1|99\nzz|1"), {})
+
+    def test_the_mark_goes_when_the_twin_closes_or_the_card_changes(self):
+        rows = [[i, "agent", "ready", "", "2026-11-01T00:00:00Z", "-", f"**{i} title**"] for i in ("c1", "c2")]
+        def left(at, cards):
+            b = backlog.Board(backlog.parse(cards), topics={"c1": {"project": "boat", "leftover": "Duplicate", "twin": "c2", "at": at}})
+            return next((i["left"], i["twin"]) for i in backlog.page_items(b, DAY) if i["id"] == "c1")
+        self.assertEqual(left("2026-12-01T00:00:00Z", rows), ("Duplicate", "c2 title"))
+        self.assertEqual(left("2026-12-01T00:00:00Z", rows[:1]), ("", ""))
+        self.assertEqual(left("2026-10-01T00:00:00Z", rows), ("", ""))
+
+
+class Categories(unittest.TestCase):
+    MAP = {**MAP, "projects": {**MAP["projects"], "other": "none of them"},
+           "families": MAP["families"] + [{"name": "Rest", "areas": [{"name": "No clear area"}]}]}
+    IDS = ["i1", "i2", "i3", "i4"]
+    GROUP = {"place": "projects", "name": "Standards data", "about": "tables", "items": IDS}
+
+    def labels(self, **to):
+        return {i: {"id": i, "project": "layer", "area": "Git safety", "function": "", "kind": "bug", "waits": "none", "subject": "s", "at": "x", **to}
+                for i in self.IDS}
+
+    def test_each_misfit_is_asked_about_where_a_name_is_missing(self):
+        items = [item(i, i) for i in self.IDS]
+        for to, place in (({"project": "other"}, "projects"), ({"area": "No clear area"}, "areas"), ({"function": topics.NEW}, "Git safety"),
+                          ({"area": "Governing text"}, "Governing text")):
+            self.assertEqual(list(categories.misfits(items, self.labels(**to), self.MAP)), [place])
+        self.assertEqual(categories.misfits(items, self.labels(function="Re-sign commits"), self.MAP), {})
+        self.assertEqual(categories.misfits(items[:3], self.labels(project="other"), self.MAP), {})
+
+    def test_a_proposal_needs_enough_real_items_and_a_new_name(self):
+        ask = lambda reply: categories.propose("projects", [item(i, i) for i in self.IDS], self.MAP, lambda s, t: reply)
+        self.assertEqual(ask("Standards data | tables | i1, i2, i3, i4"), [self.GROUP])
+        for bad in ("Standards data | tables | i1, i2, i3, i9", "Boat | x | i1, i2, i3, i4", "a|b; c | x | i1,i2,i3,i4", "none fit"):
+            self.assertEqual(ask(bad), [], bad)
+
+    def test_a_function_that_holds_most_of_its_area_is_the_area_again(self):
+        ask = lambda n: categories.propose("Git safety", [item(f"i{k}", "t") for k in range(1, n + 1)], self.MAP, lambda s, t: "Tags | x | i1,i2,i3,i4")
+        self.assertEqual([len(ask(7)), len(ask(8))], [0, 1])
+
+    def test_a_group_is_added_on_a_later_sighting_and_only_once(self):
+        day = lambda n: DAY + dt.timedelta(days=n)
+        first = categories.settle([self.GROUP], [], day(0))
+        self.assertFalse(first[0]["added"])
+        again = {**self.GROUP, "name": "Reference tables", "items": ["i2", "i3", "i4", "i5", "i6"]}
+        self.assertFalse(categories.settle([again], first, day(1))[0]["added"], "too soon")
+        second = categories.settle([again], first, day(7))
+        self.assertTrue(second[0]["added"])
+        self.assertFalse(categories.settle([again], first + second, day(14))[0]["added"], "a name taken out by hand stays out")
+        self.assertFalse(categories.settle([{**again, "place": "areas"}], first, day(7))[0]["added"])
+
+    def test_adding_moves_the_items_and_leaves_the_old_map_alone(self):
+        for place, want in (("projects", ("standards-data", "Git safety", "")), ("areas", ("layer", "Standards data", "")),
+                            ("Governing text", ("layer", "Governing text", "Standards data"))):
+            start = self.labels(**({"area": "Governing text"} if place == "Governing text" else {}))
+            new, rows = categories.add(self.MAP, start, [{**self.GROUP, "place": place}])
+            self.assertEqual({(r["project"], r["area"], r["function"]) for r in rows}, {want})
+            self.assertIn("tandards", topics.prompt(new))
+            self.assertNotIn("tandards", topics.prompt(self.MAP))
+
+    def test_a_run_is_due_after_the_wait_even_when_the_last_found_nothing(self):
+        ran = [{"at": "2026-12-01T00:00:00Z", "place": "run", "items": []}]
+        self.assertEqual([categories.due(ran, DAY + dt.timedelta(days=n)) for n in (1, 6)], [False, True])
+        self.assertTrue(categories.due([], DAY))
 
 
 if __name__ == "__main__":

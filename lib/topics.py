@@ -9,10 +9,11 @@ One file per labelling run, <state>/backlog/topics/<time>.jsonl, a line per item
 
 An item is a card's id or owner/repo#n, and its newest line wins. A line may
 carry leftover, why the item was not work of its own when it was read
-("looks finished"); that holds only until the item changes.
+("looks finished"); that holds only until the item changes. A duplicate also
+carries twin, the item it repeats, and holds only while that one is open.
 
 map.json beside them is the list the labels are picked from, and the one place
-to edit it. mapped names the project whose areas and functions sit in families:
+to edit it; lib/categories.py adds to it. mapped names the project whose areas and functions sit in families:
 
     {"mapped": "layer", "projects": {"layer": "the Claude layer", "boat": "the boat"},
      "areas": {"hardware": "parts and wiring"},
