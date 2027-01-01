@@ -23,9 +23,9 @@ the site.
 
 When a PR's copy is the third home or later, the author either adds no copy
 (folding the older copies in can be a later PR) or declares it in the PR body:
-the homes named, and why this copy stands. A commit or site comment still reads
-as declared in the table but does not meet this. A PR that adds no copy owes
-nothing. The check rows the break as any other and blocks nothing.
+the homes named, and why this copy stands. Declared anywhere else, it rows as
+`no`, with where, so the author meets it in the summary. A PR that adds no copy
+owes nothing. The check blocks nothing.
 
 ## `mu` when
 
