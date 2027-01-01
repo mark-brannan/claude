@@ -1973,3 +1973,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t094829z
 - The Stop hook's tests no longer search its source for flock; a stand-in flock that must never run stays Undo: one assertion ([#880](https://github.com/mark-brannan/claude/pull/880))
+
+### 20270101t113534z
+- grind: a queued PR is read again each time any child ends, not waited on; the closing agent runs on Sonnet; a card two children carry waits for the later child Undo: drop the sentence in driver.md step 4 ([#885](https://github.com/mark-brannan/claude/pull/885))
