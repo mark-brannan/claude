@@ -72,8 +72,11 @@ NOT_WORD = r"[^A-Za-z0-9_./-]"
 SCAN_WORDS = r"(^|/)(gh|gh-agent|gh-resolve-thread|mergify|git|yadm)$"
 # Every name in SCAN_WORDS holds one of these; without one the scanner, a Python start, is skipped.
 # No word boundary: with quotes and backslashes gone, `$'ls\ngh pr merge'` reads `lsngh`.
+# `$'` always scans: its escapes can spell a name without its letters.
 SCAN_HINT = re.compile(r"gh|git|yadm|mergify")
 SCAN_TIMEOUT = 10
+# git's global options that take the next word as their value.
+GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
 
 # What makes a Bash call PR-shaped. MULTILINE and no DOTALL: each line alone.
 BASH_MATCH = re.compile(
@@ -135,12 +138,11 @@ def note(text):
 def git_push(words):
     """(True, [-C dirs]) when a git/yadm segment's subcommand is push, else
     (False, []). Global options before the subcommand are skipped."""
-    import lib_state
     dirs, i = [], 1
     while i < len(words):
         w = words[i]
         text = w.get("text", "")
-        if text in lib_state.GIT_VALUE_OPTS:
+        if text in GIT_VALUE_OPTS:
             if text == "-C" and i + 1 < len(words):
                 dirs.append(words[i + 1].get("text", ""))
             i += 2
@@ -233,7 +235,7 @@ def main():
     if tool == "Bash":
         ti = ev.get("tool_input")
         raw = jq_str(ti.get("command")) if isinstance(ti, dict) else ""
-        if not SCAN_HINT.search(re.sub(r"['\"\\\n]", "", raw)):
+        if "$'" not in raw and not SCAN_HINT.search(re.sub(r"['\"\\\n]", "", raw)):
             return
         seen = scanned(raw)
         calls = [c for c in (raw_calls(raw) if seen is None else seen) if BASH_MATCH.search(c[0])]

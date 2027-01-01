@@ -86,10 +86,6 @@ def languette_root():
     return ""
 
 
-# git's global options that take the next word as their value.
-GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
-
-
 def languette_scan(cmd, names, timeout=None):
     """The segments of a shell command that run a program matching the regex
     names, as languette's scanner reads them. None when there is no install,

@@ -120,7 +120,7 @@ class ScannerStart(Base):
             f"open({str(self.home / 'started')!r}, 'w').close()\nprint('{{\"segments\": []}}')\n")
         self.plugin_at(fake)
         for cmd, starts in (("ls -la", False), ("python3 x.py | sort", False), ("git status", True),
-                            ("g''h pr merge 5", True), ("g\\h pr merge 5", True), ("g\\\nh pr merge 5", True),
+                            ("g''h pr merge 5", True), ("$'\\x67h' pr merge 5", True), ("g\\h pr merge 5", True), ("g\\\nh pr merge 5", True),
                             ("# note\\\ngh pr merge 5", True), ("bash -c $'ls\\ngh pr merge 5'", True)):
             with self.subTest(cmd=cmd):
                 (self.home / "started").unlink(missing_ok=True)

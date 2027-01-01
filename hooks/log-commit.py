@@ -3,12 +3,9 @@
 traceable back to the session and machine that made them.
 
 Fires on every Bash call and returns at once unless the command text holds
-`git` and, later on the same line, `commit`. languette's scanner then says
-whether a `git commit` runs, so one in a quote, a comment, a heredoc or an
-argument (`git log --grep=commit`) is not logged; with no scanner the text
-match decides. It filters on the command text, not the matcher (matcher-side
-filtering does not work here: the matcher is shared with the git-event
-measure hook).
+`git` and, later on the same line, `commit`. It filters on the command text,
+not the matcher (matcher-side filtering does not work here: the matcher is
+shared with the git-event measure hook).
 
 One line, in the state dir's commits.jsonl:
     {"ts":"2026-01-01T00:00:00Z","session_id":"...","remote_session_id":"",
@@ -30,27 +27,6 @@ sys.dont_write_bytecode = True
 import lib_state  # noqa: E402  (puts lib/ on sys.path; reads the state dir and the event)
 
 COMMIT = re.compile(r"\bgit\b.*\bcommit\b")  # per line: `.` does not cross a newline
-SCAN_TIMEOUT = 10
-
-
-def commits(cmd):
-    """True when the command runs `git commit`, or there is no scanner to ask."""
-    try:
-        return any(subcommand([w["text"] for w in seg["words"][1:]]) == "commit"
-                   for seg in lib_state.languette_scan(cmd, "(^|/)git$", SCAN_TIMEOUT))
-    except (KeyError, TypeError, AttributeError):  # None, or segments of another shape
-        return True
-
-
-def subcommand(args):
-    """git's subcommand, past its global options; "" when there is none."""
-    args = iter(args)
-    for a in args:
-        if a in lib_state.GIT_VALUE_OPTS:
-            next(args, None)
-        elif not a.startswith("-"):
-            return a
-    return ""
 
 
 def main():
@@ -58,7 +34,7 @@ def main():
     if ev.get("tool_name") != "Bash":
         return
     cmd = str((ev.get("tool_input") or {}).get("command") or "")
-    if not COMMIT.search(cmd) or not commits(cmd):
+    if not COMMIT.search(cmd):
         return
     cwd = str(ev.get("cwd") or "")
     if not cwd:

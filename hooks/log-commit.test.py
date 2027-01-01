@@ -17,7 +17,6 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HOOK = Path(os.environ.get("LOG_COMMIT_HOOK") or Path(__file__).resolve().parent / "log-commit.py").resolve()
-PLUGINS = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins" / "installed_plugins.json"
 KEYS = ["ts", "session_id", "remote_session_id", "repo", "branch", "commit", "claude_code_version"]
 
 
@@ -107,33 +106,6 @@ class LogCommitTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.run_hook(cmd)
                 self.assertEqual(self.rows(), [])
-
-    def test_only_a_commit_that_runs_is_logged(self):
-        """Read by the languette install this machine records (ci.yml records a pinned one)."""
-        plugins = self.home / ".claude/plugins/installed_plugins.json"
-        plugins.parent.mkdir(parents=True)
-        if not PLUGINS.is_file():
-            self.fail(f"no languette install recorded at {PLUGINS} (install the languette plugin)")
-        plugins.write_text(PLUGINS.read_text())
-        ran = ("git -C . commit -m x", "A=1 git commit -m x", "cd /tmp && git commit -m x", "git -c a=b commit",
-               "timeout 5 git commit -m x", "true && \\\n  git commit -m x", "ls # don't\ngit commit -m x",
-               "git commit -F - <<'EOF'\ndon't\nEOF", "if git commit -m x; then :; fi",
-               "for f in a; do git commit -m x; done", "{ git add .; git commit -m x; }", "x=$(git commit -m x)",
-               "env A=1 git commit -m x", "sudo git commit -m x", "command git commit -m x", "exec git commit -m x",
-               "(cd /tmp && git commit -m x)", "git add . || git commit -m x", "bash -c 'git commit -m x'",
-               "echo x | xargs git commit -m")
-        mentioned = ("git log --grep=commit", "git log --grep commit", "git show HEAD:commit.py", "echo 'git commit'",
-                     "ls # git commit", "cat <<'EOF'\ngit commit -m x\nEOF", "gh pr create --body 'git commit'",
-                     "git commit-tree x", "git -C commit status")
-        for cmd, n in [(c, 1) for c in ran] + [(c, 0) for c in mentioned]:
-            with self.subTest(cmd=cmd):
-                self.log.unlink(missing_ok=True)
-                self.run_hook(cmd)
-                self.assertEqual(len(self.rows()), n)
-
-    def test_without_a_scanner_the_text_match_decides(self):
-        self.run_hook("echo 'git commit'")
-        self.assertEqual(len(self.rows()), 1)
 
     def test_other_tools_are_ignored(self):
         self.run_hook(tool="Edit")
