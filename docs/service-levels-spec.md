@@ -8,14 +8,14 @@ guards add to a tool call.
 A **service level objective (SLO)** is how often a measure must be good enough,
 over the last 7 days of real use. An **invariant** is always true; one exception
 is a fault. A **watched** measure has no target. Every set point is a first
-guess.
+guess, except the end of a turn: about twice what September 2026 held.
 
 ## Speed
 
 | Someone waits for | Counted as | SLO |
 | -- | -- | -- |
 | The brief at session start | each start: the brief hook's run | 95% under 5 s |
-| The end of a turn | each turn: the longest of its Stop hooks | 95% under 10 s |
+| The end of a turn | each turn: the longest of its Stop hooks | 95% under 5 s, 99% under 10 s |
 | The hooks after a tool call | each call: the longest of its hooks | 95% under 1 s |
 | languette before a tool call | each call: its one run | 95% under 0.5 s |
 | A listing typed by hand | each run, start to exit | 95% under 3 s |
