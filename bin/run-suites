@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run test suites side by side, and say in one line why a run is red.
 
-    run-suites [-j N] [--limit SECS] [--shard K/N] SUITE...
+    run-suites [-j N] [--limit SECS] [--shard K/N] [--retry-uncovered] SUITE...
 
 A suite is a .py or .sh file that exits 0 when it passes. Every suite runs,
 whatever failed before it. Failures print last, after the passing suites'
@@ -17,6 +17,13 @@ runner it would be stopped, on a pull request that never touched it. A suite
 that needs longer says so in its first lines, with what was measured:
 
     # limit: 150s, takes 61 to 77 s on GitHub
+
+--retry-uncovered is for a run under coverage, where every process starts slower
+and some tests time the tools they run. A suite that fails runs once more,
+without coverage, side by side with the other failures, after the others; that
+second result is the one that counts. A suite stopped at its limit does not run
+again: a second hang could outlast the job, and the reason would never print.
+When more than three fail, the change is at fault, not the timing: none runs again.
 
 --shard K/N runs the Kth of N parts of the list, so N machines given the same
 list run each suite once between them.
@@ -45,15 +52,20 @@ WHY_CHARS = 120  # a check's name is read in a narrow column
 FAILED = re.compile(r"^(?:FAIL|ERROR|not ok)\b[:\s]*(?:\d+\s*)?(?:-\s*)?(.+)$", re.M)
 OWN_LIMIT = re.compile(r"^# limit: (\d+)s\b", re.M)
 CAUSE = re.compile(r"^(?:\w+\.)*\w*(?:Error|Exception|Interrupt)\b.*$", re.M)
-# Seconds on GitHub of the slow suites, to even out the shards. A stale figure
-# only unbalances them.
+# Seconds on GitHub of the slow suites, under coverage as CI runs them (the mean
+# of three runs), to even out the shards. A stale figure only unbalances them.
 WEIGHTS = {
-    "lib/agora_page.test.py": 70, "hooks/stop-continuity.test.py": 70, "bin/paced-run.test.py": 45,
-    "bin/work-item.test.py": 40, "bin/worklist.test.py": 70, "bin/handoff-start.test.py": 27,
-    "bin/pickup-list.test.py": 60, "hooks/claim-stamp.test.py": 25, "bin/driver-start.test.py": 45,
-    "bin/grind-watch.test.py": 50,
+    "hooks/stop-continuity.test.py": 140, "bin/worklist.test.py": 112, "lib/agora_page.test.py": 107,
+    "hooks/pr-ownership-context.test.py": 98, "bin/grind-watch.test.py": 93, "bin/pickup-list.test.py": 80,
+    "bin/paced-run.test.py": 62, "bin/work-item.test.py": 53, "hooks/branch-home-gate.test.py": 44,
+    "bin/pickup-list.test.sh": 41, "bin/handoff-start.test.py": 41, "bin/metrics-db.test.py": 37,
+    "bin/agent-decision.test.py": 36, "bin/prose-to-lean.test.py": 36, "hooks/log-gh-writes.test.py": 33,
+    "hooks/claim-stamp.test.py": 31, "bin/pr-blockers.test.py": 31, "bin/prose-budget.test.py": 30,
+    "hooks/metrics-live.test.py": 29, "bin/curia-sitting.test.py": 26, "bin/reap-idle-sessions.test.py": 24,
+    "bin/driver-start.test.py": 22, "bin/prt.test.py": 18,
 }
 WEIGHT = 3  # any other suite
+RETRIES = 3  # failed suites --retry-uncovered runs again; with more, none
 
 
 class Result:
@@ -88,12 +100,12 @@ class Result:
         return found[0] if found and not self.timed_out else ""
 
 
-def run(suite, limit):
+def run(suite, limit, **env):
     with open(suite, errors="replace") as f:
         own = OWN_LIMIT.search("".join(itertools.islice(f, 20)))
     limit = float(own[1]) if own else limit
     cmd = [sys.executable if suite.endswith(".py") else "bash", suite]
-    env = {**os.environ, "PYTHONFAULTHANDLER": "1"}
+    env = {**os.environ, "PYTHONFAULTHANDLER": "1", **env}
     start = time.monotonic()
     # A file, not a pipe: a process the suite left behind would hold a pipe open.
     with tempfile.TemporaryFile() as f:
@@ -179,6 +191,7 @@ def main(argv=None):
     ap.add_argument("-j", type=int, default=4, metavar="N", help="suites at a time (4)")
     ap.add_argument("--limit", type=float, default=LIMIT, metavar="SECS", help=f"for each suite ({LIMIT})")
     ap.add_argument("--shard", type=part, metavar="K/N", help="run part K of N")
+    ap.add_argument("--retry-uncovered", action="store_true", help="a suite that fails runs again, without coverage")
     ap.add_argument("suites", nargs="+", metavar="SUITE")
     a = ap.parse_args(argv)
     missing = [s for s in a.suites if not Path(s).is_file()]
@@ -190,8 +203,8 @@ def main(argv=None):
     github = os.environ.get("GITHUB_ACTIONS") == "true"
     lock = threading.Lock()
 
-    def one(suite):
-        r = run(suite, a.limit)
+    def one(suite, **env):
+        r = run(suite, a.limit, **env)
         with lock:
             if r.ok and github:
                 print(f"::group::{line(OK, r.suite)} ({r.secs:.0f}s)\n{r.out.rstrip()}\n::endgroup::", flush=True)
@@ -201,6 +214,18 @@ def main(argv=None):
 
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         results = list(pool.map(one, a.suites))
+    if a.retry_uncovered and sum(not r.ok for r in results) <= RETRIES:
+        again = [i for i, r in enumerate(results) if not r.ok and not r.timed_out]
+        for i in again:
+            r = results[i]
+            text = f"{r.suite} failed under coverage ({r.reason()}); running it again without"
+            print(f"::warning title=Failed under coverage::{escape(text)}" if github else line(WARN, text), flush=True)
+            if github:
+                print(f"::group::{line(FAIL, r.suite)} under coverage ({r.secs:.0f}s)\n{r.out.rstrip()}\n::endgroup::", flush=True)
+        # side by side, so the whole pass ends within one suite's limit
+        with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
+            for i, r in zip(again, pool.map(lambda i: one(results[i].suite, COVERAGE_ROOT=""), again)):
+                results[i] = r
     failed = [r for r in results if not r.ok]
     slow = [r for r in results if r.ok and r.secs >= r.limit * NEAR]
 
