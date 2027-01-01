@@ -112,6 +112,22 @@ def setUpModule():
         raise SystemExit(f"FAIL: no languette with `scan` at '{ROOT}' (install the languette plugin)")
 
 
+class ScannerStart(Base):
+    def test_only_a_command_that_could_match_starts_the_scanner(self):
+        fake = self.home / "fake"
+        (fake / "languette").mkdir(parents=True)
+        (fake / "languette/__main__.py").write_text(
+            f"open({str(self.home / 'started')!r}, 'w').close()\nprint('{{\"segments\": []}}')\n")
+        self.plugin_at(fake)
+        for cmd, starts in (("ls -la", False), ("python3 x.py | sort", False), ("git status", True),
+                            ("g''h pr merge 5", True), ("$'\\x67h' pr merge 5", True), ("g\\h pr merge 5", True), ("g\\\nh pr merge 5", True),
+                            ("# note\\\ngh pr merge 5", True), ("bash -c $'ls\\ngh pr merge 5'", True)):
+            with self.subTest(cmd=cmd):
+                (self.home / "started").unlink(missing_ok=True)
+                self.silent(bash("s1", cmd))
+                self.assertEqual((self.home / "started").exists(), starts)
+
+
 class Fires(Base):
     def test_output_shape_and_section(self):
         out = json.loads(self.run_hook(bash("s1", "gh pr comment 12 --body ok")))

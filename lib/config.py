@@ -51,7 +51,7 @@ def load(places=PLACES):
             _cache[key] = cfg
             return cfg
         errors.append(f"{p}: not a JSON object")
-    raise ConfigError("; ".join(errors) or "no config.json beside lib/ or in ~/.claude")
+    raise ConfigError("; ".join(errors) or "no config.json at " + " or ".join(places))
 
 
 def get(key, places=PLACES):
@@ -98,6 +98,14 @@ def state_repo_dirs(home, places=PLACES):
             d = home + d[1:]
         out.append(os.path.join(d, name))
     return out
+
+
+def lean_tools(places=PLACES):
+    """The folder of the Lean tools, which live in another repo: bin/, lib/ and a config.json of their own."""
+    v = get("lean_tools.dir", places)
+    if not isinstance(v, str) or not v:
+        raise ConfigError(f"lean_tools.dir is not a path: {v!r}")
+    return os.path.expanduser(v)
 
 
 def main(argv):

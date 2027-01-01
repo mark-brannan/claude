@@ -8,6 +8,12 @@
 #                                     documents apart from the rest. It never
 #                                     merges, labels or queues one. --skip leaves
 #                                     a file someone is working on for next time
+#   nit-sweep --watch                 the hourly form: count every repo's, and fix
+#                                     only in a repo where enough wait (start_at),
+#                                     or a deferred one is deferred_hours past its
+#                                     merge; a repo started is left alone for
+#                                     rest_hours, so a failing one cannot spend
+#                                     every hour
 #   nit-sweep --list [--json] [REPO...]
 #                                     read only: the count per repo and case;
 #                                     --json has every nit
@@ -15,7 +21,12 @@
 # REPO is owner/name, or a bare name of the owner's; none is every repo of the
 # owner's that is neither a fork nor archived.
 #
-# A nit is a review thread a trusted source opened with [nit]. Once its pull
+# --watch and --list ask GitHub only for the comments changed since the last
+# read, kept in the user's state folder; a plain run reads every comment again,
+# which also drops ones deleted since.
+#
+# A nit is a review thread a trusted source opened with [nit], or one opened
+# with [should] whose last deciding reply defers it. Once its pull
 # request has merged it is swept when it is one of:
 #   deferred  its last deciding reply opens `Deferred:`
 #   by-hand   resolved, with no reply or none that names a fix
@@ -35,6 +46,11 @@
 # state repo; a nit with a line is never taken again. The line follows the pull
 # request, and the pull request's body lists its nits, so a run that dies
 # between the two is made whole by the next one, on any machine.
+#
+# Every run over all repos, --list apart, leaves the dashboard two things: each
+# thread's dates and end in nits.jsonl in the user's state folder, and one line
+# of how many wait, per repo, under metrics/nit-sweep/counts/<host>/ in the
+# state repo.
 #
 # Caps are limits.nit_sweep in config.json. Exit 0 done, 1 something could not
 # be read or fixed (named on stderr; the next run takes it up), 2 on usage.
@@ -76,6 +92,12 @@ CI_RUNS = re.compile(r"\.github/(?!.*\.md$)|(?:.*/)?action\.ya?ml$")
 
 # What sits between tags never holds a "[", so there is one way to read any text and the match is linear.
 NIT = re.compile(r"[^\w\[]*(?:\[[\w /-]+\][^\w\[]*)*?\[nit\]", re.I)
+SHOULD = re.compile(NIT.pattern.replace("nit", "should"), re.I)
+# Why a nit was deferred, by the fixer's fixed wordings; anything else is someone's reason.
+WHYS = (("fixer out of rounds", re.compile(r"rounds for this pull request are spent")),
+        ("posted on an older commit", re.compile(r"posted on an earlier commit")),
+        ("fixer cannot edit that file", re.compile(r"base branch's copy of this path")),
+        ("the lines had changed", re.compile(r"changed the same lines|body-old text is not")))
 # On its own line or at the end of the last one.
 SIGNED = re.compile(r"🤖 (?:claude-fixer\b[^🤖\n]*|[^🤖·\n]{1,40} · [^🤖·\n]+ · [^🤖\n]+)$", re.M)
 DEFERRED = re.compile(r"Deferred:", re.I)
@@ -104,6 +126,8 @@ class GitHub:
     """gh, counting what each budget is charged."""
     def __init__(self):
         self.rest = self.points = 0
+        self.kept = None  # the folder of comments already read; None reads every comment and keeps nothing
+        self.whole = False  # read every comment again, and keep them
 
     def run(self, *args):
         p = subprocess.run(["gh", *args], capture_output=True, text=True)
@@ -117,22 +141,39 @@ class GitHub:
             "repo", "list", owner, "--source", "--no-archived", "--limit", "1000", "--json", "nameWithOwner")))
 
     def comments(self, repo):
-        pages = json.loads(self.run("api", "--paginate", "--slurp", f"repos/{repo}/pulls/comments?per_page=100"))
+        path = self.kept and Path(self.kept) / (repo.replace("/", "__") + ".json")
+        kept = {"through": "", "comments": []}
+        if path and not self.whole:
+            try:
+                kept = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        since = f"&since={kept['through']}" if kept["through"] else ""
+        pages = json.loads(self.run("api", "--paginate", "--slurp", f"repos/{repo}/pulls/comments?per_page=100{since}"))
         self.rest += len(pages)
-        return [c for page in pages for c in page]
+        new = [c for page in pages for c in page]
+        if not path:
+            return new
+        every = {c["id"]: c for c in [*kept["comments"], *map(trim, new)]}
+        roots = {i for i, c in every.items() if not c["in_reply_to_id"] and tag(c["body"])}
+        kept = {"through": max([kept["through"], *(c["updated_at"] for c in new)]),
+                "comments": [c for i, c in every.items() if i in roots or c["in_reply_to_id"] in roots]}
+        if new or since == "":
+            write(path, json.dumps(kept, ensure_ascii=False))
+        return kept["comments"]
 
     def pulls(self, repo, numbers):
         """{number: its state, title and {first comment id: resolved}}."""
         out, (owner, name) = {}, repo.split("/")
         for i in range(0, len(numbers), 20):
-            q = "".join(f"p{n}: pullRequest(number: {n}) {{ number state title reviewThreads(first: 100) "
+            q = "".join(f"p{n}: pullRequest(number: {n}) {{ number state title mergedAt reviewThreads(first: 100) "
                         "{ nodes { isResolved comments(first: 1) { nodes { databaseId } } } } } " for n in numbers[i:i + 20])
             got = json.loads(self.run("api", "graphql", "-f", "query=query($o: String!, $n: String!) { rateLimit { cost } "
                                       f"repository(owner: $o, name: $n) {{ {q} }} }}", "-F", f"o={owner}", "-F", f"n={name}"))
             self.points += got["data"]["rateLimit"]["cost"]
             for p in got["data"]["repository"].values():
                 threads = {c["databaseId"]: t["isResolved"] for t in p["reviewThreads"]["nodes"] for c in t["comments"]["nodes"]}
-                out[p["number"]] = {"state": p["state"], "title": p["title"], "resolved": threads}
+                out[p["number"]] = {"state": p["state"], "title": p["title"], "merged_at": p["mergedAt"], "resolved": threads}
         return out
 
     def own_pulls(self, repo):
@@ -141,6 +182,24 @@ class GitHub:
         got = json.loads(self.run("api", f"repos/{repo}/pulls?state=all&sort=created&direction=desc&per_page=100"))
         return [p for p in got if p["head"]["ref"].startswith(BRANCH)
                 and ((p["head"].get("repo") or {}).get("full_name") or "").lower() == repo.lower()]
+
+
+def write(path, text):
+    """Whole or not at all: the next run reads it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".part")
+    part.write_text(text, encoding="utf-8", errors="backslashreplace")
+    part.replace(path)
+
+
+def trim(c):
+    """What nits_of() reads of a comment."""
+    keys = ("id", "in_reply_to_id", "body", "path", "line", "original_line", "created_at", "html_url", "diff_hunk", "pull_request_url", "author_association")
+    return {**{k: c.get(k) for k in keys}, "user": {"login": (c.get("user") or {}).get("login")}}
+
+
+def tag(body):
+    return "nit" if NIT.match(body or "") else "should" if SHOULD.match(body or "") else ""
 
 
 def trusted(c, bots=REVIEW_BOTS):
@@ -173,12 +232,12 @@ def nits_of(repo, comments):
     replies = collections.defaultdict(list)
     for c in sorted(comments, key=lambda c: c["created_at"]):
         if c.get("in_reply_to_id") and trusted(c, REVIEW_BOTS | {FIXER}):
-            replies[c["in_reply_to_id"]].append({"by": c["user"]["login"], "body": c["body"] or ""})
+            replies[c["in_reply_to_id"]].append({"by": c["user"]["login"], "body": c["body"] or "", "at": c["created_at"]})
     out = []
     for c in comments:
-        if c.get("in_reply_to_id") or not trusted(c) or not NIT.match(c["body"] or ""):
+        if c.get("in_reply_to_id") or not trusted(c) or not tag(c["body"]):
             continue
-        out.append({"repo": repo, "id": c["id"], "url": c["html_url"], "pr": int(c["pull_request_url"].rsplit("/", 1)[1]),
+        out.append({"repo": repo, "id": c["id"], "tag": tag(c["body"]), "url": c["html_url"], "pr": int(c["pull_request_url"].rsplit("/", 1)[1]),
                     "path": c["path"], "line": c.get("line") or c.get("original_line"), "at": c["created_at"],
                     "finding": c["body"], "replies": replies[c["id"]], "hunk": c.get("diff_hunk") or "",
                     "ended": ended(replies[c["id"]])})
@@ -193,12 +252,14 @@ def sort_out(nits, pulls, handled):
             n["case"] = "handled"
         elif n["ended"] in ("fixed", "declined"):
             n["case"] = n["ended"]
+        elif n["tag"] == "should" and n["ended"] != "deferred":
+            n["case"] = "should"
         elif not pr or pr["state"] == "CLOSED":
             n["case"] = "closed"
         elif pr["state"] == "OPEN":
             n["case"] = "waiting"
         else:
-            n["title"] = pr["title"]
+            n["title"], n["merged_at"] = pr["title"], pr.get("merged_at")
             n["case"] = ("moot" if BODY_EDIT.search(n["finding"]) else "deferred" if n["ended"] == "deferred"
                          else "by-hand" if pr["resolved"].get(n["id"]) else "open")
     return nits
@@ -234,7 +295,8 @@ def record(nit, outcome, note="", sweep_pr=None):
 def read_repo(gh, repo, rows):
     """(the repo's nits sorted out, {nit id: this tool's pull request} for the ones no row knows yet)."""
     nits = nits_of(repo, gh.comments(repo))
-    todo = [n for n in nits if n["id"] not in rows and n["ended"] not in ("fixed", "declined")]
+    todo = [n for n in nits if n["id"] not in rows and n["ended"] not in ("fixed", "declined")
+            and (n["tag"] == "nit" or n["ended"] == "deferred")]
     if not todo:
         return sort_out(nits, {}, rows), {}
     unrecorded = {int(i): p["html_url"] for p in gh.own_pulls(repo) for m in MARKER.finditer(p["body"] or "")
@@ -422,6 +484,46 @@ def fix_repo(repo, nits, model, caps, stamp, say, clone=clone, ask=ask, open_pul
     return opened
 
 
+# ------------------------------------------------------------ the hourly form
+def due(todo, started, caps, now):
+    """Why a repo's nits are fixed now, or "" to wait. started is when its last agent was, or None."""
+    if started is not None and now - started < caps["rest_hours"] * 3600:
+        return ""
+    if len(todo) >= caps["start_at"]:
+        return f"{len(todo)} waiting"
+    old = [n for n in todo if n["case"] == "deferred" and now - when.epoch(n["merged_at"]) >= caps["deferred_hours"] * 3600]
+    return f"{len(old)} deferred and past {caps['deferred_hours']} h since the merge" if old else ""
+
+
+def end_of(n, row):
+    """A thread's dates and end, for the dashboard."""
+    own = [(r["at"], ended([r]), r["body"]) for r in n["replies"]]
+    put_off = next((x for x in own if x[1] == "deferred"), None)
+    last = next((at for at, e, _ in reversed(own) if e == n["ended"]), None) if n["ended"] else None
+    why = next((w for w, p in WHYS if p.search(put_off[2])), "a stated reason") if put_off else None
+    return {"repo": n["repo"], "id": n["id"], "url": n["url"], "tag": n["tag"], "at": n["at"], "case": n["case"],
+            "deferred_at": put_off and put_off[0], "why": why, "ended": n["ended"], "ended_at": last,
+            "swept": row and row["outcome"], "swept_at": row and row["ts"]}
+
+
+def leave_for_dashboard(home, repos, found, rows, started, problems):
+    # A repo that could not be read keeps its old lines, so a failed read never lowers the count.
+    try:
+        old = [r for r in jsonl.read(home / "nits.jsonl") if r["repo"] in repos and r["repo"] not in found]
+    except OSError:
+        old = []
+    new = [end_of(n, rows.get(repo, {}).get(n["id"])) for repo, ns in found.items() for n in ns]
+    write(home / "nits.jsonl", "".join(jsonl.dumps(r) + "\n" for r in old + new))
+    host = re.sub(r"[^\w-]", "-", socket.gethostname().split(".")[0].lower())
+    ts = when.stamp()
+    waiting = {}
+    for r in old + new:
+        if r["case"] in CASES and not r["swept"]:
+            waiting.setdefault(r["repo"], collections.Counter())[r["case"]] += 1
+    jsonl.append(str(store() / "counts" / host / f"{ts[:7]}.jsonl"),
+                 {"ts": ts, "waiting": waiting, "started": started, "unread": problems})
+
+
 # ------------------------------------------------------------------- the runs
 def table(found):
     cols = [*CASES, "moot", "waiting"]
@@ -438,12 +540,17 @@ def main(argv=None, gh=None, fix=fix_repo, no_room=memfloor.refusal, say=print):
     ap.add_argument("repos", nargs="*", metavar="REPO")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--watch", action="store_true")
     ap.add_argument("--skip", action="append", default=[], metavar="PATH")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     a = ap.parse_args(argv)
     if a.json and not a.list:
         ap.error("--json goes with --list")
-    gh, problems, found = gh or GitHub(), [], {}
+    if a.watch and (a.list or a.repos):
+        ap.error("--watch takes neither --list nor a repo")
+    gh, problems, found, started = gh or GitHub(), [], {}, []
+    home = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / NAME
+    gh.kept, gh.whole = home / "comments", not (a.watch or a.list)
 
     def trouble(where, e):
         problems.append(where)
@@ -454,12 +561,14 @@ def main(argv=None, gh=None, fix=fix_repo, no_room=memfloor.refusal, say=print):
         caps, rows = config.get("limits.nit_sweep"), recorded()
         owner = config.state_repo_github().split("/")[0]
         if not a.list:
-            holder = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / NAME
-            holder.mkdir(parents=True, exist_ok=True)
-            lock = open(holder / "run.lock", "w")
+            home.mkdir(parents=True, exist_ok=True)
+            lock = open(home / "run.lock", "w")
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if a.watch:
+                    say(f"{NAME}: another run is still going; skipped")
+                    return 0
                 raise Failed("another run is still going")
         repos = [r if "/" in r else f"{owner}/{r}" for r in a.repos] or gh.repos(owner)
     except (Failed, config.ConfigError) as e:
@@ -482,10 +591,19 @@ def main(argv=None, gh=None, fix=fix_repo, no_room=memfloor.refusal, say=print):
         todo = [n for n in nits if n["case"] in CASES and not any(f == n["path"] or f in n["finding"] for f in a.skip)]
         if not todo:
             continue
+        begun = home / "started" / repo.replace("/", "__")
+        if a.watch:
+            because = due(todo, begun.stat().st_mtime if begun.exists() else None, caps, when.epoch(when.stamp()))
+            if not because:
+                continue
+            say(f"{repo}: due, {because}")
         why = no_room()
         if why:
             trouble(repo, f"{len(todo)} nits not started, no room on this machine: {why}")
             continue
+        begun.parent.mkdir(parents=True, exist_ok=True)
+        begun.touch()
+        started.append(repo)
         take = todo[:caps["nits_per_repo"]]
         try:
             fix(repo, take, a.model, caps, when.stamp().replace("-", "").replace(":", "").lower(), say)
@@ -493,6 +611,8 @@ def main(argv=None, gh=None, fix=fix_repo, no_room=memfloor.refusal, say=print):
             trouble(repo, e)
         if len(todo) > len(take):
             say(f"{repo}: {len(todo) - len(take)} more for the next run")
+    if not a.list and not a.repos:
+        leave_for_dashboard(home, repos, found, recorded(), started, problems)
     if a.json:
         say(json.dumps({"nits": [n for ns in found.values() for n in ns], "unread": problems}, ensure_ascii=False, indent=1))
     elif a.list:

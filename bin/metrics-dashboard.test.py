@@ -170,6 +170,11 @@ class DashboardFixture(unittest.TestCase):
             ("u1", day(1), "nit", "failed", "round <b>cap"), ("u2", day(2), "should", "failed", "other"), ("u3", day(1), "nit", "deferred", "other"),
             ("u4", day(3), "nit", "fixed", "other"), ("u5", day(1), "nit", "unknown", "other"), ("u6", day(9), "other", "failed", "round <b>cap")])
         cx.execute("insert or replace into meta values ('fixer_unread', 'acme/<i>big')")
+        cx.executemany("insert into nits values (?, 'acme/widgets', 'u', ?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+            (1, "nit", day(3), "fixed", None, None, "fixed", day(2), None, None),
+            (2, "nit", day(3), "handled", day(2), "why <b>x", "deferred", day(2), "fixed", day(1)),
+            (3, "should", day(3), "should", None, None, None, None, None, None)])
+        cx.executemany("insert into nit_counts values (?, 'acme/widgets', 'open', ?)", [(day(2), 9), (day(1), 4)])
         # One heavy caller, one light, and spend nothing here made.
         cx.executemany("insert into gh_quota values (?, 'app', 'graphql', ?, 6550)", [(day(1), 5895), (day(2), 100)])
         cx.executemany("insert into gh_quota_use values (?, 'app', 'graphql', ?, ?, ?)",
@@ -206,6 +211,21 @@ class DashboardFixture(unittest.TestCase):
         self.assertEqual(self.tile("children, scaled: bias, actual ÷ est"), "estimates on target")  # only the scaled card: 1 ÷ 1
         self.assertIn("brief-child title", self.page)
         self.assertNotIn("guess-child title", self.page)  # unmeasured cards are counted, not listed
+
+    def test_nits_deferred_fixed_and_waiting(self):
+        self.assertEqual(self.tile("nits deferred, 7d"), "1")
+        self.assertEqual(self.tile("nits fixed in their own pull request, 7d"), "1")
+        self.assertEqual(self.tile("nits waiting for the sweep, last count"), "4")
+        self.assertIn("why &lt;b&gt;x", self.page)
+        self.assertNotIn("why <b>x", self.page)
+
+    def test_the_waiting_count_shows_on_a_machine_that_read_no_nits(self):
+        counts = [{"ts": day(2), "n": 9}, {"ts": day(1), "n": 4}]
+        days = [day(n)[:10] for n in (3, 2, 1, 0)]
+        tiles, figs, _ = md.nit_figs(lambda sql: counts if "nit_counts" in sql else [], days, TODAY)
+        self.assertEqual((len(tiles), len(figs)), (1, 1))
+        self.assertIn("<b>4</b><span>nits waiting for the sweep, last count</span>", tiles[0])
+        self.assertEqual(md.nit_figs(lambda sql: [], days, TODAY)[:2], ([], []))
 
     def test_the_fixers_failures_are_counted_apart_from_what_it_deferred(self):
         self.assertEqual(self.tile("threads the CI fixer did not finish, 7d; target 0"), "2")

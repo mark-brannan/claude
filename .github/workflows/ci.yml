@@ -104,6 +104,17 @@ jobs:
           mkdir -p "$HOME/.claude/plugins"
           jq -n --arg p "$d" '{version:2,plugins:{"languette@languette":[{scope:"user",installPath:$p}]}}' \
             > "$HOME/.claude/plugins/installed_plugins.json"
+      # project-dashboard reads texts' checks with the Lean tools' prose-check
+      # (config.json lean_tools); the pin is bumped when those tools change.
+      # Cost per push: one single-commit fetch on each leg, a few seconds.
+      - name: Check out the Lean tools
+        env:
+          COMPLEXITY_SHA: 8c41d5feca0db369e6967495187a691840be140c
+        run: |
+          set -euo pipefail
+          git init -q "$HOME/complexity"
+          git -C "$HOME/complexity" fetch -q --depth 1 https://github.com/mark-brannan/complexity "$COMPLEXITY_SHA"
+          git -C "$HOME/complexity" checkout -q FETCH_HEAD
       # lib/wording.test.py runs config.json's rules in the pinned Vale.
       # Cost per push: one 14 MB release download, about 2 s.
       - run: bin/vale-install
