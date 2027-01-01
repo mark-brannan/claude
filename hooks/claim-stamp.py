@@ -406,7 +406,7 @@ def refresh(directory, sid):
     (ref, comment, last), whole = ifs_read(read_file(record), 3)
     if not usable() or not whole or not comment or age_of(last) < REFRESH_SECS:
         return
-    if Card(*ref.split("#", 1)).patch(comment, sid, git_branch(directory) or "?"):
+    if "#" in ref and Card(*ref.split("#", 1)).patch(comment, sid, git_branch(directory) or "?"):
         write_file(record, f"{ref}\t{comment}\t{now()}\n")
 
 
