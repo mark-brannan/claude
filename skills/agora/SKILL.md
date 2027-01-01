@@ -99,7 +99,8 @@ ready. A question never cites a label by its code alone (R1, D5, Q-nn, §7); it
 gives the label's words, in one or two sentences.
 
 **The brief** follows [brief.md](brief.md), which `/scoping` shares; read it
-before writing one.
+before writing one, and measure first, as step 1 of
+[the steps](#per-item-the-steps) says.
 
 Where the item touches the user depends on its kind:
 
@@ -139,6 +140,10 @@ Every item this skill touches gets, and keeps:
     output line.
   - **Spawned work item** — the answer was "build X to find out"; open the issue
     or card, link it, this item retires as a ruling does.
+  - **Find out first** — write the research card, unless one is open
+    (`/card-write`), then
+    `~/.claude/bin/work-item log <id> owner=agent 'needs evidence: <research card id>'`.
+    The item stays open and comes back with the answer.
   - **Item (partly) unblocked** — the ruling removes one dependency; say which,
     and what still blocks
     (`~/.claude/bin/work-item log <id> 'unblocked: <which>, still blocked by <what>'`;
@@ -209,9 +214,19 @@ to record a private ruling.
    and says whether the item is likely a sub-question of one, naming it. The
    sitting, not the sub-agent, decides whether its pick is "fold into `<id>`"
    (outcome **Folded**). A subagent has no channel to the user, so it never
-   asks; it only prepares. <!-- Context budget and
-   return format: open (design doc, open question on the agora
-   procedure). -->
+   asks; it only prepares.
+
+   **It measures before it returns.** It reads the research cards that inform
+   the item, done ones for their answer:
+
+   ```bash
+   grep -rlE 'informs=<id>( |$)' "$(~/.claude/bin/work-item dir)"
+   ```
+
+   Then the story names the one number that would change the pick, or says there
+   is none. A few read-only calls will do: get it, marked measured or guessed.
+   It costs more: the pick is **find out first**, with the cost, never a line
+   under *Not known*.
 
 2. The sitting checks the brief is still true: a link it read that changed after
    its `read_at` (`gh ... --json updatedAt`, `git log -1`) sends it back to a

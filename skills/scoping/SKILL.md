@@ -138,6 +138,13 @@ An empty cell means the body does not say. Spot-check a few rows against gh
 before planning on them. A curia's worth of greps does not need one. Build
 nothing.
 
+Research cards already filed are items to plan too. This lists them; take each
+one that informs the target or one of its items, a done one for its answer:
+
+```bash
+grep -rE ' informs=' "$(~/.claude/bin/work-item dir)"
+```
+
 **The cheap-rows trial** (pen, 2026-11-07; the models are pencil). For a curia
 or an ADR, a read-only sub-agent on a cheap model fills the rulings table's rows
 of step 4 (ruling, §, pen or pencil, files, state today, in flight), under the
@@ -217,9 +224,11 @@ taken; never overwrite an earlier one. Commit it. Shape:
    in size is its own work item and its child card carries only the link; a
    bigger one splits into children of the batch. A careful sequence is one work
    item whose brief holds the sequence; anything uncertain is a research item
-   with its questions and its output. The estimates summed are the batch's
-   allocation, on the parent. The estimates show as cost against the plan week
-   (below).
+   with its questions, what each answer would change, and its output. It comes
+   before the items it informs, and they name it as a dependency; what a few
+   read-only calls can answer is measured now instead. The estimates summed are
+   the batch's allocation, on the parent. The estimates show as cost against the
+   plan week (below).
 
 5. **Pencil and new words.** How many items rest on pencil, and which pencil.
    For each such item, the one-way-door test: what reversing that pencil after
