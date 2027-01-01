@@ -93,7 +93,7 @@
   },
   "limits": {
     "source": "every cap and default budget a runner uses, so none is a number in code or prose: a flag sets one run, this file the default, and a stop with no value here is off, except prt.budget_usd and prt.pr_budget_usd, which prt refuses to run without. pencil lists the values no one has measured",
-    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "dispatch.retire_done_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "back_translate.rests_chars", "back_translate.users", "back_translate.users_chars", "back_translate_check.usd_per_call", "back_translate_check.seconds_per_call", "back_translate_check.flags","prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns", "prose_to_lean.usd_per_call", "prose_to_lean.seconds_per_call", "prose_to_lean.build_fixes", "prose_to_lean.repairs", "prose_to_lean.build_seconds", "prose_to_lean.screen_seconds", "prose_to_lean.refuto_search_seconds", "prose_to_lean.refuto_wall_seconds", "prose_to_lean.refuto_jobs", "paced_run.usd_per_run", "paced_run.usd_per_day", "paced_run.usd_per_entry", "paced_run.minutes_per_run", "paced_run.seconds_per_entry", "paced_run.seconds_per_check", "loop_back.usd_per_call", "loop_back.seconds_per_call", "loop_back.chars", "nit_sweep.usd_per_repo", "nit_sweep.seconds_per_repo", "nit_sweep.nits_per_repo", "backlog_label.usd_per_call", "backlog_label.seconds_per_call", "backlog_label.items_per_call", "backlog_label.chars_per_item"],
+    "pencil": ["orchestrate.budget_usd", "prt.budget_usd", "prt.pr_budget_usd", "grind.drain_reserve_pct", "grind.ratio_min_pct", "grind.fill_pct", "grind.bench_pct", "grind.margin_share", "grind.margin_max_pct", "grind.meter_minutes", "grind.hard_grace_minutes", "grind.questions", "grind.stall_minutes", "grind.driver_restarts", "grind.survey_slice_rows", "grind.graphql_floor", "grind.lease_minutes", "grind.renew_minutes", "dispatch.mem_available_floor_gb", "dispatch.psi_full_avg60_ceiling", "dispatch.load5_per_core_ceiling", "dispatch.reap_idle_after_min", "dispatch.retire_done_after_min", "back_translate.usd_per_call", "back_translate.seconds_per_call", "back_translate.file_chars", "back_translate.rests_chars", "back_translate.users", "back_translate.users_chars", "back_translate_check.usd_per_call", "back_translate_check.seconds_per_call", "back_translate_check.flags","prose_check.usd_per_call", "prose_check.seconds_per_call", "prose_check.text_chars", "prose_check.web_usd_per_call", "prose_check.web_turns", "prose_to_lean.usd_per_call", "prose_to_lean.seconds_per_call", "prose_to_lean.build_fixes", "prose_to_lean.repairs", "prose_to_lean.build_seconds", "prose_to_lean.screen_seconds", "prose_to_lean.refuto_search_seconds", "prose_to_lean.refuto_wall_seconds", "prose_to_lean.refuto_jobs", "paced_run.usd_per_run", "paced_run.usd_per_day", "paced_run.usd_per_entry", "paced_run.minutes_per_run", "paced_run.seconds_per_entry", "paced_run.seconds_per_check", "loop_back.usd_per_call", "loop_back.seconds_per_call", "loop_back.chars", "nit_sweep.usd_per_repo", "nit_sweep.seconds_per_repo", "nit_sweep.nits_per_repo", "nit_sweep.start_at", "nit_sweep.deferred_hours", "nit_sweep.rest_hours", "backlog_label.usd_per_call", "backlog_label.seconds_per_call", "backlog_label.items_per_call", "backlog_label.chars_per_item"],
     "orchestrate": {
       "budget_usd": 60,
       "pr_cap": 0,
@@ -189,10 +189,13 @@
       "seconds_per_check": 1200
     },
     "nit_sweep": {
-      "source": "bin/nit-sweep's caps on the one agent it starts a repo: money, clock, and how many nits it is handed, oldest first; the rest wait for the next run. All pencil",
+      "source": "bin/nit-sweep's caps on the one agent it starts a repo: money, clock, and how many nits it is handed, oldest first; the rest wait for the next run. For --watch: how many waiting nits start a repo's agent, how long after its merge a deferred one starts it alone, and how long a started repo is left. All pencil",
       "usd_per_repo": 5,
       "seconds_per_repo": 1800,
-      "nits_per_repo": 40
+      "nits_per_repo": 40,
+      "start_at": 10,
+      "deferred_hours": 24,
+      "rest_hours": 24
     },
     "backlog_label": {
       "source": "backlog label's caps: money and clock for each call, how many items a call is handed, and how much of each item's text it reads. All pencil",

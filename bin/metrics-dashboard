@@ -12,7 +12,7 @@
 # Writes <state>/metrics/dashboard/index.html by default and prints its path.
 # Python 3 stdlib only.
 import argparse, datetime as dt, html, json, math, os, re, sqlite3, sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 sys.dont_write_bytecode = True  # no __pycache__ left in the seeded tree
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
@@ -35,7 +35,7 @@ W, H, ML, MR, MT, MB = 560, 170, 44, 36, 10, 26
 
 # One colour per model and per session stat, wherever the name appears (spec: Colours). Values are palette slots: 1 blue, 2 orange, 3 green, 4 amber, 5 grey, 6 dark grey, 7 red, 8 purple, 9 teal.
 COLOR = {"fable": 2, "opus": 1, "sonnet": 3, "haiku": 4, "other": 5, "game": 8,
-         "not finished": 7, "deferred": 4, "fixed or rejected": 3, "handed to the owner": 5, "wording not recognised": 8,
+         "not finished": 7, "deferred": 4, "fixed or rejected": 3, "fixed later, by the sweep": 3, "handed to the owner": 5, "wording not recognised": 8,
          "max": 2, "p99.9": 7, "p99": 8, "p95": 3, "p90": 1, "avg": 6, "p25": 9, "p10": 5}
 def slot(name, i): return COLOR.get(name, i + 1)
 
@@ -415,6 +415,38 @@ def fixer_figs(q, dkeys, today):
             "a wording this page does not know is shown as such. Reasons are the fixer's fixed wordings, then a keyword reading of what its agent wrote. "
             "Its answers to top-level comments are not threads and are left out." + (f" Not read at the last refresh, so counts may be short: {unread}." if unread else ""))
     return tiles, figs, note, lambda lo, hi: count(lo, hi, "failed")
+
+def nit_figs(q, dkeys, today):
+    """Review nits: (tiles, figures, note). Meaning: the spec."""
+    rows = q("select * from nits where tag = 'nit' or deferred_at is not null")
+    if not rows:
+        return [], [], "No nits read yet; nit-sweep --watch counts them every hour."
+    day = lambda s: (s or "")[:10]
+    first = min(day(r["at"]) for r in rows)
+    dk = [d for d in dkeys if d >= first]
+    def per_day(key, **having):
+        got = Counter(day(r[key]) for r in rows if all(r[k] == v for k, v in having.items()))
+        return {d: got[d] for d in dk}
+    ago = lambda n: (today - dt.timedelta(days=n)).isoformat()
+    week = lambda key, lo, hi, **having: None if hi < first else sum(1 for r in rows if lo <= day(r[key]) <= hi and all(r[k] == v for k, v in having.items()))
+    # The last count of each day, and of all.
+    level = {}
+    for r in q("select ts, sum(n) n from nit_counts group by ts order by ts"):
+        level[day(r["ts"])] = r["n"]
+    whys = [w for w, _ in Counter(r["why"] for r in rows if r["deferred_at"] and day(r["deferred_at"]) >= ago(55)).most_common()]
+    figs = [bars("Review nits by how they ended, per day", dk, [("fixed", per_day("ended_at", ended="fixed")), ("declined", per_day("ended_at", ended="declined")),
+                                                              ("deferred", per_day("deferred_at")), ("fixed later, by the sweep", per_day("swept_at", swept="fixed"))]),
+            bars("Why they were deferred, per day", dk, [(w, per_day("deferred_at", why=w)) for w in whys])]
+    if level:
+        lk = [d for d in dk if d >= min(level)]
+        figs.append(lines("Nits waiting for the sweep, last count of each day", lk, [("waiting", {d: level[d] for d in lk if d in level})]))
+    tiles = [tile("nits deferred, 7d", week("deferred_at", ago(6), ago(0)), week("deferred_at", ago(13), ago(7))),
+             tile("nits fixed in their own pull request, 7d", week("ended_at", ago(6), ago(0), ended="fixed"), week("ended_at", ago(13), ago(7), ended="fixed"), good=None)]
+    if level:
+        tiles.insert(0, tile("nits waiting for the sweep, last count", level[max(level)]))
+    note = ("A review thread opened with [nit], or a deferred [should], in every live repo, on the day (UTC) of the reply. One deferred and fixed afterwards counts on both days. "
+            "Fixed later is the sweep's own repair once the pull request merged. Waiting is what the sweep would take up now: deferred, resolved with no fix named, or never resolved, on a merged pull request.")
+    return tiles, figs, note
 
 class RepoSizes:
     """What metrics-db measured of the standard repos, by repo and moment: "0" to "28" days ago, or a week's Monday for its end."""
@@ -940,6 +972,8 @@ def build(db, out, ndays):
     tiles += [("friction", t) for t in stall_tiles]
     fixer_tiles, fixer_charts, fixer_note, fixer_failed = fixer_figs(q, dkeys, today)
     tiles += [("work", t) for t in fixer_tiles]
+    nit_tiles, nit_charts, nit_note = nit_figs(q, dkeys, today)
+    tiles += [("work", t) for t in nit_tiles]
     repo_tiles, repo_charts, repo_note = repo_figs(q)
     tiles += [("repos", t) for t in repo_tiles]
 
@@ -1039,6 +1073,7 @@ def build(db, out, ndays):
         ],
         "ci": ci_figs,
         "fixer": fixer_charts,
+        "nits": nit_charts,
         "api": quota_charts,
         "repos": repo_charts,
         "cost": model_charts + [
@@ -1084,6 +1119,7 @@ def build(db, out, ndays):
         "cost": cost_note + "Dollars are the Stop hook's estimate at API list price, pricing each session's four token counts per model (hooks/session-metrics.jq): a weight for comparing sessions, models and weeks, not a bill. A sub-agent's spend lands on its own model. Cold context and context per turn are split by session length, because a one-shot fixer and a long sitting are different work and their mean says nothing about either. Cold context is the share of context tokens written to the cache instead of re-read from it; a write is priced far above a re-read, and a gap past the cache window makes the next turn cold for the whole context. A merged PR's dollars are those of the sessions that committed on its branch, each session's figure split evenly across the branches it committed on; PRs with no session are left out of the mean.",
         "ci": ci_note,
         "fixer": fixer_note,
+        "nits": nit_note,
         "repos": repo_note,
         "api": ("GitHub gives each identity an hourly budget, one for REST and one for GraphQL; you and the agent App each have both, and every machine "
                 "and session shares them. The readings are GitHub's own (github-meter, every five minutes). Who spent it is an estimate: the points "
@@ -1094,9 +1130,9 @@ def build(db, out, ndays):
     notes["desk"] = ("The radar sees you at the desk whichever computer you use. Keys are ActivityWatch's, from every app on the computers "
                      "that export them. A day runs 8am to 8am, so a late night stays whole.")
     titles = {"desk": "At the desk", "open": "Open work", "sessions": "Sessions", "friction": "Friction", "stalls": "Stalled at a dialog", "decisions": "Decisions", "flow": "Decision flow",
-              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks", "fixer": "CI fixer", "api": "GitHub API budgets", "repos": "Repos"}
+              "typing": "Typing", "input": "Input", "estimates": "Your estimates", "agent_estimates": "Agent estimates", "agent": "Agent work vs touches", "cost": "Session cost", "ci": "CI review checks", "fixer": "CI fixer", "nits": "Review nits", "api": "GitHub API budgets", "repos": "Repos"}
     layout = {"time": ["desk", "sessions", "typing", "input", "estimates", "agent_estimates"], "friction": ["friction", "stalls", "decisions", "flow"],
-              "work": ["open", "fixer", "agent"], "cost": ["cost", "ci"], "api": ["api"], "repos": ["repos"]}
+              "work": ["open", "fixer", "nits", "agent"], "cost": ["cost", "ci"], "api": ["api"], "repos": ["repos"]}
     figs["cost"].insert(0, lanes.window_html(db, model_name))
     section = lambda k: f'<h2 id="{k}">{html.escape(titles[k])}</h2><p class="note">{html.escape(notes[k])}</p><div class="grid{" big" if k in ("desk", "repos") else ""}">{"".join(figs[k])}</div>'
     win = lanes.window_html(db, model_name)

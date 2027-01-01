@@ -131,6 +131,9 @@ Delta colour: green when the change moves in the wanted direction.
 | of those, on a [nit]; on any other finding | threads not finished, by the tags the finding opens with | down | Is it nits, or work that needs an author? |
 | of the threads it answered, not finished, 7d | 100 x threads not finished / fixer-answered threads | down | Is it failing less, whatever the week's volume? |
 | threads it deferred, 7d | threads deferred | none | Are failures falling, or only renamed? |
+| nits waiting for the sweep, last count | nits `nit-sweep` would take up now | down | Is clean-up piling up? |
+| nits deferred, 7d | nits first answered Deferred | down | How much do we put off? |
+| nits fixed in their own pull request, 7d | nits answered with a fix | none | Against how much fixed at once? |
 | rulings waiting | `ready` cards owned `human-ruling` | down | Is my decision queue draining? |
 | API-equivalent $, 7d | sum of session `cost_usd`, rounded | down | What does the work cost? |
 | cold context share, 7d | 100 x cache-creation / (cache-creation + cache-read) tokens | down | How much context is paid for at the write price? |
@@ -177,6 +180,17 @@ threads and are not counted.
 A reason is one of the fixer's fixed wordings, or else a keyword reading of the
 sentence its agent wrote. A sentence naming both another file and a judgment
 counts as another file.
+
+### Review nits (tab: Work landed)
+
+Every live repo, from the first `[nit]`. A deferred `[should]` counts as one.
+The count of nits waiting starts when the hourly job did.
+
+| Chart | Formula | Question |
+| -- | -- | -- |
+| Review nits by how they ended, per day | fixed, declined, deferred, and fixed later by the sweep, each on its own day | Do we put off more than we settle? |
+| Why they were deferred, per day | the fixer's fixed wordings; anything else is a stated reason | Was it a choice, or did the fixer run out? |
+| Nits waiting for the sweep | last count of each day | Is the sweep keeping up? |
 
 ### At the desk (tab: Your time)
 
