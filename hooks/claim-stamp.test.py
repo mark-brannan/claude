@@ -25,6 +25,8 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from testkit import git, origin_and_work  # noqa: E402
 HERE = Path(__file__).resolve().parent
 CS = os.environ.get("CS_CMD", "").split() or [sys.executable, str(HERE / "claim-stamp.py")]
 URL7 = "https://github.com/o/r/pull/7"
@@ -93,11 +95,6 @@ else:
 '''
 
 
-def gitq(d, *args):
-    subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                    "-c", "commit.gpgsign=false", *args], capture_output=True, check=False)
-
-
 class ClaimStampTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
@@ -125,19 +122,17 @@ class ClaimStampTest(unittest.TestCase):
         origin = self.tmp / "origin.git"
         shutil.rmtree(origin, True)
         shutil.rmtree(self.work, True)
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.work)], check=True)
-        gitq(self.work, "remote", "add", "origin", str(origin))
+        origin_and_work(origin, self.work)
         (self.work / "f").write_text("one\n")
-        gitq(self.work, "add", "--", "f")
-        gitq(self.work, "commit", "-m", "one")
-        gitq(self.work, "push", "-u", "origin", "main")
+        git(self.work, "add", "--", "f")
+        git(self.work, "commit", "-m", "one")
+        git(self.work, "push", "-u", "origin", "main")
         if branch:
-            gitq(self.work, "checkout", "-b", branch)
+            git(self.work, "checkout", "-b", branch, check=False)  # "main" is there already
             (self.work / "g").write_text("two\n")
-            gitq(self.work, "add", "--", "g")
-            gitq(self.work, "commit", "-m", "two")
-            gitq(self.work, "push", "-u", "origin", branch)
+            git(self.work, "add", "--", "g")
+            git(self.work, "commit", "-m", "two")
+            git(self.work, "push", "-u", "origin", branch)
 
     def reset_store(self):
         shutil.rmtree(self.store, True)

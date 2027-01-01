@@ -12,6 +12,8 @@ import tempfile
 import textwrap
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "lib"))
+from testkit import GITENV, git, origin_and_work  # noqa: E402
 SKILL = os.path.join(ROOT, "skills", "agora", "SKILL.md")
 fails = 0
 
@@ -38,15 +40,7 @@ S = tempfile.mkdtemp()
 HOME = os.path.join(S, "home")
 os.makedirs(HOME)
 os.symlink(ROOT, os.path.join(HOME, ".claude"))  # ~/.claude/... in the blocks runs this checkout
-ENV = dict(os.environ, HOME=HOME, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
-           GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
-           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid", TMPDIR=S)
-
-
-def git(repo, *a, check=True):
-    p = subprocess.run(["git", "-C", repo, "-c", "commit.gpgsign=false", *a],
-                       env=ENV, check=check, capture_output=True, text=True)
-    return p.stdout.strip()
+ENV = dict(os.environ, **GITENV, HOME=HOME, TMPDIR=S)
 
 
 def write(repo, path, text):
@@ -63,12 +57,10 @@ def commit(repo, path, text, msg):
 
 def fixture(name):
     origin, sr, other = (os.path.join(S, f"{name}-{x}") for x in ("origin.git", "state", "other"))
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], env=ENV, check=True)
-    subprocess.run(["git", "init", "-q", "-b", "main", sr], env=ENV, check=True)
-    git(sr, "remote", "add", "origin", origin)
+    origin_and_work(origin, sr)
     commit(sr, CARD, "brief\n", "base")
     git(sr, "push", "-q", "-u", "origin", "main")
-    subprocess.run(["git", "clone", "-q", origin, other], env=ENV, check=True)
+    git(S, "clone", "-q", origin, other)
     return origin, sr, other
 
 
