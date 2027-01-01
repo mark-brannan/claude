@@ -49,6 +49,7 @@ try:
     import when  # noqa: E402
 except ImportError:
     sys.exit("presence-export: lib/ not found (looked beside the tool and in ~/.claude/lib)")
+import state  # noqa: E402  # outside the try: a broken lib/ names the missing module
 
 KNOWN = {"on", "off"}
 TOKEN_FILE = os.environ.get("HA_TOKEN_ENV_FILE") or os.path.expanduser("~/.config/secrets/home_assistant_token.env")
@@ -69,15 +70,6 @@ def setting(name, path):
     except OSError:
         pass
     return ""
-
-def state_dir():
-    try:
-        import state
-    except ModuleNotFoundError as e:
-        if e.name != "state":
-            raise
-        return None
-    return state.state_dir_or_none()
 
 def iso(t):
     return datetime.datetime.fromtimestamp(t, datetime.timezone.utc).isoformat()
@@ -182,7 +174,7 @@ def main():
     ap.add_argument("--device", help="directory name (default: from the entity id)")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args()
-    sd = a.state or state_dir()
+    sd = a.state or state.state_dir_or_none()
     if not sd:
         print("presence-export: state repo not found", file=sys.stderr)
         return 3

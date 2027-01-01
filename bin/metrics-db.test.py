@@ -1093,7 +1093,7 @@ class StateRepoTest(unittest.TestCase):
             old = os.environ.get("CLAUDE_STATE_REPO")
             os.environ["CLAUDE_STATE_REPO"] = d
             try:
-                self.assertEqual(mdb.state_dir(), os.path.join(d, "state", "global"))
+                self.assertEqual(mdb.state.state_dir_or_none(), os.path.join(d, "state", "global"))
             finally:
                 if old is None:
                     del os.environ["CLAUDE_STATE_REPO"]

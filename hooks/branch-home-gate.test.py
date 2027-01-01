@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from testkit import git, origin_and_work  # noqa: E402
 HOOKS = Path(__file__).resolve().parent
 GATE = HOOKS / "branch-home-gate.py"
 FAKE_GH = """#!/bin/sh
@@ -36,12 +38,6 @@ esac
 """
 
 
-def gitq(d, *args):
-    subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                    "-c", "commit.gpgsign=false", *args],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
 class Gate(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -52,7 +48,7 @@ class Gate(unittest.TestCase):
         (T / "tmp").mkdir()
         sr = T / "claude_prompts_scratch"
         (sr / "state" / "global").mkdir(parents=True)
-        gitq(sr, "init", "-q")
+        git(sr, "init", "-q")
         cls.SR = sr
         cls.ITEMS = sr / "state" / "global" / "items"
         b = T / "bin"
@@ -94,20 +90,18 @@ class Gate(unittest.TestCase):
     def repo(self, branch="", ahead=1):
         shutil.rmtree(self.ORIGIN, ignore_errors=True)
         shutil.rmtree(self.WORK, ignore_errors=True)
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(self.ORIGIN)], check=True)
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.WORK)], check=True)
-        gitq(self.WORK, "remote", "add", "origin", str(self.ORIGIN))
+        origin_and_work(self.ORIGIN, self.WORK)
         (self.WORK / "f").write_text("one\n")
-        gitq(self.WORK, "add", "--", "f")
-        gitq(self.WORK, "commit", "-m", "one")
-        gitq(self.WORK, "push", "-u", "origin", "main")
+        git(self.WORK, "add", "--", "f")
+        git(self.WORK, "commit", "-m", "one")
+        git(self.WORK, "push", "-u", "origin", "main")
         if branch:
-            gitq(self.WORK, "checkout", "-b", branch)
+            git(self.WORK, "checkout", "-b", branch)
             if ahead:
                 (self.WORK / "g").write_text("two\n")
-                gitq(self.WORK, "add", "--", "g")
-                gitq(self.WORK, "commit", "-m", "two")
-            gitq(self.WORK, "push", "-u", "origin", branch)
+                git(self.WORK, "add", "--", "g")
+                git(self.WORK, "commit", "-m", "two")
+            git(self.WORK, "push", "-u", "origin", branch)
 
     def stop(self, sid, cwd=None, active=False, path=None, **env):
         payload = json.dumps({"session_id": sid, "cwd": str(cwd or self.WORK), "stop_hook_active": active})
@@ -139,10 +133,10 @@ class Gate(unittest.TestCase):
         self.repo("claude/level", 0)
         self.assertEqual(self.stop("q4")[0], "silent", "branch level with origin/main")
         self.repo("claude/ahead")
-        gitq(self.WORK, "checkout", "--detach")
+        git(self.WORK, "checkout", "--detach")
         self.assertEqual(self.stop("q5")[0], "silent", "detached HEAD")
-        gitq(self.WORK, "checkout", "claude/ahead")
-        gitq(self.WORK, "remote", "remove", "origin")
+        git(self.WORK, "checkout", "claude/ahead")
+        git(self.WORK, "remote", "remove", "origin")
         self.assertEqual(self.stop("q6")[0], "silent", "no origin remote")
         self.assertEqual(self.stop("", )[0], "silent", "no session id")
 
@@ -165,7 +159,7 @@ class Gate(unittest.TestCase):
 
     def test_upstream_name_finds_the_pr(self):
         self.repo("claude/remote-name")
-        gitq(self.WORK, "branch", "-m", "pr-399-local")
+        git(self.WORK, "branch", "-m", "pr-399-local")
         pr = '[{"url":"https://github.com/o/r/pull/399"}]'
         self.assertEqual(self.stop("upstream1", GH_PRS=pr, GH_PRS_HEAD="claude/remote-name")[0], "silent",
                          "the PR's head is the upstream name")
@@ -176,32 +170,32 @@ class Gate(unittest.TestCase):
 
     def test_upstream_name_ignores_forks_and_default_branch(self):
         self.repo("claude/remote-name")
-        gitq(self.WORK, "branch", "-m", "pr-399-local")
+        git(self.WORK, "branch", "-m", "pr-399-local")
         pr = '[{"url":"https://github.com/o/r/pull/399"}]'
         fork = '[{"url":"https://github.com/o/r/pull/8","isCrossRepository":true}]'
         self.assertEqual(self.stop("upstream3", GH_PRS=fork, GH_PRS_HEAD="claude/remote-name")[0], "block",
                          "a fork's PR from a same-named branch is no home")
-        gitq(self.WORK, "remote", "add", "fork", "git@github.com:Me/repo.git")
-        gitq(self.WORK, "config", "branch.pr-399-local.remote", "fork")
+        git(self.WORK, "remote", "add", "fork", "git@github.com:Me/repo.git")
+        git(self.WORK, "config", "branch.pr-399-local.remote", "fork")
         mine = '[{"url":"https://github.com/o/r/pull/8","isCrossRepository":true,"headRepositoryOwner":{"login":"me"}}]'
         self.assertEqual(self.stop("upstream4", GH_PRS=mine, GH_PRS_HEAD="claude/remote-name")[0], "silent",
                          "an upstream on the tracked fork remote is looked up, owner matching")
         self.assertEqual(self.stop("upstream4b", GH_PRS=mine.replace('"me"', '"stranger"'),
                                    GH_PRS_HEAD="claude/remote-name")[0], "block")
-        gitq(self.WORK, "config", "branch.pr-399-local.remote", "origin")
-        gitq(self.WORK, "config", "branch.pr-399-local.merge", "refs/heads/main")
+        git(self.WORK, "config", "branch.pr-399-local.remote", "origin")
+        git(self.WORK, "config", "branch.pr-399-local.merge", "refs/heads/main")
         self.assertEqual(self.stop("upstream5", GH_PRS=pr, GH_PRS_HEAD="main")[0], "block",
                          "tracking the default branch is not a PR head")
 
     def test_upstream_name_finds_card_issue_and_own_fork_pr(self):
         self.repo("claude/remote-name")
-        gitq(self.WORK, "branch", "-m", "pr-399-local")
+        git(self.WORK, "branch", "-m", "pr-399-local")
         self.item("1790000006aaaaaaaa", "Design lives on `claude/remote-name`.")
         self.assertEqual(self.stop("upstream6", GH_FAIL="1")[0], "silent", "a card names the upstream")
         self.item("1790000006aaaaaaaa", "Something else.")
         self.assertEqual(self.stop("upstream7", GH_ISSUES='[{"number":4,"title":"t","body":"on claude/remote-name"}]')[0],
                          "silent", "an issue names the upstream")
-        gitq(self.WORK, "remote", "set-url", "origin", "https://github.com/Me/repo.git")
+        git(self.WORK, "remote", "set-url", "origin", "https://github.com/Me/repo.git")
         mine = '[{"url":"https://github.com/o/r/pull/8","isCrossRepository":true,"headRepositoryOwner":{"login":"me"}}]'
         self.assertEqual(self.stop("upstream8", GH_PRS=mine, GH_PRS_HEAD="claude/remote-name")[0], "silent",
                          "a PR from origin's own fork is a home")
@@ -211,8 +205,8 @@ class Gate(unittest.TestCase):
 
     def test_tracked_remote_owner_fork_pr(self):
         self.repo("claude/feat")
-        gitq(self.WORK, "remote", "add", "me", "git@github.com:Me/repo.git")
-        gitq(self.WORK, "config", "branch.claude/feat.remote", "me")
+        git(self.WORK, "remote", "add", "me", "git@github.com:Me/repo.git")
+        git(self.WORK, "config", "branch.claude/feat.remote", "me")
         mine = '[{"url":"https://github.com/o/r/pull/8","isCrossRepository":true,"headRepositoryOwner":{"login":"me"}}]'
         self.assertEqual(self.stop("tracked1", GH_PRS=mine)[0], "silent", "the tracked remote's owner has this PR")
         self.assertEqual(self.stop("tracked2", GH_PRS=mine.replace('"me"', '"stranger"'))[0], "block")
@@ -228,8 +222,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.stop("checkout1", GH_PRS=theirs % head)[0], "silent", "HEAD is the PR's head")
         self.assertEqual(self.card(GH_PRS=theirs % head), "pr https://github.com/o/r/pull/42")
         (self.WORK / "h").write_text("three\n")
-        gitq(self.WORK, "add", "--", "h")
-        gitq(self.WORK, "commit", "-m", "three")
+        git(self.WORK, "add", "--", "h")
+        git(self.WORK, "commit", "-m", "three")
         self.assertEqual(self.stop("checkout2", GH_PRS=theirs % head)[0], "silent", "the PR's head is in the history")
         self.assertEqual(self.stop("checkout3", GH_PRS=theirs % ("0" * 40))[0], "block", "an unrelated head is a stranger's")
         self.assertEqual(self.stop("checkout4", GH_PRS=theirs % "--all")[0], "block", "an odd oid is no home")
@@ -249,17 +243,17 @@ class Gate(unittest.TestCase):
         up = self.T / "upstream.git"
         shutil.rmtree(up, ignore_errors=True)
         subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(up)], check=True)
-        gitq(self.WORK, "remote", "add", "upstream", str(up))
+        git(self.WORK, "remote", "add", "upstream", str(up))
         (self.WORK / "u").write_text("up\n")
-        gitq(self.WORK, "add", "--", "u")
-        gitq(self.WORK, "commit", "-m", "up")
+        git(self.WORK, "add", "--", "u")
+        git(self.WORK, "commit", "-m", "up")
         landed = subprocess.run(["git", "-C", str(self.WORK), "rev-parse", "HEAD"], check=True,
                                 capture_output=True, text=True).stdout.strip()
-        gitq(self.WORK, "push", "upstream", "HEAD:refs/heads/main")
-        gitq(self.WORK, "fetch", "-q", "upstream")
+        git(self.WORK, "push", "upstream", "HEAD:refs/heads/main")
+        git(self.WORK, "fetch", "-q", "upstream")
         (self.WORK / "v").write_text("mine\n")
-        gitq(self.WORK, "add", "--", "v")
-        gitq(self.WORK, "commit", "-m", "mine")
+        git(self.WORK, "add", "--", "v")
+        git(self.WORK, "commit", "-m", "mine")
         theirs = ('[{"url":"https://github.com/o/r/pull/9","isCrossRepository":true,'
                   '"headRepositoryOwner":{"login":"stranger"},"headRefOid":"%s"}]')
         self.assertEqual(self.stop("onmain2", GH_PRS=theirs % landed)[0], "block",
@@ -267,18 +261,18 @@ class Gate(unittest.TestCase):
 
     def test_stacked_branch_published_under_its_own_name_is_not_homed_by_its_base(self):
         self.repo("claude/remote-name")
-        gitq(self.WORK, "branch", "-m", "pr-399-local")
-        gitq(self.WORK, "update-ref", "refs/remotes/origin/pr-399-local", "HEAD")
+        git(self.WORK, "branch", "-m", "pr-399-local")
+        git(self.WORK, "update-ref", "refs/remotes/origin/pr-399-local", "HEAD")
         pr = '[{"url":"https://github.com/o/r/pull/399"}]'
         self.assertEqual(self.stop("upstream11", GH_PRS=pr, GH_PRS_HEAD="claude/remote-name")[0], "block",
                          "pushed under its own name, the upstream's PR is another branch's")
 
     def test_upstream_default_branch_is_not_a_head(self):
         self.repo("claude/remote-name")
-        gitq(self.WORK, "branch", "-m", "pr-399-local")
-        gitq(self.WORK, "update-ref", "refs/remotes/origin/develop", "origin/main")
-        gitq(self.WORK, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
-        gitq(self.WORK, "config", "branch.pr-399-local.merge", "refs/heads/develop")
+        git(self.WORK, "branch", "-m", "pr-399-local")
+        git(self.WORK, "update-ref", "refs/remotes/origin/develop", "origin/main")
+        git(self.WORK, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/develop")
+        git(self.WORK, "config", "branch.pr-399-local.merge", "refs/heads/develop")
         pr = '[{"url":"https://github.com/o/r/pull/3"}]'
         self.assertEqual(self.stop("upstream10", GH_PRS=pr, GH_PRS_HEAD="develop")[0], "block",
                          "tracking origin's default branch, whatever its name")
@@ -287,7 +281,7 @@ class Gate(unittest.TestCase):
         # skills/pickup/held-branch.md: `git checkout -B <short> origin/<branch>`
         # with branch.autoSetupMerge=simple leaves no upstream.
         self.repo("claude/held")
-        gitq(self.WORK, "-c", "branch.autoSetupMerge=simple", "checkout", "-B", "short", "origin/claude/held")
+        git(self.WORK, "-c", "branch.autoSetupMerge=simple", "checkout", "-B", "short", "origin/claude/held")
         self.assertNotEqual(subprocess.run(["git", "-C", str(self.WORK), "config", "branch.short.merge"],
                                            capture_output=True).returncode, 0, "no upstream")
         head = subprocess.run(["git", "-C", str(self.WORK), "rev-parse", "HEAD"], check=True,
@@ -297,8 +291,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.card(GH_PRS_OPEN=pr % head), "pr https://github.com/o/r/pull/12")
         self.assertEqual(self.stop("held2", GH_PRS_OPEN=pr % ("0" * 40))[0], "block", "a PR at another commit")
         (self.WORK / "h").write_text("three\n")
-        gitq(self.WORK, "add", "--", "h")
-        gitq(self.WORK, "commit", "-m", "three")
+        git(self.WORK, "add", "--", "h")
+        git(self.WORK, "commit", "-m", "three")
         self.assertEqual(self.stop("held3", GH_PRS_OPEN=pr % head)[0], "block", "a commit the PR does not hold")
 
     def test_open_pr_at_a_default_branch_commit_is_no_home(self):
@@ -330,7 +324,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.stop("b2")[0], "block", "a different session blocks again")
         self.assertEqual(self.stop("b3", active=True)[0], "silent", "the retry within a turn is quiet")
         self.assertFalse(self.rec("b3").exists())
-        gitq(self.WORK, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+        git(self.WORK, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
         got, reason = self.stop("b4")
         self.assertEqual(got, "block")
         self.assertIn("ahead of origin/main", reason)

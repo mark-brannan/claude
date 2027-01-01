@@ -436,7 +436,10 @@ class WorkItemTest(unittest.TestCase):
         item = ok(A, "create", "--id", "1700000211077c62eb", "--brief", LINK, "Text")
         ok(A, "claim", item)
         keep = ("status", "holder", "owner", "repo", "parent", "model", "effort", "home", "until", "driver")
-        was = {k: fact(item, k) for k in keep}
+        def kept():
+            now = facts(item)  # one fold for all the keys
+            return {k: now[k] for k in keep}
+        was = kept()
         for args in (
                 ("child=4", "outcome=left", "pr=o/r#1", "still status=ready for the driver to close"),
                 ("child=4 outcome=left pr=o/r#1 still status=ready for the driver",),
@@ -452,7 +455,7 @@ class WorkItemTest(unittest.TestCase):
             p = run(A, "log", item, *args)
             self.assertEqual(p.returncode, 0, f"{args}: {p.stderr}")
             self.assertTrue(p.stderr, f"{args}: the caller is told")
-            self.assertEqual({k: fact(item, k) for k in keep}, was, args)
+            self.assertEqual(kept(), was, args)
             # bin/metrics-db, lib/agent_est.py and lib/handoff.py read the line with patterns
             self.assertNotRegex((self.dir / f"{item}.md").read_text(), r"\bstatus=(done|ready)\b", args)
         self.assertEqual(run(A, "log", item, "status=done", "no evidence=link yet").returncode, 1,

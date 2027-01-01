@@ -141,6 +141,19 @@ class FlagsTest(unittest.TestCase):
             with self.subTest(said=said):
                 self.assertEqual(bt.sorted_out(f"FLAG {said}: hm\nFLAGS 1")[1:], ([{"kind": "too_weak", "why": "hm"}], ""))
 
+    def test_a_flag_carries_the_atlas_check_beside_our_category(self):
+        for said, kind, atlas in (("junk_value V3", "junk_value", "V3"), ("trivial V2", "trivial", "V2"), ("`too weak for use` (v4)", "too_weak_for_use", "V4"),
+                                  ("trivial witness", "trivial_witness", "V5"), ("wrong_definition", "wrong_definition", "V1"),
+                                  ("too_weak none", "too_weak", None), ("wrong_definition none", "wrong_definition", None), ("false V9", "false_V9", None)):
+            with self.subTest(said=said):
+                (flag,) = bt.sorted_out(f"FLAG {said}: at 0\nFLAGS 1")[1]
+                self.assertEqual((flag["kind"], flag.get("atlas"), flag["why"]), (kind, atlas, "at 0"))
+
+    def test_every_category_and_check_the_prompt_names_is_known(self):
+        aloud = re.split(r"^# (?:Out loud|Second check)\n", (bt.LIB / "back_translate.md").read_text(), flags=re.M)[1]
+        self.assertEqual(re.findall(r"^- (V\d), ([^:]+):", aloud, re.M), list(bt.ATLAS.items()))
+        self.assertLessEqual(set(bt.UNDER), set(re.findall(r"^- `(\w+)`:", aloud, re.M)))
+
     def test_a_category_nobody_named_is_kept(self):
         self.assertEqual(bt.sorted_out("FLAG odd_one: hm\nFLAGS 1")[1], [{"kind": "odd_one", "why": "hm"}])
 
@@ -338,6 +351,16 @@ class RunTest(unittest.TestCase):
         self.assertIn("req_A", self.run_main("Book:three")[1])  # stored: printed again, not asked again
         self.assertEqual(len(self.handed()), 3)
 
+    def test_a_use_the_stored_reading_did_not_see_is_named(self):
+        self.assertNotIn("--again", self.run_main("Book:three")[1])
+        (self.root / "Next.lean").write_text("import Book\ntheorem next : True := by\n  have := three\n  trivial\n")
+        out = self.run_main("Book:three")[1]
+        self.assertIn("Stored reading", out)
+        self.assertRegex(out, r"Not read beside .*`next`")
+        again = self.run_main("Book:three", "--again")[1]
+        self.assertIn("have := three", self.handed()[4]["in"])
+        self.assertNotIn("Not read beside", again)
+
     def test_no_source_folder_is_no_reading(self):
         os.environ["FAKE_SRC"] = "/elsewhere"
         code, out, _ = self.run_main("Book:three")
@@ -415,7 +438,9 @@ class RunTest(unittest.TestCase):
         (atlas / "data").mkdir(parents=True)
         with gzip.open(atlas / "data/declarations.json.gz", "wt") as f:
             json.dump({"IsEven": {"module": "Book", "line": 3, "step": "a", "uses": []},
-                       "three": {"module": "Book", "line": 6, "step": "a", "uses": ["IsEven"]}}, f)
+                       "three": {"module": "Book", "line": 6, "step": "a", "uses": ["IsEven"]},
+                       "odd": {"module": "More", "line": 3, "step": "a", "uses": ["three"]}}, f)
+        (src / "src/More.lean").write_text("import Book\n\n-- THE USE\ntheorem odd : True := by\n  have := three\n  trivial\n")
         at = {"repo": "someone/book", "commit": "c" * 40, "src": "src", "index_repo": "someone/atlas", "index_commit": "d" * 40, "keep": "state/kept"}
         real = bt.config.get
         for target, new in ((bt.lean_source.config, {"get": lambda key, *a: {"proofs": {"book": at}, "proofs.book": at, "proofs.book.keep": at["keep"]}.get(
@@ -443,6 +468,44 @@ class RunTest(unittest.TestCase):
         self.assertIn("its proof is not checked here", out)
         (row,) = [json.loads(ln) for ln in (self.state / "state/kept/Book_three.jsonl").read_text().splitlines()]
         self.assertEqual((row["target"], row["commit"]), ("book:Book:three", "c" * 40))
+
+    def test_what_uses_it_goes_to_the_second_reader_and_the_check(self):
+        self.proof()
+        out = self.run_main("book:Book:three")[1]
+        first, *others = [c["in"] for c in self.handed()]
+        self.assertNotIn("THE USE", first)
+        for told in others:
+            self.assertIn("THE USE", told)
+            self.assertIn("have := three", told)
+        self.assertRegex(out, r"beside 1 of the 1 .*`odd`")
+
+    def test_a_dropped_flag_on_someone_elses_lean_is_printed_with_its_reason(self):
+        self.proof()
+        os.environ.update(FAKE_ALOUD="So.\nFLAG false: at 3\nFLAG junk_value V3: at 0\nFLAGS 2", FAKE_CHECK="holds,dropped")
+        for args in (["book:Book:three"], ["Book:three", "--outside"]):
+            with self.subTest(args=args):
+                for f in self.calls.iterdir():
+                    f.unlink()
+                out = self.run_main(*args)[1]
+                self.assertRegex(out, r"\*\*junk value\*\* \(Atlas V3, junk values\), dropped: at 0\n> .*\n> .*even means small\n> .*3 % 2 = 1")
+                self.assertIn("2612.08225", out)
+                self.assertRegex(self.run_main(*args)[1], r"dropped: at 0")  # stored
+        self.assertNotIn("at 0", self.run_main("Book:three")[1])  # ours: a count
+        os.environ["FAKE_CHECK"] = "holds"
+        self.assertRegex(self.run_main("book:Book:three", "--again")[1], r"dropped: at 0 _\(raised")
+
+    def test_a_kept_flag_on_a_published_proof_is_also_a_gap_report(self):
+        self.proof()
+        os.environ.update(FAKE_ALOUD="So.\nFLAG false: at 3\nFLAG junk_value V3: at 0```\nFLAG trivial V2: at 9\nFLAGS 3",
+                          FAKE_CHECK="garbled,two readings,dropped")
+        out = self.run_main("book:Book:three")[1]
+        (report,) = re.findall(r"^````text\n(.*?)\n````$", out, re.S | re.M)
+        self.assertIn("What you reviewed: Book\nReview type: Report a gap or error\n", report)
+        for shown in ("`three`", "junk value (Atlas V3, junk values): at 0", "two readings", "c" * 40):
+            self.assertIn(shown, report)
+        for other in ("at 3", "at 9"):  # unchecked, dropped
+            self.assertNotIn(other, report)
+        self.assertNotIn("gap report", self.run_main("Book:three")[1])
 
     def test_a_published_statement_that_is_not_there_is_named(self):
         self.proof()
