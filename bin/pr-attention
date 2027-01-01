@@ -45,6 +45,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import config  # noqa: E402
+import ghrest  # noqa: E402
 import jsonl  # noqa: E402
 import libpath  # noqa: E402
 import memfloor  # noqa: E402
@@ -167,7 +168,7 @@ def finished(pr):
     if roll.get("state") in ("PENDING", "EXPECTED"):
         return False
     bad = [c.get("name") or c.get("context") or "" for c in read
-           if (c.get("conclusion") or c.get("state")) in ("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED")]
+           if (c.get("conclusion") or c.get("state")) in ghrest.FAILED]
     if roll.get("state") in ("FAILURE", "ERROR") and not (
             bad and not refused and all(prt.LABEL_GUARDS.search(f"check failing: {b}") for b in bad)):
         return False

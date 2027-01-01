@@ -279,7 +279,7 @@ def main(argv=None):
         return 2
 
     mdb = load_metrics_db()
-    sd = a.state or mdb.state_dir()
+    sd = a.state or mdb.state.state_dir_or_none()
     if not sd:
         print("spend: state repo not found", file=sys.stderr)
         return 3
