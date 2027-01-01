@@ -21,6 +21,10 @@
 # itself in its first line is held back from the scorer until it has given its
 # own; a second, small call then reads only whether the claim's why is a hedge.
 #
+# The first answer that says the account's usage limit is reached
+# (lib/usage_limit.py) ends the pass: no further PR is read or scored, and one
+# line counts those left for a later pass, with exit 10.
+#
 # Exit 0 fine, 10 ran but some PRs have no score (each named, for the job
 # runner), 1 nothing could be scored, 2 usage. Python 3 stdlib only.
 import base64
@@ -47,6 +51,7 @@ import jsonl  # noqa: E402
 import memfloor  # noqa: E402
 import pr_attention as pa  # noqa: E402
 import state  # noqa: E402
+import usage_limit  # noqa: E402
 import when  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
@@ -476,6 +481,7 @@ def gather(want, words, pictured=PICTURES, by_rule=True):
 
 
 # ------------------------------------------------------------------ the scorer
+LIMITED = []  # the usage limit's line, once a call was answered with it
 def ask(want, content, system, what="pr-attention", usd=None, means=("--tools", ""), cwd=None, seconds=240):
     """(the reply as an object, its cost, seconds, model). RuntimeError says why not.
     A fresh session with no tools, in an empty folder, unless means and cwd say otherwise."""
@@ -487,12 +493,16 @@ def ask(want, content, system, what="pr-attention", usd=None, means=("--tools", 
         p = subprocess.run(cmd, input=json.dumps({"type": "user", "message": {"role": "user", "content": content}}) + "\n",
                            capture_output=True, text=True, cwd=cwd or d, timeout=seconds,
                            env={**os.environ, **({} if cwd else {"DISABLE_PROMPT_CACHING": "1"})})  # one call, nothing to reread
-    out = next((r for r in jsonl.rows(p.stdout.splitlines()) if isinstance(r, dict) and r.get("type") == "result"), {})
+    events = [r for r in jsonl.rows(p.stdout.splitlines()) if isinstance(r, dict)]
+    out = next((r for r in events if r.get("type") == "result"), {})
     record = {**{k: out.get(k) for k in ("total_cost_usd", "usage", "duration_ms")}, "ts": when.stamp(), "what": what,
               "repo": want.split("#")[0], "pr": int(want.split("#")[1]), "model": ",".join(out.get("modelUsage") or [MODEL[1]]),
               "outcome": out.get("subtype") or f"exit {p.returncode}"}
     if not os.environ.get("PR_ATTENTION_DIR"):
         jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{what}.jsonl", record)
+    if line := usage_limit.reached(events):
+        LIMITED.append(line)
+        raise RuntimeError(f"the account's usage limit is reached: {line}")
     m = re.search(r"\{.*\}", out.get("result") or "", re.S)
     try:
         got = json.loads(m[0]) if m and not out.get("is_error") else None
@@ -624,9 +634,12 @@ def say(row):
 def score_all(jobs, words, prs, lim, tell=say):
     """Score [(ref, again)] a few at a time; the lines naming what has no score."""
     spent = [0.0]
+    LIMITED.clear()
 
     def one(job):
         want, again = job
+        if LIMITED:
+            return "limited"
         if spent[0] >= lim["usd_per_run"]:
             return "over"
         full = memfloor.refusal()
@@ -635,7 +648,7 @@ def score_all(jobs, words, prs, lim, tell=say):
         try:
             row = score_one(want, words, prs, again)
         except (RuntimeError, OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError, prt.Exit) as e:
-            return f"{want}: not scored, {type(e).__name__}: {str(e)[:200]}"
+            return "limited" if LIMITED else f"{want}: not scored, {type(e).__name__}: {str(e)[:200]}"
         spent[0] += row.get("usd") or 0
         tell(row)
         return None
@@ -645,6 +658,9 @@ def score_all(jobs, words, prs, lim, tell=say):
     if over := short.count("over"):
         short = [s for s in short if s != "over"] + [
             f"{over} PRs wait for the next pass: this one's ${lim['usd_per_run']} (limits.pr_attention.usd_per_run) is spent"]
+    if limited := short.count("limited"):
+        short = [s for s in short if s != "limited"] + [
+            f"{limited} PR{'s' * (limited != 1)} not scored, the account's usage limit is reached ({LIMITED[0]}); a later pass takes them"]
     if not short:
         print(f"{len(jobs)} scored, ${spent[0]:.2f}")
     return short

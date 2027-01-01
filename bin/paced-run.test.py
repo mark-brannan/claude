@@ -32,7 +32,8 @@ import needs_a_hand  # noqa: E402 -- in lib/, which paced-run put on the path
 # and a page, then the job ended), "mute" (no report), "dirtymute" (files
 # changed and not committed, then no report), "crash" (no output, a reason on stderr),
 # "hang" (past the time limit, a child under it) or "unpriced" (a refusal with
-# no cost). FAKE_WORD goes into what a "lean" call leaves, at
+# no cost), "limit" (the account's usage limit, nothing spent) or "leanlimit"
+# (the commits, then the limit). FAKE_WORD goes into what a "lean" call leaves, at
 # FAKE_WHERE. FAKE_DONE has it report done; FAKE_MOVE renames the entry file.
 CLAUDE = r'''#!/usr/bin/env python3
 import json, os, signal, subprocess, sys, time
@@ -75,7 +76,7 @@ if act in ("page", "pagemute", "leankill"):
     out = sys.argv[sys.argv.index("--add-dir") + 1]
     open(f"{out}/notes.md", "w").write("# Notes\n\nA page.\n")
     report["page"] = "notes.md"
-if act in ("lean", "leanmute", "leanrefuse", "leankill"):
+if act in ("lean", "leanmute", "leanrefuse", "leankill", "leanlimit"):
     word, where = os.environ.get("FAKE_WORD", ""), os.environ.get("FAKE_WHERE", "")
     at = lambda place: f" {word}" if where == place else ""
     name = f"{word}.lean" if where == "file name" else "Thing.lean"
@@ -97,6 +98,13 @@ if act in ("refuse", "leanrefuse"):
     print(json.dumps({"type": "assistant", "request_id": f"req_{n}", "message": {"model": "m", "stop_reason": "refusal"}}))
     print(json.dumps({"type": "result", "subtype": "success", "result": "", "total_cost_usd": 0.25}))
     sys.exit(0)
+if act in ("limit", "leanlimit"):  # cut down from claude 2.1.358's stream at a weekly limit
+    said = "You've hit your weekly limit"
+    print(json.dumps({"type": "assistant", "error": "rate_limit", "is_api_error_message": True, "api_error": "usage_limit_reached",
+                      "message": {"model": "<synthetic>", "content": [{"type": "text", "text": said}]}}))
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "api_error": "usage_limit_reached",
+                      "result": said, "total_cost_usd": 0 if act == "limit" else 0.5}))
+    sys.exit(1)
 if act == "leankill":  # the job is ended while the session runs
     os.kill(os.getppid(), signal.SIGTERM)
     time.sleep(30)
@@ -381,6 +389,36 @@ class PacedRunTest(unittest.TestCase):
         self.assertIn("(exit 1): Error: the login has expired; run claude /login", out)
         self.assertIn("stopped starting entries: the session for notes/heron.md exited before its first event", out)
         self.assertEqual([r["usd"] for r in self.runs()], [2.0])
+
+    def test_the_accounts_usage_limit_stops_the_run_on_one_line(self):
+        os.environ["FAKE_PLAY"] = "limit"
+        code, out = self.run_()
+        self.assertEqual((code, len(self.claude_calls()), self.runs()), (pr.NEEDS_A_HAND, 1, []), out)
+        self.assertEqual(out, "stopped starting entries: the account's usage limit is reached (You've hit your weekly limit), "
+                              "at notes/heron.md\n")
+        self.assertIn("spent $0.00 of $6.00 on 0 entries", self.ledger()[-1]["line"])
+
+    def test_a_session_cut_short_by_the_limit_is_recorded_and_its_work_named(self):
+        os.environ["FAKE_PLAY"] = "leanlimit"
+        code, out = self.run_()
+        self.assertEqual((code, len(self.claude_calls()), len(out.splitlines())), (pr.NEEDS_A_HAND, 1, 1), out)
+        self.assertIn("usage limit is reached", out)
+        self.assertIn("on local branch paced/", out)
+        self.assertEqual([(r["usd"], r["done"]) for r in self.runs()], [(0.5, False)])
+
+    def test_a_ranking_that_meets_the_limit_starts_nothing(self):
+        def limit(q, a):
+            raise pr.pq.Limited("You've hit your weekly limit")
+
+        with mock.patch.object(pr.pq, "rank", limit):
+            code, out = self.run_()
+        self.assertEqual((code, self.claude_calls()), (pr.NEEDS_A_HAND, []))
+        self.assertEqual(out, "nothing started: the account's usage limit is reached (You've hit your weekly limit)\n")
+
+    def test_a_session_is_told_its_time_limit_beside_its_budget(self):
+        self.config["limits"]["paced_run"]["seconds_per_entry"] = 1800
+        self.run_()
+        self.assertIn("# Your time\n\n30 minutes: at 2026-12-26 18:30Z the session is stopped", self.claude_calls()[0]["in"])
 
     def test_an_error_result_is_quoted(self):
         fake = self.calls / "erring"
@@ -778,6 +816,34 @@ class PacedRunTest(unittest.TestCase):
             with self.subTest(left=left):
                 said, _, problem = pr.back_translate(self.clone, self.calls, one, left, dict(os.environ), 60)
                 self.assertEqual((bool(said), "no budget left" in problem), (read, not read))
+
+    def test_a_read_back_cut_off_is_charged_and_one_that_never_started_is_not(self):
+        wt = Path(tempfile.mkdtemp(dir=self.calls))
+        targets = [{"package": ".", "target": "Thing:t"}]
+        os.environ["FAKE_BACK_HANG"] = "1"
+        _, usd, problem = pr.back_translate(wt, wt, targets, 6, dict(os.environ), 0.5)
+        self.assertEqual((usd, "timed out" in problem), (1, True), problem)
+        os.environ["PACED_RUN_BACK_TRANSLATE"] = str(wt / "none")
+        _, usd, problem = pr.back_translate(wt, wt, targets, 6, dict(os.environ), 0.5)
+        self.assertEqual((usd, "did not finish" in problem), (0, True), problem)
+
+    def test_a_folder_is_copied_without_its_symlinks_and_only_up_to_the_cap(self):
+        base = Path(tempfile.mkdtemp(dir=self.calls))
+        src, wt, into = base / "src", base / "wt", base / "into"
+        for d in (src / "sub", wt):
+            d.mkdir(parents=True)
+        (base / "secret").write_text("s")
+        (src / "a.txt").write_text("aaaa")
+        (src / "b.txt").write_text("b" * 20)
+        (src / "sub" / "c.txt").write_text("cc")
+        os.symlink(base / "secret", src / "link")
+        os.symlink(base, src / "linked-folder")
+        e = pr.SimpleNamespace(entry="notes/heron.md", reads=[str(src)])
+        with mock.patch.object(pr, "READ_BYTES", 10):
+            [said] = pr.reads(e, self.root, wt, into)
+        copy = into / "0" / "src"
+        self.assertEqual(said, f"{copy} (left out of this copy: 2 symlinked, 1 over the 1e-05 MB copied)")
+        self.assertEqual(sorted(str(p.relative_to(copy)) for p in copy.rglob("*")), ["a.txt", "sub", "sub/c.txt"])
 
     def test_what_to_read_first_is_handed_over_as_paths_that_open(self):
         self.ranked(("heron", "breadth"), ("owl", "depth"),
