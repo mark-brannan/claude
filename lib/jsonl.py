@@ -32,7 +32,8 @@ def dumps(row):
 
 
 def append(path, row):
-    """One row on the end of path; the directory is made first."""
+    """One row on the end of path; the directory is made first. A lone
+    surrogate, which UTF-8 cannot hold, is written as its JSON escape."""
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "a", encoding="utf-8") as fh:
+    with open(path, "a", encoding="utf-8", errors="backslashreplace") as fh:
         fh.write(dumps(row) + "\n")

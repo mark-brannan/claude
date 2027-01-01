@@ -348,8 +348,7 @@ def is_mutation(arg):
 def repo_of(cwd):
     import gitrun
     url = gitrun.out("-C", cwd, "remote", "get-url", "origin", timeout=5)
-    m = re.search(r"github\.com[:/]([^/]+/[^/]+?)(?:\.git)?$", url)
-    return m.group(1) if m else ""
+    return gitrun.slug(url, github=True)
 
 
 def pushed_ref(cwd):

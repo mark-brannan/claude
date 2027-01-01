@@ -23,6 +23,12 @@ class Rows(unittest.TestCase):
                 self.assertEqual(fh.read(), '{"ts":"x","text":"caf\u00e9"}\n{"n":2}\n')
             self.assertEqual(list(jsonl.read(p)), [{"ts": "x", "text": "caf\u00e9"}, {"n": 2}])
 
+    def test_append_escapes_a_lone_surrogate(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.jsonl")
+            jsonl.append(p, {"a": "\udcff"})
+            self.assertEqual(list(jsonl.read(p)), [{"a": "\udcff"}])
+
     def test_read_missing_raises(self):
         with self.assertRaises(OSError):
             list(jsonl.read("/nonexistent/x.jsonl"))

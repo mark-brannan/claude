@@ -12,6 +12,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
+from testkit import GITENV, git, origin_and_work  # noqa: E402
+
 SP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state-push")
 fails = 0
 
@@ -28,16 +31,8 @@ def check(cond, msg, out=""):
 S = tempfile.mkdtemp()
 HOME = os.path.join(S, "home")
 os.makedirs(HOME)
-ENV = dict(os.environ, HOME=HOME, GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1",
-           GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
-           GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
-           STOP_PUSH_BACKOFF_SECS="0")
+ENV = dict(os.environ, **GITENV, HOME=HOME, STOP_PUSH_BACKOFF_SECS="0")
 ENV.pop("CLAUDE_STATE_REPO", None)
-
-
-def git(repo, *a):
-    return subprocess.run(["git", "-C", repo, "-c", "commit.gpgsign=false", *a],
-                          env=ENV, check=True, capture_output=True, text=True).stdout.strip()
 
 
 def commit(repo, path, text, msg):
@@ -62,14 +57,12 @@ def landed():
 
 
 ORIGIN = os.path.join(S, "origin.git")
-subprocess.run(["git", "init", "-q", "--bare", "-b", "main", ORIGIN], env=ENV, check=True)
 SR = os.path.join(S, "state")
 OTHER = os.path.join(S, "other")
-subprocess.run(["git", "init", "-q", "-b", "main", SR], env=ENV, check=True)
-git(SR, "remote", "add", "origin", ORIGIN)
+origin_and_work(ORIGIN, SR)
 commit(SR, "state/global/a.txt", "a\n", "base")
 git(SR, "push", "-q", "-u", "origin", "main")
-subprocess.run(["git", "clone", "-q", ORIGIN, OTHER], env=ENV, check=True)
+git(S, "clone", "-q", ORIGIN, OTHER)
 
 # Level with origin: nothing to do, nothing said.
 rc, out = run(SR)
