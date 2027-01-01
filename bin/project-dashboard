@@ -118,13 +118,14 @@ def added(root, folders, since):
     return {k: when.stamp(when.epoch(t)) for k, t in out.items() if t and later(t, since)}
 
 
-def read_record(root, cfg):
+def read_record(root, cfg, name):
     """(the record statement-record kept, its versions rows, why there is none)."""
     d = Path(root) / cfg["dir"]
     try:
         record = json.loads((d / "record.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
-        return None, [], f"no record kept yet ({type(e).__name__}); run `statement-record update`"
+        tool = config.get("lean_tools.dir") + "/bin/statement-record"  # in full: that folder is not on PATH
+        return None, [], f"no record kept yet ({type(e).__name__}); run `{tool} update {name}`"
     v = d / "versions.jsonl"
     return record, [r for r in jsonl.read(v) if isinstance(r, dict) and {"id", "fp", "ts"} <= r.keys()] if v.exists() else [], ""
 
@@ -145,7 +146,7 @@ def facts(name, now=None):
     except (pq.Unranked, config.ConfigError, OSError, ValueError, KeyError) as e:
         out["queue"], out["runs"] = None, []
         out["missing"].append(f"the queue: {e}")
-    out["record"], out["versions"], why = read_record(root, rcfg)
+    out["record"], out["versions"], why = read_record(root, rcfg, cfg["record"])
     if why:
         out["missing"].append(f"the record: {why}")
     out["missing"] += [f"the record's package {p['package']}, so its statements are as an earlier update read them: {p['why']}"
