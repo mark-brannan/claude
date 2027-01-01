@@ -124,7 +124,7 @@ grows fastest.
   successor, which now owns those questions and asks them, since a session that
   ends on a question is listed as needing input for good. Only the session
   holding the parent can relay; it keeps the batch's name. The successor reads
-  the parent card and its log and nothing else, and first makes any close still
+  the parent card and its log and nothing else of its predecessor's, and first makes any close still
   missed.
 - **A winding-down driver adds no work.** From the moment the driver says it is
   winding down or wants a hand-off, it starts no new child and no new sub-agent
