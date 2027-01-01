@@ -506,20 +506,22 @@ def end_of(n, row):
             "swept": row and row["outcome"], "swept_at": row and row["ts"]}
 
 
-def leave_for_dashboard(home, found, rows, started, problems):
-    # A repo that could not be read keeps its old lines.
+def leave_for_dashboard(home, repos, found, rows, started, problems):
+    # A repo that could not be read keeps its old lines, so a failed read never lowers the count.
     try:
-        old = [r for r in jsonl.read(home / "nits.jsonl") if r["repo"] not in found]
+        old = [r for r in jsonl.read(home / "nits.jsonl") if r["repo"] in repos and r["repo"] not in found]
     except OSError:
         old = []
     new = [end_of(n, rows.get(repo, {}).get(n["id"])) for repo, ns in found.items() for n in ns]
     write(home / "nits.jsonl", "".join(jsonl.dumps(r) + "\n" for r in old + new))
     host = re.sub(r"[^\w-]", "-", socket.gethostname().split(".")[0].lower())
     ts = when.stamp()
-    done = {(r["repo"], r["id"]) for r in new if r["swept"]}
-    waiting = {repo: dict(collections.Counter(n["case"] for n in ns if n["case"] in CASES and (repo, n["id"]) not in done)) for repo, ns in found.items()}
+    waiting = {}
+    for r in old + new:
+        if r["case"] in CASES and not r["swept"]:
+            waiting.setdefault(r["repo"], collections.Counter())[r["case"]] += 1
     jsonl.append(str(store() / "counts" / host / f"{ts[:7]}.jsonl"),
-                 {"ts": ts, "waiting": {r: c for r, c in waiting.items() if c}, "started": started, "unread": problems})
+                 {"ts": ts, "waiting": waiting, "started": started, "unread": problems})
 
 
 # ------------------------------------------------------------------- the runs
@@ -610,7 +612,7 @@ def main(argv=None, gh=None, fix=fix_repo, no_room=memfloor.refusal, say=print):
         if len(todo) > len(take):
             say(f"{repo}: {len(todo) - len(take)} more for the next run")
     if not a.list and not a.repos:
-        leave_for_dashboard(home, found, recorded(), started, problems)
+        leave_for_dashboard(home, repos, found, recorded(), started, problems)
     if a.json:
         say(json.dumps({"nits": [n for ns in found.values() for n in ns], "unread": problems}, ensure_ascii=False, indent=1))
     elif a.list:

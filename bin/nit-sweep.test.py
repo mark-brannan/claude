@@ -219,6 +219,14 @@ class Cases(unittest.TestCase):
         self.assertEqual(next(ns.jsonl.read(counts))["waiting"], {REPO: {"deferred": 1, "open": 1}})
         self.assertEqual(ns.recorded(), {})  # the counts are no nit's record
 
+    def test_a_repo_that_could_not_be_read_keeps_its_last_count(self):
+        rows = [comment(1, "[nit] x"), comment(2, "[nit] y")]
+        self.watch(rows, merged=ns.when.stamp())
+        with mock.patch.object(ns, "read_repo", side_effect=ns.Failed("no budget")):
+            self.watch(rows, code=1)
+        (counts,) = Path(f"{self.tmp.name}/rows/counts").glob("*/*.jsonl")
+        self.assertEqual([r["waiting"] for r in ns.jsonl.read(counts)], [{REPO: {"open": 2}}] * 2)
+
     def test_a_second_read_asks_only_for_what_changed_and_keeps_the_rest(self):
         gh, asked = ns.GitHub(), []
         gh.kept = Path(self.tmp.name) / "kept"
