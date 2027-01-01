@@ -147,8 +147,8 @@ to would make it criterion 7; grep finds no anchor to the old position.
 ## 8. A guard's path class gains a glob — substantive (2, 8)
 
 ```diff
---- a/bin/mixed-loops-screen.py
-+++ b/bin/mixed-loops-screen.py
+--- a/bin/prose-budget
++++ b/bin/prose-budget
 @@
  GOVERNING = (
      "CLAUDE.md",

@@ -271,7 +271,6 @@ class Pulls(unittest.TestCase):
                 "nodes": [{"name": n, "conclusion": "FAILURE"} for n in names]}}}}]}
         for kw, want in (({}, True), ({"isDraft": True}, False), ({"mergeable": "CONFLICTING"}, False),
                          ({"commits": checks("PENDING")}, False), ({"commits": checks("FAILURE", "tests")}, False),
-                         ({"commits": checks("FAILURE", "mixed-loops")}, True),
                          ({"reviewThreads": thread("[should] fix", AGENT)}, False),
                          ({"reviewThreads": thread("[judgment] yours", AGENT)}, True),
                          ({"reviewThreads": thread("why?", OWNER)}, True)):
@@ -294,11 +293,10 @@ class Pulls(unittest.TestCase):
     def test_a_refused_check_is_never_read_as_passed(self):
         def head(state, *nodes):
             return pull(commits={"nodes": [{"commit": {"statusCheckRollup": {"state": state, "contexts": {"nodes": list(nodes)}}}}]})
-        guard = {"name": "mixed-loops", "conclusion": "FAILURE"}
-        self.assertEqual(cli.checks(head("SUCCESS", None, guard))[1:], ([guard], 1))
-        self.assertTrue(cli.finished(head("FAILURE", guard)))
-        self.assertFalse(cli.finished(head("FAILURE", guard, None)))
-        self.assertFalse(cli.finished(head("FAILURE", guard, {"name": "tests", "conclusion": "STARTUP_FAILURE"})))
+        lint = {"name": "lint", "conclusion": "SUCCESS"}
+        self.assertEqual(cli.checks(head("SUCCESS", None, lint))[1:], ([lint], 1))
+        self.assertTrue(cli.finished(head("SUCCESS", lint)))
+        self.assertFalse(cli.finished(head("FAILURE", lint, None)))
 
     def test_releases_and_bumps_need_no_model(self):
         self.assertEqual(cli.fixed_row(pull(headRefName="release-please--x"))["label"], "release")

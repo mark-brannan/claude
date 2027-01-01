@@ -42,6 +42,7 @@
 import argparse
 import collections
 import fcntl
+import fnmatch
 import json
 import os
 import re
@@ -49,7 +50,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 NAME = "nit-sweep"
@@ -71,6 +71,9 @@ BRANCH = "claude/nit-sweep-"
 MARKER = re.compile(r"<!-- nit-sweep: ([\d ]+) -->")
 TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 REVIEW_BOTS = {"claude[bot]", "mark-brannan-agent[bot]"}
+# The governing documents, as globs where `*` crosses `/`: their fixes go in a pull request of their own.
+DESIGN = ("CLAUDE.md", "*/CLAUDE.md", "AGENTS.md", "*/AGENTS.md", "rules/*", "docs/*", "hooks/*-requirements.md",
+          "*.adr.md", "skills/curia/*", "skills/agora/*")
 # A push to a branch of the repo runs these with its secrets, before anyone reviews the edit.
 CI_RUNS = re.compile(r"\.github/(?!.*\.md$)|(?:.*/)?action\.ya?ml$")
 
@@ -315,16 +318,7 @@ def settle(nits, report, where):
 
 
 def governing(path):
-    global _screen
-    if _screen is None:
-        import importlib.util
-        loader = SourceFileLoader("mixed_loops_screen", str(HERE / "mixed-loops-screen.py"))
-        _screen = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
-        loader.exec_module(_screen)
-    return _screen.classify(path, lambda p: False) == "design"
-
-
-_screen = None
+    return any(fnmatch.fnmatchcase(path, p) for p in DESIGN)
 
 
 def plain(text):

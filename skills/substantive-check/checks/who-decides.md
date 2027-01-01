@@ -20,10 +20,10 @@ Any statement of who acts, who approves and who is told: "only the user merges";
 "the fixer resolves when sure"; a `human-ruling` or `human-click` owner on a
 card; the three exits of a judgment call (omit, card, ask); the Needs-ruling
 card format; which decisions the agora takes and which the curia; a label that
-lets a change through a guard (`mixed-loops-ok`, `merge`); CODEOWNERS; who may
-push to main; the model and effort assigned to a role (driver, worker, reviewer,
-fixer, scoper); what a bot comment is evidence of; what an agent may file,
-label, delete or publish on its own. The list is examples, never a fence.
+lets a change through a guard (`merge`); CODEOWNERS; who may push to main; the
+model and effort assigned to a role (driver, worker, reviewer, fixer, scoper);
+what a bot comment is evidence of; what an agent may file, label, delete or
+publish on its own. The list is examples, never a fence.
 
 ## Detectors
 

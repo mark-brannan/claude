@@ -319,19 +319,18 @@ paraphrase it into a second version that can drift from this one.
    it has reviewed whether it may merge without the user, the `judge` case of
    `/prt` §2. `~/.claude/bin/prt queue <ref> --merge` queues it, or says what is
    in the way; the session merges no other way. One addition: a driver-session
-   whose parent card's log carries `lane=autonomous` adds `merge` and
-   `mixed-loops-ok` itself, where the diff stays inside the parent's driver
-   brief, once the final reviews are clean, and names that brief by the parent's
-   id in the PR body, except where the repo's own instructions forbid naming
-   cards: there the reference goes on the card's log only. A refused label is
-   retried once, with the clean review named, then the driver carries on and
-   never hands the label to the user. The review is the CI bot's; the driver has
-   a worker work its threads and starts no reviewer of its own, and a head the
-   bot never reviewed is not clean: the labels wait. `pr-blockers --ci-review`
-   names such a head, with the reason the review skipped it. A diff outside the
-   brief gets none of the three and waits for the user. A gated child, or a
-   parent logging `lane=gated`, keeps the user's merge, since they said so for
-   that PR.
+   whose parent card's log carries `lane=autonomous` adds `merge` itself, where
+   the diff stays inside the parent's driver brief, once the final reviews are
+   clean, and names that brief by the parent's id in the PR body, except where
+   the repo's own instructions forbid naming cards: there the reference goes on
+   the card's log only. A refused label is retried once, with the clean review
+   named, then the driver carries on and never hands the label to the user. The
+   review is the CI bot's; the driver has a worker work its threads and starts
+   no reviewer of its own, and a head the bot never reviewed is not clean: the
+   label waits. `pr-blockers --ci-review` names such a head, with the reason the
+   review skipped it. A diff outside the brief gets no label and waits for the
+   user. A gated child, or a parent logging `lane=gated`, keeps the user's
+   merge, since they said so for that PR.
 
    After **one honest attempt**, or about **$1 of spend**, stop instead: run
    `~/.claude/bin/prt fixup-hard <ref> "<why>"`, which puts a red commit status
