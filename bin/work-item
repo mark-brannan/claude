@@ -101,7 +101,6 @@
 # (skills/card-write).
 # Python 3 stdlib only.
 import contextlib
-import itertools
 import os
 import re
 import subprocess
@@ -872,7 +871,7 @@ def check_fields(item_id, owner, brief, until=""):
 
 
 REQUIRED = ("until", "risk", "evidence")  # of a decision card; a tentative ADR carries until: alone
-NOT_CHECKED = re.compile(r"\b(?:not|never|\w+n't)\s+(?:yet\s+)?(?:been\s+)?(?:tested|checked|verified|reproduced|confirmed)\b"
+NOT_CHECKED = re.compile(r"\b(?:not|never|\w+n['’]t)\s+(?:yet\s+)?(?:been\s+)?(?:tested|checked(?!\s+(?:in|out)\b)|verified|reproduced|confirmed)\b"
                          r"|\b(?:untested|unverified)\b", re.I)
 
 
@@ -885,7 +884,7 @@ def gate_decision(brief, until=""):
     lacks = [f"{n}:" for n in need if not labelled(brief, n) and not (n == "until" and until)]
     if lacks:
         wrong.append(f"lacks {', '.join(lacks)}")
-    m = NOT_CHECKED.search(brief)
+    m = NOT_CHECKED.search(re.sub(r"https?://\S+|`[^`\n]*`", " ", brief))
     if m and not labelled(brief, "unchecked"):
         wrong.append(f'says "{" ".join(m[0].split())}": check it now, then drop the card or give the answer; where '
                      "checking is too dear, add `unchecked: <what, and what finding out costs>`")
@@ -895,13 +894,11 @@ def gate_decision(brief, until=""):
 
 def gate_handover(it, line):
     """gate_decision, for a card `line` gives the user for the first time."""
-    brief, log = it.path.read_text().split("\n## Log\n", 1)
-    for ln in log.splitlines():
-        facts = itertools.takewhile(lambda w: "=" in w, ln.split()[2:])
-        if "owner=human-ruling" in facts:
-            return
+    log = it.path.read_text().split("\n## Log\n", 1)[-1]
+    if any("owner=human-ruling" in ln.split()[2:] for ln in log.splitlines()):
+        return
     until = [w for w in line.split() if w.startswith("until=") and w != "until="]
-    gate_decision(brief, until or it.facts()["until"])
+    gate_decision(raw_brief(it.path), until or it.facts()["until"])
 
 
 def check_owner(o):

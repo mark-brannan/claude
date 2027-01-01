@@ -257,8 +257,8 @@ admission instead is hiding. The rest is yours to hold. A card:
    where "decide X on PR N" is the point;
 2. has no state word: merged, awaiting, not merged, CI green, open as;
 3. has a link;
-4. if `human-ruling`, has all of `default:`, `undo:`, `until` (in the brief, or
-   logged as a date), `risk:`, `evidence:`, `judgment:`, and a `judgment:` that
+4. if `human-ruling`, has all of `default:`, `undo:`, `until:` (in the brief; a
+   logged date counts only when an existing card is handed to the user), `risk:`, `evidence:`, `judgment:`, and a `judgment:` that
    is one of the five kinds (a `kind: tentative ADR` card has `until:`,
    `settle:`, `repos:`, `judgment:` instead, and the same `judgment:` rule);
 5. if `human-click`, has `why you:`, and `why this:` unless `why you:` is
