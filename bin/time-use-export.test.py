@@ -151,7 +151,7 @@ class Export(unittest.TestCase):
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         self.assertEqual(self.spans("place"), [(0, 3600, "home"), (3600, 5400, "away"), (5400, 9000, "boat"),
                                                (9600, 12000, "boat")])
-        self.assertEqual(self.spans("motion"), [(3600, 4200, "driving"), (4260, 5400, "driving"), (5400, 6000, "walking")])
+        self.assertEqual(self.spans("motion"), [(3600, 4200, "in a vehicle"), (4260, 5400, "in a vehicle"), (5400, 6000, "walking")])
         self.assertEqual(self.spans("screen"), [(100, 400, "in use")])
         self.assertEqual(self.spans("sleep-phone"), [(-30000, -3000, "asleep")])
         self.assertEqual(self.spans("sleep-tracker"), [(-29000, -4000, "asleep")])

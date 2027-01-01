@@ -5,7 +5,7 @@
 #
 #   source         from Home Assistant                              label
 #   place          device_tracker.<phone>                           home, away, or the zone's name
-#   motion         sensor.<phone>_detected_activity                 driving, cycling, walking, running
+#   motion         sensor.<phone>_detected_activity                 in a vehicle, cycling, walking, running
 #   screen         binary_sensor.<phone>_interactive                in use
 #   sleep-phone    sensor.<phone>_sleep_segment                     asleep (the phone's guess)
 #   sleep-tracker  action life_dashboard.get_sleep_nights           asleep
@@ -61,17 +61,23 @@ _spec.loader.exec_module(pe)
 
 QUIET_EVERY = 900
 LOOK_BACK_DAYS = 14
-MOTION = {"in_vehicle": "driving", "on_bicycle": "cycling", "on_foot": "walking", "walking": "walking",
+MOTION = {"in_vehicle": "in a vehicle", "on_bicycle": "cycling", "on_foot": "walking", "walking": "walking",
           "running": "running"}
-# First match on the package name wins. Same names as input-export's where the category is the same.
+# First match on the package name wins; the categories are docs/time-use-spec.md's screen details.
 APP_CATEGORIES = [(re.compile(p), c) for p, c in (
     (r"anthropic|claude", "claude"),
     (r"github", "github"),
     (r"chrome|firefox|brave|duckduckgo|browser", "browser"),
-    (r"messag|whatsapp|signal|telegram|discord|slack|dialer|\.gm$|meetings|zoom|teams|outlook", "chat"),
+    (r"\.gm$|outlook|mail", "email"),
+    (r"messag|whatsapp|signal|telegram|discord|slack|dialer|meetings|zoom|teams", "chat"),
     (r"instagram|facebook|reddit|twitter|bluesky|tiktok|musically|threads|snapchat|linkedin|mastodon", "social"),
-    (r"youtube|netflix|spotify|vlc|twitch|hulu|plex|music", "media"),
-    (r"kindle|audible|libby|ebook|\.books|reader", "reading"),
+    (r"audible|libby|audiobook", "audiobook"),
+    (r"youtube\.music|spotify|music|podcast|pocketcasts", "audio"),
+    (r"youtube|netflix|vlc|twitch|hulu|plex|disney|primevideo|avod", "video"),
+    (r"kindle|ebook|\.books|reader", "reading"),
+    (r"game|nintendo|steam|supercell|niantic", "games"),
+    (r"news|nytimes|guardian|feedly", "news"),
+    (r"amazon|shopping|ebay|etsy", "shopping"),
     (r"maps|waze|transit", "maps"),
     (r"joplin|evernote|obsidian|notion|keep$", "notes"),
     (r"fitbit|health|strava|garmin|lifedashboard", "health"),

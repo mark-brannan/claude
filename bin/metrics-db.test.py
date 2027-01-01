@@ -380,16 +380,18 @@ class TimeUseTest(FixtureTest):
         write_jsonl(self.fx.home / ".local/state/time-use" / f"{source}.jsonl", rows)
 
     def load(self):
-        return self.build("--no-typing", extra_env={"TZ": "UTC", "TIME_USE_DIR": str(self.fx.home / ".local/state/time-use")}).stdout
+        return self.build("--no-typing", extra_env={"TZ": "UTC", "TIME_USE_DIR": str(self.fx.home / ".local/state/time-use"),
+                                                        "TIME_USE_PLACES": str(self.fx.home / "places")}).stdout
 
     def test_a_short_stop_does_not_split_a_drive(self):
         n = self.NIGHT
-        self.write_spans("motion", {"start": n, "end": n + 600, "label": "driving"},
-                         {"start": n + 660, "end": n + 1200, "label": "driving"},
-                         {"start": n + 9000, "end": n + 9600, "label": "driving"})
+        self.write_spans("motion", {"start": n, "end": n + 600, "label": "in a vehicle"},
+                         {"start": n + 660, "end": n + 1200, "label": "in a vehicle"},
+                         {"start": n + 9000, "end": n + 9600, "label": "in a vehicle"})
         self.assertIn("motion 2", self.load())
-        self.assertEqual(self.fx.q("select kind, label, start, end, source from time_use order by start"),
-                         [("motion", "driving", n, n + 1200, "motion"), ("motion", "driving", n + 9000, n + 9600, "motion")])
+        self.assertEqual(self.fx.q("select axis, label, known, start, end, source from time_use order by start"),
+                         [("body", "in a vehicle", "measured", n, n + 1200, "motion"), ("body", "unknown", None, n + 1200, n + 9000, None),
+                          ("body", "in a vehicle", "measured", n + 9000, n + 9600, "motion")])
 
     def test_a_night_the_tracker_measured_is_not_counted_twice(self):
         n = self.NIGHT
@@ -397,19 +399,44 @@ class TimeUseTest(FixtureTest):
                          {"start": n + 86400, "end": n + 90000, "label": "asleep"})
         self.write_spans("sleep-tracker", {"start": n - 7200, "end": n + 7200, "label": "asleep"})
         self.load()
-        self.assertEqual(self.fx.q("select source, start from time_use order by start"),
-                         [("sleep-tracker", n - 7200), ("sleep-phone", n + 86400)])
+        self.assertEqual(self.fx.q("select source, known, start from time_use where label = 'asleep' order by start"),
+                         [("sleep-tracker", "measured", n - 7200), ("sleep-phone", "inferred", n + 86400)])
 
     def test_the_day_view_cuts_at_midnight_and_holds_every_source(self):
         n = self.NIGHT
         self.write_spans("sleep-tracker", {"start": n - 7200, "end": n + 3600, "label": "asleep"})
-        write_jsonl(self.fx.sd / "metrics/presence/desk/2026-10-21.jsonl", [{"minute": n // 60, "present": 30, "seen": 60}])
-        write_jsonl(self.fx.sd / "metrics/input/box/2026-10-21.jsonl", [{"minute": n // 60, "afk": 15, "seen": 60}])
+        write_jsonl(self.fx.sd / "metrics/presence/desk/2026-10-21.jsonl", [{"minute": n // 60 + 720, "present": 30, "seen": 60}])
+        write_jsonl(self.fx.sd / "metrics/input/box/2026-10-21.jsonl", [{"minute": n // 60 + 720, "afk": 15, "seen": 60}])
         self.load()
-        self.assertEqual(self.fx.q("select day, kind, minutes from time_use_day where day >= '2026-10-20' and kind != 'x' "
-                                   "and day < '2026-10-22' order by day, kind"),
-                         [("2026-10-20", "sleep", 120.0), ("2026-10-21", "computer", 0.75),
-                          ("2026-10-21", "desk", 0.5), ("2026-10-21", "sleep", 60.0)])
+        self.assertEqual(self.fx.q("select day, axis, label, minutes from time_use_day where day >= '2026-10-20' "
+                                   "and day < '2026-10-22' order by day, axis"),
+                         [("2026-10-20", "body", "asleep", 120.0), ("2026-10-21", "body", "asleep", 60.0),
+                          ("2026-10-21", "screen", "computer", 0.75)])
+        self.assertEqual(self.fx.q("select label, detail, minutes from time_use_detail_day where day = '2026-10-21'"),
+                         [("home", "desk", 0.5)])
+
+    def test_a_workout_is_a_primary_activity_and_its_type_the_detail(self):
+        self.write_spans("exercise", {"start": self.NIGHT, "end": self.NIGHT + 1800, "label": "running"})
+        self.load()
+        self.assertEqual(self.fx.q("select axis, label, detail, rank from time_use"), [("activity", "exercise", "running", "primary")])
+        self.assertEqual(self.fx.q("select detail, minutes from time_use_detail_day"), [("running", 30.0)])
+
+    def test_a_place_adds_up_under_the_class_the_user_gave_it(self):
+        n = self.NIGHT
+        self.write_spans("place", {"start": n, "end": n + 600, "label": "home"}, {"start": n + 600, "end": n + 1800, "label": "pub"},
+                         {"start": n + 1800, "end": n + 2400, "label": "dock"}, {"start": n + 3000, "end": n + 3600, "label": "pub"})
+        (self.fx.home / "places").write_text("Pub = social\ndock = nonsense\n")
+        self.load()
+        self.assertEqual(self.fx.q("select class, minutes from place_class_day order by class"),
+                         [("home", 10.0), ("social", 30.0), ("unknown", 10.0)])
+        self.assertEqual(self.fx.q("select minutes from time_use_day where axis = 'place' and label = 'unknown'"), [(10.0,)])
+
+    def test_sedentary_is_the_waking_still_labels(self):
+        n = self.NIGHT
+        self.write_spans("motion", {"start": n, "end": n + 600, "label": "in a vehicle"}, {"start": n + 600, "end": n + 1200, "label": "walking"})
+        self.write_spans("sleep-tracker", {"start": n + 1200, "end": n + 3000, "label": "asleep"})
+        self.load()
+        self.assertEqual(self.fx.q("select minutes from sedentary_day"), [(10.0,)])
 
     def test_phone_apps_load_by_category(self):
         self.write_spans("phone-apps", {"start": self.NIGHT, "secs": 900, "apps": {"chat": 3.3, "maps": 1.0}})

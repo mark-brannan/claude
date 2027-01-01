@@ -41,8 +41,8 @@
 #                                 (a Home Assistant radar sensor)       -> presence
 #   ~/.local/state/time-use/*.jsonl  places, movement, sleep, workouts and phone use as spans,
 #                                 from bin/time-use-export (lib/time_use.py)
-#                                                                      -> time_use, phone_apps; view time_use_day,
-#                                 minutes a day of each beside the desk's and the computer's
+#                                                                      -> time_use, phone_apps, place_class; views time_use_day,
+#                                 time_use_detail_day, place_class_day, sedentary_day
 #   ~/.local/state/github-limits/{meter,calls}/*.jsonl  what is left of each GitHub
 #                                 API budget and which tool here called (lib/ghquota.py)
 #                                                                      -> gh_quota, gh_quota_use
@@ -213,17 +213,36 @@ create table if not exists input(host text, minute int, keys int, clicks int, sc
 create table if not exists input_win(host text, minute int, category text, seconds int);
 create table if not exists hosts(host text primary key, home text);
 create table if not exists presence(device text, minute int, present int, seen int, primary key(device, minute));
--- Where the time went (lib/time_use.py), UTC epoch seconds; time_use_split is the same cut at local midnights.
-create table if not exists time_use(kind text, label text, start int, end int, source text);
-create table if not exists time_use_split(day text, kind text, label text, minutes real);
+-- Where the time went (lib/time_use.py; docs/time-use-spec.md defines the columns), UTC epoch seconds;
+-- time_use_split is the same cut at local midnights.
+create table if not exists time_use(axis text, label text, detail text, rank text, known text, start int, end int, source text);
+create table if not exists time_use_split(day text, axis text, label text, detail text, minutes real);
 create table if not exists phone_apps(start int, secs int, category text, minutes real);
+create table if not exists place_class(place text primary key, class text);
 drop view if exists time_use_day;
 create view time_use_day as
-  select day, kind, label, sum(minutes) as minutes from time_use_split group by day, kind, label
-  union all select date(minute * 60, 'unixepoch', 'localtime'), 'desk', 'in the chair', sum(p) / 60.0
-    from (select minute, max(present) p from presence group by minute) group by 1 having sum(p) > 0
-  union all select date(minute * 60, 'unixepoch', 'localtime'), 'computer', 'in use', sum(p) / 60.0
+  select day, axis, label, sum(minutes) as minutes from time_use_split group by day, axis, label
+  union all select date(minute * 60, 'unixepoch', 'localtime'), 'screen', 'computer', sum(p) / 60.0
     from (select minute, max(seen - afk) p from input group by minute) group by 1 having sum(p) > 0;
+-- The same days one step narrower: the room, the content on a screen, the kind of an activity.
+drop view if exists time_use_detail_day;
+create view time_use_detail_day as
+  select day, axis, label, detail, sum(minutes) as minutes from time_use_split where detail is not null group by 1, 2, 3, 4
+  union all select date(minute * 60, 'unixepoch', 'localtime'), 'place', 'home', 'desk', sum(p) / 60.0
+    from (select minute, max(present) p from presence group by minute) group by 1 having sum(p) > 0
+  union all select date(start, 'unixepoch', 'localtime'), 'screen', 'phone', category, sum(minutes)
+    from phone_apps group by 1, 4
+  union all select date(minute * 60, 'unixepoch', 'localtime'), 'screen', 'computer', category, sum(seconds) / 60.0
+    from input_win group by 1, 4;
+drop view if exists place_class_day;
+create view place_class_day as
+  select s.day, coalesce(c.class, 'unknown') as class, sum(s.minutes) as minutes
+    from time_use_split s left join place_class c on c.place = s.label
+    where s.axis = 'place' and s.label != 'unknown' group by 1, 2;
+drop view if exists sedentary_day;
+create view sedentary_day as
+  select day, sum(minutes) as minutes from time_use_split
+    where axis = 'body' and label in ('sitting', 'lying', 'in a vehicle') group by day;
 create table if not exists meta(key text primary key, value text);
 -- Each repo's size (lib/repo_size.py): figures by commit, kept across runs; the commit main was at
 -- ('' before the repo began, null when a shallow clone cannot say); why a repo was not read.
