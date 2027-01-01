@@ -66,20 +66,21 @@ read. Under it, once per sitting, one line says what **Other** takes on any
 dialog: `confer <your opening words>` and `defer <why>` (see
 [What Other carries](#what-other-carries)).
 
-**Admission** (pencil, the agent's proposal in the one-entry-point curia's §6,
-"The agora petition"; not ruled). Each candidate passes one test: could the user
-rule on it from the card alone, with no prior context? If not, a subagent writes
-a brief and only then admits it. The brief is a file,
-`state/global/agora/briefs/<card-id>.md`, and the card gains its link
-(`~/.claude/bin/work-item brief <id> -`, fed the text under `## Brief` in
-`~/.claude/bin/work-item show <id>`, less its `points:` line, plus the link), so
-the card stays one line, the context has one home, and the next sitting reuses
-it. A card whose question events have overtaken never reaches the user: restate
-the live question under it, or route it to `/sweep`. "May I delete this?" is
-never the item. The docket is counted after admission; a card routed away leaves
-the count. A card without its evidence (`evidence:` per `/card-write`: the
-picture for a visual call, the inventory for a storage call, the whole scope
-behind a scope default) is returned to the filer as work, not put on the docket:
+**Admission** (pencil, the agent's proposal, "The agora petition", §6.41 of the
+one-entry-point curia's `inputs/2026-10-03-digest-at-cut.md`; not ruled). Each
+candidate passes one test: could the user rule on it from the card alone, with
+no prior context? If not, a subagent writes a brief and only then admits it. The
+brief is a file, `state/global/agora/briefs/<card-id>.md`, and the card gains
+its link (`~/.claude/bin/work-item brief <id> -`, fed the text under `## Brief`
+in `~/.claude/bin/work-item show <id>`, less its `points:` line, plus the link),
+so the card stays one line, the context has one home, and the next sitting
+reuses it. A card whose question events have overtaken never reaches the user:
+restate the live question under it, or route it to `/sweep`. "May I delete
+this?" is never the item. The docket is counted after admission; a card routed
+away leaves the count. A card without its evidence (`evidence:` per
+`/card-write`: the picture for a visual call, the inventory for a storage call,
+the whole scope behind a scope default) is returned to the filer as work, not
+put on the docket:
 `~/.claude/bin/work-item log <id> owner=agent 'needs evidence: <what>'` sends it
 to the agent's queue, and the agent that gathers the evidence logs
 `owner=human-ruling` to send it back. It leaves the count. A card whose answer
