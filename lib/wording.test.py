@@ -186,5 +186,6 @@ class PrBody(unittest.TestCase):
         line, _ = wording.pr_report(wording.pr_body("## Why"))
         self.assertIn('"## Why"', line)
 
+
 if __name__ == "__main__":
     unittest.main()

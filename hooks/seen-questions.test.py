@@ -151,6 +151,24 @@ class SeenQuestionsTest(unittest.TestCase):
         self.note("yes", user("12:00:00", "go"), says("12:01:00", "[" * 60000), sent("12:02:00", "yes"))
         self.assertLess(time.time() - t, 5)
 
+    def test_a_hand_back_prompt_is_not_the_users(self):
+        two = says("12:01:00", RUN + "\n" + CHANGE)
+        self.assertEqual(self.note("[Subagent hand-back] done", user("12:00:00", "go"), two), "")
+
+    def test_a_hand_back_row_does_not_hide_the_question_before_it(self):
+        row = user("12:01:30", "[Subagent hand-back] done")
+        del row["origin"]
+        on, _, _ = self.parts(self.note(
+            "yes", user("12:00:00", "go"), says("12:01:00", RUN), row,
+            says("12:01:40", "The agent finished."), sent("12:02:00", "yes")))
+        self.assertEqual(len(on), 1)
+        self.assertIn(RUN, on[0])
+
+    def test_a_line_separator_inside_a_row_does_not_split_it(self):
+        rows = [user("12:00:00", "go"), says("12:01:00", RUN + "\u2028" + CHANGE), sent("12:02:00", "yes")]
+        self.path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows), encoding="utf-8")
+        self.assertIn("On screen (2)", self.run_hook({"prompt": "yes", "transcript_path": str(self.path)}))
+
     def test_silent_when_there_is_nothing_to_read(self):
         self.assertEqual(self.run_hook({}), "")
         self.assertEqual(self.run_hook({"prompt": "yes", "transcript_path": "/nonexistent"}), "")
