@@ -2012,3 +2012,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t161713z
 - backlog: the duplicate check offers six open items to each new card Undo: NEAREST in lib/duplicates.py ([#902](https://github.com/mark-brannan/claude/pull/902))
+
+### 20270101t201126z
+- The loader holds the label lists and a test holds them to docs/time-use-spec.md; the code does not read the document at run time Place classes come from ~/.config/time-use-places on the machine, one 'place = class' line each; an unlisted zone is unknown Only place and body get unknown spans for their gaps; overlapping spans on one axis are not resolved yet sedentary_day is built; awake in bed is defined in the spec and has no view until a room and a posture are measured The desk radar reads as place home, room desk; it says nothing of sitting or standing Phone apps are matched to games, news, shopping and email by package name, which will miss many Libby counts as audiobook though it also holds ebooks ([#872](https://github.com/mark-brannan/claude/pull/872))
