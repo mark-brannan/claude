@@ -40,6 +40,16 @@ class RunSuites(unittest.TestCase):
             read = lambda p: p.read_text() if p.exists() else ""  # noqa: E731
             return r.returncode, r.stdout, read(t / "out"), read(t / "sum")
 
+    def test_shards_run_every_suite_once_between_them(self):
+        suites = {f"s{i}.test.sh": "true\n" for i in range(7)}
+        ran = []
+        for k in (1, 2, 3, 4):
+            code, out, *_ = self.go(suites, "--shard", f"{k}/4")
+            self.assertEqual(code, 0)
+            ran += re.findall(r"(s\d\.test\.sh)", out.replace("::group::", "\n"))
+        self.assertEqual(sorted(ran), sorted(suites))
+        self.assertEqual(self.go(suites, "--shard", "5/4")[0], 2)
+
     def test_all_pass(self):
         code, out, why, summary = self.go({"a.test.py": PASS, "b.test.sh": "echo hi\n"})
         self.assertEqual((code, why), (0, ""))

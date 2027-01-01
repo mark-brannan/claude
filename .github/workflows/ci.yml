@@ -67,10 +67,18 @@ jobs:
           fi
           echo "ok: no \$CLAUDE_PROJECT_DIR hook fallbacks"
 
+  # Four legs, each a quarter of the suites; ci-gate reads the job as one
+  # result, green only when every leg is.
+  # Cost per push: four jobs of 61 to 103 s each, setup included (measured, one run),
+  # holding four of the account's concurrent-job slots while they run.
   tool-tests:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false # every suite runs, whatever fails
+      matrix:
+        shard: [1, 2, 3, 4]
     outputs:
-      why: ${{ steps.suites.outputs.why }} # ci-gate names its check with it
+      why: ${{ steps.suites.outputs.why }} # ci-gate names its check with it; of several red legs, the last to finish
     steps:
       - uses: actions/checkout@v7
         with:
@@ -100,13 +108,13 @@ jobs:
       # bin/md-format.test.py skips its real-formatter tests without uv.
       # Cost per push: one pipx install of uv, a few seconds (estimated).
       - run: pipx install uv==0.13.6
-      # Four at a time: one at a time the Python suites alone took 89s. Every
+      # Four at a time on each leg: the suites mostly wait on subprocesses. Every
       # suite runs whatever fails, and bin/run-suites says how a red is named.
       - name: Test suites
         id: suites
         run: |
           shopt -s nullglob # hooks/ has no shell suite now; one added later still runs
-          python3 bin/run-suites -j 4 bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
+          python3 bin/run-suites -j 4 --shard ${{ matrix.shard }}/${{ strategy.job-total }} bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
 
   # Gherkin scenarios on pytest-bdd: features/<hook>.feature, each scenario a
   # row of hooks/<hook>-requirements.md's acceptance table, driven by
