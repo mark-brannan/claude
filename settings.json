@@ -726,6 +726,7 @@
     "type": "command",
     "command": "python3 \"$HOME/.claude/hooks/statusline-metrics.py\""
   },
+  "preferredNotifChannel": "iterm2_with_bell",
   "enabledPlugins": {
     "discord@claude-plugins-official": false,
     "signalk-registry@sailingnaturali": false,

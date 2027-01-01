@@ -403,25 +403,28 @@ class Hook:
         # no entry here.
         self.event = self.event_arg or (self.hook_name or "tool").lower()
         WHERE["event"] = self.event
-        # The statusline is not an event Claude Code renders a systemMessage for.
-        if self.event == "statusline":
-            self.show = ""
         if self.event == "git" and not self.is_git_event():
             return
         self.k = Knobs()
         self.sdir = lib_state.state_dir()
         self.live = f"{self.sdir}/metrics/live"
         self.out = state.state_shard_path(self.live, f"{self.sid}.json", self.sid)
-        # Throttle: the statusline asks constantly and only recomputes past MAX_AGE.
-        if self.max_age > 0 and os.path.isfile(self.out):
-            if int(time.time()) - int(os.stat(self.out).st_mtime) < self.max_age:
-                return
+        # Throttle: the statusline asks constantly and only recomputes past
+        # MAX_AGE. Under it, a shown statusline still gets the block, from the cache.
+        fresh = (self.max_age > 0 and os.path.isfile(self.out)
+                 and int(time.time()) - int(os.stat(self.out).st_mtime) < self.max_age)
+        if fresh and not (self.show and self.event == "statusline"):
+            return
         # METRICS_NOW pins the engine's clock to an epoch, for tests; only a
         # plain integer is taken. The cache-age check and the block's night
         # read stay on the real clock.
         pin = os.environ.get("METRICS_NOW", "")
         self.now_ts = int(pin) if re.fullmatch(r"[0-9]+", pin) else int(time.time())
         self.now = utc_iso(self.now_ts)
+        if fresh:
+            self.read_cache()
+            self.engine()
+            return
         self.work_root = git_out("-C", self.cwd, "rev-parse", "--show-toplevel")
         self.work_repo = os.path.basename(self.work_root or self.cwd.rstrip("/"))
         self.work_branch = git_out("-C", self.cwd, "rev-parse", "--abbrev-ref", "HEAD")
@@ -520,6 +523,13 @@ class Hook:
         if self.start_sha:
             self.ncommits = num(git_out("-C", self.work_root, "rev-list", "--count",
                                         f"{self.start_sha}..HEAD"))
+
+    def read_cache(self):
+        """What compute() and git_state() found when the cache was written."""
+        cache = obj(read_json(self.out, "cache"))
+        self.metrics = {"session": cache}
+        self.ncommits, self.dirty, self.unpushed = (
+            num(cache.get(k)) for k in ("commits", "dirty", "unpushed"))
 
     def write_cache(self):
         merged = dict(obj(self.metrics.get("session")))
