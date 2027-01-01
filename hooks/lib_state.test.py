@@ -14,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.dont_write_bytecode = True
 HOOKS = Path(__file__).resolve().parent
@@ -83,6 +84,27 @@ class GhTest(unittest.TestCase):
         self.assertGreater(len(found), 10, "the pattern no longer finds them")
         for p in found:
             self.assertRegex(p.read_text(encoding="utf-8"), r"(?m)^\s*(?:import lib_state\b|ghwho\.route\(\))", p.name)
+
+
+class LanguetteScanTest(unittest.TestCase):
+    def scan(self, code, timeout=None):
+        """languette_scan's answer from an install whose scanner is code; None: no install."""
+        with tempfile.TemporaryDirectory() as t:
+            (Path(t) / "languette").mkdir()
+            (Path(t) / "languette/__main__.py").write_text(code or "")
+            with mock.patch.object(lib_state, "languette_root", lambda: "" if code is None else t):
+                return lib_state.languette_scan("git push", "git", timeout)
+
+    def test_the_segments_come_back_as_the_scanner_printed_them(self):
+        echo = "import json, sys\nprint(json.dumps({'segments': [sys.stdin.read(), *sys.argv[1:]]}))"
+        self.assertEqual(self.scan(echo), ["git push", "scan", "--command", "git"])
+
+    def test_no_usable_answer_is_none(self):
+        for name, code in {"no install": None, "no output": "", "not JSON": "print('x')", "no segments": "print('{}')",
+                           "a list": "print('[]')", "a failure": "print('{\"segments\": []}'); raise SystemExit(3)",
+                           "a hang": "import time; time.sleep(60)"}.items():
+            with self.subTest(name):
+                self.assertIsNone(self.scan(code, timeout=1 if name == "a hang" else None))
 
 
 class TraceFailureTest(unittest.TestCase):

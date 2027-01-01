@@ -63,7 +63,6 @@ easy-grind/inputs/2026-10-22-confer-sub-agent-stop-gate.md.
 import json
 import os
 import re
-import subprocess
 import sys
 
 sys.dont_write_bytecode = True
@@ -71,6 +70,10 @@ sys.dont_write_bytecode = True
 SP = r"[ \t\r\f\v]"  # [[:space:]] in a line: the old grep saw one line at a time
 NOT_WORD = r"[^A-Za-z0-9_./-]"
 SCAN_WORDS = r"(^|/)(gh|gh-agent|gh-resolve-thread|mergify|git|yadm)$"
+# Every name in SCAN_WORDS holds one of these; without one the scanner, a Python start, is skipped.
+# No word boundary: with quotes and backslashes gone, `$'ls\ngh pr merge'` reads `lsngh`.
+# `$'` always scans: its escapes can spell a name without its letters.
+SCAN_HINT = re.compile(r"gh|git|yadm|mergify")
 SCAN_TIMEOUT = 10
 # git's global options that take the next word as their value.
 GIT_VALUE_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env", "--attr-source"}
@@ -158,17 +161,9 @@ def scanned(cmd):
     or None when there is no scanner to ask (the caller then over-matches on
     the raw command)."""
     import lib_state
-    root = lib_state.languette_root()
-    main = os.path.join(root, "languette", "__main__.py") if root else ""
-    if not main or not os.path.isfile(main):
-        return None
     try:
-        p = subprocess.run([sys.executable, "-I", main, "scan", "--command", SCAN_WORDS],
-                           input=cmd, capture_output=True, text=True, timeout=SCAN_TIMEOUT)
-        if p.returncode:
-            return None
         out = []
-        for seg in json.loads(p.stdout)["segments"]:
+        for seg in lib_state.languette_scan(cmd, SCAN_WORDS, SCAN_TIMEOUT):
             words = seg["words"]
             c = re.sub(r".*/", "", words[0]["text"], count=1)
             dirs = []
@@ -179,7 +174,7 @@ def scanned(cmd):
                 words = [words[0]] + [w for w in words[1:] if w.get("text") == "push"][:1]
             out.append((re.sub(r"\n", " ", " ".join([c] + [w["text"] for w in words[1:]])), dirs))
         return out
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (KeyError, IndexError, TypeError, AttributeError):  # None, or segments of another shape
         return None
 
 
@@ -240,6 +235,8 @@ def main():
     if tool == "Bash":
         ti = ev.get("tool_input")
         raw = jq_str(ti.get("command")) if isinstance(ti, dict) else ""
+        if "$'" not in raw and not SCAN_HINT.search(re.sub(r"['\"\\\n]", "", raw)):
+            return
         seen = scanned(raw)
         calls = [c for c in (raw_calls(raw) if seen is None else seen) if BASH_MATCH.search(c[0])]
         if not calls:
