@@ -91,12 +91,12 @@ def questions(text):
 def is_user(row):
     """A message the user typed: not a hook's feedback, a finished job, a
     command's output or a tool result."""
-    if row.get("type") != "user" or row.get("isMeta") or row.get("isSidechain"):
+    if row.get("type") != "user" or row.get("isMeta") or row.get("isSidechain") or row.get("isCompactSummary"):
         return False
     origin = row.get("origin")
     if isinstance(origin, dict):
         return origin.get("kind") == "human"
-    text = text_of((row.get("message") or {}).get("content")).lstrip()
+    text = REMINDER.sub("", text_of((row.get("message") or {}).get("content"))).lstrip()
     return bool(text) and not text.startswith(("<", "[Request interrupted"))
 
 
@@ -155,7 +155,7 @@ def shown(rows):
         for b in msg.get("content") if isinstance(msg.get("content"), list) else []:
             if isinstance(b, dict) and b.get("type") == "tool_use" and str(b.get("name")).endswith("__wrap_up"):
                 ask = (b.get("input") or {}).get("ask")
-                box = ask.strip() if isinstance(ask, str) and ask.strip() else None
+                box = " ".join(ask.split()) if isinstance(ask, str) and ask.strip() else None
         text = text_of(msg.get("content"))
         found = questions(text) if text.strip() and at is not None else []
         asked += [(at, q) for q in found]
