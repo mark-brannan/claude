@@ -125,6 +125,7 @@ lib/resolve_thread_rest.py
 lib/thread_answer.py
 lib/sign_reply.py
 lib/when.py
+lib/headless.py
 lib/jsonl.py
 lib/redaction.py
 lib/refusals.py
