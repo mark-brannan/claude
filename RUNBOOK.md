@@ -648,6 +648,18 @@ The page opens on the grind backlog and what is blocked on you, cards and open
 issues and pull requests together; click any number for its list, and a row to
 read it. `/` searches, `j` and `k` move, and the address keeps the filters.
 
+Breakdown groups the same items by what they are about: by project, by function
+of the Claude layer, by kind of work, or by what the next step waits on, as rows
+that open or as a map. The labels are a model's, kept in the state repo's
+`state/global/backlog/topics/`; `map.json` there is the list it picks from, and
+the place to rename or add an area. An item opened since the last run shows as
+"Not labelled yet" until the next one:
+
+```bash
+backlog label --dry-run    # how many items, how many calls
+backlog label              # about $0.04 a call of 45 items
+```
+
 Exit 1, and a note on the page, when the board could not be read.
 
 ## Bring the telemetry stack up or down
