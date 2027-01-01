@@ -82,8 +82,9 @@ dialog.
 - Open the PR alone in its Bash call: `gh pr create --repo <owner/repo>
   --head <branch> --title <title> --body-file <file>`.
 - Resolve a review thread only with `~/.claude/bin/gh-resolve-thread <id>
-  --reply '<signed body naming a commit or link>'`, from the PR's own worktree
-  (the one exception to "never cd"), never a raw `gh api graphql` mutation.
+  --reply '<signed body naming a commit or link>'`, or the bare `<id>` once your
+  signed reply is its last comment, from the PR's own worktree (the one
+  exception to "never cd"), never a raw `gh api graphql` mutation.
 ```
 
 **The driver dispatches; it does not do the work.** It holds the plan and one
@@ -273,7 +274,8 @@ paraphrase it into a second version that can drift from this one.
    thread, then reply on it and resolve it in one call, run from the PR's own
    worktree:
    `~/.claude/bin/gh-resolve-thread <id> --reply '<signed body naming a commit or link>'`,
-   never a raw `gh api graphql`; a thread that must stay open (a Decide or a
+   or the bare `<id>` once your signed reply is its last comment, never a raw
+   `gh api graphql`; a thread that must stay open (a Decide or a
    reversal, `rules/code.md`) takes `--reply-only`. A `fixer's:` line is the CI
    fixer's, left to it under the PR-ownership rules in `rules/code.md`. Before
    the checks, always: a session watching CI with an unanswered comment on the
