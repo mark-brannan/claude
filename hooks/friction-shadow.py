@@ -22,7 +22,7 @@ could not start another if it did.
 
 A failed or malformed answer writes no record. It is traced to
 metrics/hook-errors/ (lib/hooktrace.py) and tried again at a later Stop,
-TRIES times in all. What each call cost goes to metrics/headless-runs/
+TRIES times in all. A claude that will not start costs the prompt no try. What each call cost goes to metrics/headless-runs/
 (docs/headless-run-costs.md). Always exits 0 on the Stop path.
 """
 import argparse
@@ -31,6 +31,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -73,6 +74,10 @@ DECLINED = ("The user doesn't want to proceed", "The user declined")
 
 class CallFailed(Exception):
     """The model could not be asked: the next prompt would fare no better."""
+
+
+class NotStarted(CallFailed):
+    """No claude to ask with: this machine's lack, so no try is counted."""
 
 
 class BadAnswer(Exception):
@@ -264,10 +269,18 @@ def parse(answer):
             "note": redact(str(got.get("note") or ""))[:160]}
 
 
+def claude():
+    """The CLI to run. The desktop app starts its sessions without the login
+    shell's PATH, and hooks inherit that one (session-start-path.py mends only
+    the Bash tool's), so the installer's own place is tried after PATH."""
+    return (os.environ.get("FRICTION_SHADOW_CLAUDE") or shutil.which("claude")
+            or os.path.expanduser("~/.local/bin/claude"))
+
+
 def ask(p, system):
     """(the CLI's result object, wall seconds) for one prompt. CallFailed says why not.
     A fresh session with no tools, settings or hooks, in an empty folder."""
-    cmd = [os.environ.get("FRICTION_SHADOW_CLAUDE", "claude"), "-p", "--model", MODEL, "--setting-sources", "",
+    cmd = [claude(), "-p", "--model", MODEL, "--setting-sources", "",
            "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1",
            "--output-format", "json", "--system-prompt", system]
     body = message(p)  # before the CLI starts: with no filter it raises
@@ -286,7 +299,7 @@ def ask(p, system):
     except subprocess.TimeoutExpired:
         raise CallFailed(f"no answer in {CALL_SECS}s") from None
     except OSError as e:
-        raise CallFailed(f"claude did not start: {e}") from None
+        raise NotStarted(f"claude did not start: {e}") from None
     except ValueError:
         raise CallFailed(f"claude exit {r.returncode}, no JSON: {redact(stderr.strip())[-200:]}") from None
     if not isinstance(out, dict) or out.get("is_error"):
@@ -401,6 +414,9 @@ def label_some(sid, sd, path, failed, pick):
                                                             {**row, "session_id": sid}))
         except Unavailable as e:  # this machine's lack, not the prompt's: no try is counted
             hooktrace.trace(NAME, "redact", e, sid, "Stop", once=True)
+            break
+        except NotStarted as e:
+            hooktrace.trace(NAME, "model call", e, sid, "Stop", once=True)
             break
         except Exception as e:
             failed[p["uuid"]] = failed.get(p["uuid"], 0) + 1
