@@ -12,8 +12,14 @@ carry leftover, why the item was not work of its own when it was read
 ("looks finished"); that holds only until the item changes.
 
 map.json beside them is the list the labels are picked from, and the one place
-to edit it: projects and areas with a description each, and families, the
-areas and functions of the project that has a function map. Stdlib only."""
+to edit it. mapped names the project whose areas and functions sit in families:
+
+    {"mapped": "layer", "projects": {"layer": "the Claude layer", "boat": "the boat"},
+     "areas": {"hardware": "parts and wiring"},
+     "families": [{"name": "Delivery", "areas": [{"name": "Git safety", "about": "",
+                                                  "functions": ["Delete stale branches"]}]}]}
+
+Stdlib only."""
 import json
 import os
 
@@ -36,8 +42,11 @@ def folder():
 
 def load_map(src=None):
     """map.json, or {} where there is none."""
+    src = src or folder()
+    if not src:
+        return {}
     try:
-        with open(os.path.join(src or folder() or "", "map.json"), encoding="utf-8") as f:
+        with open(os.path.join(src, "map.json"), encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
@@ -93,7 +102,7 @@ def family(m):
 def prompt(m):
     """The instructions: every label there is to pick, and the reply's shape."""
     areas, fns = _numbered(m)
-    notes = {a["name"]: a.get("about", "") for f in m["families"] for a in f["areas"]}
+    notes = {a["name"]: a.get("about", "") for f in m.get("families", []) for a in f["areas"]}
     lines = []
     for p, name in areas.items():
         lines.append(f"{p} {name}" + (f": {notes[name]}" if notes[name] else ""))
