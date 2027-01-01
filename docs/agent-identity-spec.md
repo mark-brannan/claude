@@ -41,8 +41,10 @@ author nothing.
 
 ## What this does not see
 
-- The tests cover `gh` through `bin/gh`. A call that goes round it (the real
-  `gh` by its path, `curl` with the user's token) breaks the rule unseen.
+- The tests cover `gh` through `bin/gh`. The real `gh` by its path finds no
+  login in a session and fails. Three calls still break the rule unseen: `curl`
+  with the user's token, a program that reads the user's token file itself, and
+  the real `gh` in a session that inherited the user's `GH_TOKEN`.
 - The count sees `gh` typed in a session, not `gh` run by a script there. It
   leaves out `gh api` REST calls, which the log can't tell from `gh api user`,
   and includes a command the user approved.

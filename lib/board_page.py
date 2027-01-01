@@ -6,18 +6,18 @@ a snapshot is built in a background thread and kept in memory, rebuilt when
 the items directory changes or the snapshot passes MAX_AGE, and every request
 gets the last snapshot at once (stale while revalidate) with its built_at.
 
-Routes: `/` the page, `/api/board.json` the snapshot, `/doc?path=` one
-markdown file from DOC_DIRS under the state repo's state/global, HEALTH for
-`ensure`, `/attention` the PR attention audit (lib/pr_attention.py). The one
-write is POST /attention/mark, the user's mark on a score, taken only from
-that page's own origin. Requests whose Host is
+Routes: `/` the page, `/api/board.json` the snapshot, `/api/card?id=` one
+decision card in full, `/doc?path=` one markdown file from DOC_DIRS under the
+state repo's state/global, HEALTH for `ensure`, `/attention` the PR attention
+audit (lib/pr_attention.py). Two writes, each taken only from the page's own
+origin: POST /agora/mark, the user's answer to a card (lib/agora_page.py), and
+POST /attention/mark, the user's mark on a score. Requests whose Host is
 not localhost or 127.0.0.1 are refused, so a page on another site cannot
 reach the server through a rebound DNS name.
 
 Card parsing keeps the semantics of lib/backlog.py so the two pages
 agree; fold the two into one module once both have landed.
 """
-import datetime as dt
 import http.server
 import json
 import os
@@ -33,7 +33,9 @@ import urllib.request
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import agora_page
 import pr_attention
+from when import stamp as _iso
 
 PORT = int(os.environ.get("BOARD_PAGE_PORT") or 8741)
 HEALTH = "/__board_page__"
@@ -41,16 +43,17 @@ SIGNATURE = b"board page server\n"
 LOG_DIR = Path(os.environ.get("BOARD_PAGE_STATE") or Path.home() / ".local/state/board-page")
 MAX_AGE = 180  # seconds before a snapshot is rebuilt even with no new item files
 OWNERS = {"human-ruling": "decisions", "human-click": "hands"}
-DOC_DIRS = ("curia", "research", "digests")
+DOC_DIRS = ("curia", "research", "digests", "agora/briefs")
 NEVER = ("private", "security")
 REPORTS = 12
+BODY_MAX = 65536  # bytes of one POST
 
 _TITLE = re.compile(r"\*\*(.+?)\*\*")
 _LINK = re.compile(r"\]\((https?://[^)\s]+)\)")
 _EST = re.compile(r"\best:\s*(~?[0-9.]+\s*(?:min|h|hr|hours?)\b)")
 _DEFAULT = re.compile(r"(?i)\*{0,2}\bdefault\*{0,2}:\*{0,2}\s*")
-_FIELD_END = re.compile(r"(?i)[\s(;,.*]+\*{0,2}(undo|until|risk|judgment|settle|repos?|kind|why you|why this|id|est)"
-                        r"\*{0,2}:")
+_FIELD_END = re.compile(r"(?i)[\s(;,.*]+\*{0,2}(undo|until|risk|judgment|settle|repos?|kind|why you|why this|id|est"
+                        r"|instead|evidence|brief)\*{0,2}:")
 _MDLINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 
 
@@ -123,10 +126,6 @@ def _mtime(p):
         return p.stat().st_mtime
     except OSError:
         return 0
-
-
-def _iso(t):
-    return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def curia(root):
@@ -237,10 +236,17 @@ class Store:
     def __init__(self, builder=build, mtime=_items_mtime, max_age=MAX_AGE, clock=time.time):
         self._build, self._mtime, self.max_age, self._clock = builder, mtime, max_age, clock
         self._lock = threading.Lock()
-        self.snap, self._seen, self.building = None, None, False
+        self.snap, self._seen, self.building, self._touched = None, None, False, False
+
+    def touch(self):
+        """The board just changed in a way the items directory's mtime does not
+        show (a line added to a card), even while a build is running."""
+        with self._lock:
+            self._touched = True
+        self.refresh()
 
     def _stale(self):
-        return (self.snap is None or self._clock() - self.snap.get("built_epoch", 0) > self.max_age
+        return (self.snap is None or self._touched or self._clock() - self.snap.get("built_epoch", 0) > self.max_age
                 or self._mtime() != self._seen)
 
     def get(self):
@@ -254,7 +260,7 @@ class Store:
         with self._lock:
             if self.building:
                 return None
-            self.building = True
+            self.building, self._touched = True, False
         t = threading.Thread(target=self._run, daemon=True)
         t.start()
         return t
@@ -279,7 +285,7 @@ CSP = ("default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline
        "connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'")
 
 
-def make_handler(store, root_fn):
+def make_handler(store, root_fn, marks):
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):  # quiet: the log holds only what went wrong
             pass
@@ -296,7 +302,15 @@ def make_handler(store, root_fn):
                 snap = store.get()
                 body = dict(snap) if snap else {"building": True}
                 body["building"] = store.building or not snap
+                body["unsaved"] = marks.unsaved
+                marks.retry()
                 return self._send(200, json.dumps(body).encode(), "application/json")
+            if u.path == "/api/card":
+                try:
+                    card = marks.card(parse_qs(u.query).get("id", [""])[0])
+                except agora_page.Refused as e:
+                    return self._send(404, f"{e}\n".encode(), "text/plain; charset=utf-8")
+                return self._send(200, json.dumps(card).encode(), "application/json")
             if u.path == "/attention":
                 return self._send(200, pr_attention.page().encode(), "text/html; charset=utf-8")
             if u.path == "/doc":
@@ -307,21 +321,36 @@ def make_handler(store, root_fn):
             return self._send(404, b"not found\n", "text/plain")
 
         def do_POST(self):  # noqa: N802
-            """The one write: the owner's mark on a PR's attention score. Only this
-            page may send it: JSON from another site needs a preflight nothing answers."""
+            """The owner's marks. Only this page may send one: JSON from another
+            site needs a preflight nothing answers."""
             host = self.headers.get("Host")
             if not host_ok(host) or self.headers.get("Origin") != f"http://{host}" \
                     or self.headers.get("Content-Type") != "application/json":
                 return self._send(403, b"only this page may write\n", "text/plain")
-            if urlsplit(self.path).path != "/attention/mark":
+            write = {"/attention/mark": self._attention, "/agora/mark": self._agora}.get(urlsplit(self.path).path)
+            if not write:
                 return self._send(404, b"not found\n", "text/plain")
             try:
-                got = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4096)))
-                row = pr_attention.mark(str(got["ref"]), str(got["mark"]), str(got["scored_at"]))
-                said = pr_attention.note(row, pr_attention.marks(pr_attention.rows_of()), pr_attention.limits())
+                size = int(self.headers.get("Content-Length") or 0)
+                if not 0 <= size <= BODY_MAX:
+                    raise ValueError("too long; nothing was saved")
+                said, kind = write(json.loads(self.rfile.read(size)))
             except (ValueError, KeyError, TypeError, OSError) as e:
                 return self._send(409, f"{e}\n".encode(), "text/plain; charset=utf-8")
-            return self._send(200, said.encode(), "text/plain; charset=utf-8")
+            return self._send(200, said.encode(), kind)
+
+        def _attention(self, got):
+            row = pr_attention.mark(str(got["ref"]), str(got["mark"]), str(got["scored_at"]))
+            return (pr_attention.note(row, pr_attention.marks(pr_attention.rows_of()), pr_attention.limits()),
+                    "text/plain; charset=utf-8")
+
+        def _agora(self, got):
+            try:
+                done = marks.mark(str(got["id"]), str(got["outcome"]), str(got.get("words") or ""), str(got["seen"]))
+            finally:  # a refused mark may have written part of itself
+                store.touch()
+                threading.Thread(target=marks.push, daemon=True).start()
+            return json.dumps(done), "application/json"
 
         def _send(self, code, body, kind):
             self.send_response(code)
@@ -340,9 +369,10 @@ def _state_root():
     return state.state_dir_or_none()
 
 
-def make_server(port=PORT, store=None, root_fn=_state_root):
+def make_server(port=PORT, store=None, root_fn=_state_root, marks=None):
     store = store or Store()
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_handler(store, root_fn))
+    marks = marks or agora_page.Marks(default_of, group)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), make_handler(store, root_fn, marks))
     srv.daemon_threads = True
     srv.store = store
     return srv
@@ -477,6 +507,16 @@ td a,.rep a{color:var(--acc);text-decoration:none;margin-right:.8rem;cursor:poin
 #doc code{font-size:13px}#doc a{color:var(--acc)}
 #doc h1,#doc h2,#doc h3{margin:1.4rem 0 .5rem}
 .hide{display:none}
+.card b.t{cursor:pointer}.card b.t:hover{color:var(--acc)}
+.story{border-top:1px solid var(--line);margin-top:.7rem;padding-top:.3rem;max-width:46rem}
+.story h1,.story h2,.story h3,.story h4{font-size:15px;margin:1rem 0 .3rem}.story p{margin:.5rem 0}
+.story table{margin:.6rem 0}.story tr:first-child td{color:var(--mute);font-size:13px}.story a{color:var(--acc)}.story pre{overflow:auto;font-size:13px}
+.story textarea{display:block;width:100%;min-height:4.5rem;margin:.9rem 0 .6rem;padding:.5rem .7rem;font:inherit;
+ color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px;resize:vertical}
+.acts{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}.acts button{font-size:14px;padding:.3rem .9rem}
+.acts button.go{background:var(--acc);border-color:var(--acc);color:var(--bg)}
+button:disabled{opacity:.5;cursor:default}
+.done{border-left:3px solid var(--seg2)}
 </style></head><body>
 <header><h1>Board</h1><span class="age" id="age">loading…</span><input id="q" type="search" placeholder="Filter" aria-label="Filter"></header>
 <nav id="tabs"><a href="#you" data-t="you">For you</a><a href="#curia" data-t="curia">Curia</a>
@@ -485,7 +525,7 @@ td a,.rep a{color:var(--acc);text-decoration:none;margin-right:.8rem;cursor:poin
 <main>
 <div id="note"></div>
 <section id="t-you" class="cols"><div><h2>Decide <span class="n" id="dn"></span></h2>
-<div id="months"></div><div class="chips" id="chips"></div><div id="dlist"></div></div>
+<div id="answered"></div><div id="months"></div><div class="chips" id="chips"></div><div id="dlist"></div></div>
 <div><h2>Your hands <span class="n" id="hn"></span></h2><div id="hlist"></div></div></section>
 <section id="t-curia" class="hide"><table><thead><tr><th>Curia</th><th>Last touched</th><th>Decided lines</th><th></th></tr></thead>
 <tbody id="clist"></tbody></table></section>
@@ -496,6 +536,7 @@ td a,.rep a{color:var(--acc);text-decoration:none;margin-right:.8rem;cursor:poin
 <script>
 "use strict";
 let S=null, repo="", showAll=false, tab="you";
+const OPEN=new Map(), DONE=new Map();
 const $=id=>document.getElementById(id);
 function el(tag,attrs,...kids){const e=document.createElement(tag);
  for(const[k,v]of Object.entries(attrs||{})){if(k==="cls")e.className=v;else if(k==="text")e.textContent=v;else e.setAttribute(k,v)}
@@ -509,6 +550,46 @@ function copy(text,btn){const done=()=>{btn.textContent="copied";setTimeout(()=>
  if(navigator.clipboard)navigator.clipboard.writeText(text).then(done,()=>fallback(text,done));else fallback(text,done)}
 function fallback(text,done){const t=el("textarea");t.value=text;document.body.append(t);t.select();
  try{document.execCommand("copy");done()}finally{t.remove()}}
+async function post(body){const r=await fetch("/agora/mark",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+  .catch(()=>null);
+ if(!r)throw new Error("the board page server is not answering");
+ if(!r.ok)throw new Error((await r.text()).trim());return r.json()}
+async function toggle(c){if(OPEN.has(c.id)){OPEN.delete(c.id);return renderYou()}
+ const box=el("div",{cls:"story"},el("p",{cls:"muted",text:"reading the card…"}));OPEN.set(c.id,box);renderYou();
+ try{const r=await fetch("/api/card?id="+encodeURIComponent(c.id));if(!r.ok)throw new Error((await r.text()).trim());
+  const d=await r.json();let story="";
+  if(d.story){const s=await fetch("/doc?path="+encodeURIComponent(d.story));if(s.ok)story=await s.text()}
+  fill(box,c,d,story)}catch(e){box.replaceChildren(el("p",{cls:"note",text:"Not read: "+e.message}))}}
+function fill(box,c,d,story){
+ const html=t=>{const e=el("div");e.innerHTML=md(t);return e};
+ const kids=[],read=(story.match(/read_at:\s*(\S+)/)||[])[1];
+ if(story){story=story.replace(/^\s*#[^\n]*\n/,"").replace(/^\W*read_at:.*$/m,"");
+  kids.push(html(story),el("details",{},el("summary",{text:"The card itself"}),html(d.brief)));
+  if(read&&ago(read))kids.splice(1,0,el("p",{cls:"muted",text:"Its links were last read: "+ago(read)+(days(read)<1?"":" ago")}))}
+ else kids.push(html(d.brief));
+ for(const p of d.pencil)kids.push(el("div",{cls:"def",text:(p.kind==="built"?"Built on it: ":"Answered in pencil: ")+p.text}));
+ if(d.default&&!d.pencil.length)kids.push(el("div",{cls:"def",text:"Default: "+d.default}));
+ const words=el("textarea",{"aria-label":"Your words",placeholder:"Your words: an answer, why it can wait, or what opens a confer"});
+ const err=el("p",{cls:"note"}),acts=el("div",{cls:"acts"});
+ const act=(outcome,label,tip,go)=>{const b=el("button",{type:"button",cls:go?"go":"",text:label,title:tip});
+  b.onclick=async()=>{for(const x of acts.children)x.disabled=true;err.textContent=outcome==="confer"?"Starting a session…":"";
+   try{const got=await post({id:c.id,outcome,words:words.value,seen:d.seen});OPEN.delete(c.id);DONE.set(c.id,{title:c.title,...got});renderYou()}
+   catch(e){err.textContent="Not done: "+e.message;for(const x of acts.children)x.disabled=false;sync()}};acts.append(b);return b};
+ let take=null;
+ if(d.pencil.length)act("confirm","Confirm","The pencil answer stands",true);
+ else if(d.default)take=act("default","Take the default","The default above is your answer",true);
+ const mine=act("words","Answer in my words","Recorded word for word; an agent then acts on it",!d.default&&!d.pencil.length);
+ act("defer","Defer","An agent looks at the question again; your words say why");
+ act("confer","Confer","Starts a Claude session on this card now; your words open it");
+ const sync=()=>{const t=!!words.value.trim();mine.disabled=!t;if(take){take.disabled=t;take.classList.toggle("go",!t);mine.classList.toggle("go",t)}};words.oninput=sync;sync();
+ if(d.open)kids.push(words,acts,err);else kids.push(el("p",{cls:"note",text:"Not waiting on you: "+d.why_not}));
+ box.replaceChildren(...kids)}
+function renderAnswered(){const a=$("answered");a.replaceChildren();
+ for(const[id,x]of[...DONE].reverse()){const err=el("span",{cls:"note"}),row=el("div",{cls:"meta"},el("span",{text:x.said}));
+  const u=safeUrl(x.link);if(u)row.append(el("a",{href:u,target:"_blank",rel:"noopener noreferrer",text:"open ↗"}));
+  if(x.undo){const b=el("button",{type:"button",text:"undo"});b.onclick=async()=>{b.disabled=true;
+   try{await post({id,outcome:"undo",seen:x.undo});DONE.delete(id);load(true)}catch(e){b.disabled=false;err.textContent="Not undone: "+e.message}};row.append(b)}
+  row.append(err);a.append(el("div",{cls:"card done"},el("b",{text:x.title}),row))}}
 function card(c){
  const meta=el("div",{cls:"meta"},el("span",{text:c.group}));
  const u=safeUrl(c.link);if(u)meta.append(el("a",{href:u,target:"_blank",rel:"noopener noreferrer",text:"link ↗"}));
@@ -516,13 +597,15 @@ function card(c){
  if(c.blocked)meta.append(el("span",{text:"blocked"}));
  const b=el("button",{type:"button",text:"copy answer",title:c.id});
  b.onclick=()=>copy(c.default?c.id+": take the default":c.id+": ",b);meta.append(b);
- return el("div",{cls:"card"+(c.blocked?" blk":"")},el("b",{text:c.title}),c.default?el("div",{cls:"def",text:c.default}):null,meta)}
+ const open=OPEN.get(c.id),t=el("b",{cls:"t",role:"button",tabindex:"0","aria-expanded":String(!!open),text:c.title});
+ t.onclick=()=>toggle(c);t.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();toggle(c)}};
+ return el("div",{cls:"card"+(c.blocked?" blk":"")},t,c.default&&!open?el("div",{cls:"def",text:c.default}):null,meta,open)}
 function months(cs){const m={};for(const c of cs){const k=(c.updated||"").slice(0,7);if(k)m[k]=(m[k]||0)+1}
  const ks=Object.keys(m).sort(),max=Math.max(1,...Object.values(m)),bars=el("div",{cls:"months"}),lab=el("div",{cls:"mlab"});
  for(const k of ks){bars.append(el("div",{style:"height:"+Math.round(44*m[k]/max)+"px",title:k+": "+m[k]}));lab.append(el("span",{text:k.slice(5)}))}
  return el("div",{},bars,lab)}
 function renderYou(){
- const all=S.decisions||[], dec=all.filter(hit);
+ renderAnswered();const all=(S.decisions||[]).filter(c=>!DONE.has(c.id)||c.updated>DONE.get(c.id).at), dec=all.filter(hit);
  $("dn").textContent="· "+all.length;$("months").replaceChildren(months(all));
  const counts={};for(const c of dec)counts[c.group]=(counts[c.group]||0)+1;
  const chips=$("chips");chips.replaceChildren();
@@ -563,6 +646,10 @@ function md(src){const esc=s=>s.replace(/&/g,"&amp;").replace(/</g,"&lt;").repla
  for(const ln of src.split("\n")){
   if(ln.startsWith("```")){if(list){out.push("</ul>");list=false}out.push(code?"</code></pre>":"<pre><code>");code=!code;continue}
   if(code){out.push(esc(ln)+"\n");continue}
+  if(/^\s*\|.*\|\s*$/.test(ln)){if(list){out.push("</ul>");list=false}
+   if(/^[\s|:-]+$/.test(ln))continue;
+   const cells="<tr>"+ln.trim().slice(1,-1).split(/(?<!\\)\|/).map(x=>"<td>"+inline(x.trim())+"</td>").join("")+"</tr>";
+   if(out[out.length-1]==="</table>"){out.pop();out.push(cells,"</table>")}else out.push("<table>",cells,"</table>");continue}
   const h=ln.match(/^(#{1,6})\s+(.*)/),li=ln.match(/^\s*(?:[-*]|\d+\.)\s+(.*)/);
   if(li){if(!list){out.push("<ul>");list=true}out.push("<li>"+inline(li[1])+"</li>");continue}
   if(list){out.push("</ul>");list=false}
@@ -577,16 +664,19 @@ $("back").onclick=()=>show(tab);
 function show(t){tab=["you","curia","reports","queue"].includes(t)?t:"you";
  for(const s of document.querySelectorAll("main>section"))s.classList.toggle("hide",s.id!=="t-"+tab);
  for(const a of document.querySelectorAll("#tabs a[data-t]"))a.classList.toggle("on",a.dataset.t===tab)}
-function render(){if(!S)return;
- const note=$("note");note.replaceChildren();
+function renderNote(){const note=$("note");note.replaceChildren();
  if(!S.state&&!S.building)note.append(el("p",{cls:"note",text:"No state repo on this machine, so there are no curia or reports to show."}));
  if(S.error)note.append(el("p",{cls:"note",text:"Board not fully read: "+S.error}));
- renderYou();renderCuria();renderReports();renderQueue()}
+ if(S.unsaved)note.append(el("p",{cls:"note",text:"Your answers are written on this machine and not pushed yet; the page keeps trying: "+S.unsaved}))}
+function render(){if(!S)return;renderNote();renderYou();renderCuria();renderReports();renderQueue()}
 function tickAge(){if(!S||!S.built_at){$("age").textContent="reading the board…";return}
  const s=Math.max(0,Math.round((Date.now()-Date.parse(S.built_at))/1000));
  $("age").textContent="as of "+(s<60?s+" s":Math.round(s/60)+" min")+" ago"+(S.building?" · refreshing":"")}
-async function load(){try{const r=await fetch("/api/board.json");S=await r.json();render();tickAge()}catch(e){$("age").textContent="server not answering"}
- setTimeout(load,S&&S.built_at&&!S.building?60000:3000)}
+let timer=0;
+async function load(force){clearTimeout(timer);
+ // An open card holds words being typed: the list waits until it is closed.
+ try{const r=await fetch("/api/board.json");S=await r.json();if(force===true||!OPEN.size)render();else renderNote();tickAge()}catch(e){$("age").textContent="server not answering"}
+ timer=setTimeout(load,S&&S.built_at&&!S.building?60000:3000)}
 $("q").oninput=()=>{showAll=false;render()};
 window.onhashchange=()=>show(location.hash.slice(1));
 show(location.hash.slice(1));setInterval(tickAge,10000);load();

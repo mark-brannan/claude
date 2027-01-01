@@ -5,6 +5,7 @@ nothing; --delete removes only the landed clean one, prints a working undo,
 and prunes plugin entries for gone directories only."""
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -37,14 +38,19 @@ def git(repo, *a):
                    env=ENV, check=True, capture_output=True)
 
 
-def age(wt):
-    """Backdate a worktree's HEAD and reflog by two days."""
+def age(wt, days=2):
+    """Backdate a worktree's HEAD and its reflog's entries. The reflog file's
+    own mtime stays now, as `git gc` leaves it."""
     gd = subprocess.run(["git", "-C", wt, "rev-parse", "--path-format=absolute", "--git-dir"],
                         env=ENV, capture_output=True, text=True).stdout.strip()
-    old = time.time() - 2 * 86400
-    for f in ("HEAD", "logs/HEAD"):
-        if os.path.exists(os.path.join(gd, f)):
-            os.utime(os.path.join(gd, f), (old, old))
+    old = time.time() - days * 86400
+    os.utime(os.path.join(gd, "HEAD"), (old, old))
+    log = os.path.join(gd, "logs", "HEAD")
+    if os.path.exists(log):
+        with open(log) as f:
+            text = re.sub(r"(?m)> \d+ ", f"> {int(old)} ", f.read())
+        with open(log, "w") as f:
+            f.write(text)
 
 
 def run(*a, fetch=False):
@@ -236,6 +242,35 @@ check(lines and lines == sorted(lines, key=lambda l: l != "zwork"),
       "repo lines grouped, in --repo order", r.stdout)
 check("zwork: would remove wt (on origin/main)" in r.stdout and "across 2 repo(s)" in r.stdout,
       "second repo swept and counted", r.stdout)
+
+# --- unlanded and stale: commit archived, checkout removed ---------------
+for n, d in (("stale", 5), ("stale-dirty", 5), ("young", 2)):
+    wt = os.path.join(W, n)
+    git(R, "worktree", "add", "-q", "--detach", wt, "main")
+    with open(os.path.join(wt, n), "w") as f:
+        f.write("x\n")
+    git(wt, "add", n)
+    git(wt, "commit", "-q", "-m", n)
+    if n == "stale-dirty":
+        with open(os.path.join(wt, "edit"), "w") as f:
+            f.write("x\n")
+    age(wt, d)
+tip = subprocess.run(["git", "-C", os.path.join(W, "stale"), "rev-parse", "HEAD"], env=ENV,
+                     capture_output=True, text=True).stdout.strip()
+arch = lambda: subprocess.run(["git", "-C", R, "for-each-ref", "--format=%(objectname)", "refs/archive/worktrees/stale-*"],
+                              env=ENV, capture_output=True, text=True).stdout.split()
+rc, out = run("--no-plugins", "--archive-days", "0", "--delete")
+check(os.path.isdir(os.path.join(W, "stale")) and not arch(), "--archive-days 0 keeps it", out)
+rc, out = run("--no-plugins")
+check("would remove .claude/worktrees/stale (unlanded" in out and not arch(), "dry run writes no ref", out)
+rc, out = run("--no-plugins", "--delete")
+check(not os.path.exists(os.path.join(W, "stale")) and arch() == [tip], "stale one archived and removed", out)
+check("(1 archived first)" in out, "tally counts the archived one", out)
+check("work: 1 archived ref(s) under refs/archive/worktrees/, oldest commit 0d" in out, "archive counted and aged", out)
+rc, out = run("--no-plugins")
+check("work: 1 archived ref(s)" in out and "(0 archived first)" in out, "a later run still counts it", out)
+check(os.path.isdir(os.path.join(W, "stale-dirty")), "stale but dirty kept", out)
+check(os.path.isdir(os.path.join(W, "young")), "unlanded but young kept", out)
 
 # --- lib/gitrun.py missing: exit 3 and say so, before touching anything --
 lone = os.path.join(S, "lone")

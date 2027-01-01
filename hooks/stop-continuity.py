@@ -2001,6 +2001,8 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _bye)
     signal.signal(signal.SIGINT, _bye)
     try:
+        import ghwho
+        ghwho.route()  # gh acts as the agent App, not the user
         import gitrun
         import state
         import when

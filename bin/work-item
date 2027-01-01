@@ -111,6 +111,7 @@ try:
     import atomic  # noqa: E402
     import when  # noqa: E402
     from ids import is_item_id  # noqa: E402
+    from when import stamp as iso  # noqa: E402
 except ImportError:
     sys.exit("work-item: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
@@ -161,10 +162,6 @@ def state_dir():
 def items_dir():
     d = os.environ.get("WORK_ITEM_DIR")
     return Path(d) if d else state_dir() / "items"
-
-
-def iso(t):
-    return when.stamp(t)
 
 
 def me():

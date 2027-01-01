@@ -50,6 +50,7 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
 
 **GitHub repository**
 
+- [Set up a new repo](#set-up-a-new-repo)
 - [Set the auth token for the PR review workflows](#set-the-auth-token-for-the-pr-review-workflows)
 - [Act on GitHub as the agent App](#act-on-github-as-the-agent-app)
 
@@ -254,9 +255,9 @@ Every agent on this machine frozen and every cord linked here pulled, from any
 terminal:
 
 ```bash
-~/.claude/bin/andon pull           # freeze: pause, snapshot, name what runs on, offer the hard stop; exit 1: a cord runs on
+~/.claude/bin/andon pull           # freeze: pause, snapshot, name what runs on, offer the hard stop; exit 1: a cord runs on, or none is linked
 ~/.claude/bin/andon pull --hard    # the same, then every cord stopped for real; exit 1: stop those by hand
-~/.claude/bin/andon                # pulled or not, and what each cord sees
+~/.claude/bin/andon                # pulled or not, and what each cord sees; exit 1: a cord is broken, or none is linked
 ~/.claude/bin/andon reset          # yours alone: agents and machines may start again
 ```
 
@@ -491,8 +492,9 @@ carries its undo. `prune-wip-refs --help` has the rules.
 
 A daily scheduled job (dotfiles' `~/.config/jobs`, installed by
 `~/.local/bin/cron-jobs install`) removes every clean worktree whose commits are
-on a remote, across all repos under `$HOME`, and drops plugin entries for
-directories that are gone.
+on a remote, or on none for three days (its HEAD is saved under
+`refs/archive/worktrees/` first), across all repos under `$HOME`, and drops
+plugin entries for directories that are gone.
 
 By hand: `prune-worktrees` previews, `prune-worktrees --delete` acts; each
 removal line carries its undo.
@@ -575,6 +577,12 @@ a `headless-run` upload nor a call of the shared `claude-review.yml`. One
 contents listing per repo plus one fetch per workflow file whose blob sha is not
 in `metrics/dashboard/workflow-verdicts.json`; warm, one call per repo. Exit
 status is unchanged.
+
+`--github` also reads the CI fixer's review-thread replies, with
+`bin/fixer-audit`'s code, into table `fixer_threads`: the "CI fixer" section on
+the Work landed tab. Only repos whose pull requests changed since the last run
+are read. A new database fills over about three runs, and until then the page
+names the repos still unread.
 
 A scheduled job in dotfiles' `~/.config/jobs` rebuilds both every four hours,
 and it is the only scheduled harvest of the CI artifacts before they expire.
@@ -705,6 +713,49 @@ the hook is not wired for that event
 prints nothing), the session id in `LIVE` is not this one, `digest.md` is
 missing, or `~/.claude/hooks/curia-roll.py` is absent (`dotsync`).
 
+## Set up a new repo
+
+`NAME` is the new repository. Steps marked **you** need your own login.
+
+1. **You:** create the repository. If the agent App or Mergify is limited to
+   selected repositories, add it: <https://github.com/settings/installations>
+
+2. Add `NAME` to `.local/share/vended-repos.txt` in dotfiles, by PR.
+
+3. Open the first PR in `NAME`, with the files
+   [crankenstein#2](https://github.com/mark-brannan/crankenstein/pull/2) added,
+   plus `LICENSE`, `SECURITY.md`, `AGENTS.md` and `CLAUDE.md`. A private repo
+   takes no `.github/workflows/`, and skips step 4.
+
+4. **You:** set the Actions secrets:
+
+   ```bash
+   ~/.claude/bin/vend-secrets --repo NAME
+   ```
+
+   A repo that releases with release-please also needs
+   `~/.local/bin/repo_release_please_app_vars.sh`.
+
+5. Create the labels on every listed repo:
+
+   ```bash
+   sh ~/.claude/bin/create-pr-labels.sh
+   ```
+
+6. Once the first PR has merged, see what is left:
+
+   ```bash
+   ~/.claude/bin/repo-setup-check NAME
+   ```
+
+7. **You:** run the commands it prints, in order (CodeQL goes on before the
+   ruleset requires its results).
+
+Done when `repo-setup-check NAME` shows no gaps.
+
+Coverage becomes a gap once `NAME` has tests. To go without it, keep the job
+that calls `coverage.yml` and give it `if: false`.
+
 ## Set the auth token for the PR review workflows
 
 `claude-code-review.yml` runs on every PR via
@@ -786,6 +837,10 @@ type in are untouched.
 session inherited is replaced by the App's. Mergify refuses the App's commands
 (it lacks write access), so `pr-label-audit` posts `@mergifyio` comments with
 `AGENT_BOT_OFF=$$`.
+
+A `gh` that isn't the router fails in a session, saying to run `gh auth login`;
+don't: the session hides your login, and the router and the `git` credential
+helper in `settings.json` give it back for the calls that are yours.
 
 Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
 `~/.claude/bin` first on the PATH the Claude app starts sessions with (dotfiles'
@@ -876,7 +931,7 @@ the account with `PR_LABEL_AUDIT_OWNER=<owner>`. Three flags, combinable:
 
 | Flag | What it does |
 | -- | -- |
-| `--json` | One JSON object per open PR (mergeable, labels, head sha, unresolved threads, failing checks, and the `section` it fell in), then one `repos_missing_fixup_hard` object. With `--pr` that fleet-wide object is omitted |
+| `--json` | One JSON object per open PR (mergeable, labels, head sha, unresolved threads, failing checks, and the `section` it fell in), then one `repos_base_red` object. With `--pr` that fleet-wide object is omitted |
 | `--pr owner/repo#n` | The same report for one pull request, text or `--json`. Drafts print a note on stderr and nothing else |
 | `--refresh` | The one write: posts `@mergifyio refresh` on every PR in the two "label disagrees with reality" sections below. Skips a PR whose last comment is already that, from this account, within 24h |
 
@@ -887,7 +942,6 @@ It prints up to seven diagnostic sections, each with its own fix, and then
 | -- | -- |
 | Repositories whose labels could not be read | The lookup failed — neither confirmed missing nor present. Re-run; if it persists, `gh auth status`, or the repo was renamed/archived. Do **not** create the label on the strength of this |
 | Repositories that do not define the label | `gh label create awaiting-human -R mark-brannan/<repo> -d "Green and thread-free: it is your turn"` — the command is in the output |
-| Repositories that do not define `fixup-hard` | Same failure, different rule: a fixer session that gives up has nowhere to say so. The `gh label create` command is in the output |
 | No `ci-gate / gate` check | Adopt the reusable ci-gate workflow, or accept that those PRs are manual |
 | Gated, unlabelled | Hand each to a session to finish; nothing updates them meanwhile |
 | Green and thread-free but NOT labelled | Re-run with `--refresh` first. If it stays, the Mergify rule itself is broken — read `mark-brannan/.github`'s `.mergify.yml` |

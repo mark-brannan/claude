@@ -7,6 +7,7 @@
 # it) the shim fails open -- a hook that imports it still exits 0.
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,45 @@ class ShimTest(unittest.TestCase):
             p = subprocess.run([sys.executable, str(hooks / "curia-roll.py")], input=ev,
                                env=env, capture_output=True, text=True)
             self.assertEqual((p.returncode, p.stdout), (0, ""), "a hook on the shim still exits 0")
+
+
+class GhTest(unittest.TestCase):
+    """A hook's gh is the wrapper, though the app's PATH finds the user's gh first."""
+
+    def ran(self, code, claudecode="1", wrapper=True):
+        with tempfile.TemporaryDirectory() as t:
+            dirs = {Path(t) / "sys": "user"} | ({Path(t) / ".claude" / "bin": "app"} if wrapper else {})
+            for d, who in dirs.items():
+                d.mkdir(parents=True)
+                for n in ("gh", "gh-agent") if who == "app" else ("gh",):
+                    (d / n).write_text(f"#!/bin/sh\necho {who} >> '{t}/ran'\n")
+                    (d / n).chmod(0o755)
+            env = {**os.environ, "HOME": t, "CLAUDE_STATE_REPO": "", "CLAUDECODE": claudecode, "CI": "",
+                   "GITHUB_ACTIONS": "", "PATH": f"{t}/sys:/usr/bin:/bin", "PYTHONDONTWRITEBYTECODE": "1"}
+            subprocess.run([sys.executable, *code], cwd=HOOKS, env=env, capture_output=True, timeout=30)
+            ran = Path(t) / "ran"
+            return set(ran.read_text().split()) if ran.exists() else set()
+
+    def test_a_hooks_gh_and_its_childs_run_the_wrapper(self):
+        for call in ('subprocess.run(["gh"])', 'subprocess.run(["sh", "-c", "gh"])'):
+            self.assertEqual(self.ran(["-c", f"import lib_state, subprocess; {call}"]), {"app"}, call)
+
+    def test_claim_stamp_calls_the_wrapper(self):
+        url = "https://github.com/o/r/pull/7"
+        self.assertEqual(self.ran([str(HOOKS / "claim-stamp.py"), "read", url]), {"app"})
+
+    def test_outside_a_session_or_with_no_wrapper_gh_is_paths(self):
+        code = ["-c", 'import lib_state, subprocess; subprocess.run(["gh"])']
+        self.assertEqual(self.ran(code, claudecode=""), {"user"})
+        self.assertEqual(self.ran(code, wrapper=False), {"user"})
+
+    def test_every_hook_that_can_reach_gh_is_routed(self):
+        reach = re.compile(r"""\[["']gh["'],|^\s*(?:import|from) state\b""", re.M)
+        found = [p for p in HOOKS.glob("*.py") if ".test." not in p.name and p.name != "lib_state.py"
+                 and reach.search(p.read_text(encoding="utf-8"))]
+        self.assertGreater(len(found), 10, "the pattern no longer finds them")
+        for p in found:
+            self.assertRegex(p.read_text(encoding="utf-8"), r"(?m)^\s*(?:import lib_state\b|ghwho\.route\(\))", p.name)
 
 
 class TraceFailureTest(unittest.TestCase):

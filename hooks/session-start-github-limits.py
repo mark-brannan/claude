@@ -6,8 +6,9 @@ run out before it resets (lib/ghquota.py, from readings under 20 minutes old).
 Before either, a line when agents' gh calls ran as the user in the last day
 (docs/agent-identity-spec.md).
 
-Reads only ~/.local/state/github-limits (written by bin/github-limits-snapshot
-daily, bin/github-meter every five minutes, bin/gh per call): no network, no git.
+Reads ~/.local/state/github-limits (written by bin/github-limits-snapshot daily,
+bin/github-meter every five minutes, bin/gh per call) and the state repo's
+metrics/gh-writes (hooks/log-gh-writes.py, per write): no network, no git.
 
 CONVENIENCE: never blocks a session, always exits 0; a crash is traced to
 the state repo's metrics/hook-errors/ (lib/hooktrace.py).
@@ -66,9 +67,10 @@ def line(rec):
 def main():
     path = os.path.join(os.path.expanduser("~"), ".local", "state", "github-limits", "snapshots.jsonl")
     rec = latest(path)
+    import lib_state  # beside this file
     import ghquota  # lib/, on sys.path above
     now = datetime.now(timezone.utc).timestamp()
-    said = [ghquota.ran_as_user(now), ghquota.warning(now), line(rec) if rec and not stale(rec) else None]
+    said = [ghquota.ran_as_user(now, lib_state.state_dir()), ghquota.warning(now), line(rec) if rec and not stale(rec) else None]
     text = "\n".join(t for t in said if t)
     if not text:
         return

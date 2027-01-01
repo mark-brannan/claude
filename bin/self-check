@@ -28,7 +28,6 @@ import collections
 import glob
 import json
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -39,6 +38,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 try:
+    from ghwho import gh_row  # noqa: E402
     import gitrun  # noqa: E402
     import hooktrace  # noqa: E402
     import jsonl  # noqa: E402
@@ -241,24 +241,6 @@ def needs_a_hand_row(items=None):
         return (OK, "nothing")
     n = len(items)
     return (WARN, "%d item%s, oldest %d d; run `needs-a-hand`" % (n, "" if n == 1 else "s", items[0]["age_days"]))
-
-
-def gh_row(env=None, which=shutil.which, exists=os.path.exists):
-    """Whose gh an agent runs: the layer's router (bin/gh, the agent App) or a bare gh (the user's
-    login). RUNBOOK "Act on GitHub as the agent App". Judged only in a session, whose PATH is the
-    one agents get; elsewhere (cron, a terminal) the PATH differs and says nothing about them."""
-    env = os.environ if env is None else env
-    if env.get("CLAUDECODE") != "1":
-        return (OK, "not in a session; run inside one to judge")
-    found = which("gh", path=env.get("PATH", ""))
-    if not found:
-        return (FAIL, "no gh on PATH")
-    if not exists(os.path.join(os.path.dirname(os.path.realpath(found)), "gh-agent")):
-        return (FAIL, "%s is the first gh on PATH, not ~/.claude/bin/gh: agents post as you; put ~/.claude/bin first on PATH, relaunch the app" % found)
-    secrets = env.get("AGENT_BOT_SECRETS") or os.path.expanduser("~/.config/secrets/agent-bot.env")
-    if not exists(secrets):
-        return (FAIL, "router first, but no App secret at %s: agents' gh calls fail" % secrets)
-    return (OK, "router first: agents post as the App")
 
 
 def hook_errors_row(sd, rows=None):

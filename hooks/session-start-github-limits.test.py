@@ -35,6 +35,8 @@ class Line(unittest.TestCase):
         self.snaps = self.home / ".local/state/github-limits/snapshots.jsonl"
         self.snaps.parent.mkdir(parents=True)
         self.at = stamp()
+        self.repo = self.home / "state-repo"
+        (self.repo / ".git").mkdir(parents=True)
 
     def snap(self, *rows, at=None):
         with self.snaps.open("a") as f:
@@ -42,7 +44,7 @@ class Line(unittest.TestCase):
 
     def run_hook(self):
         p = subprocess.run([sys.executable, str(HOOK)], input="{}", capture_output=True, text=True,
-                           env={**os.environ, "HOME": str(self.home)}, timeout=10)
+                           env={**os.environ, "HOME": str(self.home), "CLAUDE_STATE_REPO": str(self.repo)}, timeout=10)
         self.assertEqual((p.returncode, p.stderr), (0, ""))
         return json.loads(p.stdout)["systemMessage"] if p.stdout.strip() else None
 
@@ -79,6 +81,50 @@ class Line(unittest.TestCase):
         said = self.run_hook().split("\n")
         self.assertIn("3 times in the last 24 h (pr edit 2, pr create 1), last at ", said[0])
         self.assertTrue(said[1].startswith("github-limits: "), said)
+
+    def test_a_write_that_skips_the_wrapper_is_counted(self):
+        """The real write log: log-gh-writes.py sees a bare gh, and the next session start says so."""
+        sysbin = self.home / "sys"
+        sysbin.mkdir()
+        (sysbin / "gh").write_text("#!/bin/sh\n")
+        (sysbin / "gh").chmod(0o755)
+        env = {**os.environ, "HOME": str(self.home), "CLAUDE_STATE_REPO": str(self.repo),
+               "PATH": f"{sysbin}:/usr/bin:/bin", "CLAUDECODE": "1"}
+        for cmd in ("gh pr comment 7 -R o/r -b x", "gh api -X POST repos/o/r/issues",
+                    "gh pr merge 7 -R o/r", "git push origin b", "AGENT_BOT_OFF=$$ gh pr close 7 -R o/r"):
+            ev = {"tool_name": "Bash", "session_id": "abc123", "cwd": str(self.home), "tool_input": {"command": cmd}}
+            subprocess.run([sys.executable, str(HOOK.with_name("log-gh-writes.py"))], input=json.dumps(ev),
+                           text=True, env=env, check=True, timeout=10)
+        # equal counts are listed in the order they ran, or by name within one second
+        self.assertRegex(self.run_hook(), "agents ran gh as the user, not the agent App, 2 times in the last 24 h "
+                         r"\((api POST 1, pr comment 1|pr comment 1, api POST 1)\), last at ")
+
+    def test_cloud_writes_are_named_and_send_nobody_to_self_check(self):
+        d = self.repo / "state/global/metrics/gh-writes/ab"
+        d.mkdir(parents=True)
+        row = {"ts": stamp(), "verb": "pr edit", "as": "user"}
+        (d / "a.jsonl").write_text(json.dumps({**row, "cloud": True}) + "\n")
+        said = self.run_hook()
+        self.assertIn("1 times in the last 24 h (pr edit 1, 1 in cloud sessions", said)
+        self.assertNotIn("self-check", said)
+        (d / "b.jsonl").write_text(json.dumps(row) + "\n")
+        said = self.run_hook()
+        self.assertIn("2 times in the last 24 h (pr edit 2, 1 in cloud sessions", said)
+        self.assertIn("run `self-check`", said)
+
+    def test_a_call_the_user_was_asked_about_is_not_counted(self):
+        d = self.snaps.parent / "calls"
+        d.mkdir()
+        (d / f"{stamp()[:10]}.jsonl").write_text(json.dumps(
+            {"at": stamp(), "who": "user", "caller": "session", "call": "pr close", "asked": True}) + "\n")
+        self.assertIsNone(self.run_hook())
+
+    def test_an_old_write_or_the_apps_is_not(self):
+        d = self.repo / "state/global/metrics/gh-writes/ab"
+        d.mkdir(parents=True)
+        (d / "abc.jsonl").write_text("".join(json.dumps({"ts": stamp(ago), "verb": "pr edit", "as": who}) + "\n" for who, ago in
+                                             (("user", timedelta(hours=25)), ("app", timedelta(hours=1)))) + "garbage\n")
+        self.assertIsNone(self.run_hook())
 
     def test_calls_that_are_the_users_or_the_apps_or_old_are_silent(self):
         hour = timedelta(hours=1)

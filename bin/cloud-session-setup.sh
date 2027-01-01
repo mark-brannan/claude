@@ -87,6 +87,7 @@ skills/curia/layers-and-queue.md
 skills/curia/gates.md
 skills/curia/form.md
 skills/curia/facet-table.md
+skills/curia/closing-draft.md
 skills/curia/survey-first.md
 skills/curia/forms/agent-notes.md
 skills/curia/forms/working-backwards.md
@@ -127,6 +128,7 @@ lib/when.py
 lib/jsonl.py
 lib/redaction.py
 lib/refusals.py
+lib/usage_limit.py
 lib/gitleaks/gitleaks.toml
 lib/gitleaks/LICENSE
 lib/handoff.py
@@ -138,10 +140,12 @@ lib/memsample.py
 lib/pace.py
 lib/status.py
 lib/ghquota.py
+lib/ghwho.py
 lib/pr_record.py
 lib/needs_a_hand.py
 lib/stalls.py
 lib/board_page.py
+lib/agora_page.py
 lib/pr_attention.py
 lib/backlog.py
 lib/backlog_page.html
@@ -174,6 +178,7 @@ hooks/takeover-notice.py
 hooks/scratch-mirror.py
 hooks/npm-publish-auth.py
 hooks/no-prose-gate.py
+hooks/reply-wording.py
 hooks/demo-line-gate.py
 hooks/no-unsigned-push.py
 hooks/andon-halt.py
@@ -181,6 +186,7 @@ hooks/no-update-branch.py
 hooks/spend-gate.py
 hooks/dispatch-room-gate.py
 hooks/md-format.py
+hooks/session-start-path.py
 hooks/session-start-seed-refresh.py
 hooks/guard-add-repo.py
 hooks/gh-api-ruleset-allow.py
@@ -211,6 +217,8 @@ bin/pickup-list
 bin/card-id
 bin/work-item
 bin/scoping-lock
+bin/curia-sitting
+bin/ledger-review
 bin/gh-resolve-thread
 bin/pr-label-audit
 bin/npm-publish-bg

@@ -150,4 +150,6 @@ def abandon(work_root, branch):
 
 
 if __name__ == "__main__":
+    import ghwho
+    ghwho.route()  # gh acts as the agent App, not the user
     sys.exit(main(sys.argv[1:]))

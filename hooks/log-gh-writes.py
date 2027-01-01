@@ -17,6 +17,7 @@ One line per write, in the state dir's metrics/gh-writes/<session>.jsonl:
 as is who the write ran as, "user" or "app": "user" for `git push`, `gh pr
 merge`, a command that carries the AGENT_BOT_OFF switch, and any call where the `gh`
 run is not the shim that routes to the App (a cloud session, a path round it).
+"asked": true is added when the command carries AGENT_BOT_OFF, which asks the user first, "cloud": true in a cloud session, which has no shim.
 
 target is the PR/issue number or URL as typed, the API path, or the pushed
 refspec; for a create it is read from the URL gh prints. PostToolUse fires
@@ -384,23 +385,34 @@ def workdir(here, git_dirs):
     return here if os.path.isdir(here) else ""
 
 
-def routed_to_app(word):
+OWN_PATH = re.compile(r"""\bPATH=["']?(?:~|\$HOME|\$\{HOME\}|/[\w./-]+)/\.claude/bin["']?:""")
+
+
+def bash_path(cmd, sid):
+    """The PATH the command ran with: the session's Bash tool's, and the
+    wrapper's directory first if the command itself put it there."""
+    import ghwho
+    path = ghwho.bash_path(sid)
+    return ghwho.with_wrapper(path) if OWN_PATH.search(cmd) else path
+
+
+def routed_to_app(word, path):
     """True when the gh this command runs is gh-agent, or the shim in a bin/
     that holds gh-agent, which routes it there."""
     if os.path.basename(word) == "gh-agent":
         return True
-    exe = shutil.which(os.path.expanduser(word))
-    return bool(exe) and os.path.exists(os.path.join(os.path.dirname(os.path.realpath(exe)), "gh-agent"))
+    import ghwho
+    return ghwho.is_wrapper(shutil.which(os.path.expanduser(word), path=path))
 
 
-def ran_as(verb, toks, asked):
+def ran_as(verb, toks, asked, path):
     """"user" or "app": who GitHub will say made this write."""
-    if verb in ("git push", "pr merge") or asked or not routed_to_app(toks[0]):
+    if verb in ("git push", "pr merge") or asked or not routed_to_app(toks[0], path):
         return "user"
     return "app"
 
 
-def writes(cmd, cwd, resp):
+def writes(cmd, cwd, resp, path):
     out, here = [], cwd
     asked = []
     for i, toks in enumerate(segments(cmd, asked)):
@@ -419,7 +431,7 @@ def writes(cmd, cwd, resp):
         target = CRED.sub("", target)
         m = re.match(r"https://github\.com/([^/]+/[^/]+)/", target)
         out.append({"verb": verb, "target": target, "repo": repo or (m.group(1) if m else "") or repo_of(wd),
-                    "as": ran_as(verb, toks, asked[i])})
+                    "as": ran_as(verb, toks, asked[i], path), **({"asked": True} if asked[i] else {})})
     return out
 
 
@@ -431,7 +443,8 @@ def main():
     cmd = str((ev.get("tool_input") or {}).get("command") or "")
     if not re.search(r"\b(gh|git)\b", cmd):
         return
-    found = writes(cmd, ev.get("cwd") or os.getcwd(), ev.get("tool_response"))
+    sid = str(ev.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "unknown")
+    found = writes(cmd, ev.get("cwd") or os.getcwd(), ev.get("tool_response"), bash_path(cmd, sid))
     if not found:
         return
     sd = lib_state.state_dir()
@@ -439,8 +452,9 @@ def main():
         return
     import when
     from state import append_row
-    sid = str(ev.get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID") or "unknown")
     ts = when.stamp()
+    if os.environ.get("CLAUDE_CODE_REMOTE") == "true":
+        found = [{**w, "cloud": True} for w in found]
     for w in found:
         append_row(os.path.join(sd, "metrics", "gh-writes"), sid, {"ts": ts, "session_id": sid, **w})
 
