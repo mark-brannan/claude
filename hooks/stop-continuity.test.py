@@ -967,6 +967,17 @@ class Salvage(StopTest):
         self.undo()
         self.work.write({"f": "one\ntwo, differently\n"})
         self.assertIn("salvaged to", self.salvaged(" M f"), "7.6: edited to neither version: new work")
+        self.undo()
+        self.work.checkout("main")
+        self.work.commit("accented", {"café.txt": "base\n"})
+        self.work.push()
+        self.work.checkout("claude/work")
+        self.work.git("merge", "-q", "main")
+        self.work.commit("change it", {"café.txt": "branch\n"})
+        self.work.push()
+        self.work.write({"café.txt": "base\n"})
+        self.has("7.5: a name git would quote is checked too", r"^refused: the working tree puts .* changes to: café\.txt ",
+                 self.salvage())
 
     def test_untracked_files(self):
         # A worktree made before upstream deleted a file keeps it, untracked, for the rest of its life.
@@ -1779,6 +1790,9 @@ finally:
         self.assertEqual(rec["commits"], 2, "2.1: the commits since the session's start, not the older one")
         self.assertEqual(str(rec["commits"]), repo.git("rev-list", "--count", f"--since={rec['started_at']}", "HEAD"),
                          "2.1: as git counts them")
+        self.w.git_that('case "$*" in *"rev-list --count --since"*) echo partial; exit 1 ;; esac')
+        self.assertEqual(self.stop("2d2d2d2d-0000", repo).record.get("commits"), 0,
+                         "a count git cannot make is 0, and the record is still written")
         for question in ("Which parser?", "Which lexer?"):
             s = self.stop("2c2c2c2c-0000", repo, tp=w.transcript(
                 typed("go", repo), tool_call("AskUserQuestion", questions=[{"question": question}])))

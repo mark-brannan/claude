@@ -375,7 +375,6 @@ def drop_live_snapshot(stop, lock):
     state.state_lock(lock)
     remove(stop.shard("metrics/live", f"{stop.sid}.json"))
     state.state_unlock()
-    subprocess.run([sys.executable, f"{HOOK_DIR}/metrics-rollup.py"], stderr=subprocess.DEVNULL)
 
 
 def checkpoint_text(stop, decisions):
@@ -1302,6 +1301,7 @@ def record(stop, cwd):
         return False
     lock = f"{live}/{stop.sid}.lock"
     drop_live_snapshot(stop, lock)
+    subprocess.run([sys.executable, f"{HOOK_DIR}/metrics-rollup.py"], stderr=subprocess.DEVNULL)
     text = checkpoint_text(stop, metrics.get("decisions"))
     state.state_lock(lock)  # a reader must not land inside the truncate
     write(stop.checkpoint, text)
