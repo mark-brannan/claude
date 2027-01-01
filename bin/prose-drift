@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+# prose-drift: is the prose in our repos getting longer, week by week, and what
+# could be cut? A report to read; it changes nothing and opens no pull request.
+#
+# Usage: prose-drift [--write]
+#   --write  save it to <state repo>/reports/prose-drift-<date>.md (overwritten
+#            if it exists) and print the path. Committing it is the caller's.
+#
+# Reads origin/main of each clone in $HOME, as last fetched. Weeks are the
+# seven-day spans that end now. Every count is bin/prose-budget's: its words (no
+# tables, headings or code), its line caps, and its bullet_length and item_width
+# checks, run over each week as if the week were one pull request. So a list
+# written whole within a week has no older neighbour and is not counted.
+#
+# Two kinds of text are kept apart. For people: READMEs, runbooks and docs/. For
+# agents: every other Markdown file, which is CLAUDE.md, AGENTS.md, rules, skills
+# and the prompts under lib/. Only the first is ever proposed for deletion.
+#
+# Exit 0, 1 when a repo could not be read (the report names it), 2 on usage or
+# with no state repo to write to. Python 3 stdlib and git; no network, no model.
+import argparse
+import difflib
+import importlib.machinery
+import importlib.util
+import os
+import re
+import statistics
+import sys
+import time
+from datetime import datetime, timezone
+
+NAME = "prose-drift"
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import gitrun  # noqa: E402
+import repo_size  # noqa: E402
+
+_spec = importlib.util.spec_from_loader(
+    "prose_budget", importlib.machinery.SourceFileLoader("prose_budget", os.path.join(HERE, "prose-budget")))
+pb = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pb)
+
+REPOS = ("dotfiles", "claude", "languette")
+NO_CUTS = ("languette",)  # paused: counted, nothing proposed
+REF = "origin/main"
+WEEKS = 4
+WEEK = 7 * 86400
+CUTS = 10
+GROWN = 1.2  # a reworded list item counts once it is this much longer
+RECORD = re.compile(r"(^|/)(changelog|(\w+_)?decisions)\.md$|(^|/)adr/", re.I)  # kept as written
+ORDERS = re.compile(r"(^|/)(CLAUDE|AGENTS)\.md$")  # never cut for length alone (rules/writing.md)
+
+
+class AtCommit(pb.Repo):
+    """prose-budget's view of a repo, with a commit standing in for HEAD and the disk."""
+
+    def __init__(self, root, commit):
+        self.commit = commit
+        super().__init__(root)
+
+    def git(self, *args):
+        return super().git(*(self.commit + a[4:] if a == "HEAD" or a.startswith("HEAD:") else a for a in args))
+
+    def all_files(self):
+        return [p for p in self.git("ls-tree", "-r", "-z", "--name-only", "HEAD").stdout.split("\0") if p]
+
+    def read_disk(self, path):
+        return self.show("HEAD", path)
+
+
+class Words:
+    """Prose words of markdown blobs, each blob read once."""
+
+    def __init__(self, root):
+        self.root, self.texts = root, {}
+
+    def load(self, shas):
+        want = sorted({s for s in shas if s.strip("0")} - self.texts.keys())
+        out = gitrun.run("cat-file", "--batch", cwd=self.root, binary=True, check=True,
+                         input="".join(s + "\n" for s in want).encode()).stdout
+        at = 0
+        for sha in want:
+            end = out.index(b"\n", at)
+            size = int(out[at:end].split()[2])
+            self.texts[sha] = out[end + 1:end + 1 + size].decode("utf-8", "replace")
+            at = end + size + 2
+
+    def count(self, path, sha):
+        text = self.texts.get(sha, "")
+        return 0 if repo_size.is_generated(path, text) else pb.count_prose_words(text)
+
+
+def prose(path):
+    return path.lower().endswith(".md") and not RECORD.search(path)
+
+
+def for_people(path):
+    return pb.matches(pb.MD_TARGETS, path) and not ORDERS.search(path)
+
+
+def changes(root, since):
+    """[{at, sha, title, files: [(path, old blob, new blob)]}] of main's commits that touch prose."""
+    log = gitrun.run("-c", "core.quotePath=false", "log", "--first-parent", "-m", "--raw", "--no-renames", "--no-abbrev",
+                     f"--since=@{int(since)}", "--format=%x01%ct %H %s", REF, cwd=root, check=True).stdout
+    out = []
+    for block in log.split("\x01")[1:]:
+        head, *rows = block.split("\n")
+        at, sha, title = head.split(" ", 2)
+        files = [(path, *meta.split()[2:4]) for meta, _, path in (r.partition("\t") for r in rows if r.startswith(":"))
+                 if prose(path)]
+        if files:
+            out.append({"at": int(at), "sha": sha, "title": title, "files": files})
+    return out
+
+
+def item_texts(repo, path):
+    """{line: text} of a file's list items, each on one line, so that rewrapping changes nothing."""
+    return {i["line"]: " ".join(" ".join(map(" ".join, i["parts"])).split())
+            for items in pb.markdown_lists(repo.read_disk(path) or "") for i in items}
+
+
+def grew(text, before):
+    """True unless an item much like this one was already there, and about as long."""
+    return text not in before and not any(
+        len(b) * GROWN >= len(text) and difflib.SequenceMatcher(None, b, text, autojunk=False).ratio() > 0.6 for b in before)
+
+
+def long_items(root, base, tip, rules):
+    """[{path, line, text, size, least, wraps}] of the list items prose-budget warns about in
+    base..tip: size in characters, least its shortest neighbour's. An item only moved,
+    rewrapped or shortened is left out."""
+    c = pb.Checker(rules, AtCommit(root, tip), None, "base", base=base)
+    c.check_shape()
+    wraps = {(a["file"], a["line"]) for a in c.advisories if a["rule"] == "item_width"}
+    out, now, before = [], {}, {}
+    for a in c.advisories:
+        path, line = a["file"], a["line"]
+        if a["rule"] != "bullet_length" or not prose(path):
+            continue
+        if path not in now:
+            now[path] = item_texts(c.repo, path)
+            before[path] = set(item_texts(AtCommit(root, base), path).values())
+        text = now[path][line]
+        if grew(text, before[path]):
+            size, least = map(int, re.findall(r"\d+", a["message"]))
+            out.append({"path": path, "line": line, "text": text, "size": size, "least": least, "wraps": (path, line) in wraps})
+    return out
+
+
+def measure(root, now):
+    """One repo's figures; each list of weeks runs oldest first, None where main is younger."""
+    git = lambda *a: gitrun.run(*a, cwd=root, check=True).stdout.strip()  # noqa: E731
+    tips = [git("rev-list", "-1", "--first-parent", f"--before=@{int(now - k * WEEK)}", REF) for k in range(WEEKS, -1, -1)]
+    if not tips[-1]:
+        raise ValueError("no commit on " + REF)
+    repo = AtCommit(root, tips[-1])
+    files = repo.all_files()
+    config = next((c for c in pb.CONFIG_NAMES if c in files), None)
+    rules = pb.parse_config(pb.json.loads(repo.read_disk(config)) if config else {})
+
+    past, words = changes(root, now - WEEKS * WEEK), Words(root)
+    tree = [(path, meta.split()[2]) for meta, _, path in
+            (r.partition("\t") for r in repo.git("ls-tree", "-r", "-z", "HEAD").stdout.split("\0")) if prose(path)]
+    words.load([s for _, s in tree] + [s for c in past for _, *pair in c["files"] for s in pair])
+    nets, this_week = {k: [None if not t else 0 for t in tips[:-1]] for k in (True, False)}, []
+    for c in past:
+        week = WEEKS - 1 - int((now - c["at"]) // WEEK)
+        if not 0 <= week < WEEKS or nets[True][week] is None:
+            continue
+        for people in {for_people(p) for p, *_ in c["files"]}:
+            net = sum(words.count(p, new) - words.count(p, old) for p, old, new in c["files"] if for_people(p) == people)
+            nets[people][week] += net
+            if people and week == WEEKS - 1:
+                this_week.append((net, c))
+
+    caps = (rules["lines"] or {"files": {}})["files"]
+    lines = {p: pb.line_count(repo.read_disk(p) or "") for p in caps if p in files}
+    added = [long_items(root, a, b, rules) if a else None for a, b in zip(tips, tips[1:])]
+    targets = (rules["voice"] or {}).get("targets", pb.MD_TARGETS)
+    longer = total = 0
+    for path, sha in tree:
+        if pb.matches(targets, path):
+            for items in pb.markdown_lists(words.texts[sha]):
+                sizes = [sum(map(pb.shown_width, i["parts"])) for i in items]
+                total += len(sizes)
+                longer += sum(s > min(sizes) for s in sizes)
+    return {"slug": gitrun.slug(git("remote", "get-url", "origin"), github=True), "sha": tips[-1],
+            "words": {k: sum(words.count(p, s) for p, s in tree if for_people(p) == k) for k in (True, False)}, "nets": nets, "this_week": this_week,
+            "caps": len(caps), "over": {p: (n, caps[p]) for p, n in lines.items() if n > caps[p]},
+            "longer": longer, "items": total, "added": [None if a is None else len(a) for a in added],
+            "cuts": [i for i in added[-1] or [] if i["wraps"] and for_people(i["path"])]}
+
+
+# --- the page ---------------------------------------------------------------
+
+def signed(n):
+    return "–" if n is None else f"{n:+,}"
+
+
+def table(head, rows, left=1):
+    return ["| " + " | ".join(head) + " |", "|" + "---|" * left + "--:|" * (len(head) - left),
+            *("| " + " | ".join(r) + " |" for r in rows), ""]
+
+
+def totals(got, people):
+    return [None if all(n is None for n in week) else sum(n or 0 for n in week)
+            for week in zip(*(r["nets"][people] for r in got.values()))]
+
+
+def verdict(total):
+    """The first line: this week against the weeks before it."""
+    now, before = total[-1], [n for n in total[:-1] if n is not None]
+    if not now or not before:
+        return f"{signed(now)} words this week, with nothing earlier to compare."
+    usual = round(statistics.mean(before))
+    how = "No" if now < 0 else "Yes, about as fast as usual" if abs(now - usual) <= abs(usual) / 5 else \
+        "Yes, and faster than usual" if now > usual else "Yes, but slower than usual"
+    return f"{how}: {now:+,} words this week, against {usual:+,} a week over the {len(before)} weeks before."
+
+
+def largest(r):
+    if not r["this_week"]:
+        return "–"
+    net, c = max(r["this_week"], key=lambda x: x[0])
+    title = c["title"].replace("|", "\\|")
+    pr = re.search(r" \(#(\d+)\)$", title)
+    url = f"https://github.com/{r['slug']}/" + (f"pull/{pr[1]}" if pr else f"commit/{c['sha']}")
+    return f"{net:+,}: [{title[:pr.start()] if pr else title}]({url})"
+
+
+def proposals(got):
+    out, found = [], []
+    for name, r in got.items():
+        if name in NO_CUTS:
+            continue
+        out += [f"[{name}/{p}](https://github.com/{r['slug']}/blob/{r['sha']}/{p}) is {n} lines, {n - cap} over its limit of {cap}"
+                for p, (n, cap) in r["over"].items()]
+        found += [(i["size"] - i["least"], name, r, i) for i in r["cuts"]]
+    found.sort(key=lambda f: (-f[0], f[1], f[3]["path"], f[3]["line"]))
+    for _, name, r, i in found[:CUTS]:
+        start = re.sub(r"[*`|<>]", "", pb.LINK_RE.sub(r"\1", i["text"])).split()[:10]
+        out.append(f"[{name}/{i['path']}:{i['line']}](https://github.com/{r['slug']}/blob/{r['sha']}/{i['path']}?plain=1#L{i['line']}) "
+                   f"\"{' '.join(start)} …\" {i['size']} characters; the shortest beside it has {i['least']}")
+    return out, max(0, len(found) - CUTS)
+
+
+def render(got, problems, now):
+    day = lambda t: datetime.fromtimestamp(t, timezone.utc).strftime("%-d %b")  # noqa: E731
+    weeks = ["week to " + day(now - k * WEEK) for k in range(WEEKS - 1, -1, -1)]
+    out = [f"# Is our writing getting longer? {datetime.fromtimestamp(now, timezone.utc):%Y-%m-%d}", ""]
+    out += [f"**Not read: {name}, {why}.**\n" for name, why in problems]
+    if not got:
+        return "\n".join(out)
+    out += [f"**{verdict(totals(got, True))}**", "",
+            "That is what people read: READMEs, runbooks and `docs/`. Text written for agents is the second table.", ""]
+    for people, heading in ((True, "## For people: words added, less words removed"),
+                            (False, "## For agents: rules, skills and prompts, the same count")):
+        rows = [[n, f"{r['words'][people]:,}", *map(signed, r["nets"][people])] for n, r in got.items()]
+        rows.append(["all", f"{sum(r['words'][people] for r in got.values()):,}", *map(signed, totals(got, people))])
+        out += [heading, "", *table(["repo", "words today", *weeks], rows)]
+    out += ["Changelogs and decision logs are left out, and so are tables, headings and code.", "",
+            "## This week, one change at a time", ""]
+    out += table(["repo", "changes to text for people", "words the middle one added", "the one that added most"],
+                 [[n, str(len(r["this_week"])),
+                   signed(round(statistics.median(x[0] for x in r["this_week"]))) if r["this_week"] else "–", largest(r)]
+                  for n, r in got.items()])
+    out += ["## Are the length rules kept?", "",
+            "A new list item should be no longer than the shortest one already in its list. Nothing enforces that.", ""]
+    out += table(["repo", "files over their line limit", "list items longer than their shortest neighbour, today",
+                  *("added or made longer, " + w for w in weeks)],
+                 [[n, f"{len(r['over'])} of {r['caps']}" if r["caps"] else "no limits set", f"{r['longer']:,} of {r['items']:,}",
+                   *("–" if a is None else str(a) for a in r["added"])] for n, r in got.items()])
+    out += ["READMEs, runbooks, `docs/`, `CLAUDE.md` and `AGENTS.md`, unless a repo's own settings say otherwise.", "",
+            "## Proposed deletions", ""]
+    listed, more = proposals(got)
+    if listed:
+        out += ["Tick what should go, or answer with the numbers. Nothing is cut until you do.", ""]
+        out += [f"- [ ] **{i}.** {p}" for i, p in enumerate(listed, 1)]
+        out += ["", f"These are the longest list items added or made longer this week{f'; {more} shorter ones are not shown' if more else ''}. "
+                "Only length was measured, so some will deserve it."]
+    else:
+        out.append("None this week.")
+    out += ["", f"Never proposed: text for agents, which is not cut for length alone, and {', '.join(NO_CUTS)}, which is paused.",
+            "", "Not counted: how often you corrected a text. Your corrections are recorded, but not what each was about.", ""]
+    return "\n".join(out)
+
+
+def main(argv=None, home=None, now=None):
+    ap = argparse.ArgumentParser(prog=NAME, description="Is the prose in our repos getting longer, and what could be cut?")
+    ap.add_argument("--write", action="store_true", help="save it in the state repo's reports/ and print the path")
+    a = ap.parse_args(argv)
+    home, now = home or os.path.expanduser("~"), now or time.time()
+    got, problems = {}, []
+    for name in REPOS:
+        root = os.path.join(home, name)
+        try:
+            if not os.path.isdir(root):
+                raise ValueError("no clone here")
+            got[name] = measure(root, now)
+        except (ValueError, OSError, pb.ConfigError, gitrun.subprocess.CalledProcessError) as e:
+            problems.append((name, str(e)))
+    text = render(got, problems, now)
+    if a.write:
+        import state
+        root = state.state_repo()
+        if not root:
+            print(f"{NAME}: the state repo is not on this machine (set CLAUDE_STATE_REPO)", file=sys.stderr)
+            return 2
+        path = os.path.join(root, "reports", f"{NAME}-{datetime.fromtimestamp(now, timezone.utc):%Y-%m-%d}.md")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        print(path)
+    else:
+        print(text, end="")
+    for name, why in problems:
+        print(f"{NAME}: {name}: {why}", file=sys.stderr)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
