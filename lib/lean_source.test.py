@@ -155,6 +155,39 @@ class ProofTest(unittest.TestCase):
         self.assertIn('local notation "‖" x "‖" => size x', small["signature"])
         self.assertNotIn("a type", small["signature"])
 
+    def test_what_uses_it_comes_from_the_index(self):
+        def shown(name, most=5):
+            got = self.proof.users(name, most, 10000)
+            return [u["name"] for u in got["shown"]], got["of"]
+        self.assertEqual(shown("A.Unused"), (["A.B.tall", "A.Tall"], 2))  # another file's first
+        self.assertEqual(shown("A.Unused", 1), (["A.B.tall"], 2))
+        self.assertEqual(shown("A.Box"), (["A.B.tall", "A.Box.Small", "A.instInhabitedBox", "A.Tall"], 4))  # its field and constructor count, once
+        self.assertEqual(shown("C.up"), ([], 0))
+        self.proof.at["skip"] = ["Top"]
+        self.assertEqual(shown("A.Unused"), (["A.Tall"], 2))  # counted, not shown
+
+    def test_a_long_use_is_cut_to_its_statement_and_the_lines_around(self):
+        text = "-- why\ntheorem long (n : Nat) :\n    n = n := by\n" + "  skip\n" * 40 + "  exact A.three n\n" + "  skip\n" * 40
+        (Path(self.dir) / "Long.lean").write_text(text)
+        (d,) = ls.File(Path(self.dir) / "Long.lean").declared
+        got = ls.excerpt(Path(self.dir) / "Long.lean", d, ["A.three"], 300)
+        self.assertEqual(got.split("\n"), ["-- why", "theorem long (n : Nat) :", "    n = n := by", "  …",
+                                           "  skip", "  skip", "  exact A.three n", "  skip", "  skip", "  …"])
+        self.assertLess(len(ls.excerpt(Path(self.dir) / "Long.lean", d, ["skip"], 100)), 110)
+
+    def test_on_disk_what_uses_it_is_found_by_name_in_the_files_that_import_it(self):
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as away:
+            for f, text in {"A.lean": "theorem N.a : p := q\ntheorem same : p := N.a\n", "B/C.lean": "import A\nopen N\ntheorem c : p := a -- a\n",
+                            "D.lean": "import B.C\ntheorem d : p := by\n  exact h.a\n-- N.a\ntheorem Other.a : p := M.a\n",
+                            "Apart.lean": "theorem e : p := N.a\n", ".lake/F.lean": "import A\ntheorem f : p := N.a\n"}.items():
+                (Path(d) / f).parent.mkdir(exist_ok=True)
+                (Path(d) / f).write_text(text)
+            (Path(away) / "G.lean").write_text("import A\ntheorem g : p := N.a\n")
+            (Path(d) / "G.lean").symlink_to(Path(away) / "G.lean")
+            got = ls.users_in([d], "A", "N.a", 5, 1000)
+        self.assertEqual([(u["module"], u["name"]) for u in got["shown"]], [("B.C", "c"), ("D", "d"), ("A", "same")])
+        self.assertTrue(got["by_name"])
+
     def test_a_name_only_the_proof_has_is_told_apart(self):
         got = self.proof.read("Top", "C.up", 10000)
         self.assertEqual((got["target"]["signature"].splitlines()[-1], got["rests_on"]), ("theorem _root_.C.up : ∃ x, x", []))
