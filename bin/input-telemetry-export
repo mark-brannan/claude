@@ -35,7 +35,10 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
-import libpath  # noqa: E402
+try:
+    import libpath  # noqa: E402
+except ImportError:
+    sys.exit("input-telemetry-export: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
 ie = libpath.load(os.path.join(HERE, "input-export"))  # category(), get(), host_of(), ts
 
