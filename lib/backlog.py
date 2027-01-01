@@ -425,16 +425,17 @@ UNLABELLED = "Not labelled yet"
 _SHOWN = ("recommend", "default", "until", "why_you", "why_this", "risk", "undo", "gates")
 
 
-def _topic(b, item, updated=""):
+def _topic(b, item, updated=None):
     """The page's fields for what an item is about. Every one has words, so a
     group of the unlabelled can be named and clicked. left is why it is not work
-    of its own, dropped once the item has changed since it was read."""
+    of its own, dropped once the item has changed since it was read, and never
+    shown where updated is not known: a GitHub item's is not kept."""
     t = b.topics.get(item) or {}
     area = t.get("area") or "No area given"
     return {"proj": t.get("project") or UNLABELLED, "area": area, "fn": t.get("function") or "No function given",
             "fam": b.families.get(area, ""), "job": topic_store.KINDS.get(t.get("kind"), UNLABELLED),
             "waits": topic_store.WAITS.get(t.get("waits"), UNLABELLED), "subj": t.get("subject") or "",
-            "left": t.get("leftover") or "" if updated <= t.get("at", "") else ""}
+            "left": t.get("leftover") or "" if updated is not None and updated <= t.get("at", "") else ""}
 
 
 def page_items(b, now):

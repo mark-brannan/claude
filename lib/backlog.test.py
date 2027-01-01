@@ -130,6 +130,12 @@ class Backlog(unittest.TestCase):
         for at, want in (("2026-11-02T00:00:00Z", "Looks finished"), ("2026-10-02T00:00:00Z", "")):
             self.assertEqual(items(ROWS, topics={"a4": {**read, "at": at}})["a4"]["left"], want)
 
+    def test_an_issue_is_never_a_leftover_since_its_last_change_is_not_known(self):
+        gh = [{"grade": "", "sessions": None, "what": "", "id": "o/r#1", "repo": "o/r", "number": 1, "kind": "issue", "title": "T",
+               "made": "2026-12-01T00:00:00Z", "draft": False}]
+        about = {"o/r#1": {"project": "boat", "leftover": "Looks finished", "at": "2026-12-20T00:00:00Z"}}
+        self.assertEqual(items([], github=gh, topics=about)["o/r#1"]["left"], "")
+
     def test_an_open_issue_no_card_carries_is_on_the_page_and_a_closed_or_carried_one_is_not(self):
         with tempfile.TemporaryDirectory() as d:
             db = os.path.join(d, "m.db")
