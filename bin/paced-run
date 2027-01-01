@@ -70,7 +70,7 @@
 #   4. a session that committed: its commits get a branch, the worktree is put
 #      at that commit, nothing uncommitted, and on it the repo's local checks
 #      (Refuto among them where the repo's checks run it; the line says
-#      whether they did), bin/back-translate on the statements it names (its
+#      whether they did), back-translate (config.json `lean_tools`) on the statements it names (its
 #      calls cut off at seconds_per_check, as the checks are, and one cut off
 #      counted at usd_per_call; its readings go in
 #      back-translation/ beside the queue's own files), and
@@ -280,13 +280,19 @@ def group_run(cmd, timeout, input=None, **kw):
 
 
 # --------------------------------------------------------------- what it reads
+def limit(key):
+    """The cap at limits.<key>: back-translate's are in the Lean tools' config.json, the rest in this repo's."""
+    own = key.startswith("back_translate")
+    return config.get(f"limits.{key}", (os.path.join(config.lean_tools(), "config.json"),) if own else config.PLACES)
+
+
 def settings(name):
     """(queue config, caps, share in dollars a week); Stop for any that cannot be read."""
     try:
         cfg, caps = config.get(f"queues.{name}"), config.get("limits.paced_run")
         percent, week, resets = config.get(f"plan.shares.{name}"), config.get("plan.week_usd"), config.get("plan.resets")
-        calls = [config.get(f"limits.{k}") for k in ("priced_queue.usd_per_call", "back_translate.usd_per_call",
-                                                     "back_translate_check.usd_per_call", "back_translate_check.flags")]
+        calls = [limit(k) for k in ("priced_queue.usd_per_call", "back_translate.usd_per_call",
+                                    "back_translate_check.usd_per_call", "back_translate_check.flags")]
     except config.ConfigError as e:
         raise Stop(str(e)) from e
     if not all(type(c) in (int, float) and c > 0 for c in calls):
@@ -657,7 +663,7 @@ def checks(wt, cfg, caps, env):
 
 def headless_since(name, since):
     """What name's model calls cost since the stamp; a call with no cost counts at its cap."""
-    cap = config.get(f"limits.{name.replace('-', '_')}.usd_per_call")
+    cap = limit(f"{name.replace('-', '_')}.usd_per_call")
     try:
         rows = list(jsonl.read(f"{state.state_dir()}/metrics/headless-runs/{name}.jsonl"))
     except FileNotFoundError:
@@ -672,22 +678,22 @@ def back_translate(wt, outdir, targets, left, env, seconds):
     """(markdown, dollars, a problem or ""): each named statement read back, as many as fit,
     each package's call killed after seconds. One that cannot start or is cut off ends the
     read-back, and the pull request opens with what was read."""
-    per = 2 * config.get("limits.back_translate.usd_per_call") + \
-        config.get("limits.back_translate_check.flags") * config.get("limits.back_translate_check.usd_per_call")
+    per = 2 * limit("back_translate.usd_per_call") + \
+        limit("back_translate_check.flags") * limit("back_translate_check.usd_per_call")
     fit = targets[:max(0, int(left // per))]
     if not fit:
         return "", 0.0, ("no budget left to read back " + ", ".join(t["target"] for t in targets)) if targets else ""
     since, parts, problem, cut = when.stamp(), [], "", 0.0
     for package in dict.fromkeys(t["package"] for t in fit):
         names = [t["target"] for t in fit if t["package"] == package]
-        cmd = [tool("PACED_RUN_BACK_TRANSLATE", str(HERE / "back-translate")), "-C", str(wt / package),
+        cmd = [tool("PACED_RUN_BACK_TRANSLATE", os.path.join(config.lean_tools(), "bin", "back-translate")), "-C", str(wt / package),
                "--keep", str(outdir / "back-translation"), *names]
         try:
             p = group_run(cmd, seconds, env=env)
         except (OSError, subprocess.TimeoutExpired) as err:
             problem = f"read-back did not finish: {err if isinstance(err, OSError) else f'timed out after {seconds:g} s'}"
             if not isinstance(err, OSError):  # it ran, and the call killed with it logged no cost
-                cut = config.get("limits.back_translate.usd_per_call")
+                cut = limit("back_translate.usd_per_call")
             break
         parts.append(p.stdout.strip())
         if p.returncode:

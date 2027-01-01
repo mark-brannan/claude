@@ -152,6 +152,7 @@ lib/pr_attention.py
 lib/backlog.py
 lib/backlog_page.html
 lib/grades.py
+lib/topics.py
 lib/view_server.py
 lib/secret_names.py
 lib/try_it.py

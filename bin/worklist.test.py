@@ -1307,6 +1307,30 @@ class Items(Scene):
         self.assertIn("1790836845aaaaaaaa", json.dumps(self.json.json()))
 
 
+class OneListing(Scene):
+    """Every session start waits on --brief, and a listing reads every item
+    file: one run lists the store once, pickup-list's section included."""
+    cached = True
+
+    @classmethod
+    def play(cls, w):
+        stored_items(w)
+        log = w.root / "listings"
+        counting = w.root / "counting-work-item"
+        counting.write_text(f"import runpy, sys\nopen({str(log)!r}, 'a').write(' '.join(sys.argv[1:]) + chr(10))\n"
+                            f"sys.argv[0] = {str(HERE / "work-item")!r}\nrunpy.run_path({str(HERE / "work-item")!r}, run_name='__main__')\n")
+        cls.brief = w.run("--brief", WORK_ITEM_BIN=str(counting))
+        cls.full = w.run(WORK_ITEM_BIN=str(counting))
+        cls.listings = log.read_text().splitlines()
+
+    def test_each_run_lists_the_store_once(self):
+        self.assertEqual(self.listings, ["list --all"] * 2)
+
+    def test_and_still_shows_the_resume_list_and_the_done_queue(self):
+        self.has(self.brief.out, r"^Pickup, newest first$")
+        self.has(self.full.out, r"^- 1790836847aaaaaaaa ")
+
+
 class BrokenStore(Scene):
     """A broken store is an error, never an empty board: work-item failing must
     be named and exit non-zero, in the output a hook captures, and not render as
