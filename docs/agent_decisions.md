@@ -1994,3 +1994,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t144652z
 - prose-drift counts text for people apart from text for agents and proposes cuts only in the first; a reworded list item counts once it is a fifth longer; changelogs, decision logs and ADRs are left out; --write files the report in the state repo's reports/ Undo: for_people, GROWN and RECORD in bin/prose-drift; the --write flag ([#896](https://github.com/mark-brannan/claude/pull/896))
+
+### 20270101t160602z
+- the decision-card gate only reports a missing default, undo, judgment or estimate Undo: add them to REQUIRED in bin/work-item ([#900](https://github.com/mark-brannan/claude/pull/900))
