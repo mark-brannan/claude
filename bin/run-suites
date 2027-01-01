@@ -20,8 +20,8 @@ that needs longer says so in its first lines, with what was measured:
 
 --retry-uncovered is for a run under coverage, where every process starts slower
 and some tests time the tools they run. A suite that fails runs once more, alone
-and without coverage, after the others; that second result is the one that counts. When more than three
-fail, the change is at fault, not the timing, and none runs again.
+and without coverage, after the others; that second result is the one that counts.
+When more than three fail, the change is at fault, not the timing: none runs again.
 
 --shard K/N runs the Kth of N parts of the list, so N machines given the same
 list run each suite once between them.
