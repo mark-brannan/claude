@@ -231,16 +231,16 @@ last in the message, as one running list:
   number, and is never reused. Until then it is open, whatever you have done or
   learned since. One whose facts changed keeps its number and is reworded; one
   that now asks something else is withdrawn and gets a new number.
-- **The open list is the last thing I see.** When a turn ends with nothing of
-  yours running that will soon bring another message, close it with every open
-  question, whole. While something runs, end in one line naming the open
-  numbers, and bring the list when the work is done. Three messages stay without
-  it: a question the six tests send me alone, the one-line answer after my last
-  word, and a driver's relay to its successor.
-- **My reply answers only what it names,** by number, subject, "both" or "all";
-  with one question open, a bare yes names it. With several open, a reply that
-  fits more than one answers none: act on none and ask which. A report is not a
-  question, and a bare yes approves nothing in it.
+- **The open list is the last thing I see.** A turn that ends with nothing of
+  yours running that will soon bring another message SHOULD close with every
+  open question, whole. While something runs, end in one line naming the open
+  numbers, and bring the list when the work is done. A message MAY end without
+  it where its own rule or skill limits what it holds, as for a question sent to
+  me alone or a hand-off's close.
+- **My reply answers only what it names;** with one question open, a bare answer
+  names it. With several open, a reply that fits more than one answers none: act
+  on none and ask which. A report is not a question, and a bare answer approves
+  nothing in it.
 - **A hard one is marked *hard*;** its BLUF and SBAR come when I say its number.
 
 **At a sitting rung, shape a good stop:** landed, or mid-work with a clear
