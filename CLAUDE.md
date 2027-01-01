@@ -472,7 +472,10 @@ handle the mechanics unprompted.
 - **Testing in prod is fine, once it passes the six tests.** Before anything
   runs or goes live, a test included, ask whether it is Serious, Hidden,
   Surprising, Drifted, Unknown or about People, as "PR ownership" defines them.
-  If any is true, ask me first: alone, in one short message. Otherwise go ahead.
+  If any is true, ask me first, in a short message that holds only that
+  question. Unattended, put the question on a `human-ruling` card instead, leave
+  that step undone and go on with the rest of the work; never wait for the
+  answer. If none is true, go ahead.
 - **A choice I have made is not yours to undo** — in an issue, a design doc, a
   decisions line, a thread, a separate chat session. Undoing it is a reversal,
   never a default, however cheap the revert. You may propose one, rarely: an
