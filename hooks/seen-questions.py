@@ -225,7 +225,7 @@ def tail(path):
     with open(path, "rb") as f:
         size = f.seek(0, 2)
         f.seek(max(0, size - TAIL_BYTES))
-        lines = f.read().decode("utf-8", "replace").splitlines()
+        lines = f.read().decode("utf-8", "replace").split("\n")
     return [r for r in jsonl.rows(lines) if isinstance(r, dict)]  # a cut first line is not JSON: skipped
 
 
@@ -234,8 +234,8 @@ def main():
     path, prompt = ev.get("transcript_path"), ev.get("prompt")
     if ev.get("agent_id") or not isinstance(path, str) or not isinstance(prompt, str):
         return
-    if not prompt.strip() or prompt.lstrip().startswith("<"):
-        return  # a finished job or another session, not the user
+    if not prompt.strip() or re.match(r"\s*(?:<|\[Subagent hand-back\]|Another Claude session sent a message:)", prompt):
+        return  # a finished job, a hand-back or another session, not the user
     try:
         rows = tail(path)
     except OSError:

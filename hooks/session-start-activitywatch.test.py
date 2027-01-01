@@ -130,6 +130,11 @@ class Line(unittest.TestCase):
             self.body = body
             self.assertIsNone(self.say(), body)
 
+    def test_no_time_on_any_bucket_is_said_where_it_recorded_before(self):
+        self.body = json.dumps({"aw-watcher-input_Box": {}, "aw-watcher-afk_Box": {}}).encode()
+        self.exported(MIN)
+        self.assertIn("none of its buckets carries a last_updated time", self.say())
+
 
 if __name__ == "__main__":
     unittest.main()

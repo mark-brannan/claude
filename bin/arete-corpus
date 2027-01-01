@@ -288,7 +288,10 @@ def main(argv):
         corpus = Path(a.corpus or f"{state.state_dir()}/arete/corpus")
         items = chosen(corpus, a.items, a.all)
         pin, instructions = pinned(a.repo, a.ref, a.model, a.effort, lim["usd_per_read"])
-        FOLDER.mkdir(exist_ok=True)
+        try:
+            FOLDER.mkdir(exist_ok=True)
+        except OSError as e:
+            raise Usage(f"{FOLDER} could not be made, and a reader starts in it: {e}") from e
         if any(FOLDER.iterdir()):
             raise Usage(f"{FOLDER} is not empty, and a reader starts in it: clear it")
         work = []
