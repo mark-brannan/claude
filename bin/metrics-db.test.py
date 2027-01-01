@@ -373,6 +373,57 @@ class PresenceTest(FixtureTest):
         self.assertEqual(self.fx.q("select count(*) from presence"), [(1,)])
 
 
+class TimeUseTest(FixtureTest):
+    NIGHT = 1792540800  # 2026-10-21T00:00Z
+
+    def write_spans(self, source, *rows):
+        write_jsonl(self.fx.home / ".local/state/time-use" / f"{source}.jsonl", rows)
+
+    def load(self):
+        return self.build("--no-typing", extra_env={"TZ": "UTC"}).stdout
+
+    def test_a_short_stop_does_not_split_a_drive(self):
+        n = self.NIGHT
+        self.write_spans("motion", {"start": n, "end": n + 600, "label": "driving"},
+                         {"start": n + 660, "end": n + 1200, "label": "driving"},
+                         {"start": n + 9000, "end": n + 9600, "label": "driving"})
+        self.assertIn("motion 2", self.load())
+        self.assertEqual(self.fx.q("select kind, label, start, end, source from time_use order by start"),
+                         [("motion", "driving", n, n + 1200, "motion"), ("motion", "driving", n + 9000, n + 9600, "motion")])
+
+    def test_a_night_the_tracker_measured_is_not_counted_twice(self):
+        n = self.NIGHT
+        self.write_spans("sleep-phone", {"start": n - 9000, "end": n + 9000, "label": "asleep"},
+                         {"start": n + 86400, "end": n + 90000, "label": "asleep"})
+        self.write_spans("sleep-tracker", {"start": n - 7200, "end": n + 7200, "label": "asleep"})
+        self.load()
+        self.assertEqual(self.fx.q("select source, start from time_use order by start"),
+                         [("sleep-tracker", n - 7200), ("sleep-phone", n + 86400)])
+
+    def test_the_day_view_cuts_at_midnight_and_holds_every_source(self):
+        n = self.NIGHT
+        self.write_spans("sleep-tracker", {"start": n - 7200, "end": n + 3600, "label": "asleep"})
+        write_jsonl(self.fx.sd / "metrics/presence/desk/2026-10-21.jsonl", [{"minute": n // 60, "present": 30, "seen": 60}])
+        write_jsonl(self.fx.sd / "metrics/input/box/2026-10-21.jsonl", [{"minute": n // 60, "afk": 15, "seen": 60}])
+        self.load()
+        self.assertEqual(self.fx.q("select day, kind, minutes from time_use_day where day >= '2026-10-20' and kind != 'x' "
+                                   "and day < '2026-10-22' order by day, kind"),
+                         [("2026-10-20", "sleep", 120.0), ("2026-10-21", "computer", 0.75),
+                          ("2026-10-21", "desk", 0.5), ("2026-10-21", "sleep", 60.0)])
+
+    def test_phone_apps_load_by_category(self):
+        self.write_spans("phone-apps", {"start": self.NIGHT, "secs": 900, "apps": {"chat": 3.3, "maps": 1.0}})
+        self.load()
+        self.assertEqual(self.fx.q("select category, minutes from phone_apps order by category"), [("chat", 3.3), ("maps", 1.0)])
+
+    def test_no_record_is_no_error_and_a_rebuild_replaces(self):
+        self.assertIn("no record", self.load())
+        self.write_spans("place", {"start": self.NIGHT, "end": self.NIGHT + 60, "label": "home"}, {"start": "bad"})
+        self.load()
+        self.load()
+        self.assertEqual(self.fx.q("select count(*) from time_use"), [(1,)])
+
+
 class TypingTest(FixtureTest):
     def typing(self, sid):
         return self.fx.q("select prompts, chars, words, pasted_chars, cwd, first_ts, last_ts "

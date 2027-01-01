@@ -29,7 +29,7 @@ class StopSequenceTest(unittest.TestCase):
         self.dir = self.root / "hooks"  # beside bin/, where the exporters are looked for
         self.dir.mkdir()
         (self.root / "bin").mkdir()
-        for name in ("input-export", "presence-export"):  # exit 0: no case traces into the live state repo
+        for name in ("input-export", "presence-export", "time-use-export"):  # exit 0: no case traces into the live state repo
             (self.root / "bin" / name).write_text("")
         shutil.copy(HOOK, self.dir / "stop-sequence.py")
         self.log = self.dir / "log"
@@ -137,6 +137,12 @@ class StopSequenceTest(unittest.TestCase):
         self.assertEqual(self.run_seq(STOP_INPUT_SECS="1").returncode, 0)
         self.assertEqual(self.log.read_text().splitlines(), ["input-export start", "input-export end"])
 
+    def test_time_use_export_runs_last_of_the_three(self):
+        self.stub_exporters(0, 0)
+        self.stub_py("../bin/time-use-export", 'open(os.environ["LOG"], "a").write(" ".join(sys.argv[1:]) + "\\n")')
+        self.assertEqual(self.run_seq().returncode, 0)
+        self.assertEqual(self.log.read_text().splitlines()[-2:], ["presence-export end", "--quiet"])
+
     def test_a_failed_export_is_traced_where_the_next_session_reads_it(self):
         shutil.copytree(HOOK.parent.parent / "lib", self.root / "lib")
         state = self.root / "state-repo"
@@ -156,7 +162,7 @@ class StopSequenceTest(unittest.TestCase):
         shutil.copytree(HOOK.parent.parent / "lib", self.root / "lib")
         state = self.root / "state-repo"
         (state / ".git").mkdir(parents=True)
-        for name in ("input-export", "presence-export"):
+        for name in ("input-export", "presence-export", "time-use-export"):
             (self.root / "bin" / name).unlink()
         r = self.run_seq(CLAUDE_STATE_REPO=str(state))
         self.assertEqual((r.returncode, r.stderr), (0, b""))

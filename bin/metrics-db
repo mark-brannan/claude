@@ -39,6 +39,10 @@
 #                                 sessions.host is the host whose $HOME holds the session's cwd
 #   metrics/presence/<device>/*.jsonl per-minute desk presence, from bin/presence-export
 #                                 (a Home Assistant radar sensor)       -> presence
+#   ~/.local/state/time-use/*.jsonl  places, movement, sleep, workouts and phone use as spans,
+#                                 from bin/time-use-export (lib/time_use.py)
+#                                                                      -> time_use, phone_apps; view time_use_day,
+#                                 minutes a day of each beside the desk's and the computer's
 #   ~/.local/state/github-limits/{meter,calls}/*.jsonl  what is left of each GitHub
 #                                 API budget and which tool here called (lib/ghquota.py)
 #                                                                      -> gh_quota, gh_quota_use
@@ -52,7 +56,7 @@
 # The file is derived and per-machine, like metrics.json: it lives under
 # metrics/dashboard/ in the state repo and is gitignored, never committed.
 #
-# Usage: metrics-db [--db FILE] [--github] [--no-typing] [--no-input] [--no-presence] [--quiet]
+# Usage: metrics-db [--db FILE] [--github] [--no-typing] [--no-input] [--no-presence] [--no-time-use] [--quiet]
 #   --github     refresh gh_items (about one GraphQL call per 100 items per
 #                repo; ~70 calls for the current account, well inside the
 #                5000/hour limit). Without it the table is left as it was.
@@ -74,6 +78,7 @@
 #   --rescan-typing  rescan every transcript (a changed TYPED_RULE does it unasked).
 #   --no-input   leave the input tables as they were.
 #   --no-presence  leave the presence table as it was.
+#   --no-time-use  leave the time_use tables as they were.
 # Exit 0 on success, 2 on usage, 3 when the state repo cannot be found, 4 when
 # the database path is inside a git checkout and not gitignored (it is private).
 # Python 3 stdlib only.
@@ -208,6 +213,17 @@ create table if not exists input(host text, minute int, keys int, clicks int, sc
 create table if not exists input_win(host text, minute int, category text, seconds int);
 create table if not exists hosts(host text primary key, home text);
 create table if not exists presence(device text, minute int, present int, seen int, primary key(device, minute));
+-- Where the time went (lib/time_use.py), UTC epoch seconds; time_use_split is the same cut at local midnights.
+create table if not exists time_use(kind text, label text, start int, end int, source text);
+create table if not exists time_use_split(day text, kind text, label text, minutes real);
+create table if not exists phone_apps(start int, secs int, category text, minutes real);
+drop view if exists time_use_day;
+create view time_use_day as
+  select day, kind, label, sum(minutes) as minutes from time_use_split group by day, kind, label
+  union all select date(minute * 60, 'unixepoch', 'localtime'), 'desk', 'in the chair', sum(p) / 60.0
+    from (select minute, max(present) p from presence group by minute) group by 1 having sum(p) > 0
+  union all select date(minute * 60, 'unixepoch', 'localtime'), 'computer', 'in use', sum(p) / 60.0
+    from (select minute, max(seen - afk) p from input group by minute) group by 1 having sum(p) > 0;
 create table if not exists meta(key text primary key, value text);
 -- Each repo's size (lib/repo_size.py): figures by commit, kept across runs; the commit main was at
 -- ('' before the repo began, null when a shallow clone cannot say); why a repo was not read.
@@ -1052,6 +1068,7 @@ def main():
     ap.add_argument("--no-typing", action="store_true")
     ap.add_argument("--no-input", action="store_true")
     ap.add_argument("--no-presence", action="store_true")
+    ap.add_argument("--no-time-use", action="store_true")
     ap.add_argument("--rescan-typing", action="store_true", help="forget the per-transcript cache first")
     ap.add_argument("--projects", default=os.path.expanduser("~/.claude/projects"))
     ap.add_argument("--quiet", action="store_true")
@@ -1117,6 +1134,12 @@ def main():
         n, devices = load_presence(cx, sd)
         cx.commit()
         report["presence"] = f"{n} minutes from {devices} devices"
+    if not a.no_time_use:
+        import time_use
+        # The age of each source's last span: one that has gone quiet shows here.
+        report["time_use"] = ", ".join(f"{s} {n} ({when.age(max(time.time() - end, 0))} ago)" for s, (n, end)
+                                       in time_use.load(cx).items() if n) or "no record"
+        cx.commit()
     n = load_quota(cx)
     cx.commit()
     report["gh_quota"] = f"{n} readings"

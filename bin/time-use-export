@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+# time-use-export -- where the phone says the user's time went, copied from Home
+# Assistant into a record on this machine that metrics-db loads beside the desk
+# radar (presence-export) and ActivityWatch (input-export).
+#
+#   source         from Home Assistant                              label
+#   place          device_tracker.<phone>                           home, away, or the zone's name
+#   motion         sensor.<phone>_detected_activity                 driving, cycling, walking, running
+#   screen         binary_sensor.<phone>_interactive                in use
+#   sleep-phone    sensor.<phone>_sleep_segment                     asleep (the phone's guess)
+#   sleep-tracker  action life_dashboard.get_sleep_nights           asleep
+#   exercise       action life_dashboard.get_workouts               the workout's type
+#   phone-apps     sensor.<phone>_screen_time_timeline              minutes per app category
+#
+# The first four are the Home Assistant phone app's sensors, the last three the
+# Life Dashboard app's (github.com/owen282000/life-dashboard-ha). Each is its own:
+# one that is not set up is named in the output and the rest still run.
+#
+# Private by construction: a place is its zone's name and the request asks Home
+# Assistant to leave attributes out, so no coordinate reaches this machine; an app
+# is folded to a category and its name never written. The record is health and
+# whereabouts, so unlike the other two exporters it does not go to the state repo:
+# lib/time_use.py says where and in what form, and a folder inside a git checkout
+# is refused.
+#
+# The address and the token are presence-export's, in the same files. What turns
+# this on is a line beside HA_URL= in ~/.config/presence-export.env, the phone's
+# name as its entity ids spell it:
+#   TIME_USE_PHONE=pixel
+# and, only when Life Dashboard was given another name for it:
+#   TIME_USE_LIFE_DASHBOARD=pixel_2
+#
+# Incremental: sensor history is read from an hour before the last run, workouts
+# and nights from two weeks before it, so a late or corrected one lands. Home
+# Assistant keeps sensor history 10 days by default; a longer pause leaves a gap.
+#
+# Usage: time-use-export [--days N] [--url URL] [--quiet]
+#   --quiet   as the Stop hook runs it: prints nothing, and does nothing within 15
+#             minutes of the last try.
+# Exit 0 on success, when it is not turned on, and when Home Assistant is not
+# there; 1 on 401, 403 or 500 and on a malformed address or token; 4 when the
+# folder is inside a git checkout.
+# Python 3 stdlib only.
+import argparse, datetime, http.client, importlib.machinery, importlib.util, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+
+sys.dont_write_bytecode = True
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+try:
+    import atomic  # noqa: E402
+    import gitrun  # noqa: E402
+    import time_use  # noqa: E402
+    import when  # noqa: E402
+except ImportError:
+    sys.exit("time-use-export: lib/ not found (looked beside the tool and in ~/.claude/lib)")
+_spec = importlib.util.spec_from_loader("presence_export", importlib.machinery.SourceFileLoader(
+    "presence_export", os.path.join(os.path.dirname(os.path.realpath(__file__)), "presence-export")))
+pe = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(pe)
+
+QUIET_EVERY = 900
+LOOK_BACK_DAYS = 14
+MOTION = {"in_vehicle": "driving", "on_bicycle": "cycling", "on_foot": "walking", "walking": "walking",
+          "running": "running"}
+# First match on the package name wins. Same names as input-export's where the category is the same.
+APP_CATEGORIES = [(re.compile(p), c) for p, c in (
+    (r"anthropic|claude", "claude"),
+    (r"github", "github"),
+    (r"chrome|firefox|brave|duckduckgo|browser", "browser"),
+    (r"messag|whatsapp|signal|telegram|discord|slack|dialer|\.gm$|meetings|zoom|teams|outlook", "chat"),
+    (r"instagram|facebook|reddit|twitter|bluesky|tiktok|musically|threads|snapchat|linkedin|mastodon", "social"),
+    (r"youtube|netflix|spotify|vlc|twitch|hulu|plex|music", "media"),
+    (r"kindle|audible|libby|ebook|\.books|reader", "reading"),
+    (r"maps|waze|transit", "maps"),
+    (r"joplin|evernote|obsidian|notion|keep$", "notes"),
+    (r"fitbit|health|strava|garmin|lifedashboard", "health"),
+    (r"launcher|systemui|settings", "system"),
+)]
+
+
+class Absent(Exception):
+    """Home Assistant is there; this source is not."""
+
+
+class Malformed(Exception):
+    """The address or the token is no such thing; nothing was sent."""
+
+
+def category(package):
+    return next((c for p, c in APP_CATEGORIES if p.search(package or "")), "other")
+
+
+def ask(base, token, path, body=None):
+    """Home Assistant's JSON answer. Absent: it knows no such thing."""
+    try:
+        u = urllib.parse.urlsplit(base)
+        u.port  # ValueError on a port out of range
+    except ValueError:
+        raise Malformed from None
+    if u.scheme not in ("http", "https") or not u.hostname:
+        raise Malformed
+    req = urllib.request.Request(base.rstrip("/") + path, headers={"Authorization": f"Bearer {token}"})
+    if body is not None:
+        req.data = json.dumps(body).encode()
+        req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.build_opener(pe.NoRedirect).open(req, timeout=pe.TIMEOUT) as r:
+            raw = r.read()
+    except urllib.error.HTTPError as e:
+        if e.code in (400, 404):
+            raise Absent from None
+        raise
+    except (http.client.InvalidURL, ValueError):  # never chained: its text can hold the whole token
+        raise Malformed from None
+    try:
+        return json.loads(raw)
+    except ValueError:
+        raise Absent from None
+
+
+def history(base, token, entities, start, end, attributes=False):
+    """{entity: its state changes in [start, end]}."""
+    q = {"end_time": pe.iso(end), "filter_entity_id": ",".join(entities)}
+    if not attributes:
+        q.update(minimal_response="", no_attributes="")
+    got = ask(base, token, f"/api/history/period/{urllib.parse.quote(pe.iso(start))}?{urllib.parse.urlencode(q)}")
+    if not isinstance(got, list):
+        raise Absent
+    return {c[0].get("entity_id"): c for c in got if isinstance(c, list) and c and isinstance(c[0], dict)}
+
+
+def labelled(changes, start, end, label):
+    """Spans for the states label() names; the others are gaps."""
+    out = []
+    for t0, t1, s in pe.spans(changes, start, end):
+        name = label(s)
+        if name and round(t1) > round(t0):
+            out.append({"start": round(t0), "end": round(t1), "label": name})
+    return time_use.joined(out, 0)
+
+
+def place(state):
+    if state in (None, "", "unknown", "unavailable"):
+        return None
+    return {"not_home": "away"}.get(state, state.strip().lower())
+
+
+def from_history(stored, changes, start, end, label):
+    """stored, rewritten from the first moment Home Assistant still knows."""
+    known = pe.spans(changes, start, end)
+    if not known:
+        return stored
+    cut = round(known[0][0])
+    kept = [dict(r, end=min(r["end"], cut)) for r in stored if r["start"] < cut]
+    return time_use.joined(kept + labelled(changes, start, end, label), 0)
+
+
+def phone_nights(stored, changes):
+    """A sleep segment's state is its length; when it was is in its attributes, in ms."""
+    new = []
+    for c in changes:
+        a = c.get("attributes") or {}
+        t0, t1 = a.get("start"), a.get("end")
+        if a.get("status") == "successful" and all(isinstance(t, (int, float)) for t in (t0, t1)) and t1 > t0:
+            new.append({"start": int(t0 // 1000), "end": int(t1 // 1000), "label": "asleep"})
+    return [r for r in stored if not time_use.overlaps(r, new)] + new
+
+
+def from_action(stored, rows, since, label):
+    """stored, with everything that ended on or after the day since replaced by
+    rows. No rows leaves it alone: a Home Assistant set up afresh has none yet."""
+    new = []
+    for r in rows:
+        t0, t1 = when.epoch_or_none(r.get("start")), when.epoch_or_none(r.get("end"))
+        if t0 is not None and t1 is not None and t1 > t0:
+            new.append({"start": int(t0), "end": int(t1), "label": label(r)})
+    if not new:
+        return stored
+    cut = datetime.datetime.combine(since, datetime.time()).timestamp() if since else 0
+    return [r for r in stored if r["end"] < cut and not time_use.overlaps(r, new)] + new
+
+
+def app_slots(stored, attributes):
+    """Quarter hours of phone use by category. A slot of an older day comes without
+    its apps and leaves the stored one alone."""
+    try:
+        secs = int(float(attributes.get("slot_minutes") or 15) * 60)
+    except (TypeError, ValueError):
+        secs = 900
+    new = []
+    for s in attributes.get("slots") or []:
+        t0 = when.epoch_or_none(s.get("start"))
+        if t0 is None or "apps" not in s:
+            continue
+        apps = {}
+        for a in s["apps"]:
+            c = category(a.get("package"))
+            apps[c] = apps.get(c, 0) + (a.get("minutes") or 0)
+        unnamed = (s.get("minutes") or 0) - sum(apps.values())  # apps the user keeps on the phone
+        if unnamed >= 0.5:
+            apps["other"] = apps.get("other", 0) + unnamed
+        new.append({"start": int(t0), "secs": secs, "apps": {c: round(m, 1) for c, m in sorted(apps.items()) if m}})
+    return stored + new
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--days", type=int, default=10, help="how far back the first run reads sensor history")
+    ap.add_argument("--url", help=f"Home Assistant's address (default: HA_URL, else {pe.URL_FILE})")
+    ap.add_argument("--quiet", action="store_true")
+    a = ap.parse_args()
+    say = (lambda *_: None) if a.quiet else (lambda m: print(f"time-use-export: {m}"))
+    url = a.url or pe.setting("HA_URL", pe.URL_FILE)
+    phone = pe.setting("TIME_USE_PHONE", pe.URL_FILE)
+    token = pe.setting("HOME_ASSISTANT_TOKEN", pe.TOKEN_FILE)
+    for name, value, where in (("HA_URL", url, pe.URL_FILE), ("TIME_USE_PHONE", phone, pe.URL_FILE),
+                               ("HOME_ASSISTANT_TOKEN", token, pe.TOKEN_FILE)):
+        if not value:
+            say(f"no {name} (env or {where}); nothing to export")
+            return 0
+    life = pe.setting("TIME_USE_LIFE_DASHBOARD", pe.URL_FILE) or phone
+    base = time_use.folder()
+    os.umask(0o077)
+    os.makedirs(base, exist_ok=True)
+    if gitrun.out("-C", base, "rev-parse", "--is-inside-work-tree") == "true":
+        print(f"time-use-export: {base} is inside a git checkout; set TIME_USE_DIR outside one", file=sys.stderr)
+        return 4
+    run_file = os.path.join(base, "last-run.json")
+    try:
+        with open(run_file, encoding="utf-8") as f:
+            last = json.load(f)
+        tried, covered = float(last.get("tried") or 0), float(last.get("covered") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        tried = covered = 0.0
+    now = time.time()
+    if a.quiet and 0 <= now - tried < QUIET_EVERY:
+        return 0
+    atomic.write(run_file, json.dumps({"tried": now, "covered": covered}) + "\n")
+    start = max(covered - 3600, now - a.days * 86400) if covered else now - a.days * 86400
+    since = datetime.date.fromtimestamp(covered) - datetime.timedelta(days=LOOK_BACK_DAYS) if covered else None
+
+    tracker, motion, screen = f"device_tracker.{phone}", f"sensor.{phone}_detected_activity", f"binary_sensor.{phone}_interactive"
+    asleep = f"sensor.{phone}_sleep_segment"
+    labels = {"place": (tracker, place), "motion": (motion, MOTION.get),
+              "screen": (screen, {"on": "in use"}.get)}
+    known, missing, refused = [], [], []
+
+    def keep(source, entity, rows):
+        time_use.write(source, rows, base)
+        known.append(source) if rows else missing.append(f"{source} ({entity})")
+
+    def action(name):
+        body = {"start": since.isoformat()} if since else {}
+        got = ask(url, token, f"/api/services/life_dashboard/{name}?return_response", body)
+        if not isinstance(got, dict) or not isinstance(got.get("service_response"), dict):
+            raise Absent
+        return got["service_response"]
+
+    def nights():
+        rows = action("get_sleep_nights").get("nights") or []
+        keep("sleep-tracker", "no night yet", from_action(time_use.read("sleep-tracker", base), rows, since, lambda r: "asleep"))
+
+    def workouts():
+        rows = action("get_workouts").get("workouts") or []
+        keep("exercise", "no workout yet", from_action(time_use.read("exercise", base), rows, since,
+                                                       lambda r: str(r.get("type") or "workout")))
+
+    def apps():
+        got = ask(url, token, f"/api/states/sensor.{life}_screen_time_timeline")
+        attributes = got.get("attributes") if isinstance(got, dict) else None
+        keep(time_use.APPS, "no use yet", app_slots(time_use.read(time_use.APPS, base), attributes or {}))
+
+    def segment():
+        got = history(url, token, [asleep], start, now, attributes=True)
+        keep("sleep-phone", asleep, phone_nights(time_use.read("sleep-phone", base), got.get(asleep, [])))
+
+    try:
+        try:
+            got = history(url, token, [e for e, _ in labels.values()], start, now)
+        except Absent:  # no history at all: some other device is answering at this address
+            say(f"no Home Assistant at {url}; nothing to export")
+            return 0
+        for source, (entity, label) in labels.items():
+            keep(source, entity, from_history(time_use.read(source, base), got.get(entity, []), start, now, label))
+        for source, step in (("sleep-phone", segment), ("sleep-tracker", nights), ("exercise", workouts), (time_use.APPS, apps)):
+            try:
+                step()
+            except Absent:
+                missing.append(f"{source} ({asleep if source == 'sleep-phone' else 'Life Dashboard is not set up, or holds more than one phone'})")
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    raise
+                refused.append(f"{source} {e.code}")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403, 500):
+            print(f"time-use-export: Home Assistant at {url} answered {e.code}", file=sys.stderr)
+            return 1
+        say(f"no Home Assistant at {url}; nothing to export")
+        return 0
+    except Malformed:
+        print("time-use-export: HA_URL or HOME_ASSISTANT_TOKEN is malformed", file=sys.stderr)
+        return 1
+    except (http.client.HTTPException, OSError):  # URLError and a timeout are OSErrors
+        say(f"no Home Assistant at {url}; nothing to export")
+        return 0
+    atomic.write(run_file, json.dumps({"tried": now, "covered": now}) + "\n")
+    say(f"copied {', '.join(known) or 'nothing'}" + (f"; no data from {'; '.join(missing)}" if missing else ""))
+    if refused:
+        print(f"time-use-export: Home Assistant failed on {', '.join(refused)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
