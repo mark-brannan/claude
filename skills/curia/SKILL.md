@@ -176,8 +176,9 @@ unilateral call.
 one sub-agent, the runner (the Agent tool, Sonnet, medium), with the curia id
 and its folder's absolute path in the state clone, no worktree, no sub-agents of
 its own, writing only the facets' products and committing each the moment it
-exists. It runs the facets named, in that order, each starting after the
-previous one has committed, so no two write `digest.md` at once; it tells each
+exists. It runs the facets named in the order `lint`, `measure`, `edit`, whatever
+order they were named, each starting after the previous one has committed, so no
+two write `digest.md` at once; it tells each
 facet how it was started — by hand, at close, or by a routine — and applies
 lint's patch itself, committed as `curia <id>: lint patch applied`, from which
 `close` counts new ledger lines. `status` is a script,
