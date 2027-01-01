@@ -871,9 +871,12 @@ def check_fields(item_id, owner, brief, until=""):
 
 
 REQUIRED = ("until", "risk", "evidence")  # of a decision card; a tentative ADR carries until: alone
-NOT_CHECKED = re.compile(r"\b(?:(?:not|never|\w+n['’]t)\s+(?:yet\s+)?(?:been\s+)?|(?:cannot|could\s+not|can['’]t|couldn['’]t)\s+be\s+)"
-                         r"(?:tested|checked(?!\s+(?:in|out)(?=\s*(?:$|[.,;:!?)]|to\b|into\b|of\b)))|verified|reproduced|confirmed)\b"
-                         r"|\b(?:untested|unverified)\b", re.I)
+NOT_CHECKED = re.compile(r"\b(?:not|never|\w+n['’]t)\s+(?:yet\s+)?(?:been\s+)?"
+                         # "checked in" to git is no admission; "checked in CI" is
+                         r"(?:tested|checked(?!\s+(?:in|out)(?=\s*$|\s*[.,;:!?)]|\s+(?:to|into|of)\b))|verified|reproduced|confirmed)\b"
+                         # not "reproduced": "could not be reproduced" says someone tried
+                         r"|\b(?:can\s*not|could\s+not|can['’]t|couldn['’]t)\s+be\s+(?:tested|checked|verified|confirmed)\b"
+                         r"|\b(?:untested|unverified)\b", re.I | re.M)
 QUOTED = re.compile(r"https?://\S+|`[^`\n]*`")  # an address or code: not the brief's own words
 
 

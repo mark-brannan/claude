@@ -940,9 +940,11 @@ class DecisionGateTest(unittest.TestCase):
         self.assertFalse((self.T / f"items/{self.ID}.md").exists())
 
     def test_an_unchecked_fact_is_refused(self):
-        for said in ("NOT tested", "not been checked", "not yet verified", "wasn't reproduced", "wasn’t verified", "unverified"):
+        for said in ("NOT tested", "not been checked", "not yet verified", "wasn't reproduced", "wasn’t verified", "unverified",
+                     "not checked in CI", "never checked in production", "could not be verified", "can't be confirmed",
+                     "cannot be tested"):
             with self.subTest(said):
-                self.refused(self.create(f"{self.FULL} The claim: {said}."), f'"{said}"', "`unchecked: ")
+                self.refused(self.create(f"{self.FULL} The claim: {said}."), f'"{said.split(" in ")[0]}"', "`unchecked: ")
 
     def test_an_unchecked_fact_with_its_cost_passes(self):
         p = self.create(f"{self.FULL} The claim was not tested. unchecked: whether it holds, one bench day")
@@ -950,7 +952,8 @@ class DecisionGateTest(unittest.TestCase):
 
     def test_a_checked_fact_passes(self):
         for i, said in enumerate(("Tested and checked; no test is needed.", "[map](https://x.y/untested-paths.md)",
-                                  "The label is `not verified`.", "The file was never checked in.")):
+                                  "The label is `not verified`.", "The file was never checked in.",
+                                  "It was not checked in to git.", "The crash could not be reproduced.")):
             with self.subTest(said):
                 p = self.wi("create", "--id", f"{self.ID[:-1]}{i}", "--owner", "human-ruling", "--brief",
                             f"{self.FULL} {said}", "Ask")
