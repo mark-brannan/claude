@@ -25,6 +25,8 @@ import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from testkit import git, origin_and_work  # noqa: E402
 HERE = Path(__file__).resolve().parent
 CS = os.environ.get("CS_CMD", "").split() or [sys.executable, str(HERE / "claim-stamp.py")]
 URL7 = "https://github.com/o/r/pull/7"
@@ -71,6 +73,7 @@ def load(n):
     return json.load(open(f"{C}/{n}"))
 if method == "GET" and path.endswith("/comments"):
     emit([load(n) for n in sorted(os.listdir(C))])
+    if os.environ.get("GH_FAIL_PAGE"): sys.exit(1)  # a later page failed
 elif method == "POST" and path.endswith("/comments"):
     try: n = int(open(S + "/next").read()) + 1
     except OSError: n = 101
@@ -91,11 +94,6 @@ elif method == "DELETE" and "/labels/" in path:
 else:
     sys.exit(1)
 '''
-
-
-def gitq(d, *args):
-    subprocess.run(["git", "-C", str(d), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
-                    "-c", "commit.gpgsign=false", *args], capture_output=True, check=False)
 
 
 class ClaimStampTest(unittest.TestCase):
@@ -125,19 +123,17 @@ class ClaimStampTest(unittest.TestCase):
         origin = self.tmp / "origin.git"
         shutil.rmtree(origin, True)
         shutil.rmtree(self.work, True)
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)], check=True)
-        subprocess.run(["git", "init", "-q", "-b", "main", str(self.work)], check=True)
-        gitq(self.work, "remote", "add", "origin", str(origin))
+        origin_and_work(origin, self.work)
         (self.work / "f").write_text("one\n")
-        gitq(self.work, "add", "--", "f")
-        gitq(self.work, "commit", "-m", "one")
-        gitq(self.work, "push", "-u", "origin", "main")
+        git(self.work, "add", "--", "f")
+        git(self.work, "commit", "-m", "one")
+        git(self.work, "push", "-u", "origin", "main")
         if branch:
-            gitq(self.work, "checkout", "-b", branch)
+            git(self.work, "checkout", "-b", branch, check=False)  # "main" is there already
             (self.work / "g").write_text("two\n")
-            gitq(self.work, "add", "--", "g")
-            gitq(self.work, "commit", "-m", "two")
-            gitq(self.work, "push", "-u", "origin", branch)
+            git(self.work, "add", "--", "g")
+            git(self.work, "commit", "-m", "two")
+            git(self.work, "push", "-u", "origin", branch)
 
     def reset_store(self):
         shutil.rmtree(self.store, True)
@@ -467,6 +463,12 @@ class ClaimStampTest(unittest.TestCase):
         self.assertIn("usage: claim-stamp", err)
 
     # -- card claims ---------------------------------------------------------
+    def test_a_card_claim_patches_its_stamp_when_a_later_page_fails(self):
+        self.cs("card-claim", CARD, "aaaaaaaa11112222")
+        code, _, _ = self.cs("card-claim", CARD, "aaaaaaaa11112222", GH_FAIL_PAGE="1")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.ncomments(), 1, "no second stamp for the same session")
+
     def test_card_claims(self):
         rc, _, _ = self.cs("card-claim", CARD, "1111111100002222")
         self.assertEqual(rc, 0)

@@ -161,7 +161,8 @@ def card_asks():
         if "Seen when" not in text or not BLOCK.search(text):
             continue
         head, _, log = text.partition("\n## Log\n")
-        title = head.splitlines()[0].lstrip("# ").strip() if head else f.name
+        cid = f.name.removesuffix(".md")  # work-item takes the bare id
+        title = head.splitlines()[0].lstrip("# ").strip() if head else cid
         merged, obs_texts, status = None, [], ""
         for line in log.splitlines():
             parts = line.split(" ", 2)
@@ -176,7 +177,7 @@ def card_asks():
                 obs_texts.append(rest)
         if status in ("closed",):
             continue
-        out.append({"id": f.name, "title": title, "merged": merged if status == "done" else None,
+        out.append({"id": cid, "title": title, "merged": merged if status == "done" else None,
                     "obs": observation(obs_texts)})
     return out
 
@@ -236,7 +237,7 @@ def observe(kind, ref, evidence, now):
     fact = next((w for w in evidence.split() if re.match(r"\w+=", w)), None)
     if fact:
         die(f"evidence word `{fact}` would read as a card fact in the log; write it without the `=`")
-    p = run([work_item(), "log", ref, *line.split()])
+    p = run([work_item(), "log", ref.removesuffix(".md"), *line.split()])
     if p.returncode != 0:
         die(f"work-item log {ref}: {(p.stderr or p.stdout).strip()}")
     print(f"{ref}: {line}")

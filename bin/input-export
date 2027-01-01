@@ -38,6 +38,7 @@ try:
     import when  # noqa: E402
 except ImportError:
     sys.exit("input-export: lib/ not found (looked beside the tool and in ~/.claude/lib)")
+import state  # noqa: E402  # outside the try: a broken lib/ names the missing module
 
 # First match wins: (app pattern, title pattern or None, category). Titles are
 # read only to pick a category and never written. App patterns match whole
@@ -64,15 +65,6 @@ def category(app, title):
         if a.search(app) and (t is None or t.search(title)):
             return c
     return "other"
-
-def state_dir():
-    try:
-        import state
-    except ModuleNotFoundError as e:
-        if e.name != "state":
-            raise
-        return None
-    return state.state_dir_or_none()
 
 def get(base, path, **q):
     url = base.rstrip("/") + path + ("?" + urllib.parse.urlencode(q) if q else "")
@@ -160,7 +152,7 @@ def main():
     ap.add_argument("--url", default=os.environ.get("AW_URL", "http://localhost:5600"))
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args()
-    sd = a.state or state_dir()
+    sd = a.state or state.state_dir_or_none()
     if not sd:
         print("input-export: state repo not found", file=sys.stderr)
         return 3
