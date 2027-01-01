@@ -204,7 +204,11 @@ under sid <sid>; you release that claim at the end.
    standing orders) is never an edit: you write a Decide line. A thread
    asking to undo an instruction or wording the owner approved is a
    reversal (rules/code.md, "A bot thread has three exits"): it stays
-   open, listed under `reversed:`. Typos and broken links are yours.
+   open, listed under `reversed:`. A rule this PR proposes is the
+   exception (the bullet after that one): a thread that would change what
+   it requires you SHOULD dismiss, a reply opening `Dismissed:` with the
+   reason, resolved; where you think the rule may have an error, it stays
+   open as a Decide line. Typos and broken links are yours.
    Push: <push>. `last`: the PR's last push; fix or decline each thread,
    push at most once. `none`: answer each by reply, resolve, push nothing.
 4. Touch the base only when the branch conflicts with it, under section 6:

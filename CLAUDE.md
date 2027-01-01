@@ -369,7 +369,10 @@ applied correctly.
 - **A bot reads the text, never the sitting that wrote it.** Its comment on a
   governing document, or against an instruction I gave, is evidence, never a
   decision. No fix is made on it; the ask is shown as a reversal where
-  critical-review keeps reversals, in the record's own words.
+  critical-review keeps reversals, in the record's own words. One that would
+  change what a rule proposed in the PR it reviews requires SHOULD be dismissed
+  by the PR's author instead, with the reason; it comes to me only where the
+  author thinks the rule may have an error.
 - **A rule change goes to a PR, unasked.** One I ask for, or one the work shows
   is needed, goes one of three ways in the turn it comes up: into the PR in hand
   when that change is wrong without it, a mix on my label; its own PR when this

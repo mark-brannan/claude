@@ -176,11 +176,12 @@ and the thread stays open. **A bot finding against a governing document's
 substance is never an edit** (2026-10-09; languette#112 shipped one, d6227e9
 reverted it): you do not change the design doc, decisions file, ADR, curia,
 rules file, CLAUDE.md, AGENTS.md or standing orders on a bot's word. It becomes
-a Decide line and the thread stays open. Typos and broken links in one are
-yours. A `[nit]` against one is never a Decide line: a plain error in it is
-fixed, a nit against the wording converges the way the PR-ownership rules say.
-Find what the record says (the decisions file, the issue, the PR body, the
-curia) before you reply, and write the line in those words:
+a Decide line and the thread stays open, save on a rule the PR itself proposes,
+the exception below. Typos and broken links in one are yours. A `[nit]` against
+one is never a Decide line: a plain error in it is fixed, a nit against the
+wording converges the way the PR-ownership rules say. Find what the record says
+(the decisions file, the issue, the PR body, the curia) before you reply, and
+write the line in those words:
 
 ```
 - <file or issue> · the record said: <the rule> · the bot wanted: <the change, and why> · you did: kept, thread open · [thread](link)
@@ -192,6 +193,12 @@ the same line with a `[blocker]` asking to restore it; if the PR cannot be right
 without the reversal, it is a Decide line and the thread is its home. Technical
 terms as the field uses them, no shorthand: I read this cold to see whether we
 undid a decision on a bot's say-so.
+
+A rule the PR itself proposes is the exception (rules/code.md, the bullet after
+"A bot thread has three exits"). A thread that would change what it requires is
+the author's to dismiss: a reply opening `Dismissed:` with the reason, resolved,
+with no Reversed and no Decide line. It stays open, as a Decide line, only where
+the author thinks the rule may have an error.
 
 **Pencil** — the defaults you took that were judgment-shaped, mirrored from the
 PR body's `## Pencil:` list, kind first — values, risk, direction, legal, people
@@ -233,7 +240,9 @@ that fits:
    judgment it is. Post it as a PR thread first, tagged `[judgment]` right after
    the first tag (`🤖 [should] [judgment] <the question>`); the tag is how
    `bin/review-subset` finds it, and the thread is its home and stays open until
-   I answer. A bot thread that lands here stays open the same way.
+   I answer. A bot thread that lands here stays open the same way, except one
+   that would change what a rule this PR proposes requires: the author dismisses
+   it, as the exception under Reversed says.
 
 Empty is the usual Decide. A question whose answer would be obvious to me is the
 dearest thing a review can produce.
