@@ -109,7 +109,7 @@ jobs:
       # Cost per push: one single-commit fetch on each leg, a few seconds.
       - name: Check out the Lean tools
         env:
-          COMPLEXITY_SHA: 9d1fedbe671764629d866abd7579e0616a5e4b7a
+          COMPLEXITY_SHA: 8c41d5feca0db369e6967495187a691840be140c
         run: |
           set -euo pipefail
           git init -q "$HOME/complexity"
