@@ -30,8 +30,6 @@
 import base64
 import functools
 import hashlib
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
@@ -48,6 +46,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import config  # noqa: E402
 import jsonl  # noqa: E402
+import libpath  # noqa: E402
 import memfloor  # noqa: E402
 import pr_attention as pa  # noqa: E402
 import state  # noqa: E402
@@ -77,14 +76,7 @@ CAPS = {"diff": 120_000, "description": 20_000, "talk": 30_000, "issues": 16_000
         "typed": 20_000, "log": 16_000}  # characters of each source handed over
 
 
-def load_module(name, path):
-    loader = importlib.machinery.SourceFileLoader(name, str(path))
-    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
-    loader.exec_module(mod)
-    return mod
-
-
-prt = load_module("prt", HERE / "prt")
+prt = libpath.load(HERE / "prt")
 
 # ------------------------------------------------------------------ GitHub
 PR_FIELDS = """number title url body isDraft isCrossRepository mergeable createdAt mergedAt state
@@ -223,7 +215,7 @@ class Words:
         self.typed = {}
         self.extract = None
         try:
-            self.extract = load_module("typed_extract", self.root / "transcript-archive" / "extract.py").extract
+            self.extract = libpath.load(self.root / "transcript-archive" / "extract.py", "typed_extract").extract
         except (OSError, ImportError):
             pass  # the archive alone then; a session it lacks reads as unread
         for p in (self.root / "transcript-archive" / "typed").glob("*.jsonl"):
