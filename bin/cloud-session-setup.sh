@@ -87,6 +87,7 @@ skills/curia/layers-and-queue.md
 skills/curia/gates.md
 skills/curia/form.md
 skills/curia/facet-table.md
+skills/curia/closing-draft.md
 skills/curia/survey-first.md
 skills/curia/forms/agent-notes.md
 skills/curia/forms/working-backwards.md
@@ -124,9 +125,11 @@ lib/resolve_thread_rest.py
 lib/thread_answer.py
 lib/sign_reply.py
 lib/when.py
+lib/headless.py
 lib/jsonl.py
 lib/redaction.py
 lib/refusals.py
+lib/usage_limit.py
 lib/gitleaks/gitleaks.toml
 lib/gitleaks/LICENSE
 lib/handoff.py
@@ -201,6 +204,7 @@ hooks/connector-budget.py
 hooks/session-start-sync-status.py
 hooks/session-start-jobs.py
 hooks/session-start-github-limits.py
+hooks/session-start-activitywatch.py
 hooks/session-start-hook-errors.py
 hooks/prose-budget-edit.py
 hooks/branch-home-gate.py
@@ -215,6 +219,8 @@ bin/pickup-list
 bin/card-id
 bin/work-item
 bin/scoping-lock
+bin/curia-sitting
+bin/ledger-review
 bin/gh-resolve-thread
 bin/pr-label-audit
 bin/npm-publish-bg

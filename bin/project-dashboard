@@ -42,8 +42,6 @@
 # state repo, or the page could not be written; 2 usage. Python stdlib only.
 import argparse
 import hashlib
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
@@ -59,6 +57,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
 import atomic  # noqa: E402
 import config  # noqa: E402
 import jsonl  # noqa: E402
+import libpath  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
 
@@ -68,15 +67,8 @@ FEW, MANY = 5, 10  # newest of a kind since the last look; rows of a long list
 NL = "\n"
 
 
-def tool(name):
-    """A sibling tool of bin/ as a module, so its own reading of its files is the one used here."""
-    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, str(HERE / name)))
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
-pq, pc = tool("priced-queue"), tool("prose-check")
+# Sibling tools of bin/ as modules, so their own reading of their files is the one used here.
+pq, pc = libpath.load(HERE / "priced-queue"), libpath.load(HERE / "prose-check")
 
 
 # ---------------------------------------------------------------- what is read

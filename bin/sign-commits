@@ -109,8 +109,7 @@ def rejected(gh, slug, num):
 def origin_slug(root):
     """owner/repo of root's origin, lower-cased, or '' when it is not GitHub."""
     p = gitrun.run("-C", root, "remote", "get-url", "origin")
-    m = re.search(r"github\.com[:/]([^/]+)/(.+?)(?:\.git)?/?$", p.stdout.strip()) if p.returncode == 0 else None
-    return f"{m.group(1)}/{m.group(2)}".lower() if m else ""
+    return gitrun.slug(p.stdout, github=True).lower() if p.returncode == 0 else ""
 
 
 def sign_pr(spec, dry, cwd=None, brief=state.branch_brief, run=subprocess.run, out=sys.stdout, err=sys.stderr,
