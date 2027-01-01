@@ -2003,3 +2003,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t160611z
 - a tentative ADR card needs only its until: at the decision-card gate Undo: drop the special case in gate_decision ([#900](https://github.com/mark-brannan/claude/pull/900))
+
+### 20270101t161705z
+- backlog: a new category needs four items and two sightings at least 6 days apart Undo: LEAST and WAIT_DAYS in lib/categories.py ([#902](https://github.com/mark-brannan/claude/pull/902))
