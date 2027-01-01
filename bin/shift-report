@@ -98,7 +98,7 @@ def main(argv=None):
         print("shift-report: need --label or --issues", file=sys.stderr)
         return 2
     sp = load_spend()
-    sd = a.state_dir or sp.load_metrics_db().state_dir()
+    sd = a.state_dir or sp.load_metrics_db().state.state_dir_or_none()
     if not sd:
         print("shift-report: state repo not found", file=sys.stderr)
         return 3

@@ -11,38 +11,27 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 
 sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+from testkit import GITENV, git, origin_and_work, tmpdir  # noqa: E402
 HOOK = Path(os.environ.get("RELEASE_SUBAGENT_BRANCH_HOOK")
             or Path(__file__).resolve().parent / "release-subagent-branch.py").resolve()
-GITENV = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-          "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t",
-          "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
-
-
-def git(cwd, *args):
-    subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, env=GITENV)
+ENV = {**os.environ, **GITENV}
 
 
 class ReleaseSubagentBranchTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name).resolve()
-
-    def tearDown(self):
-        self.tmp.cleanup()
+        self.root = tmpdir(self)
 
     def setup_repo(self, ident):
         """The repo path; its worktree is on branch work-<ident>, pushed, clean."""
         r = self.root / f"repo-{ident}"
         remote = self.root / f"remote-{ident}.git"
-        subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True, env=GITENV)
-        subprocess.run(["git", "init", "-q", "-b", "main", str(r)], check=True, env=GITENV)
+        origin_and_work(remote, r)
         git(r, "commit", "-q", "--allow-empty", "-m", "init")
-        git(r, "remote", "add", "origin", str(remote))
         git(r, "push", "-q", "origin", "main")
         wt = self.wt(r, ident)
         git(r, "worktree", "add", "-q", "-b", f"work-{ident}", str(wt))
@@ -59,11 +48,11 @@ class ReleaseSubagentBranchTest(unittest.TestCase):
             {"hook_event_name": "SubagentStop", "cwd": str(cwd), "agent_id": agent_id,
              **({"agent_transcript_path": str(transcript)} if transcript else {})})
         cmd = ["bash", str(HOOK)] if HOOK.suffix == ".sh" else [sys.executable, str(HOOK)]
-        return subprocess.run(cmd, input=ev, capture_output=True, text=True, env=GITENV)
+        return subprocess.run(cmd, input=ev, capture_output=True, text=True, env=ENV)
 
     def held(self, wt):
         return subprocess.run(["git", "-C", str(wt), "symbolic-ref", "-q", "HEAD"],
-                              capture_output=True, env=GITENV).returncode == 0
+                              capture_output=True, env=ENV).returncode == 0
 
     def test_releases_clean_and_pushed(self):
         r = self.setup_repo("a1")
