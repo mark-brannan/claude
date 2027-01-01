@@ -120,7 +120,8 @@ jobs:
           echo 'import coverage_start' | sudo tee "$site/coverage_start.pth"
       # Four at a time on each leg: the suites mostly wait on subprocesses. Every
       # suite runs whatever fails, and bin/run-suites says how a red is named.
-      # The limit is twice the default, for what coverage adds.
+      # The limit is twice the default, for what coverage adds; a suite that
+      # fails under coverage runs again without it, and that result counts.
       - name: Test suites
         id: suites
         env:
@@ -130,7 +131,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/coverage"
           shopt -s nullglob # hooks/ has no shell suite now; one added later still runs
-          python3 bin/run-suites -j 4 --limit 180 --shard ${{ matrix.shard }}/${{ strategy.job-total }} bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
+          python3 bin/run-suites -j 4 --limit 180 --retry-uncovered --shard ${{ matrix.shard }}/${{ strategy.job-total }} bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
       # One data file per leg from the thousands its processes wrote. A
       # measurement, so a failure here never reds the gate.
       - name: Join the leg's coverage data

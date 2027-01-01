@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run test suites side by side, and say in one line why a run is red.
 
-    run-suites [-j N] [--limit SECS] [--shard K/N] SUITE...
+    run-suites [-j N] [--limit SECS] [--shard K/N] [--retry-uncovered] SUITE...
 
 A suite is a .py or .sh file that exits 0 when it passes. Every suite runs,
 whatever failed before it. Failures print last, after the passing suites'
@@ -17,6 +17,10 @@ runner it would be stopped, on a pull request that never touched it. A suite
 that needs longer says so in its first lines, with what was measured:
 
     # limit: 150s, takes 61 to 77 s on GitHub
+
+--retry-uncovered is for a run under coverage, where every process starts slower
+and some tests time the tools they run. A suite that fails runs once more, alone
+and without coverage, after the others; that second result is the one that counts.
 
 --shard K/N runs the Kth of N parts of the list, so N machines given the same
 list run each suite once between them.
@@ -92,12 +96,12 @@ class Result:
         return found[0] if found and not self.timed_out else ""
 
 
-def run(suite, limit):
+def run(suite, limit, **env):
     with open(suite, errors="replace") as f:
         own = OWN_LIMIT.search("".join(itertools.islice(f, 20)))
     limit = float(own[1]) if own else limit
     cmd = [sys.executable if suite.endswith(".py") else "bash", suite]
-    env = {**os.environ, "PYTHONFAULTHANDLER": "1"}
+    env = {**os.environ, "PYTHONFAULTHANDLER": "1", **env}
     start = time.monotonic()
     # A file, not a pipe: a process the suite left behind would hold a pipe open.
     with tempfile.TemporaryFile() as f:
@@ -183,6 +187,7 @@ def main(argv=None):
     ap.add_argument("-j", type=int, default=4, metavar="N", help="suites at a time (4)")
     ap.add_argument("--limit", type=float, default=LIMIT, metavar="SECS", help=f"for each suite ({LIMIT})")
     ap.add_argument("--shard", type=part, metavar="K/N", help="run part K of N")
+    ap.add_argument("--retry-uncovered", action="store_true", help="a suite that fails runs again, without coverage")
     ap.add_argument("suites", nargs="+", metavar="SUITE")
     a = ap.parse_args(argv)
     missing = [s for s in a.suites if not Path(s).is_file()]
@@ -194,8 +199,8 @@ def main(argv=None):
     github = os.environ.get("GITHUB_ACTIONS") == "true"
     lock = threading.Lock()
 
-    def one(suite):
-        r = run(suite, a.limit)
+    def one(suite, **env):
+        r = run(suite, a.limit, **env)
         with lock:
             if r.ok and github:
                 print(f"::group::{line(OK, r.suite)} ({r.secs:.0f}s)\n{r.out.rstrip()}\n::endgroup::", flush=True)
@@ -205,6 +210,12 @@ def main(argv=None):
 
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         results = list(pool.map(one, a.suites))
+    if a.retry_uncovered:
+        for i, r in enumerate(results):
+            if not r.ok:
+                text = f"{r.suite} failed under coverage ({r.reason()}); running it again without"
+                print(f"::warning title=Failed under coverage::{escape(text)}" if github else line(WARN, text), flush=True)
+                results[i] = one(r.suite, COVERAGE_ROOT="")
     failed = [r for r in results if not r.ok]
     slow = [r for r in results if r.ok and r.secs >= r.limit * NEAR]
 
