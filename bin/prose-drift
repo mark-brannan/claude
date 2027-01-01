@@ -212,7 +212,7 @@ def totals(got, people):
 def verdict(total):
     """The first line: this week against the weeks before it."""
     now, before = total[-1], [n for n in total[:-1] if n is not None]
-    if not now or not before:
+    if now is None or not before:
         return f"{signed(now)} words this week, with nothing earlier to compare."
     usual = round(statistics.mean(before))
     how = "No" if now < 0 else "Yes, about as fast as usual" if abs(now - usual) <= abs(usual) / 5 else \
