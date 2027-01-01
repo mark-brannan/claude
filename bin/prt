@@ -2664,6 +2664,7 @@ def decide(args):
         if not v:
             refuse(f"the Decide line has no {k}:")
         field[k] = v[1]
+    dear = re.search(r"\bunchecked:\s*(.+?)\s*(?:·|$)", rest)  # work-item's way past "not tested"
     q = rest.split(" default:")[0].strip(" ·")
     beside = f", [PR]({pr_url})"
     for row in work_item("list").splitlines():
@@ -2676,7 +2677,8 @@ def decide(args):
     # The card is found by the PR's own link: a line that links a picture or an issue gets it too.
     # evidence: follows est:, so the Backlog page, which knows no such label, does not read it into risk:.
     brief = (f"{q} ([{label}]({url}){'' if links(pr_url, f'{q} {url}') else beside}) default: {field['default']} undo: {field['undo']} "
-             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind} est: 2 min (agent guess) evidence: [{label}]({url})\n")
+             f"until: {args[0]} merges risk: {field['risk']} judgment: {kind} est: 2 min (agent guess) "
+             f"{f'unchecked: {dear[1]} ' if dear else ''}evidence: [{label}]({url})\n")
     i = new_id()
     work_item("create", "--id", i, "--owner", "human-ruling", "--repo", f"{owner}/{name}",
               "--brief", "-", q[:70], stdin=brief)

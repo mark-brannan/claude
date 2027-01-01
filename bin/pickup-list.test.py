@@ -185,7 +185,8 @@ class Handoff(unittest.TestCase):
         self.assertNotEqual(self.handoff(A, "--new"), item)
 
     def test_the_users_words_and_a_batchs_brief_are_never_written(self):
-        ruling = self.make(A, "ready", "claimed", owner="human-ruling")
+        ruling = self.make(A, "ready", "claimed", owner="human-ruling",
+                           brief="Ask it, o/r#1. until: 2027-02-01 risk: none evidence: o/r#1")
         parent = self.make(B, "ready")
         self.wi(B, "log", parent, "driver=workflow")
         self.refused(A, ruling, why="human-ruling")

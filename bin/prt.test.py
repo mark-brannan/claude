@@ -497,6 +497,9 @@ class PrtTest(PrtBase):
         self.assertEqual(text.splitlines()[0].lstrip("# "), "Ship it?", "the title is the question, never the ref")
         self.prt("decide", f"{REPO}#6", "-", stdin="- **taste** · x? default: a · undo: b · risk: c",
                  code=1)
+        dear = self.prt("decide", f"{REPO}#6", "-", stdin="- **risk** · Ship it on macOS? default: yes · undo: a revert · "
+                        f"risk: not tested there · unchecked: a macOS run, one CI job · [run](https://github.com/{REPO}/pull/6#r2)").strip()
+        self.assertIn("unchecked: a macOS run, one CI job evidence: ", (self.T / "items" / f"{dear}.md").read_text())
 
     def test_07_decide_tells_pull_1_from_pull_12(self):
         line = "- **risk** · The same question? default: a · undo: b · risk: c\n"

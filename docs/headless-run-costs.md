@@ -32,6 +32,7 @@ not trust, is costed with no PR.
 | PR attention scorer | this repo, `bin/pr-attention` | the tool writes the row locally |
 | Backlog labels | this repo, `bin/backlog label` | the tool writes the row locally |
 | Queue ranking | this repo, `bin/priced-queue` | the tool writes the row locally |
+| Workstream naming | this repo, `bin/workstreams` | nothing yet: it prints the cost and writes no row |
 | Local `claude -p` runs | this repo | not this mechanism: transcripts exist and the session hooks price them |
 | PR review, maxims and arete checks | the shared claude-review workflow in mark-brannan/.github, called by every repo | the shared cost action |
 | Searoom issue trial | mark-brannan/searoom | the shared cost action |

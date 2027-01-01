@@ -62,6 +62,8 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
 - Count the week's fixer commits and signed rejections across the vended repos:
   `~/.claude/bin/fixer-audit` (`--write` files it under the state repo's
   `reports/`; `--json` for machines)
+- See whether our prose is getting longer, and what could be cut:
+  `~/.claude/bin/prose-drift` (`--write` files it under `reports/` too)
 - Count a run's human touches per merged PR, the agent's writes that ran as you
   subtracted:
   `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]`
