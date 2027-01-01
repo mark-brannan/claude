@@ -105,7 +105,7 @@ def find_categories(items, m, now, model, keep=True):
         groups += categories.propose(place, those, m, model.ask("haiku", f"categories, {place}"))
     groups = categories.settle(groups, earlier, now)
     for g in groups:
-        print(f"{'added' if g['added'] else 'seen'}: {g['name']} ({g['place']}, {len(g['items'])} items): {g['about']}")
+        print(f"{('added' if keep else 'would add') if g['added'] else 'seen'}: {g['name']} ({g['place']}, {len(g['items'])} items): {g['about']}")
     if not keep:
         return
     new, moved = categories.add(m, labels, [g for g in groups if g["added"]])
@@ -161,6 +161,9 @@ def label(a):
 
 
 def look_for_categories(a):
+    if a.repo:
+        print("backlog: categories reads the whole board; drop --repo", file=sys.stderr)
+        return 1
     got = board(a)
     if not got:
         return 1

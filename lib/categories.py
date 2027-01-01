@@ -14,7 +14,8 @@ finds it again. Every run is a line per group in <topics folder>/found.jsonl:
 and one with no items, place "run", so a run that found nothing still counts.
 
 A group once added is never added again, so removing a name from map.json
-keeps it out. Names are only added here: renaming and merging are by hand.
+keeps it out, by its items or its name (a group the model renames between
+sightings is not caught). Names are only added here: renaming and merging are by hand.
 
 Stdlib only; ask(system, text) is the caller's model call."""
 import collections
@@ -98,11 +99,12 @@ def due(earlier, now):
 
 def settle(groups, earlier, now):
     """Each group with added set: seen before, long enough ago, and not added before."""
-    out = []
+    out, taken = [], {(e["place"], e["name"].lower()) for e in earlier if e.get("added")}
     for g in groups:
         was = [e for e in earlier if same(e, g)]
         old = any(ripe(e, now) for e in was)
-        out.append({"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), **g, "added": old and not any(e.get("added") for e in was)})
+        gone = any(e.get("added") for e in was) or (g["place"], g["name"].lower()) in taken
+        out.append({"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), **g, "added": old and not gone})
     return out
 
 
