@@ -68,7 +68,7 @@ def world():
             {"start": at(T + 900), "minutes": 12.4, "apps": [
                 {"package": "com.whatsapp", "name": "WhatsApp", "minutes": 3.3},
                 {"package": "com.example.secret", "name": "Secret App", "minutes": 6.1}]}]},
-        "status": {},
+        "status": {}, "components": ["history", "life_dashboard"],
     }
 
 
@@ -96,6 +96,8 @@ class FakeHA(http.server.BaseHTTPRequestHandler):
             self.answer("nights", {"changed_states": [], "service_response": {"nights": FakeHA.world["nights"]}})
         elif u.path == "/api/services/life_dashboard/get_workouts":
             self.answer("workouts", {"changed_states": [], "service_response": {"workouts": FakeHA.world["workouts"]}})
+        elif u.path == "/api/components":
+            self.answer("components", FakeHA.world["components"])
         elif u.path == "/api/states/sensor.pixel_screen_time_timeline":
             self.answer("timeline", {"state": at(T), "attributes": FakeHA.world["timeline"]})
         else:
@@ -206,17 +208,32 @@ class Export(unittest.TestCase):
         self.assertEqual(self.spans("sleep-tracker"), [(-29000, -4000, "asleep")])
 
     def test_without_life_dashboard_the_phones_own_sensors_still_land(self):
-        FakeHA.world["status"] = {"nights": 400, "workouts": 400, "timeline": 404}
+        FakeHA.world.update(status={"nights": 400, "workouts": 400, "timeline": 404}, components=["history"])
         p = self.export()
         self.assertEqual((p.returncode, p.stderr), (0, ""))
-        self.assertIn("exercise (Life Dashboard is not set up", p.stdout)
+        self.assertIn("exercise (Life Dashboard is not set up)", p.stdout)
         self.assertEqual(self.spans("sleep-phone"), [(-30000, -3000, "asleep")])
 
     def test_one_source_failing_is_said_and_costs_no_other(self):
         FakeHA.world["status"] = {"nights": 500}
         p = self.export()
-        self.assertEqual((p.returncode, p.stderr), (1, "time-use-export: Home Assistant failed on sleep-tracker 500\n"))
+        self.assertEqual((p.returncode, p.stderr), (1, "time-use-export: Home Assistant failed on sleep-tracker: 500\n"))
         self.assertEqual(self.spans("exercise"), [(20000, 21800, "running")])
+
+    def test_a_request_life_dashboard_refuses_is_not_called_missing(self):
+        FakeHA.world["status"] = {"workouts": 400}
+        p = self.export("--quiet")
+        self.assertEqual((p.returncode, p.stdout, p.stderr),
+                         (1, "", "time-use-export: Home Assistant failed on exercise: 400 no\n"))
+        self.assertEqual(self.spans("sleep-tracker"), [(-29000, -4000, "asleep")])
+
+    def test_a_damaged_line_costs_only_itself(self):
+        self.export()
+        f = self.out / "exercise.jsonl"
+        f.write_bytes(b'{"start":1,"end":2,"label":"old"}\n\xff\xfe broken\n' + f.read_bytes())
+        FakeHA.world["workouts"] = []
+        self.assertEqual(self.export().returncode, 0)
+        self.assertEqual([label for _, _, label in self.spans("exercise")], ["old", "running"])
 
     def test_quiet_runs_wait_a_quarter_of_an_hour(self):
         self.export("--quiet")

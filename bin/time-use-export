@@ -80,7 +80,7 @@ APP_CATEGORIES = [(re.compile(p), c) for p, c in (
 
 
 class Absent(Exception):
-    """Home Assistant is there; this source is not."""
+    """Home Assistant is there; this source is not, or so its 400 or 404 reads."""
 
 
 class Malformed(Exception):
@@ -109,11 +109,7 @@ def ask(base, token, path, body=None):
             raw = r.read()
     except urllib.error.HTTPError as e:
         if e.code in (400, 404):
-            try:
-                detail = e.read(300).decode("utf-8", "replace").strip()
-            except (OSError, ValueError):
-                detail = ""
-            raise Absent(detail) from None
+            raise Absent(f"{e.code} {' '.join(e.read(300).decode('utf-8', 'replace').split())}") from None
         raise
     except (http.client.InvalidURL, ValueError):  # never chained: its text can hold the whole token
         raise Malformed from None
@@ -208,6 +204,81 @@ def app_slots(stored, attributes):
     return stored + new
 
 
+def last_run(path):
+    """(when it last tried, when it last finished); 0 for never, which reads
+    Home Assistant from the start again and loses nothing."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            last = json.load(f)
+        return float(last.get("tried") or 0), float(last.get("covered") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0.0, 0.0
+
+
+def copy(url, token, phone, life, base, start, now, since):
+    """Bring every source's file up to now. Returns (sources with data, those with
+    none, those Home Assistant failed on)."""
+    known, missing, refused = [], [], []
+    asleep, slots = f"sensor.{phone}_sleep_segment", f"sensor.{life}_screen_time_timeline"
+    sensors = {"place": (f"device_tracker.{phone}", place),
+               "motion": (f"sensor.{phone}_detected_activity", MOTION.get),
+               "screen": (f"binary_sensor.{phone}_interactive", {"on": "in use"}.get)}
+
+    def keep(source, rows, none):
+        time_use.write(source, rows, base)
+        known.append(source) if rows else missing.append(f"{source} ({none})")
+
+    def action(name):
+        try:
+            got = ask(url, token, f"/api/services/life_dashboard/{name}?return_response",
+                      {"start": since.isoformat()} if since else {})
+        except Absent as e:
+            # A missing action and a request it refuses are both a 400, often word for word.
+            if "life_dashboard" in ask(url, token, "/api/components"):
+                raise RuntimeError(str(e)) from None
+            raise Absent("Life Dashboard is not set up") from None
+        if not isinstance(got, dict) or not isinstance(got.get("service_response"), dict):
+            raise RuntimeError("an answer with no service_response")
+        return got["service_response"]
+
+    def segment():
+        got = history(url, token, [asleep], start, now, attributes=True)
+        keep("sleep-phone", phone_nights(time_use.read("sleep-phone", base), got.get(asleep, [])), asleep)
+
+    def nights():
+        rows = action("get_sleep_nights").get("nights") or []
+        keep("sleep-tracker", from_action(time_use.read("sleep-tracker", base), rows, since, lambda r: "asleep"), "no night yet")
+
+    def workouts():
+        rows = action("get_workouts").get("workouts") or []
+        keep("exercise", from_action(time_use.read("exercise", base), rows, since,
+                                     lambda r: str(r.get("type") or "workout")), "no workout yet")
+
+    def apps():
+        try:
+            got = ask(url, token, f"/api/states/{slots}")
+        except Absent:
+            raise Absent(f"no {slots}") from None
+        attributes = got.get("attributes") if isinstance(got, dict) else None
+        keep(time_use.APPS, app_slots(time_use.read(time_use.APPS, base), attributes or {}), "no use yet")
+
+    got = history(url, token, [e for e, _ in sensors.values()], start, now)
+    for source, (entity, label) in sensors.items():
+        keep(source, from_history(time_use.read(source, base), got.get(entity, []), start, now, label), entity)
+    for source, step in (("sleep-phone", segment), ("sleep-tracker", nights), ("exercise", workouts), (time_use.APPS, apps)):
+        try:
+            step()
+        except Absent as e:
+            missing.append(f"{source} ({e})")
+        except RuntimeError as e:
+            refused.append(f"{source}: {e}")
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise
+            refused.append(f"{source}: {e.code}")
+    return known, missing, refused
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--days", type=int, default=10, help="how far back the first run reads sensor history")
@@ -231,72 +302,16 @@ def main():
         print(f"time-use-export: {base} is inside a git checkout; set TIME_USE_DIR outside one", file=sys.stderr)
         return 4
     run_file = os.path.join(base, "last-run.json")
-    try:
-        with open(run_file, encoding="utf-8") as f:
-            last = json.load(f)
-        tried, covered = float(last.get("tried") or 0), float(last.get("covered") or 0)
-    except (OSError, ValueError, TypeError, AttributeError):
-        tried = covered = 0.0
+    tried, covered = last_run(run_file)
     now = time.time()
     if a.quiet and 0 <= now - tried < QUIET_EVERY:
         return 0
     atomic.write(run_file, json.dumps({"tried": now, "covered": covered}) + "\n")
-    start = max(covered - 3600, now - a.days * 86400) if covered else now - a.days * 86400
+    first = now - a.days * 86400
+    start = max(covered - 3600, first) if covered else first
     since = datetime.date.fromtimestamp(covered) - datetime.timedelta(days=LOOK_BACK_DAYS) if covered else None
-
-    tracker, motion, screen = f"device_tracker.{phone}", f"sensor.{phone}_detected_activity", f"binary_sensor.{phone}_interactive"
-    asleep = f"sensor.{phone}_sleep_segment"
-    labels = {"place": (tracker, place), "motion": (motion, MOTION.get),
-              "screen": (screen, {"on": "in use"}.get)}
-    known, missing, refused = [], [], []
-
-    def keep(source, entity, rows):
-        time_use.write(source, rows, base)
-        known.append(source) if rows else missing.append(f"{source} ({entity})")
-
-    def action(name):
-        body = {"start": since.isoformat()} if since else {}
-        got = ask(url, token, f"/api/services/life_dashboard/{name}?return_response", body)
-        if not isinstance(got, dict) or not isinstance(got.get("service_response"), dict):
-            raise Absent
-        return got["service_response"]
-
-    def nights():
-        rows = action("get_sleep_nights").get("nights") or []
-        keep("sleep-tracker", "no night yet", from_action(time_use.read("sleep-tracker", base), rows, since, lambda r: "asleep"))
-
-    def workouts():
-        rows = action("get_workouts").get("workouts") or []
-        keep("exercise", "no workout yet", from_action(time_use.read("exercise", base), rows, since,
-                                                       lambda r: str(r.get("type") or "workout")))
-
-    def apps():
-        got = ask(url, token, f"/api/states/sensor.{life}_screen_time_timeline")
-        attributes = got.get("attributes") if isinstance(got, dict) else None
-        keep(time_use.APPS, "no use yet", app_slots(time_use.read(time_use.APPS, base), attributes or {}))
-
-    def segment():
-        got = history(url, token, [asleep], start, now, attributes=True)
-        keep("sleep-phone", asleep, phone_nights(time_use.read("sleep-phone", base), got.get(asleep, [])))
-
     try:
-        try:
-            got = history(url, token, [e for e, _ in labels.values()], start, now)
-        except Absent:  # no history at all: some other device is answering at this address
-            say(f"no Home Assistant at {url}; nothing to export")
-            return 0
-        for source, (entity, label) in labels.items():
-            keep(source, entity, from_history(time_use.read(source, base), got.get(entity, []), start, now, label))
-        for source, step in (("sleep-phone", segment), ("sleep-tracker", nights), ("exercise", workouts), (time_use.APPS, apps)):
-            try:
-                step()
-            except Absent as e:
-                why = asleep if source == 'sleep-phone' else 'Life Dashboard is not set up, or holds more than one phone'
-                missing.append(f"{source} ({why}{'; Home Assistant said: ' + str(e) if str(e) else ''})")
-            except urllib.error.HTTPError as e:
-                if e.code in (401, 403):
-                    raise
-                refused.append(f"{source} {e.code}")
+        known, missing, refused = copy(url, token, phone, life, base, start, now, since)
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 500):
             print(f"time-use-export: Home Assistant at {url} answered {e.code}", file=sys.stderr)
@@ -306,13 +321,14 @@ def main():
     except Malformed:
         print("time-use-export: HA_URL or HOME_ASSISTANT_TOKEN is malformed", file=sys.stderr)
         return 1
-    except (http.client.HTTPException, OSError):  # URLError and a timeout are OSErrors
+    except (Absent, http.client.HTTPException, urllib.error.URLError, TimeoutError, ConnectionError):
+        # Absent here is the first request's: some other device answers at this address.
         say(f"no Home Assistant at {url}; nothing to export")
         return 0
     atomic.write(run_file, json.dumps({"tried": now, "covered": now}) + "\n")
     say(f"copied {', '.join(known) or 'nothing'}" + (f"; no data from {'; '.join(missing)}" if missing else ""))
     if refused:
-        print(f"time-use-export: Home Assistant failed on {', '.join(refused)}", file=sys.stderr)
+        print(f"time-use-export: Home Assistant failed on {'; '.join(refused)}", file=sys.stderr)
         return 1
     return 0
 

@@ -34,11 +34,12 @@ def folder():
 
 
 def read(source, base=None):
-    """The source's rows, oldest first; one without a whole start is skipped."""
+    """The source's rows, oldest first; a damaged line is skipped. Only a missing
+    file is an empty source: the exporter writes back what it read."""
     try:
-        rows = [r for r in jsonl.read(os.path.join(base or folder(), source + ".jsonl"), errors="strict")
+        rows = [r for r in jsonl.read(os.path.join(base or folder(), source + ".jsonl"))
                 if isinstance(r, dict) and isinstance(r.get("start"), int)]
-    except (OSError, ValueError):  # unreadable or undecodable: an empty source, never a crash
+    except FileNotFoundError:
         return []
     return sorted(rows, key=lambda r: r["start"])
 
