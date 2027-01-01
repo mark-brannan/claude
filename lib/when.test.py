@@ -44,6 +44,11 @@ class Parse(unittest.TestCase):
         with self.assertRaises(AttributeError):
             when.parse(None)
 
+    def test_epoch_or_none(self):
+        self.assertEqual(when.epoch_or_none("2023-11-14T22:13:20Z"), 1_700_000_000)
+        for bad in ("yesterday", None, 5):
+            self.assertIsNone(when.epoch_or_none(bad))
+
 
 if __name__ == "__main__":
     unittest.main()

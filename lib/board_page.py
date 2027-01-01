@@ -18,7 +18,6 @@ reach the server through a rebound DNS name.
 Card parsing keeps the semantics of lib/backlog.py so the two pages
 agree; fold the two into one module once both have landed.
 """
-import datetime as dt
 import http.server
 import json
 import os
@@ -36,6 +35,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import agora_page
 import pr_attention
+from when import stamp as _iso
 
 PORT = int(os.environ.get("BOARD_PAGE_PORT") or 8741)
 HEALTH = "/__board_page__"
@@ -126,10 +126,6 @@ def _mtime(p):
         return p.stat().st_mtime
     except OSError:
         return 0
-
-
-def _iso(t):
-    return dt.datetime.fromtimestamp(t, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def curia(root):

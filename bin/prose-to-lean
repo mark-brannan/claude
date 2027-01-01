@@ -70,8 +70,6 @@
 # PROSE_TO_LEAN_BWRAP the bwrap binary (tests).
 # Deps: claude, lake, bwrap, uv (for Refuto), git and gh for --branch and --pr.
 import argparse
-import importlib.machinery
-import importlib.util
 import json
 import os
 import re
@@ -85,13 +83,13 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
-_spec = importlib.util.spec_from_loader("back_translate", importlib.machinery.SourceFileLoader("back_translate", str(HERE / "back-translate")))
-bt = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(bt)
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import libpath  # noqa: E402
+
+bt = libpath.load(HERE / "back-translate")
 config = bt.config
-_spec = importlib.util.spec_from_loader("outside_proof", importlib.machinery.SourceFileLoader("outside_proof", str(HERE / "outside-proof")))
-op = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(op)
+op = libpath.load(HERE / "outside-proof")
 
 NAME = "prose-to-lean"
 LIMITS = "limits.prose_to_lean"

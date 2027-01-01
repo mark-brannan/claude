@@ -12,6 +12,7 @@ errors="surrogateescape" (for paths). Text mode also turns \\r\\n and a lone
 \\r into \\n; exact() keeps every byte, for a caller that writes git's output
 back out verbatim.
 """
+import re
 import subprocess
 
 TIMEOUT = 124  # returncode when git ran past its timeout, as timeout(1) reports
@@ -57,6 +58,14 @@ def ok(*args, **kw):
 def out(*args, **kw):
     """git's stdout, stripped; whatever it printed, even on failure."""
     return run(*args, **kw).stdout.strip()
+
+
+def slug(url, github=False):
+    """owner/repo from a remote's URL, case kept, or "" when it names none;
+    with github, only a github.com URL counts."""
+    host = r"github\.com" if github else ""
+    m = re.search(host + r"[:/]([^/:]+/[^/]+?)(?:\.git)?/?$", url.strip())
+    return m[1] if m else ""
 
 
 def exact(*args, **kw):

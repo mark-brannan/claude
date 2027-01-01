@@ -81,6 +81,11 @@ dialog.
   -C <repo> <branch>...`, never `git -C <repo> push origin --delete` (a dialog each).
 - Open the PR alone in its Bash call: `gh pr create --repo <owner/repo>
   --head <branch> --title <title> --body-file <file>`.
+- Resolve a review thread only with `~/.claude/bin/gh-resolve-thread <id>
+  --reply '<signed body naming a commit or link>'`, or the bare `<id>` once your
+  signed reply is its last comment; never a raw `gh api graphql` mutation. It
+  reads the checkout it runs in, so chain the one `cd` allowed here:
+  `cd <worktree> && ~/.claude/bin/gh-resolve-thread ...`.
 ```
 
 **The driver dispatches; it does not do the work.** It holds the plan and one
@@ -267,9 +272,14 @@ paraphrase it into a second version that can drift from this one.
 
 1. **Threads first.** Run `~/.claude/bin/pr-blockers --leave-easy <PR>`; its
    lines are the work list, in its order. Address every unresolved review
-   thread, reply on it, resolve it; a `fixer's:` line is the CI fixer's, left to
-   it under the PR-ownership rules in `rules/code.md`. Before the checks,
-   always: a session watching CI with an unanswered comment on the PR is
+   thread, then reply on it and resolve it in one call, run from the PR's own
+   worktree:
+   `~/.claude/bin/gh-resolve-thread <id> --reply '<signed body naming a commit or link>'`,
+   or the bare `<id>` once your signed reply is its last comment, never a raw
+   `gh api graphql`; a thread that must stay open (a Decide or a reversal,
+   `rules/code.md`) takes `--reply-only`. A `fixer's:` line is the CI fixer's,
+   left to it under the PR-ownership rules in `rules/code.md`. Before the
+   checks, always: a session watching CI with an unanswered comment on the PR is
    spending the only resource that matters on the lowest-priority thing there
    is. Each round first reads the maxims-check and arete-check summaries that
    github-actions[bot] posts on the PR, and the full reports they link in the

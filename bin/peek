@@ -26,8 +26,6 @@
 # old pickup file is read by lib/state.py's reader, a decision's
 # readiness by lib/state.py's ruling_readiness, a scoping lock by scoping-lock.
 import argparse
-import importlib.machinery
-import importlib.util
 import os
 import re
 import shlex
@@ -45,6 +43,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 try:
     import handoff  # noqa: E402
+    import libpath  # noqa: E402
     import state  # noqa: E402
     import when  # noqa: E402
 except ImportError:
@@ -55,12 +54,7 @@ def _tool(name):
     path = HERE / name
     if not path.is_file():
         path = Path(os.path.expanduser(f"~/.claude/bin/{name}"))
-    mod_name = name.replace("-", "_")
-    loader = importlib.machinery.SourceFileLoader(mod_name, str(path))
-    spec = importlib.util.spec_from_loader(mod_name, loader)
-    mod = importlib.util.module_from_spec(spec)
-    loader.exec_module(mod)
-    return mod
+    return libpath.load(path)
 
 
 WI = _tool("work-item")

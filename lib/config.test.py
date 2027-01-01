@@ -54,6 +54,16 @@ class Config(unittest.TestCase):
         self.assertGreater(config.get("plan.week_usd"), 0)
         self.assertGreater(config.get("plan.fable_week_usd"), 0)
 
+    def test_number_is_a_float_or_the_default(self):
+        pl = self.places({"a": {"n": 2, "yes": True, "word": "3"}})
+        self.assertEqual(config.number("a.n", places=pl), 2.0)
+        self.assertIsInstance(config.number("a.n", places=pl), float)
+        for key in ("a.yes", "a.word", "a.absent"):
+            with self.subTest(key):
+                self.assertEqual(config.number(key, 7.0, places=pl), 7.0)
+        config._cache.clear()
+        self.assertIsNone(config.number("a.n", places=(str(Path(self.tmp.name) / "absent.json"),)))
+
     def test_settings_json_names_the_configured_state_repo(self):
         # settings.json is static JSON and cannot read config.json; this keeps its copies in step.
         s = json.loads((ROOT / "settings.json").read_text())

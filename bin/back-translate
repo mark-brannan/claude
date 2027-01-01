@@ -81,7 +81,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
 import uuid
 from pathlib import Path
 
@@ -89,10 +88,9 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import config  # noqa: E402
+import headless  # noqa: E402
 import jsonl  # noqa: E402
 import lean_source  # noqa: E402
-import refusals  # noqa: E402
-import state  # noqa: E402
 import when  # noqa: E402
 from lean_source import above, parts, uncommented  # noqa: E402
 
@@ -105,9 +103,6 @@ UNDER = {"wrong_definition": "V1", "junk_value": "V3", "too_weak_for_use": "V4",
 COUNT = re.compile(r"^\W*FLAGS\W+(\d+)\W*$")
 ANSWER = re.compile(r"^\W*(REAL IF|NOT IF|TEXT|VERDICT)\b\W*?:[\s*]*(.*)$")
 VERDICTS = ("holds", "two readings", "dropped")
-# The two REFUSAL ones turn off what Claude Code does by itself after a refusal:
-# another model, another try. No prompt cache: one call, nothing to reread.
-ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
 
 
 class Unread(Exception):
@@ -262,78 +257,13 @@ def uses(got):
 
 
 # ------------------------------------------------------------------- the readers
-def refusal(e):
-    """What is logged of a refusal, from one event of the stream; None for any other event."""
-    m = e.get("message") if isinstance(e.get("message"), dict) else {}
-    delta = (e.get("event") or {}).get("delta") or {} if isinstance(e.get("event"), dict) else {}
-    said = m if m.get("stop_reason") == "refusal" else delta if delta.get("stop_reason") == "refusal" else \
-        e if e.get("stop_reason") == "refusal" or str(e.get("subtype") or "").startswith("model_refusal") else None
-    if said is None:
-        return None
-    details = said.get("stop_details") or {}
-    return {"form": "fallback" if e.get("subtype") == "model_refusal_fallback" else "stopped",
-            "category": str(details.get("category") or e.get("api_refusal_category") or e.get("apiRefusalCategory") or "unknown"),
-            "model": str(m.get("model") or e.get("original_model") or e.get("originalModel") or "")}
-
-
 def ask(system, text, a, target, name=NAME, limits="limits.back_translate"):
     """(the reply, its cost) from a fresh session with no tools. Refused at the
     first sign of a refusal, with the session stopped; Unread for anything else.
     name and limits let another tool (bin/prose-to-lean) log and cap its own calls."""
-    lim, session = config.get(limits), str(uuid.uuid4())
-    cmd = [os.environ.get("BACK_TRANSLATE_CLAUDE", "claude"), "-p", "--session-id", session, "--setting-sources", "",
-           "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1", "--model", a.model, "--effort", a.effort,
-           "--max-budget-usd", str(lim["usd_per_call"]), "--output-format", "stream-json",
-           "--include-partial-messages", "--verbose", "--system-prompt", system]
-    end, seen, request, tail = {}, None, "", ""
-    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryFile("w+", encoding="utf-8") as told, \
-            tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
-        told.write(text)
-        told.seek(0)
-        try:
-            p = subprocess.Popen(cmd, stdin=told, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
-                                 cwd=d, env={**os.environ, **ENV})
-        except OSError as e:
-            raise Unread(f"claude did not start: {e}") from e
-        clock = threading.Timer(lim["seconds_per_call"], p.kill)
-        clock.start()
-        try:
-            for e in jsonl.rows(p.stdout):
-                if not isinstance(e, dict):
-                    continue
-                request = str(e.get("request_id") or e.get("requestId") or request)
-                if e.get("type") == "result":
-                    end = e
-                # The id can come an event after the refusal; a second request never gets to start.
-                again = seen and (e.get("event") or {}).get("type") == "message_start"
-                seen = seen or refusal(e)
-                if seen and (request or again or end):
-                    p.kill()
-                    break
-        finally:
-            timed_out = not clock.is_alive()
-            clock.cancel()
-            p.stdout.close()
-            p.wait()
-        err.seek(0)
-        tail = " ".join(err.read().split())[-200:]
-    row = {"ts": when.stamp(), "what": name, "model": ",".join(end.get("modelUsage") or [a.model]),
-           "total_cost_usd": end.get("total_cost_usd"), "usage": end.get("usage"), "duration_ms": end.get("duration_ms"),
-           "outcome": "refusal" if seen else end.get("subtype") or ("timeout" if timed_out else f"exit {p.returncode}"), "target": target}
-    if seen:
-        seen = {**seen, "request_id": request or "unknown", "model": seen["model"] or a.model}
-        row.update(request_id=seen["request_id"], category=seen["category"])
-    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{name}.jsonl", row)
-    if seen:
-        # These sessions run no hooks and leave no transcript, so hooks/refusal-log.py never sees them.
-        refusals.record(state.state_dir(), session, [{
-            "ts": row["ts"], **seen, "fallback_model": "", "branch": "", "cwd": a.root, "cut_off": "reply",
-            "cost_usd": row["total_cost_usd"], "agent_id": "", "mode": "headless", "title": f"{name} {target}", "item": ""}])
-        raise Refused(seen)
-    reply = str(end.get("result") or "").strip()
-    if end.get("is_error") or not reply:
-        raise Unread(f"no answer from the model: {reply or tail or row['outcome']}"[:300])
-    return reply, end.get("total_cost_usd") or 0.0
+    return headless.stream(system, text, target, claude=os.environ.get("BACK_TRANSLATE_CLAUDE", "claude"), model=a.model,
+                           effort=a.effort, lim=config.get(limits), what=name, refused=Refused, failed=Unread,
+                           errors=None, root=a.root)
 
 
 def sorted_out(reply):

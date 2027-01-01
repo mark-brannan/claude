@@ -23,7 +23,7 @@
 
 ## Where this stands
 
-<!-- Derived; rewritten at every close; at most 250 words, since a sitting
+<!-- Derived; rewritten by the closing draft after every close; at most 250 words, since a sitting
      reads this, Working memory and Open questions at open and nothing
      else (1,500 words together). The position, the last words by
      reference, what is unsettled by pointer, the one big thing the next
@@ -36,7 +36,7 @@ as posed.
 - **The user's last words:** (none yet; then a reference, `<id>/roll.md#<stamp>`)
 - **Unsettled:** the question as posed above (then pointers: an open question's number, a Design section's number)
 - **The one big thing:** the question as posed above (then what the next sitting's proposal is for)
-- **Size:** (none yet; then the line the status facet writes: the counts, words at open per section and together against 1,500, context at first question as a bare figure)
+- **Size:** (none yet; then the line `curia-sitting` writes: the counts, words at open per section and together against 1,500, context at first question as a bare figure)
 
 ## The problem
 

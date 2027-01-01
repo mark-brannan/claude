@@ -37,6 +37,11 @@ class LocaliseSettings(unittest.TestCase):
                            env=env, capture_output=True, text=True)
         return r, json.loads(self.settings.read_text())
 
+    def test_the_hidden_gh_login_is_only_for_machines_with_the_agent_app(self):
+        env = self.run_it()[1]["env"]
+        self.assertEqual([k for k in env if k.startswith(("GH_", "GIT_"))], [])
+        self.assertIn("PROSE_BUDGET", env)
+
     def options(self, s):
         return s["pluginConfigs"]["languette@languette"]["options"]
 

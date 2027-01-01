@@ -134,8 +134,8 @@
       "seconds_full": 900
     },
     "priced_queue": {
-      "source": "bin/priced-queue's caps on its one call a ranking; all pencil. entry_chars is how much of an entry the ranking reads before it is cut, and the cut is said",
-      "usd_per_call": 1,
+      "source": "bin/priced-queue's caps on its one call a ranking; all pencil. The call is one turn, so an answer over usd_per_call is billed and lost: keep it well over what a ranking costs. entry_chars is how much of an entry the ranking reads before it is cut, and the cut is said",
+      "usd_per_call": 3,
       "seconds_per_call": 600,
       "entry_chars": 8000
     },
@@ -179,7 +179,7 @@
       "poll_seconds": 1
     },
     "paced_run": {
-      "source": "bin/paced-run's hard caps on a queue's scheduled run, over the pace its share sets: dollars a run, a day and a session, the day counted from the end of the previous scheduled run and never more than 24 hours back; every_hours is how often the job runs, so a run whose next falls after the reset drains; minutes_per_run is when it stops starting entries; seconds a session, and for the repo's checks",
+      "source": "bin/paced-run's hard caps on a queue's scheduled run, over the pace its share sets: dollars a run, a day and a session, the day counted from the end of the previous scheduled run and never more than 24 hours back; the first run of a period gets the day's part of the share even over usd_per_day; every_hours is how often the job runs, so a run whose next falls after the reset drains; minutes_per_run is when it stops starting entries; seconds a session, and for the repo's checks",
       "usd_per_run": 50,
       "usd_per_day": 50,
       "usd_per_entry": 10,

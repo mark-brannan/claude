@@ -724,8 +724,8 @@ missing, or `~/.claude/hooks/curia-roll.py` is absent (`dotsync`).
 
 3. Open the first PR in `NAME`, with the files
    [crankenstein#2](https://github.com/mark-brannan/crankenstein/pull/2) added,
-   plus `LICENSE`, `AGENTS.md` and `CLAUDE.md`. A private repo takes no
-   `.github/workflows/`, and skips step 4.
+   plus `LICENSE`, `SECURITY.md`, `AGENTS.md` and `CLAUDE.md`. A private repo
+   takes no `.github/workflows/`, and skips step 4.
 
 4. **You:** set the Actions secrets:
 
@@ -752,6 +752,9 @@ missing, or `~/.claude/hooks/curia-roll.py` is absent (`dotsync`).
    ruleset requires its results).
 
 Done when `repo-setup-check NAME` shows no gaps.
+
+Coverage becomes a gap once `NAME` has tests. To go without it, keep the job
+that calls `coverage.yml` and give it `if: false`.
 
 ## Set the auth token for the PR review workflows
 
@@ -834,6 +837,10 @@ type in are untouched.
 session inherited is replaced by the App's. Mergify refuses the App's commands
 (it lacks write access), so `pr-label-audit` posts `@mergifyio` comments with
 `AGENT_BOT_OFF=$$`.
+
+A `gh` that isn't the router fails in a session, saying to run `gh auth login`;
+don't: the session hides your login, and the router and the `git` credential
+helper in `settings.json` give it back for the calls that are yours.
 
 Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
 `~/.claude/bin` first on the PATH the Claude app starts sessions with (dotfiles'
