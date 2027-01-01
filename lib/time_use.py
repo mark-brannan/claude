@@ -38,7 +38,7 @@ def read(source, base=None):
     try:
         rows = [r for r in jsonl.read(os.path.join(base or folder(), source + ".jsonl"), errors="strict")
                 if isinstance(r, dict) and isinstance(r.get("start"), int)]
-    except OSError:
+    except (OSError, ValueError):  # unreadable or undecodable: an empty source, never a crash
         return []
     return sorted(rows, key=lambda r: r["start"])
 

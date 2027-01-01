@@ -38,7 +38,8 @@
 #   --quiet   as the Stop hook runs it: prints nothing, and does nothing within 15
 #             minutes of the last try.
 # Exit 0 on success, when it is not turned on, and when Home Assistant is not
-# there; 1 on 401, 403 or 500 and on a malformed address or token; 4 when the
+# there; 1 on 401, 403 or 500, on any other error from a source once Home
+# Assistant has answered, and on a malformed address or token; 4 when the
 # folder is inside a git checkout.
 # Python 3 stdlib only.
 import argparse, datetime, http.client, importlib.machinery, importlib.util, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
@@ -108,7 +109,11 @@ def ask(base, token, path, body=None):
             raw = r.read()
     except urllib.error.HTTPError as e:
         if e.code in (400, 404):
-            raise Absent from None
+            try:
+                detail = e.read(300).decode("utf-8", "replace").strip()
+            except (OSError, ValueError):
+                detail = ""
+            raise Absent(detail) from None
         raise
     except (http.client.InvalidURL, ValueError):  # never chained: its text can hold the whole token
         raise Malformed from None
@@ -285,8 +290,9 @@ def main():
         for source, step in (("sleep-phone", segment), ("sleep-tracker", nights), ("exercise", workouts), (time_use.APPS, apps)):
             try:
                 step()
-            except Absent:
-                missing.append(f"{source} ({asleep if source == 'sleep-phone' else 'Life Dashboard is not set up, or holds more than one phone'})")
+            except Absent as e:
+                why = asleep if source == 'sleep-phone' else 'Life Dashboard is not set up, or holds more than one phone'
+                missing.append(f"{source} ({why}{'; Home Assistant said: ' + str(e) if str(e) else ''})")
             except urllib.error.HTTPError as e:
                 if e.code in (401, 403):
                     raise

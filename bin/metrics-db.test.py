@@ -380,7 +380,7 @@ class TimeUseTest(FixtureTest):
         write_jsonl(self.fx.home / ".local/state/time-use" / f"{source}.jsonl", rows)
 
     def load(self):
-        return self.build("--no-typing", extra_env={"TZ": "UTC"}).stdout
+        return self.build("--no-typing", extra_env={"TZ": "UTC", "TIME_USE_DIR": str(self.fx.home / ".local/state/time-use")}).stdout
 
     def test_a_short_stop_does_not_split_a_drive(self):
         n = self.NIGHT
