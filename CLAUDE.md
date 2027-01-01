@@ -469,16 +469,10 @@ handle the mechanics unprompted.
   in a repo, name the default and its undo. Take the default when there is one,
   when its undo is a revert in a repo you control before anyone else has seen or
   built on the choice, and when the choice is no convention.
-- **Ask before it reaches people, not at the PR.** Before you build, run, send or
-  publish something other people could see or hear, a test included, find out who
-  they are; a name or "private" is not a check. Ask me first if it is new to
-  them, takes away something they have, changes the look, the tone or my wording
-  in substance, or is surprising or risky. Ask it alone, in one short message:
-  who, and exactly what they would see or hear. "Done is not complete" waits for
-  the answer, and each pencil call takes this test on its own. New UX is designed
-  with me before it is built. Don't ask where I asked for that specific thing, in
-  a session, issue, spec or PR comment; nor for a fix or factual update to a
-  public page that does none of the above.
+- **The six tests come before a live run, not only before a merge.** Before you
+  run anything live, ask whether it is Serious, Hidden, Surprising, Drifted,
+  Unknown or about People, as "PR ownership" defines them. If any is true, ask
+  me before the run: alone, in one short message. Otherwise run it.
 - **A choice I have made is not yours to undo** — in an issue, a design doc, a
   decisions line, a thread, a separate chat session. Undoing it is a reversal,
   never a default, however cheap the revert. You may propose one, rarely: an
