@@ -72,11 +72,21 @@ State repo: `{sr}` (board, checkpoints and metrics live here; the Stop
 hook commits and pushes to it automatically -- no need to be asked).
 """
 
+HOSTS_REF = "reference/fleet-hosts.md"  # under state/global; hosts stay out of this repo
+
 LOAD_TAIL = """
 `scoping` is cheap (asked before work exists),
 `gate` is expensive (open-ended, mid-flight, needs the user to reload
 context). Prefer front-loading questions; board the rest.
 """
+
+
+def hosts_line(sd):
+    """Where to look up a home host's login, when the state repo has the file."""
+    path = os.path.join(sd, HOSTS_REF)
+    if not os.path.isfile(path):
+        return ""
+    return f"Before any ssh, read `{path}` (which login each host takes).\n"
 
 
 def num(n):
@@ -517,7 +527,7 @@ def main():
     else:
         sd = os.path.join(sr, "state", "global")
         pull(sr)
-        text = lead + PREAMBLE.format(sr=sr) + "\n" + stall_line(home) + board_view(home)
+        text = lead + PREAMBLE.format(sr=sr) + hosts_line(sd) + "\n" + stall_line(home) + board_view(home)
         text += held_back(sr, sd) + checkpoints(sd) + decision_load(sd) + crossings(sd)
     hookio.emit(hookio.context("SessionStart", text), ascii=False)
 
