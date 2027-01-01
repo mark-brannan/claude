@@ -114,6 +114,15 @@ repos, it is not a repo.
 There is no `### <project>` group: pass `--repo <owner/name>` when the card's
 link names one.
 
+**A card about setting up one machine joins that machine's collector:** the one
+card per machine, its title ending `(collector)`, that the user opens while
+standing at it. Find it with `work-item list | grep '(collector)'`: its title
+names the machine. Append the new card's id to the collector's brief, by
+"Rewriting a card's brief" in [lifecycle.md](lifecycle.md), and log
+`collector=<its id>` on the new card. A collector a live session holds keeps its
+brief: log `collector=<its id>` on the new card only. A machine with no
+collector gets none from you: the card stands alone.
+
 ## The line
 
 Every card: a title, and a brief that is one line — a link, the action in the
@@ -121,14 +130,19 @@ imperative, distinctive enough for a later session to find. **The link is never
 optional** — a card nobody but its author can resolve is not a card; neither is
 an action that cannot be stated without private paths, hosts or ports. Its id is
 made with `card-id new` (epoch seconds, this session's eight hex, then four
-random hex, no separator); never type, edit or reuse one, and the brief carries
-none. Nor does it carry the title: `work-item list` draws the card line as
-`**title**: brief`, the facts, then `id:`, so a new card reads like a migrated
-one, whose brief holds the whole line. Name a card by it in a hand-off — "card
-179083684267be36257a62" is enough for the next session. Add
+random hex, no separator); never type, edit or reuse one, and a card's brief
+never carries its own. Nor does it carry the title: `work-item list` draws the
+card line as `**title**: brief`, the facts, then `id:`, so a new card reads like
+a migrated one, whose brief holds the whole line. Name a card by it in a
+hand-off — "card 179083684267be36257a62" is enough for the next session. Add
 `blocked: <dependency>` to the brief only when it is actually blocked. There is
 no list to place a card in and `work-item list` reads oldest first, so state
 urgency in the brief's own words; nothing ranks it.
+
+A brief for work that shows a number quotes the user's words on why they want
+it, or says they gave none, and names the page and chart it goes on, and its
+card is marked `done` only with an `evidence=` link to a picture of that chart
+holding real data.
 
 Three calls, and the item exists and is pickable. The caller makes the id
 (`card-id new`, the store never picks one); `create` writes the item `open`, and
