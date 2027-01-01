@@ -65,6 +65,8 @@ class Scene(unittest.TestCase):
 
     def new(self, brief=PRIVATE, owner="human-ruling"):
         self.n += 1
+        if owner == "human-ruling":
+            brief += "\nuntil: 2027-02-01 risk: none evidence: https://example.com/n"  # work-item refuses one without
         i = f"17900000{self.n:02d}aaaaaaaa0000"
         self.item("create", "--id", i, "--owner", owner, "--repo", "o/shed", "--brief", brief, f"Card {self.n}")
         return i
