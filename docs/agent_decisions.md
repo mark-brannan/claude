@@ -1958,3 +1958,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20261231t231112z
 - paced-run: the usage-limit mark is api_error usage_limit_reached alone paced-run: priced-queue changed too, so a ranking at the limit stops the run paced-run: a zero-cost limited session is not recorded on its entry paced-run: a cut-off read-back is charged one call's cap paced-run: a read-first folder copy is capped at 5 MB (no PR, branch main)
+
+### 20270101t011201z
+- claude CI: coverage runs inside the four test jobs, not in extra ones claude CI: a suite that fails under coverage runs again without it, and that result counts claude CI: the per-suite limit is 180 s, up from 90 s Undo: revert the PR ([#870](https://github.com/mark-brannan/claude/pull/870))
