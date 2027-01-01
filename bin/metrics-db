@@ -179,6 +179,9 @@ create table if not exists gh_items(repo text, number int, kind text, created_at
 create table if not exists gh_touched(repo text primary key, at text);
 create table if not exists fixer_threads(url text primary key, repo text, pr int, at text, kind text, said text,
   resolved int, outcome text, cause text);
+create table if not exists nits(id int primary key, repo text, url text, tag text, at text, kase text, deferred_at text, why text,
+  ended text, ended_at text, swept text, swept_at text);
+create table if not exists nit_counts(ts text, repo text, kase text, n int);
 create table if not exists fixer_read(repo text primary key, through text);
 create table if not exists unpriced_workflows(repo text, path text, url text, primary key(repo, path));
 create table if not exists session_pr(session_id text, repo text, number int, primary key(session_id, repo, number));
@@ -778,6 +781,24 @@ def load_quota(cx):
     cx.executemany("insert into gh_quota_use values (:at,:who,:resource,:caller,:calls,:points)", use)
     return len(meter)
 
+def load_nits(cx, sd):
+    """What bin/nit-sweep leaves: each review nit's dates and end (this machine's state folder), and how many
+    waited at each run (the state repo). Reloaded whole; a machine that does not run it has no nits."""
+    home = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    try:
+        rows = list(jsonl.read(os.path.join(home, "nit-sweep", "nits.jsonl")))
+    except OSError:
+        rows = []
+    cx.execute("delete from nits")
+    cx.execute("delete from nit_counts")
+    cx.executemany("insert or replace into nits values (:id,:repo,:url,:tag,:at,:case,:deferred_at,:why,:ended,:ended_at,:swept,:swept_at)", rows)
+    for p in sorted(glob.glob(os.path.join(sd, "metrics", "nit-sweep", "counts", "*", "*.jsonl"))):
+        for r in jsonl.read(p):
+            # A run with none waiting still says so.
+            cx.executemany("insert into nit_counts values (?,?,?,?)",
+                           [(r["ts"], repo, k, n) for repo, c in r["waiting"].items() for k, n in c.items()] or [(r["ts"], "", "", 0)])
+    return len(rows)
+
 GQL = """query($owner:String!,$name:String!,$ia:String,$pa:String,$doI:Boolean!,$doP:Boolean!){
   repository(owner:$owner,name:$name){
     touched: pullRequests(first:1,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{updatedAt}}
@@ -1108,6 +1129,8 @@ def main():
     n = load_quota(cx)
     cx.commit()
     report["gh_quota"] = f"{n} readings"
+    report["nits"] = f"{load_nits(cx, sd)} review threads"
+    cx.commit()
     import repo_size
     home = os.path.expanduser("~")
     read, listed = repo_size.load(cx, home, clone_roots(home))
