@@ -202,6 +202,7 @@ class Board:
     github: list = field(default_factory=list)
     topics: dict = field(default_factory=dict)
     families: dict = field(default_factory=dict)
+    titles: dict = field(default_factory=dict)  # every open item's title by id, before any repo filter
 
 
 def grade(cards, known):
@@ -338,12 +339,14 @@ def load(repo=None):
     grade(cards, known)
     _read_items(cards)
     gh = _open_github(known)
+    titles = {x["id"]: x["title"] for x in (*cards, *gh)}
     if repo:
         want = repo.rsplit("/", 1)[-1].lower()
         cards = [c for c in cards if _group(c).lower() == want]
         gh = [g for g in gh if g["id"].partition("#")[0].rsplit("/", 1)[-1].lower() == want]
     cards, gh = _fold(cards, gh)  # after the filter: a page folds only into cards it shows
-    return Board(cards, err, session_rate(), gh, topic_store.load(), topic_store.family(topic_store.load_map()))
+    m = topic_store.load_map()
+    return Board(cards, err, session_rate(), gh, topic_store.on_map(topic_store.load(), m), topic_store.family(m), titles)
 
 
 def _group(c):
@@ -425,17 +428,20 @@ UNLABELLED = "Not labelled yet"
 _SHOWN = ("recommend", "default", "until", "why_you", "why_this", "risk", "undo", "gates")
 
 
-def _topic(b, item, updated=None):
+def _topic(b, item, updated=None, titles=None):
     """The page's fields for what an item is about. Every one has words, so a
     group of the unlabelled can be named and clicked. left is why it is not work
     of its own, dropped once the item has changed since it was read, and never
-    shown where updated is not known: a GitHub item's is not kept."""
+    shown where updated is not known: a GitHub item's is not kept. A duplicate's
+    also goes when its twin is no longer in titles, the open items by id."""
     t = b.topics.get(item) or {}
+    twin = t.get("twin") or ""
+    keep = updated is not None and updated <= t.get("at", "") and (not twin or twin in (titles or {}))
     area = t.get("area") or "No area given"
     return {"proj": t.get("project") or UNLABELLED, "area": area, "fn": t.get("function") or "No function given",
             "fam": b.families.get(area, ""), "job": topic_store.KINDS.get(t.get("kind"), UNLABELLED),
             "waits": topic_store.WAITS.get(t.get("waits"), UNLABELLED), "subj": t.get("subject") or "",
-            "left": t.get("leftover") or "" if updated is not None and updated <= t.get("at", "") else ""}
+            "left": t.get("leftover") or "" if keep else "", "twin": titles[twin] if keep and twin else ""}
 
 
 def page_items(b, now):
@@ -443,6 +449,7 @@ def page_items(b, now):
     next: decide or hands (the user, now), waiting (the user, later), or the
     survey's grade of the agent's work."""
     today, rate, out = now.strftime("%Y-%m-%d"), b.rate or (0, 0), []
+    titles = b.titles or {x["id"]: x["title"] for x in (*b.cards, *b.github)}
     for c in b.cards:
         human = c["owner"] != "agent"
         lane = (LANES[c["grade"]] if not human else "waiting" if c["waiting"] or c["status"] == "blocked"
@@ -453,7 +460,7 @@ def page_items(b, now):
                     "min": _minutes(c["est"]) if human else None, "due": c["due"],
                     "late": bool(c["due"]) and c["due"] <= today and lane in ("decide", "hands"),
                     "parent": c["parent_title"], "links": c["links"], "model": " ".join(x for x in (c["model"], c["effort"]) if x),
-                    "touched": c["touched"], "pickup": c["pickup"], **_topic(b, c["id"], c["updated"]), **{k: c[k] for k in _SHOWN}})
+                    "touched": c["touched"], "pickup": c["pickup"], **_topic(b, c["id"], c["updated"], titles), **{k: c[k] for k in _SHOWN}})
     for g in b.github:
         lane, ses, pr = LANES[g["grade"]], g["sessions"] or 0, g["kind"] == "pr"
         lo, hi = (ses * rate[0], ses * rate[1]) if lane in PRICED else (0, 0)

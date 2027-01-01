@@ -655,11 +655,16 @@ of the Claude layer, by kind of work, or by what the next step waits on, as rows
 that open or as a map. The labels are a model's, kept in the state repo's
 `state/global/backlog/topics/`; `map.json` there is the list it picks from, and
 the place to rename or add an area. An item opened since the last run shows as
-"Not labelled yet" until the next one:
+"Not labelled yet" until the next one. A run also marks a new card that repeats
+an open item, and about once a week adds a category to `map.json` when items
+that fit none have formed the same group twice. Take a name a run added out of
+`map.json` and it stays out; the next run labels its items again. Nothing is renamed,
+merged or closed:
 
 ```bash
 backlog label --dry-run    # how many items, how many calls
 backlog label              # about $0.04 a call of 45 items
+backlog categories --dry-run    # the groups it sees now; about $0.01
 ```
 
 Exit 1, and a note on the page, when the board could not be read.

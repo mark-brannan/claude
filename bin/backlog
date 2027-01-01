@@ -1,28 +1,37 @@
 #!/usr/bin/env python3
 # backlog -- what is queued, and what it would cost, from the last survey's grades (lib/backlog.py, lib/grades.py).
-# The grades are the ones a grind survey saved, set against the board as it is now. Only `label` calls a model.
+# The grades are the ones a grind survey saved, set against the board as it is now. Only `label` and `categories` call a model.
 #
 # Usage: backlog [--repo OWNER/NAME]               the counts and the cost, as text
 #        backlog page [--repo OWNER/NAME] [--fragment] [--refresh SECONDS]
 #                                                  the whole board as one HTML page
 #        backlog save DIR [--at 2026-12-24T18:43Z] keep the grades in DIR's *.jsonl (skills/grind §4)
-#        backlog label [--dry-run] [--model M]     say what each item not labelled yet is about (lib/topics.py)
+#        backlog label [--dry-run] [--model M]     say what each item not labelled yet is about (lib/topics.py),
+#                                                  mark the new cards that repeat an open item (lib/duplicates.py), and
+#                                                  run `categories` when none has run for wait_days
+#        backlog categories [--dry-run]            look for categories the label list lacks; one seen in two runs is
+#                                                  added to it (lib/categories.py)
 #   --repo      only cards homed in that repo
 #   --fragment  the block alone, for a page that embeds it
 #   --refresh   the page reloads itself every SECONDS
 #   --at        when the survey read the board; by default the time of DIR's oldest file
-#   --dry-run   how many items have no label, and how many calls they would take; calls nothing
+#   --dry-run   label: how many items have no label, and how many calls they would take; calls nothing.
+#               categories: asks, prints, keeps nothing
 # Exit 0; 1 when the board or the label list could not be read (the page still prints, saying so), a grade is
-# malformed (nothing is saved), or a label call was refused or cut off; 3 when every call answered but an
+# malformed (nothing is saved), or a model call was refused or cut off; 3 when every call answered but an
 # item got no usable label, which the next run asks about again.
 # Caps: config.json limits.backlog_label. Cost: a row a call in the state folder's metrics/headless-runs.
-import argparse, datetime as dt, os, re, sys
+import argparse, datetime as dt, json, os, re, sys
 
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import atomic  # noqa: E402
 import backlog  # noqa: E402
+import categories  # noqa: E402
+import duplicates  # noqa: E402
 import grades  # noqa: E402
+import jsonl  # noqa: E402
 import topics  # noqa: E402
 import when  # noqa: E402
 
@@ -47,37 +56,131 @@ def told(i, chars):
     return f"### {i['id']}\nrepo: {i['repo']}\ntitle: {i['title'][:200]}\ntext: {text or '-'}\n"
 
 
-def label(a):
-    import config
-    b, m = backlog.load(a.repo), topics.load_map()
+class Model:
+    """ask(model, target)(system, text) is the reply; spent adds up what they cost."""
+
+    def __init__(self):
+        import config
+        self.lim, self.spent = config.get("limits.backlog_label"), 0.0
+
+    def ask(self, model, target):
+        import headless
+
+        def call(system, text):
+            reply, usd = headless.stream(system, text, target, claude=os.environ.get("BACKLOG_CLAUDE", "claude"), model=model,
+                                         effort="low", lim=self.lim, what="backlog-label", failed=Stopped,
+                                         refused=lambda r: Stopped(f"refused, {r['category']}, {r['request_id']}"))
+            self.spent += usd
+            return reply
+        return call
+
+
+def board(a):
+    """(the page's items, the label list, the time), or None when either cannot be read."""
+    b, m, now = backlog.load(a.repo), topics.load_map(), dt.datetime.now(dt.timezone.utc)
     if b.err or not m:
         print(f"backlog: {b.err or 'no map.json in ' + str(topics.folder())}", file=sys.stderr)
+        return None
+    return backlog.page_items(b, now), m, now
+
+
+def mark_duplicates(rows, items, model):
+    """(a row for each new card that repeats an open item, with leftover and twin set; whether a call stopped the check).
+    The marked items' left is set too, so a later step this run leaves them out."""
+    got = {r["id"]: r for r in rows}
+    new = [i for i in items if i["id"] in got and i["kind"] == "Card"]
+    if not new:
+        return [], False
+    pairs = duplicates.find(new, [i for i in items if not i["left"] and i["lane"] != "dead"], model.ask("haiku", "duplicates"),
+                            model.ask("sonnet", "duplicate pair"), model.lim["nearest_items"], model.lim["new_per_look"])
+    marked, stopped, by = {}, False, {i["id"]: i for i in new}
+    try:
+        for i, twin in pairs:
+            marked[i], by[i]["left"] = {**got[i], "leftover": "Duplicate", "twin": twin}, "Duplicate"
+    except Stopped as e:
+        print(f"backlog: duplicates not all checked: {e}", file=sys.stderr)
+        stopped = True
+    return list(marked.values()), stopped
+
+
+def found():
+    """(the file of category sightings, its rows)."""
+    path = os.path.join(topics.folder(), "found.jsonl")
+    return path, list(jsonl.read(path)) if os.path.exists(path) else []
+
+
+def find_categories(items, m, now, model, keep=True):
+    """One run of lib/categories.py; a line for each group it found."""
+    (path, earlier), labels, least = found(), topics.load(), model.lim["least_items"]
+    groups = []
+    for place, those in categories.misfits([i for i in items if not i["left"]], labels, m, least).items():
+        groups += categories.propose(place, those, m, model.ask("haiku", f"categories, {place}"), least)
+    groups = categories.settle(groups, earlier, now, model.lim["wait_days"])
+    for g in groups:
+        print(f"{('added' if keep else 'would add') if g['added'] else 'seen'}: {g['name']} ({g['place']}, {len(g['items'])} items): {g['about']}")
+    if not keep:
+        return
+    new, moved = categories.add(m, labels, [g for g in groups if g["added"]])
+    if moved:
+        atomic.write(os.path.join(topics.folder(), "map.json"), json.dumps(new, indent=1, ensure_ascii=False) + "\n")
+        print(topics.save(moved, dt.datetime.now(dt.timezone.utc)))
+    for g in [{"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "place": "run", "items": []}, *groups]:
+        jsonl.append(path, g)
+
+
+def label(a):
+    got = board(a)
+    if not got:
         return 1
-    lim = config.get("limits.backlog_label")
-    todo = [i for i in backlog.page_items(b, dt.datetime.now(dt.timezone.utc)) if i["proj"] == backlog.UNLABELLED and not i["left"]]
+    items, m, now = got
+    model = Model()
+    lim = model.lim
+    todo = [i for i in items if i["proj"] == backlog.UNLABELLED and not i["left"]]
     size = lim["items_per_call"]
     parts = [todo[n:n + size] for n in range(0, len(todo), size)]
-    if a.dry_run or not todo:
+    if a.dry_run:
         print(f"{len(todo)} items not labelled, {len(parts)} calls")
         return 0
-    import headless
-    rows, cost, system, stopped = [], 0.0, topics.prompt(m), False
+    rows, system, stopped = [], topics.prompt(m), False
     for part in parts:
         try:
-            reply, usd = headless.stream(system, "\n".join(told(i, lim["chars_per_item"]) for i in part), f"{len(part)} items",
-                                         claude=os.environ.get("BACKLOG_CLAUDE", "claude"), model=a.model, effort="low", lim=lim,
-                                         what="backlog-label", failed=Stopped,
-                                         refused=lambda r: Stopped(f"refused, {r['category']}, {r['request_id']}"))
+            reply = model.ask(a.model, f"{len(part)} items")(system, "\n".join(told(i, lim["chars_per_item"]) for i in part))
         except Stopped as e:
             print(f"backlog: stopped: {e}", file=sys.stderr)
             stopped = True
             break
-        cost += usd
         rows += topics.read(reply, {i["id"] for i in part}, m)
-    if rows:
+    if rows:  # before the duplicate check, which can be killed: these are paid for
         print(topics.save(rows, dt.datetime.now(dt.timezone.utc)))
-    print(f"{len(rows)} of {len(todo)} labelled, ${cost:.2f}")
+    marked, cut = mark_duplicates(rows, items, model)
+    stopped = stopped or cut
+    if marked:
+        print(topics.save(marked, dt.datetime.now(dt.timezone.utc)))
+    if not a.repo and not stopped and categories.due(found()[1], now, lim["wait_days"]):
+        try:
+            find_categories(items, m, now, model)
+        except Stopped as e:
+            print(f"backlog: categories not looked for: {e}", file=sys.stderr)
+            stopped = True
+    print(f"{len(rows)} of {len(todo)} labelled, {len(marked)} marked duplicate, ${model.spent:.2f}")
     return 1 if stopped else 0 if len(rows) == len(todo) else 3
+
+
+def look_for_categories(a):
+    if a.repo:
+        print("backlog: categories reads the whole board; drop --repo", file=sys.stderr)
+        return 1
+    got = board(a)
+    if not got:
+        return 1
+    model = Model()
+    try:
+        find_categories(*got, model, keep=not a.dry_run)
+    except Stopped as e:
+        print(f"backlog: stopped: {e}", file=sys.stderr)
+        return 1
+    print(f"${model.spent:.3f}")
+    return 0
 
 
 def main():
@@ -91,9 +194,12 @@ def main():
     s.add_argument("dir"); s.add_argument("--at")
     lb = sub.add_parser("label")
     lb.add_argument("--dry-run", action="store_true"); lb.add_argument("--model", default="sonnet")
+    sub.add_parser("categories").add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     if a.cmd == "label":
         return label(a)
+    if a.cmd == "categories":
+        return look_for_categories(a)
     if a.cmd == "save":
         return save(a)
     b = backlog.load(a.repo)
