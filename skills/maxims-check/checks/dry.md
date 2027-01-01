@@ -19,6 +19,15 @@ The author naming the copy and why it stands apart (a hook kept free of imports,
 a test fixture, a frozen snapshot) in the PR body, the commit or a comment at
 the site.
 
+## At three homes
+
+When a PR's copy is the third home or later (the fact already lives in two or
+more places), the author either adds no copy (folding the older copies in can be
+a later PR) or declares it in the PR body: where each existing copy lives, and
+why this copy is kept separate. Declared anywhere else, it rows as
+`no`, with where, so the author meets it in the summary. A PR that adds no copy
+owes nothing. The check blocks nothing.
+
 ## `mu` when
 
 The target adds nothing: a deletion, a move with no copy left behind.
