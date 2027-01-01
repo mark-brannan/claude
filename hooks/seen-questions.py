@@ -51,6 +51,14 @@ NUMBER = re.compile(r"^\**(\d{1,2}|[A-Za-z]\d{1,2})[.):]\**\s+")
 SENTENCE = re.compile(r"(?:[^.!?]|[.!?](?=[^\s*_)\]|]))*[.!?]?")
 
 
+REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+
+
+def flat(text):
+    """text without reminder blocks, whitespace collapsed, for comparing."""
+    return " ".join(REMINDER.sub("", text).split())
+
+
 def text_of(content):
     if isinstance(content, str):
         return content
@@ -107,7 +115,7 @@ def sent_at(rows, prompt, now):
     """When the user sent prompt: its newest enqueue row, else now."""
     for row in reversed(rows):
         if (row.get("type") == "queue-operation" and row.get("operation") == "enqueue"
-                and isinstance(row.get("content"), str) and row["content"].strip() == prompt.strip()):
+                and isinstance(row.get("content"), str) and flat(row["content"]) == flat(prompt)):
             return when.epoch_or_none(row.get("timestamp")) or now
     return now
 
@@ -124,10 +132,10 @@ def window(rows, prompt):
         if is_user(row):
             said = text_of(row["message"].get("content"))
         elif is_queued_user(row):
-            said = row["attachment"]["prompt"]
+            said = text_of(row["attachment"]["prompt"])
         else:
             continue
-        if not replied and end == len(rows) and said.strip() == prompt.strip():
+        if not replied and end == len(rows) and flat(said) == flat(prompt):
             end = i
             continue
         return rows[i + 1:end], i + 1
@@ -181,7 +189,7 @@ def note(asked, messages, sent):
     seen = [(at, q) for at, q in asked if read(at)]
     late = [(at, q) for at, q in asked if not read(at)]
     last_q = max((at for at, _ in seen), default=None)
-    after = [(at, t) for at, t, had in messages if last_q is not None and at > last_q and not had]
+    after = [(at, t) for at, t, had in messages if last_q is not None and read(at) and at > last_q and not had]
     if not asked or (len(seen) <= 1 and not late and not after):
         return ""
     out = [f"seen-questions: the user sent this message at {clock(sent)} UTC. "
