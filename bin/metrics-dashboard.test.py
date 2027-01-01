@@ -219,6 +219,14 @@ class DashboardFixture(unittest.TestCase):
         self.assertIn("why &lt;b&gt;x", self.page)
         self.assertNotIn("why <b>x", self.page)
 
+    def test_the_waiting_count_shows_on_a_machine_that_read_no_nits(self):
+        counts = [{"ts": day(2), "n": 9}, {"ts": day(1), "n": 4}]
+        days = [day(n)[:10] for n in (3, 2, 1, 0)]
+        tiles, figs, _ = md.nit_figs(lambda sql: counts if "nit_counts" in sql else [], days, TODAY)
+        self.assertEqual((len(tiles), len(figs)), (1, 1))
+        self.assertIn("<b>4</b><span>nits waiting for the sweep, last count</span>", tiles[0])
+        self.assertEqual(md.nit_figs(lambda sql: [], days, TODAY)[:2], ([], []))
+
     def test_the_fixers_failures_are_counted_apart_from_what_it_deferred(self):
         self.assertEqual(self.tile("threads the CI fixer did not finish, 7d; target 0"), "2")
         self.assertEqual(self.tile("of the threads it answered, not finished, 7d"), "40%")  # of five: deferred and unknown stay in

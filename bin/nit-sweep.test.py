@@ -199,6 +199,12 @@ class Cases(unittest.TestCase):
         os.utime(begun, (0, 0))
         self.assertEqual(self.watch(rows), [at])
 
+    def test_a_watch_run_that_finds_another_going_is_no_failure(self):
+        with mock.patch.object(ns.fcntl, "flock", side_effect=BlockingIOError):
+            self.assertEqual(self.watch([comment(1, "[nit] x")]), [])
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(ns.main([], gh=FakeGitHub([]), fix=None, no_room=lambda: ""), 1)
+
     def test_watch_starts_for_one_deferred_nit_a_day_after_its_merge(self):
         rows = [comment(1, "[nit] x"), comment(2, "Deferred: later", to=1)]
         self.assertEqual(self.watch(rows, merged=ns.when.stamp()), [])
