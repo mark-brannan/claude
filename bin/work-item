@@ -53,7 +53,11 @@
 #
 # Refused at write: a create whose brief carries no link (kanban-lint's L6); a
 # `status=done` line with no `evidence=`; any `status=closed`, which only the
-# future whole-tree sweep writes (docs/work-item-lifecycle.md).
+# future whole-tree sweep writes (docs/work-item-lifecycle.md); a decision card
+# new to the user (a create with owner human-ruling, or the first
+# `owner=human-ruling` logged on a card) whose brief lacks `until:`, `risk:` or
+# `evidence:`, or says something is not checked with no `unchecked:` saying what
+# and what finding out costs. One already with the user is never refused.
 #
 # Defaults (dotfiles#510): a flat folder; for an item with no lease (below),
 # a holder whose background job reads done has let go; one the registry here
@@ -866,6 +870,28 @@ def check_fields(item_id, owner, brief, until=""):
                          f"a report only; add with `work-item brief {item_id} -`.\n")
 
 
+REQUIRED = ("until", "risk", "evidence")  # of a decision card; a tentative ADR carries until: alone
+NOT_CHECKED = re.compile(r"\b(?:not|never|\w+n't)\s+(?:yet\s+)?(?:been\s+)?(?:tested|checked|verified|reproduced|confirmed)\b"
+                         r"|\b(?:untested|unverified)\b", re.I)
+
+
+def gate_decision(brief, until=""):
+    """Refuse a decision card on its way to the user that lacks a field the
+    decision rests on, or that says a fact is not checked and stops there.
+    One line, since prt relays only a refusal's last."""
+    wrong = []
+    need = ("until",) if re.search(r"kind:\s*tentative ADR", brief, re.I) else REQUIRED
+    lacks = [f"{n}:" for n in need if not labelled(brief, n) and not (n == "until" and until)]
+    if lacks:
+        wrong.append(f"lacks {', '.join(lacks)}")
+    m = NOT_CHECKED.search(brief)
+    if m and not labelled(brief, "unchecked"):
+        wrong.append(f'says "{" ".join(m[0].split())}": check it now, then drop the card or give the answer; where '
+                     "checking is too dear, add `unchecked: <what, and what finding out costs>`")
+    if wrong:
+        refuse(f"nothing written, this decision card is not ready for the user. It {'; it '.join(wrong)} (skills/card-write)")
+
+
 def check_owner(o):
     if o not in OWNERS:
         die(f"owner is agent, human-ruling or human-click, got [{o}]")
@@ -965,6 +991,8 @@ def write_item(opt, brief, has_brief, title):
     if not LINK.search(brief):
         refuse("the brief carries no link: an http link or owner/repo#n, "
                "so a loop with no home gets a log entry first")
+    if opt["owner"] == "human-ruling":
+        gate_decision(brief)
     try:
         items_dir().mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -1056,13 +1084,14 @@ def main(argv):
             sys.stderr.write("work-item: a fact word (status=, owner=, model=, ...) inside text is logged as text, "
                              "with a colon; to set one, pass it as its own argument\n")
         sid = me()
-        to = ""
+        to = owner = ""
         evidence = False
         for w in line.split():
             if w.startswith("status="):
                 to = w[len("status="):]
             elif w.startswith("owner="):
-                check_owner(w[len("owner="):])
+                owner = w[len("owner="):]
+                check_owner(owner)
             elif w.startswith("evidence=") and len(w) > len("evidence="):
                 evidence = True
         if to == "closed":
@@ -1071,6 +1100,11 @@ def main(argv):
         if to == "done" and not evidence:
             refuse("status=done needs evidence=<link>: the PR, commit, roll anchor or "
                    "decisions line that shows it")
+        if owner == "human-ruling":
+            brief, log = it.path.read_text().split("\n## Log\n", 1)
+            if not re.search(r"^\S+Z \S+ (?:\S+=\S* )*owner=human-ruling\b", log, re.M):
+                until = next((w[6:] for w in line.split() if w.startswith("until=")), "")
+                gate_decision(brief, until or it.facts()["until"])
         if origin and to:
             die("log --origin takes no status=: a status moves under this machine's lock")
         if origin and log_on_origin(it, sid, line):

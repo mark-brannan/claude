@@ -162,7 +162,8 @@ dated `until` is one word, logged after create, on any card:
 ```
 
 An `until:` that is an event, with spaces, cannot be one word; write it inside
-the brief. A link is one word and can be logged.
+the brief, as every `human-ruling` card does. A link is one word and can be
+logged.
 
 A ruling card carries your evaluation, so that the ruling is one word. Owner
 `human-ruling`; the brief:
@@ -243,7 +244,12 @@ A card is read cold, by someone who was not in the session and cannot ask it.
 
 ## Check it before you write it
 
-Nothing lints a card at write time; these are yours to hold. A card:
+`work-item` refuses a decision card new to the user when its brief lacks
+`until:`, `risk:` or `evidence:`, or says something was "not tested", "not
+checked", "unverified" or the like. Check it then, and drop the card or write
+the answer. Where checking is too dear,
+`unchecked: <what, and what finding out costs>` lets it through; deleting the
+admission instead is hiding. The rest is yours to hold. A card:
 
 1. has no verb of review, merge, land, bump, close, approve, ship, ratify, rule
    on, decide, confirm, answer or watch pointing at a `/pull/N` or `/issues/N` —
