@@ -101,6 +101,7 @@
 # (skills/card-write).
 # Python 3 stdlib only.
 import contextlib
+import itertools
 import os
 import re
 import subprocess
@@ -892,6 +893,17 @@ def gate_decision(brief, until=""):
         refuse(f"nothing written, this decision card is not ready for the user. It {'; it '.join(wrong)} (skills/card-write)")
 
 
+def gate_handover(it, line):
+    """gate_decision, for a card `line` gives the user for the first time."""
+    brief, log = it.path.read_text().split("\n## Log\n", 1)
+    for ln in log.splitlines():
+        facts = itertools.takewhile(lambda w: "=" in w, ln.split()[2:])
+        if "owner=human-ruling" in facts:
+            return
+    until = [w for w in line.split() if w.startswith("until=") and w != "until="]
+    gate_decision(brief, until or it.facts()["until"])
+
+
 def check_owner(o):
     if o not in OWNERS:
         die(f"owner is agent, human-ruling or human-click, got [{o}]")
@@ -1101,10 +1113,7 @@ def main(argv):
             refuse("status=done needs evidence=<link>: the PR, commit, roll anchor or "
                    "decisions line that shows it")
         if owner == "human-ruling":
-            brief, log = it.path.read_text().split("\n## Log\n", 1)
-            if not re.search(r"^\S+Z \S+ (?:\S+=\S* )*owner=human-ruling\b", log, re.M):
-                until = next((w[6:] for w in line.split() if w.startswith("until=")), "")
-                gate_decision(brief, until or it.facts()["until"])
+            gate_handover(it, line)
         if origin and to:
             die("log --origin takes no status=: a status moves under this machine's lock")
         if origin and log_on_origin(it, sid, line):
