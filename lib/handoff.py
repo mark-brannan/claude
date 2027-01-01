@@ -32,6 +32,7 @@ bin/work-item. As a command, for pickup-list:
     handoff.py own <sid8>                  the item a session has, or exit 1
 """
 import glob
+import importlib.util
 import os
 import re
 import subprocess
@@ -45,7 +46,9 @@ import ids
 import state
 
 WORK_ITEM = os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "bin", "work-item")
-WI = SourceFileLoader("work_item", WORK_ITEM).load_module()
+_loader = SourceFileLoader("work_item", WORK_ITEM)
+WI = importlib.util.module_from_spec(importlib.util.spec_from_loader("work_item", _loader))
+_loader.exec_module(WI)
 CALL_SECS = WI.STORE_WAIT + 15  # past both waits in a work-item write: an item's lock, 10 s, then the store's
 FINISHED = ("done", "closed")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")

@@ -1356,6 +1356,16 @@ def _unregistered_in(t, rows, proc_root):
     return False
 
 
+def _most_held(mine, rows, grace, proc_root, now_ms, floor="dead"):
+    """The most held verdict among floor and those of the entries in mine,
+    each set against the registry's other sessions in rows."""
+    held = [floor]
+    for e in mine:
+        others = [o for o in rows if o.get("pid") != e.get("pid") and o.get("sessionId") != e.get("sessionId")]
+        held.append(_entry_liveness(e, others, grace, proc_root, now_ms))
+    return max(held, key=_LIVENESS_RANK.get)
+
+
 def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None):
     """dead | live | parked | waiting for the session holding `target`: a
     worktree path (any session whose cwd is it or below it, short of a
@@ -1407,12 +1417,7 @@ def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None)
         # sub-agent has no file) holds it. The registry, below, only raises this.
         if _unregistered_in(t, rows, proc_root):
             best = "live"
-    for e in mine:
-        others = [o for o in rows if o.get("pid") != e.get("pid") and o.get("sessionId") != e.get("sessionId")]
-        v = _entry_liveness(e, others, grace, proc_root, now_ms)
-        if _LIVENESS_RANK[v] > _LIVENESS_RANK[best]:
-            best = v
-    return best
+    return _most_held(mine, rows, grace, proc_root, now_ms, best)
 
 
 def liveness(target, grace="0"):

@@ -34,10 +34,9 @@
 # folder's metrics/headless-runs/pr-judge.jsonl. Exit 1: a PR got no verdict.
 # Deps: gh (logged in), claude, and lib/ beside this tool or in ~/.claude.
 import contextlib
-import importlib.machinery
-import importlib.util
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -50,16 +49,11 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import libpath  # noqa: E402
 
-
-def load_module(name, path):
-    loader = importlib.machinery.SourceFileLoader(name, str(path))
-    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader(name, loader))
-    loader.exec_module(mod)
-    return mod
-
-
-record = load_module("pr_attention_cli", HERE / "pr-attention")  # its gathering and its headless call, nothing else
+record = libpath.load(HERE / "pr-attention", "pr_attention_cli")  # its gathering and its headless call, nothing else
 prt = record.prt
 config, state, when = record.config, record.state, record.when
 

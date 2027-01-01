@@ -21,19 +21,26 @@
 # is left (a drain). Then cut to usd_per_run, and to usd_per_day less what the
 # queue spent in the last 24 hours since the previous scheduled run ended (the
 # last run that began at least half a period ago): the run before is never
-# charged to this one's day, a second run inside one period is. The queue's
+# charged to this one's day, a second run inside one period is.
+# The first run of a period (none began in the last half of one) gets at least
+# the day's part, the week's share spread evenly, whatever was spent before it
+# that day or week, usd_per_day included: only usd_per_run and what is left of
+# the week's share cut it. So the share may run out before the reset. The queue's
 # spend is its runs.jsonl, every run on an entry whoever ran it, plus what this
 # tool's ledger, paced-runs.jsonl beside it, holds outside that: its rankings,
 # and a cost that could not be recorded on its entry. A run that started and
 # wrote no end counts at the larger of its whole budget and what it logged. A
 # line of either file that is not a row stops the run.
 # A cost nobody reported is never 0: a session that started counts at its cap,
-# and a ranking's or a read-back's call at usd_per_call; their log under the
+# and a ranking's or a read-back's call at usd_per_call, a read-back killed at
+# its time limit among them; their log under the
 # state folder's metrics/headless-runs, when there and unreadable, stops the run.
 #
 # A run, inside one lock:
 #   1. ranks the queue (priced-queue rank) when its cap fits the budget; a
-#      ranking that fails or is refused leaves the order priced-queue keeps
+#      ranking that fails or is refused leaves the order priced-queue keeps, and
+#      an entry with a run that cost anything since that order was made is
+#      skipped: its proposed step has been taken
 #   2. takes entries in that order while the budget holds (lib/pace.py's band):
 #      a ranked one at its price, one the ranking does not hold, which has no
 #      price and no proposed run, at usd_per_entry, the most a session may spend
@@ -43,12 +50,19 @@
 #      room, lib/memfloor.py, is waited for until then), or after a session that exited
 #      by itself before its first event, whose stderr its line quotes, since
 #      what stopped it (a login, a flag, a limit) would stop the next one too.
+#      The first answer that says the account's usage limit is reached
+#      (lib/usage_limit.py), the ranking's or a session's, stops them too, on
+#      one line; an entry that answer cost nothing and left nothing is not
+#      recorded or counted. Each session is told its time limit
+#      (seconds_per_entry) and the hour it ends beside its budget.
 #      A session cannot publish: it
 #      works on a detached HEAD at main, so no Stop hook finds a branch to
 #      push or a branch to ask a pull request for; CLAUDE_STOP_COMMIT=off
 #      switches the Stop salvage off; it has no GitHub credential, the agent
 #      App's secret included; push, gh, gh-agent and MCP servers are denied it.
-#      What it is told to read from outside the checkout comes as a copy, so
+#      What it is told to read from outside the checkout comes as a copy (a
+#      folder's without its symlinks and only up to READ_BYTES, which the
+#      message says), so
 #      the folders it may write beyond the checkout are its page's and the
 #      copies', never the queue's. The run's own push, below, is the only way
 #      out. A session or check is started in a process group of its own,
@@ -57,7 +71,8 @@
 #      at that commit, nothing uncommitted, and on it the repo's local checks
 #      (Refuto among them where the repo's checks run it; the line says
 #      whether they did), bin/back-translate on the statements it names (its
-#      calls cut off at seconds_per_check, as the checks are; its readings go in
+#      calls cut off at seconds_per_check, as the checks are, and one cut off
+#      counted at usd_per_call; its readings go in
 #      back-translation/ beside the queue's own files), and
 #      a pull request whose body holds both, a draft when the checks failed.
 #      The repo's own rules merge it. However a session ends (its report, no
@@ -125,6 +140,7 @@ import memfloor  # noqa: E402
 import pace  # noqa: E402
 import refusals  # noqa: E402
 import state  # noqa: E402
+import usage_limit  # noqa: E402
 import when  # noqa: E402
 from status import FAIL, OK  # noqa: E402
 
@@ -132,7 +148,7 @@ NAME = "paced-run"
 HERE = Path(__file__).resolve().parent
 PROMPT = HERE.parent / "lib" / "paced_run.md"
 pq = SourceFileLoader("priced_queue", str(HERE / "priced-queue")).load_module()
-LEDGER = "paced-runs.jsonl"
+LEDGER = pq.LEDGER
 NAMES = "private-names.txt"
 # A full id: a bare alias follows the newest model, and work of this kind was refused on one.
 FULL_ID = re.compile(r"claude-[a-z]+-\d+-\d+")
@@ -141,6 +157,7 @@ CAPS = ("usd_per_run", "usd_per_day", "usd_per_entry", "every_hours", "minutes_p
         "seconds_per_check")
 NEEDS_A_HAND = 10
 ROOM_EVERY_S = 30  # between two looks for room on the machine
+READ_BYTES = 5_000_000  # the most of a folder outside the checkout that is copied for a session to read
 # What opens a comment's line, dropped before a name wrapped over lines is searched for.
 COMMENT = re.compile(r"^\s*(?:<!--|/-[-!]?|--|//+!?|/\*+|\*+|#+|;+|%+)")
 # A private name of fewer letters and digits than this is found only as a word (see pattern()).
@@ -374,6 +391,12 @@ def day_start(qdir, now, every_hours):
     return max([now - pace.DAY, *before])
 
 
+def first_of_period(qdir, now, every_hours):
+    """No run of this queue began in the last half a period (day_start's measure of a second run)."""
+    return not any(r.get("event") == "start" and when.epoch(r["ts"]) > now - every_hours * 3600 / 2
+                   for r in lines(qdir / LEDGER))
+
+
 def private_names(qdir):
     """The strings the queue's owner keeps out of anything public, one a line."""
     try:
@@ -396,8 +419,9 @@ def refused(qdir):
 
 
 # ------------------------------------------------------------------- the budget
-def budget(share, caps, resets, now, week_spent, day_spent):
-    """(mode, dollars this run may spend, how it was reached)."""
+def budget(share, caps, resets, now, week_spent, day_spent, first):
+    """(mode, dollars this run may spend, how it was reached). first: the first run
+    of its period, which gets the day's part however much was spent before it."""
     start, end = pace.week(resets, now)
     nxt = now + caps["every_hours"] * 3600
     mode = "drain" if nxt >= end else "pace"
@@ -407,6 +431,10 @@ def budget(share, caps, resets, now, week_spent, day_spent):
     why = (f"{mode}: ${max(spare, 0):.2f} spare of the week's ${share:.2f} by {stamp(min(nxt, end))}, "
            f"${week_spent:.2f} spent since the reset {stamp(start)}; caps ${caps['usd_per_run']:.2f} a run, "
            f"${max(day, 0):.2f} left of ${caps['usd_per_day']:.2f} a day")
+    part = min(share * caps["every_hours"] * 3600 / pace.WEEK, caps["usd_per_run"], share - week_spent)
+    if first and part > usd:
+        usd = part
+        why += f"; raised to the day's part, ${part:.2f}, due whatever was spent before"
     return mode, round(usd, 2), why
 
 
@@ -415,7 +443,8 @@ def allowance(qdir, share, caps, resets, now):
     start, _ = pace.week(resets, now)
     week_spent, open_ = spend(qdir, start)
     day_spent, _ = spend(qdir, day_start(qdir, now, caps["every_hours"]))
-    return *budget(share, caps, resets, now, week_spent, day_spent), open_
+    first = first_of_period(qdir, now, caps["every_hours"])
+    return *budget(share, caps, resets, now, week_spent, day_spent, first), open_
 
 
 def stamp(t):
@@ -432,12 +461,21 @@ def picks(s, models, cap):
     return out
 
 
-def plan(entries, texts, no, left):
+def stepped(q, ranked):
+    """The entries whose proposed step was taken since the order was made. A run that
+    cost nothing (an account at its limit, a claude that did not start) took none."""
+    return {k for k, rows in q.runs().items() if ranked
+            and any(r["usd"] > 0 and when.epoch(r["ts"]) > when.epoch(ranked) for r in rows)}
+
+
+def plan(entries, texts, no, taken, left):
     """(what it takes, what it leaves and why), the estimates summed against left."""
     take, leave, total = [], [], 0.0
     for e in entries:
         if pq.digest(texts.get(e.entry, "")) in no.get(e.entry, ()):
             leave.append((e, "refused before, text unchanged"))
+        elif e.entry in taken:
+            leave.append((e, "run since this order was made"))
         elif total + e.usd > left + 1e-9:
             leave.append((e, "no budget left"))
         else:
@@ -477,6 +515,34 @@ def stream_end(out):
     return events, next((e for e in reversed(events) if e.get("type") == "result"), {})
 
 
+def copy_folder(src, dest):
+    """A copy of src's plain files, in name order, while they fit in READ_BYTES;
+    what was left out, "" for nothing. No symlink is followed or copied."""
+    links = big = other = used = 0
+
+    def failed(err):
+        raise err
+
+    for folder, dirs, files in os.walk(src, onerror=failed):
+        rel = Path(folder).relative_to(src)
+        (dest / rel).mkdir(parents=True, exist_ok=True)
+        links += sum(os.path.islink(os.path.join(folder, d)) for d in dirs)  # walk does not go into one
+        dirs.sort()
+        for name in sorted(files):
+            path = Path(folder) / name
+            if path.is_symlink():
+                links += 1
+            elif not path.is_file():
+                other += 1
+            elif used + path.stat().st_size > READ_BYTES:
+                big += 1
+            else:
+                used += path.stat().st_size
+                shutil.copyfile(path, dest / rel / name)
+    return ", ".join(f"{n} {what}" for n, what in (
+        (links, "symlinked"), (big, f"over the {READ_BYTES / 1e6:g} MB copied"), (other, "not plain files")) if n)
+
+
 def reads(e, root, wt, into):
     """What the ranking said to read first, each as a path the session can open:
     a link as it is; a path from the state repo, the entry's folder or the
@@ -495,17 +561,20 @@ def reads(e, root, wt, into):
         if hit is None:
             out.append(f"{r} (not found)")
             continue
-        hit = hit.resolve()
+        hit, left_out = hit.resolve(), ""
         if not hit.is_relative_to(wt.resolve()):
             copy = into / str(len(out)) / hit.name
             copy.parent.mkdir(parents=True, exist_ok=True)
             try:
-                (shutil.copytree if hit.is_dir() else shutil.copyfile)(hit, copy)
+                if hit.is_dir():
+                    left_out = copy_folder(hit, copy)
+                else:
+                    shutil.copyfile(hit, copy)
             except OSError as err:
                 out.append(f"{r} (not readable: {err.strerror or err})")
                 continue
             hit = copy
-        out.append(str(hit))
+        out.append(f"{hit} (left out of this copy: {left_out})" if left_out else str(hit))
     return out
 
 
@@ -516,10 +585,13 @@ def session(e, cap, wt, outdir, caps, sid, effort, env, t):
     named = reads(e, t.root, wt, copies)
     pagedir = pages_of(outdir)
     pagedir.mkdir(exist_ok=True)
+    seconds = caps["seconds_per_entry"]
     text = (f"# The entry\n\n{e.entry_text}\n\n# The proposed run\n\n"
             + (f"{e.run}\n\nRead first: {', '.join(named) or 'nothing named'}" if e.run else
                "None: the ranking does not hold this entry. Take the smallest useful first step it names.")
-            + f"\n\n# Your budget\n\n${cap:.2f}, then the session stops.\n\n# Where a page goes\n\n{pagedir}\n")
+            + f"\n\n# Your budget\n\n${cap:.2f}, then the session stops."
+            + f"\n\n# Your time\n\n{seconds / 60:g} minutes: at {stamp(time.time() + seconds)} the session is stopped, "
+              f"report or none.\n\n# Where a page goes\n\n{pagedir}\n")
     dirs = [str(copies)] if copies.exists() else []  # the checkout is its cwd already
     cmd = [tool("PACED_RUN_CLAUDE", "claude"), "-p", "--session-id", sid, "--model", e.model, "--effort", effort,
            "--max-budget-usd", f"{cap:.2f}", "--output-format", "stream-json", "--verbose", "--permission-mode", "auto",
@@ -528,7 +600,7 @@ def session(e, cap, wt, outdir, caps, sid, effort, env, t):
            "--append-system-prompt", PROMPT.read_text(encoding="utf-8")]
     try:
         t.started = True
-        p = group_run(cmd, caps["seconds_per_entry"], input=text, cwd=wt, env=no_push_env(env, outdir))
+        p = group_run(cmd, seconds, input=text, cwd=wt, env=no_push_env(env, outdir))
         out, errs, how = p.stdout, p.stderr, f"exit {p.returncode}"
     except OSError as err:
         t.started = False
@@ -538,6 +610,7 @@ def session(e, cap, wt, outdir, caps, sid, effort, env, t):
     events, end = stream_end(out)
     # Exited by itself before its first event: a cause (a login, a flag, a limit) that every entry would meet.
     t.died = not events and how != "timed out"
+    t.limited = usage_limit.reached(events) or ""
     usd = end.get("total_cost_usd")
     usd = usd if known(usd) else cap  # it started, so what it spent and did not say is its cap
     no = pq.refusal(events)
@@ -604,7 +677,7 @@ def back_translate(wt, outdir, targets, left, env, seconds):
     fit = targets[:max(0, int(left // per))]
     if not fit:
         return "", 0.0, ("no budget left to read back " + ", ".join(t["target"] for t in targets)) if targets else ""
-    since, parts, problem = when.stamp(), [], ""
+    since, parts, problem, cut = when.stamp(), [], "", 0.0
     for package in dict.fromkeys(t["package"] for t in fit):
         names = [t["target"] for t in fit if t["package"] == package]
         cmd = [tool("PACED_RUN_BACK_TRANSLATE", str(HERE / "back-translate")), "-C", str(wt / package),
@@ -613,6 +686,8 @@ def back_translate(wt, outdir, targets, left, env, seconds):
             p = group_run(cmd, seconds, env=env)
         except (OSError, subprocess.TimeoutExpired) as err:
             problem = f"read-back did not finish: {err if isinstance(err, OSError) else f'timed out after {seconds:g} s'}"
+            if not isinstance(err, OSError):  # it ran, and the call killed with it logged no cost
+                cut = config.get("limits.back_translate.usd_per_call")
             break
         parts.append(p.stdout.strip())
         if p.returncode:
@@ -623,7 +698,7 @@ def back_translate(wt, outdir, targets, left, env, seconds):
     if left_out:
         parts.append(f"Not read back, no budget left: {', '.join(left_out)}")
     try:
-        usd = headless_since("back-translate", since)
+        usd = headless_since("back-translate", since) + cut
     except Stop as e:
         usd, problem = per * len(fit), f"{e}; counted at its cap"
     return "\n\n".join(x for x in parts if x), usd, problem
@@ -808,6 +883,10 @@ def worked(e, q, cfg, caps, wt, room, env, t, outdir, sid):
         t.hands.append(f"refused: {e.entry}, request {no['request_id']}; skipped, not sent again while its text is unchanged")
         record(q, e, t, f"The API refused this run, request {no['request_id']}.{kept()}", False)
         return "refused", None
+    if failed and t.limited:  # work() says it once, for the run
+        if t.usd or where(t, cfg["clone"]):
+            record(q, e, t, f"The run was cut short: the account's usage limit was reached.{kept()}", False)
+        return "failed", None
     if failed:
         t.hands.append(f"no report: {e.entry}, session {sid[:8]}: {failed}")
         record(q, e, t, f"The run gave no report ({failed}).{kept()}", False)
@@ -860,24 +939,28 @@ def record(q, e, t, found, done):
 
 
 def rank(q, cfg, caps, left):
-    """(dollars, a needs-a-hand line or "") of one ranking, when its cap fits."""
+    """(dollars, a needs-a-hand line or "", the usage limit's line or "") of one ranking, when its cap fits."""
     cap = config.get("limits.priced_queue.usd_per_call")
     if left < cap:
-        return 0.0, ""
+        return 0.0, "", ""
+    limited = ""
     since = when.stamp()
     try:
         pq.rank(q, SimpleNamespace(model=cfg["models"]["rank"], effort=cfg["effort"], again=False))
         said = ""
     except pq.Refused as e:
         said = f"ranking refused, request {e.request}; the last order stands"
+    except pq.Limited as e:
+        limited = str(e)
+        said = f"nothing started: the account's usage limit is reached ({e})"
     except pq.Failed as e:
         said = f"not ranked: {e}; the last order stands"
     except pq.Unranked:
         said = ""
     try:
-        return headless_since(pq.NAME, since), said
+        return headless_since(pq.NAME, since), said, limited
     except Stop as e:
-        return cap, f"{e}; the ranking counted at its cap"
+        return cap, f"{said + '; ' if limited else ''}{e}; the ranking counted at its cap", limited
 
 
 def would_rank(q, cfg, left):
@@ -936,7 +1019,7 @@ def locked(a, q, cfg, caps, share, resets, now):
                   f" whole budget or what {'they' if open_ != 1 else 'it'} logged, the larger") if open_ else ""
     s = pq.standing(q)
     texts = q.entries()
-    take, leave = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), left)
+    take, leave = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), stepped(q, s["ranked"]), left)
     if a.dry_run:
         print(f"{head} · dry run · {stamp(now)}")
         print(why + unfinished)
@@ -975,12 +1058,14 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
     """The ranking, then the entries in order while the budget, the clock and the
     machine hold. One entry going wrong is counted and the next is tried; a
     checkout that cannot be made, or the job ended, stops the run."""
-    r.rank_usd, said = rank(q, cfg, caps, left)
+    r.rank_usd, said, limited = rank(q, cfg, caps, left)
     r.spent = r.other = r.rank_usd
     r.hands += [said] if said else []
+    if limited:
+        return
     s = pq.standing(q)
     texts = q.entries()
-    entries, _ = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), math.inf)
+    entries, _ = plan(picks(s, cfg["models"], caps["usd_per_entry"]), texts, refused(q.dir), stepped(q, s["ranked"]), math.inf)
     clock = time.monotonic() + caps["minutes_per_run"] * 60
     wt = None
     for e in entries:
@@ -999,7 +1084,7 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         e.private = private_of(e, cfg, names)
         cap = min(caps["usd_per_entry"], left - r.spent)
         t = SimpleNamespace(usd=None, started=False, recorded=False, hands=[], run=run_id, root=q.root,
-                            kept=False, pages=[], sha="", made=0, loose="", branch="", pr="", pushed="", died=False)
+                            kept=False, pages=[], sha="", made=0, loose="", branch="", pr="", pushed="", died=False, limited="")
         outcome, ran, err = "failed", None, None
         try:
             wt = wt or worktree(Path(os.path.expanduser(cfg["clone"])), a.queue)
@@ -1019,12 +1104,16 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
         if t.started:
             jsonl.append(str(q.dir / LEDGER), {"ts": when.stamp(), "run": run_id, "event": "spent", "entry": e.entry,
                                                "usd": round(usd, 4), "recorded": t.recorded})
-        if t.started or err is None:
+        if (t.started or err is None) and not (t.limited and not usd and not w):
             r.done += 1
             r.prs += outcome.startswith("http")
             if ran is not None:
                 r.changes += 1
                 r.refuto += ran
+        if t.limited:
+            r.hands.append(f"stopped starting entries: the account's usage limit is reached ({t.limited}), at {e.entry}"
+                           + (f"; {w}" if w and not t.hands else ""))
+            break
         if t.died:
             r.hands.append(f"stopped starting entries: the session for {e.entry} exited before its first event")
         if isinstance(err, Killed) or (err and not t.started) or t.died:
