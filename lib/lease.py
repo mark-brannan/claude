@@ -92,8 +92,8 @@ def _out(repo, *args):
 
 
 def branch(repo):
-    import state
-    return state.default_branch(str(repo)) or BRANCH
+    head = _out(repo, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD")
+    return head.split("/", 1)[1] if head.startswith("origin/") else BRANCH
 
 
 def tracking(repo):
