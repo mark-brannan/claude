@@ -96,7 +96,6 @@ except ImportError:
     sys.stderr.write("pr-blockers: lib/ghrest.py or lib/sigfix.py not found (looked beside the tool and in ~/.claude/lib)\n")
     sys.exit(2)
 
-FAILED = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
 PENDING = {"PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"}
 
 
@@ -388,9 +387,9 @@ def edits_workflows(owner, repo, n):
 QUEUE_CHECK = "Mergify Merge Queue"  # its summary lists the queue's conditions as nested checkboxes
 LEFTOVERS = """query($o:String!,$r:String!,$oid:GitObjectID!){repository(owner:$o,name:$r){
 object(oid:$oid){... on Commit{checkSuites(first:50){pageInfo{hasNextPage} nodes{
-failed:checkRuns(first:50,filterBy:{checkType:ALL,conclusions:[FAILURE,TIMED_OUT,CANCELLED,ACTION_REQUIRED,STARTUP_FAILURE]}){
+failed:checkRuns(first:50,filterBy:{checkType:ALL,conclusions:[%s]}){
 pageInfo{hasNextPage} nodes{name}}
-queue:checkRuns(first:1,filterBy:{checkName:"Mergify Merge Queue"}){nodes{summary}}}}}}}}"""
+queue:checkRuns(first:1,filterBy:{checkName:"Mergify Merge Queue"}){nodes{summary}}}}}}}}""" % ",".join(ghrest.FAILED_CONCLUSIONS)
 CONDITION = re.compile(r"^( *)- \[([ X])\] (.*)$", re.M)
 
 
@@ -421,7 +420,7 @@ def every_failure(owner, repo, sha):
         runs = ghrest.rest_pages(run_gh, f"repos/{owner}/{repo}/commits/{sha}/check-runs?filter=all", "check_runs")
         queue = [r for r in runs if r["name"] == QUEUE_CHECK]
         latest = max(queue, key=lambda r: r.get("started_at") or "", default={})
-        return ([r["name"] for r in runs if (r["conclusion"] or "").upper() in FAILED],
+        return ([r["name"] for r in runs if (r["conclusion"] or "").upper() in ghrest.FAILED],
                 (latest.get("output") or {}).get("summary") or "")
 
 
@@ -535,10 +534,10 @@ def blockers(owner, repo, n, leave_easy=False, review=False):
         done = r.get("conclusion") or r.get("state") or ""
         if is_pending(r):
             out.append(f"check pending: {name}; fix: wait for it, or read why it hangs")
-        elif done in FAILED:
+        elif done in ghrest.FAILED:
             out.append(f"check failing: {name} ({done.lower()}){gate_cause(name, checks)}; "
                        "fix: read its log and repair the cause")
-    if not any(is_pending(r) or (r.get("conclusion") or r.get("state")) in FAILED for r in checks):
+    if not any(is_pending(r) or (r.get("conclusion") or r.get("state")) in ghrest.FAILED for r in checks):
         out += leftovers(owner, repo, pr["headRefOid"], checks)
     if state == "UNKNOWN" or pr["mergeable"] == "UNKNOWN":
         out.append("GitHub has not yet computed whether the PR can merge; fix: run pr-blockers again in a minute")
