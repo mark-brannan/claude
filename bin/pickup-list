@@ -50,9 +50,10 @@ HOOK_DIR=$(dirname "$state_py")/../hooks; export HOOK_DIR
 HOFF=$(dirname "$state_py")/handoff.py
 
 # prime_rows -- list the store once into $ITEM_ROWS_FILE for every later
-# state.py call; when it cannot be read, $store_err is the cause and every
-# call lists (and fails) again.
+# state.py call, unless the caller (worklist) already has; when it cannot be
+# read, $store_err is the cause and every call lists (and fails) again.
 prime_rows() {
+  [ -r "${ITEM_ROWS_FILE:-}" ] && { store_err=""; return 0; }
   rows_file=$(mktemp "${TMPDIR:-/tmp}/item-rows.XXXXXX") || { store_err="mktemp failed"; return 0; }
   trap 'rm -f "$rows_file"' EXIT
   if e=$(st item_rows 2>&1 >"$rows_file"); then

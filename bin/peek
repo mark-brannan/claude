@@ -151,7 +151,7 @@ def pickup_dir():
 
 
 def card(path, full=True):
-    """A card's fold; full adds its brief, notes and PRs (another two reads)."""
+    """A card's fold; full adds its brief, notes and PRs (another read)."""
     f = dict(WI.fold(path))
     f["kind"] = "card"
     f["path"] = path
@@ -162,10 +162,11 @@ def card(path, full=True):
 
 def add_brief(f):
     path = f["path"]
-    f["brief"] = WI.brief_text(path)
+    text = path.read_text()
+    f["brief"] = WI.brief_text(text)
     notes, prs = [], []
     sec = ""
-    for ln in path.read_text().splitlines():
+    for ln in text.splitlines():
         if ln.startswith("## "):
             sec = ln[3:].strip()
         elif sec == "Log":
