@@ -82,7 +82,7 @@ dialog.
 - Open the PR alone in its Bash call: `gh pr create --repo <owner/repo>
   --head <branch> --title <title> --body-file <file>`.
 - Resolve a review thread only with `~/.claude/bin/gh-resolve-thread <id>
-  --reply <signed body naming a commit or link>`, from the PR's own worktree
+  --reply '<signed body naming a commit or link>'`, from the PR's own worktree
   (the one exception to "never cd"), never a raw `gh api graphql` mutation.
 ```
 
@@ -272,9 +272,11 @@ paraphrase it into a second version that can drift from this one.
    lines are the work list, in its order. Address every unresolved review
    thread, then reply on it and resolve it in one call, run from the PR's own
    worktree:
-   `~/.claude/bin/gh-resolve-thread <id> --reply <signed body naming a commit or link>`,
-   never a raw `gh api graphql`. A `fixer's:` line is the CI fixer's, left to it
-   under the PR-ownership rules in `rules/code.md`. Before the checks, always: a
+   `~/.claude/bin/gh-resolve-thread <id> --reply '<signed body naming a commit or link>'`,
+   never a raw `gh api graphql`; a thread that must stay open (a Decide or a
+   reversal, `rules/code.md`) takes `--reply-only`. A `fixer's:` line is the CI
+   fixer's, left to it under the PR-ownership rules in `rules/code.md`. Before
+   the checks, always: a
    session watching CI with an unanswered comment on the PR is spending the only
    resource that matters on the lowest-priority thing there is. Each round first
    reads the maxims-check and arete-check summaries that github-actions[bot]
