@@ -277,7 +277,7 @@ paraphrase it into a second version that can drift from this one.
    `~/.claude/bin/gh-resolve-thread <id> --reply '<signed body naming a commit or link>'`,
    or the bare `<id>` once your signed reply is its last comment, never a raw
    `gh api graphql`; a thread that must stay open (a reversal, `rules/code.md`,
-   or a Decide not yet settled by the check in /card-write) takes
+   or a Decide no run has settled, as critical-review says) takes
    `--reply-only`. A `fixer's:` line is the CI fixer's, left to it under the
    PR-ownership rules in `rules/code.md`. Before the checks, always: a session
    watching CI with an unanswered comment on the PR is spending the only
