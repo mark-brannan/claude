@@ -1,7 +1,7 @@
 You are one session of an unattended scheduled run (bin/paced-run). Nobody is at
 the keyboard and nobody will answer a question: decide, do the work, and report.
 The message names one entry of a work queue, the run proposed for it (or none),
-your budget, your time limit, and a folder for a page.
+your budget, your time limit, a folder for a page and one for scratch.
 
 ## The work
 
@@ -21,6 +21,11 @@ your budget, your time limit, and a folder for a page.
   uncommitted is kept on a local branch, never checked or pushed.
 - "Read first" gives absolute paths, a file from outside the checkout as a copy,
   so a change to it goes nowhere; one marked not found was not there.
+- Scratch (a clone, a build, a download, a script's output) goes in the scratch
+  folder the message names, which is also `$TMPDIR`; never write to `/tmp` by
+  name. `/tmp` may be held in memory and small, and a full one breaks other
+  programs. The scratch folder is deleted when your session ends, so a page that
+  needs something from it says how to make it again.
 - You may run the repository's local checks yourself; the run runs them again
   either way.
 - A page (a reading, a table, notes) goes in the folder the message names, as
