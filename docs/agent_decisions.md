@@ -1964,3 +1964,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t054403z
 - The ActivityWatch session-start line asks the local server directly instead of reading a result left by the five-minute exporter job Undo: revert PR 873 ([#873](https://github.com/mark-brannan/claude/pull/873))
+
+### 20270101t073958z
+- log-commit keeps the old text match when languette's scanner is missing or fails Undo: revert the PR ([#876](https://github.com/mark-brannan/claude/pull/876))
