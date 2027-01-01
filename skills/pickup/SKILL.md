@@ -325,11 +325,13 @@ paraphrase it into a second version that can drift from this one.
    retried once, with the clean review named, then the driver carries on and
    never hands the label to the user. The review is the CI bot's; the driver has
    a worker work its threads and starts no reviewer of its own, and a head the
-   bot never reviewed is not clean: the labels wait. `pr-blockers --ci-review`
-   names such a head, with the reason the review skipped it. A diff outside the
-   brief gets none of the three and waits for the user. A gated child, or a
-   parent logging `lane=gated`, keeps the user's merge, since they said so for
-   that PR.
+   bot never reviewed is not clean: the labels wait. One exception: a follow-up
+   push the bot skipped is clean when the last head it reviewed was clean and
+   only nits were fixed since. `pr-blockers --ci-review` applies both: it names
+   a head that is not clean, with the reason the review skipped it. A diff
+   outside the brief gets none of the three and waits for the user. A gated
+   child, or a parent logging `lane=gated`, keeps the user's merge, since they
+   said so for that PR.
 
    After **one honest attempt**, or about **$1 of spend**, stop instead: run
    `~/.claude/bin/prt fixup-hard <ref> "<why>"`, which puts a red commit status
