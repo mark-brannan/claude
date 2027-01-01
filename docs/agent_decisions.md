@@ -1961,3 +1961,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t011201z
 - claude CI: coverage runs inside the four test jobs, not in extra ones claude CI: a suite that fails under coverage runs again without it, and that result counts claude CI: the per-suite limit is 180 s, up from 90 s Undo: revert the PR ([#870](https://github.com/mark-brannan/claude/pull/870))
+
+### 20270101t054403z
+- The ActivityWatch session-start line asks the local server directly instead of reading a result left by the five-minute exporter job Undo: revert PR 873 ([#873](https://github.com/mark-brannan/claude/pull/873))
