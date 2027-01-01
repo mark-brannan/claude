@@ -100,6 +100,11 @@ def state_repo_dirs(home, places=PLACES):
     return out
 
 
+def lean_tools(places=PLACES):
+    """The folder of the Lean tools, which live in another repo: bin/, lib/ and a config.json of their own."""
+    return os.path.expanduser(get("lean_tools.dir", places))
+
+
 def main(argv):
     if len(argv) == 2 and argv[0] == "get":
         try:
