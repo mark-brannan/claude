@@ -100,5 +100,18 @@ class GitrunTest(unittest.TestCase):
         self.assertEqual((p.returncode, p.stdout), (gitrun.MISSING, ""))
 
 
+class Slug(unittest.TestCase):
+    def test_remote_forms(self):
+        for url in ("git@github.com:Own/Re.po.git", "https://github.com/Own/Re.po/",
+                    "ssh://git@github.com/Own/Re.po", "https://github.com/Own/Re.po.git\n"):
+            self.assertEqual(gitrun.slug(url, github=True), "Own/Re.po", url)
+
+    def test_other_hosts_and_non_slugs(self):
+        self.assertEqual(gitrun.slug("http://proxy@127.0.0.1:41234/git/o/r"), "o/r")
+        self.assertEqual(gitrun.slug("https://gitlab.com/o/r.git", github=True), "")
+        self.assertEqual(gitrun.slug("https://github.com/o/r/pull/1", github=True), "")
+        self.assertEqual(gitrun.slug(""), "")
+
+
 if __name__ == "__main__":
     unittest.main()
