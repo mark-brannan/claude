@@ -5,8 +5,10 @@ First, input-export writes this host's new input minutes into the state repo,
 and presence-export the desk radar's, so the commit stop-continuity.py makes
 carries them. Each answers in well under a second; input-export exits at once
 on a host with no ActivityWatch, presence-export at once with no Home
-Assistant address or token and within two seconds off the home network. The two share one
-STOP_INPUT_SECS cap: presence-export gets what input-export left of it, and is
+Assistant address or token and within two seconds off the home network.
+time-use-export, at most every 15 minutes, copies what the phone told Home
+Assistant into a local record no commit carries. The three share one
+STOP_INPUT_SECS cap: each gets what the ones before it left, and is
 skipped when under a second remains. An exporter that exits non-zero is
 traced to metrics/hook-errors/ (lib/hooktrace.py), once a session, which the
 next SessionStart reads out; one that is not installed is skipped.
@@ -79,7 +81,7 @@ def run(argv, payload, timeout, env=None, keep_stdout=False, on_fail=None):
 
 def export(name, payload, timeout):
     path = os.path.join(HOOK_DIR, "..", "bin", name)
-    if not os.path.exists(path):  # not installed (a cloud VM has neither): nothing to export
+    if not os.path.exists(path):  # not installed (a cloud VM has none): nothing to export
         return
 
     def failed(code, err):
@@ -127,10 +129,10 @@ def main():
     payload = sys.stdin.buffer.read()
     since = str(int(time.time()))
     started = time.monotonic()
-    export("input-export", payload, INPUT_SECS)
-    left = INPUT_SECS - (time.monotonic() - started)
-    if left >= 1:
-        export("presence-export", payload, left)
+    for name in ("input-export", "presence-export", "time-use-export"):
+        left = INPUT_SECS - (time.monotonic() - started)
+        if name == "input-export" or left >= 1:
+            export(name, payload, left)
     # The cap it is killed at, so its own git deadline ends inside it.
     run(["python3", os.path.join(HOOK_DIR, "stop-continuity.py")], payload, CONTINUITY_SECS,
         env=dict(os.environ, STOP_CONTINUITY_SECS=str(CONTINUITY_SECS)))

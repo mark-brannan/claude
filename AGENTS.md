@@ -27,6 +27,7 @@ Where each subsystem's design lives:
 - Work items: `docs/work-item-lifecycle.md`.
 - Review depth: `docs/review-depth.md`.
 - Headless run costs: `docs/headless-run-costs.md`.
+- Time-use axes and labels: `docs/time-use-spec.md`.
 - Service levels (speed, failures, cost, security):
   `docs/service-levels-spec.md`.
 
