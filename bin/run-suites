@@ -59,7 +59,7 @@ WEIGHTS = {
     "hooks/pr-ownership-context.test.py": 98, "bin/grind-watch.test.py": 93, "bin/pickup-list.test.py": 80,
     "bin/paced-run.test.py": 62, "bin/work-item.test.py": 53, "hooks/branch-home-gate.test.py": 44,
     "bin/pickup-list.test.sh": 41, "bin/handoff-start.test.py": 41, "bin/metrics-db.test.py": 37,
-    "bin/agent-decision.test.py": 36, "bin/prose-to-lean.test.py": 36, "hooks/log-gh-writes.test.py": 33,
+    "bin/agent-decision.test.py": 36, "hooks/log-gh-writes.test.py": 33,
     "hooks/claim-stamp.test.py": 31, "bin/pr-blockers.test.py": 31, "bin/prose-budget.test.py": 30,
     "hooks/metrics-live.test.py": 29, "bin/curia-sitting.test.py": 26, "bin/reap-idle-sessions.test.py": 24,
     "bin/driver-start.test.py": 22, "bin/prt.test.py": 18,
