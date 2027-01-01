@@ -46,7 +46,7 @@ def cursor_path():
 
 
 def last_export(path):
-    """When the exporter last reached ActivityWatch, or None if it never has."""
+    """When the exporter last delivered this machine's data, or None if it never has."""
     try:
         with open(path, encoding="utf-8") as f:
             return float(f.read())
@@ -87,14 +87,20 @@ def line(found, exported, now):
             "Quit it from its tray or menu-bar icon, then start it again.")
 
 
+def booting():
+    """True in the first BOOT_SECS after boot, while ActivityWatch starts. Not
+    under WSL2, whose clock starts with the first shell, not with Windows."""
+    return "WSL_DISTRO_NAME" not in os.environ and time.monotonic() < BOOT_SECS
+
+
 def main():
-    if time.monotonic() < BOOT_SECS:  # seconds since boot on Linux and macOS
+    if booting():
         return
     url = os.environ.get("AW_URL", "http://localhost:5600")
     text = line(buckets(url), last_export(cursor_path()), time.time())
     if text:
         import hookio  # lib/, on sys.path above
-        hookio.emit(hookio.context("SessionStart", text, system=text), ascii=False)
+        hookio.emit(hookio.context("SessionStart", text, system=text))
 
 
 if __name__ == "__main__":
