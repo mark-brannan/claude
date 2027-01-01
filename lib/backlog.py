@@ -202,6 +202,7 @@ class Board:
     github: list = field(default_factory=list)
     topics: dict = field(default_factory=dict)
     families: dict = field(default_factory=dict)
+    titles: dict = field(default_factory=dict)  # every open item's title by id, before any repo filter
 
 
 def grade(cards, known):
@@ -338,13 +339,14 @@ def load(repo=None):
     grade(cards, known)
     _read_items(cards)
     gh = _open_github(known)
+    titles = {x["id"]: x["title"] for x in (*cards, *gh)}
     if repo:
         want = repo.rsplit("/", 1)[-1].lower()
         cards = [c for c in cards if _group(c).lower() == want]
         gh = [g for g in gh if g["id"].partition("#")[0].rsplit("/", 1)[-1].lower() == want]
     cards, gh = _fold(cards, gh)  # after the filter: a page folds only into cards it shows
     m = topic_store.load_map()
-    return Board(cards, err, session_rate(), gh, topic_store.on_map(topic_store.load(), m), topic_store.family(m))
+    return Board(cards, err, session_rate(), gh, topic_store.on_map(topic_store.load(), m), topic_store.family(m), titles)
 
 
 def _group(c):
@@ -447,7 +449,7 @@ def page_items(b, now):
     next: decide or hands (the user, now), waiting (the user, later), or the
     survey's grade of the agent's work."""
     today, rate, out = now.strftime("%Y-%m-%d"), b.rate or (0, 0), []
-    titles = {x["id"]: x["title"] for x in (*b.cards, *b.github)}
+    titles = b.titles or {x["id"]: x["title"] for x in (*b.cards, *b.github)}
     for c in b.cards:
         human = c["owner"] != "agent"
         lane = (LANES[c["grade"]] if not human else "waiting" if c["waiting"] or c["status"] == "blocked"
