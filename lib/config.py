@@ -51,7 +51,7 @@ def load(places=PLACES):
             _cache[key] = cfg
             return cfg
         errors.append(f"{p}: not a JSON object")
-    raise ConfigError("; ".join(errors) or "no config.json beside lib/ or in ~/.claude")
+    raise ConfigError("; ".join(errors) or "no config.json at " + " or ".join(places))
 
 
 def get(key, places=PLACES):
