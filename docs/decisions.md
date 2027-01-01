@@ -5,6 +5,13 @@ the maintainer's unless it says otherwise; each "because" is the agent's
 derivation of the reason from the question and the evidence, not the
 maintainer's words.
 
+- 2027-01-01 — a pull request may mix rule text and code without a label, its
+  body saying which rule text changes, and the mixed-loops workflow is disabled,
+  not deleted, for now, because over three months the check mostly cost a wait
+  for a label that was then added
+  ([claude#897](https://github.com/mark-brannan/claude/pull/897),
+  [standing orders](../CLAUDE.md#double-loop-learning)).
+
 - 2026-12-26 — a grind order has one budget over every machine that works it, in
   place of a share set per machine, because each machine prices only its own
   transcripts, so what a driver on another machine spent went uncounted
