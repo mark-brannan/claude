@@ -306,6 +306,25 @@ class Runs(Case):
         self.assertEqual((self.rows(), len(self.calls())), ([], 1))  # the second would fare no better
         self.assertEqual([r["hook"] for r in self.rows("hook-errors")], ["friction-shadow"])
 
+    def test_a_claude_off_path_is_found_where_the_installer_puts_it(self):
+        own = self.root / ".local" / "bin" / "claude"
+        own.parent.mkdir(parents=True)
+        shutil.copy(self.stub, own)
+        del os.environ["FRICTION_SHADOW_CLAUDE"]
+        self.write(user("chart"))
+        with mock.patch.object(fs.shutil, "which", return_value=None):
+            self.run_it()
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_a_claude_that_will_not_start_costs_the_prompt_no_try(self):
+        self.write(user("chart"))
+        with mock.patch.dict(os.environ, {"FRICTION_SHADOW_CLAUDE": str(self.root / "absent")}):
+            for _ in range(fs.TRIES + 1):
+                self.run_it()
+        self.assertIn("did not start", self.rows("hook-errors")[0]["error"])
+        self.run_it()
+        self.assertEqual(len(self.rows()), 1)
+
     def test_a_malformed_answer_is_tried_a_bounded_number_of_times(self):
         self.write(user("one"))
         os.environ["REPLY"] = "I would say override"

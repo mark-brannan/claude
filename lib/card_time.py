@@ -16,10 +16,11 @@ What it gets wrong: work done away from Claude reads short (the window opens
 only when the card comes up in the closing session), and a session busy with
 other work reads long (presence is not attention to this card).
 """
-import datetime as dt
 import json
 import math
 import re
+
+from when import epoch, parse as parse_ts
 
 EST_RE = re.compile(r"\best:\s*~?([0-9]+(?:\.[0-9]+)?)\s*(min|mins|minutes?|m|h|hrs?|hours?)\b", re.I)
 TOOK_RE = re.compile(r"\btook=([0-9]+(?:\.[0-9]+)?)(min|m|h)\b", re.I)
@@ -44,12 +45,8 @@ def parse_took(text):
     return _minutes(*m.groups()) if m else None
 
 
-def parse_ts(iso):
-    return dt.datetime.fromisoformat(iso.replace("Z", "+00:00"))
-
-
 def epoch_min(iso):
-    return int(parse_ts(iso).timestamp() // 60)
+    return int(epoch(iso) // 60)
 
 
 def first_mention(paths, item_id, title, before=None):

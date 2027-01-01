@@ -40,6 +40,7 @@ sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import gitrun  # noqa: E402
+import jsonl  # noqa: E402
 import state  # noqa: E402
 import when  # noqa: E402
 from status import FAIL, OK, line  # noqa: E402
@@ -200,15 +201,13 @@ def one_run(sc, ref, model, prose_file, judge_model):
 def log_runs(records, judge_model):
     """One headless-run row per run (subject and judge summed) in the state
     repo's metrics/headless-runs. The cost log never blocks the report."""
-    d = os.path.join(state.state_dir(), "metrics", "headless-runs")
+    path = os.path.join(state.state_dir(), "metrics", "headless-runs", NAME + ".jsonl")
     try:
-        os.makedirs(d, exist_ok=True)
-        with open(os.path.join(d, NAME + ".jsonl"), "a", encoding="utf-8") as f:
-            for r in records:
-                outcome = "error" if r.get("error") else "pass" if r["passed"] else "fail"  # not a status: the headless-runs log's own field
-                f.write(json.dumps({"ts": when.stamp(), "what": NAME, "model": r["model"],
-                                    "total_cost_usd": r["cost"], "outcome": outcome, "scenario": r["scenario"],
-                                    "ref": r["ref"], "judge_model": judge_model}) + "\n")
+        for r in records:
+            outcome = "error" if r.get("error") else "pass" if r["passed"] else "fail"  # not a status: the headless-runs log's own field
+            jsonl.append(path, {"ts": when.stamp(), "what": NAME, "model": r["model"],
+                                "total_cost_usd": r["cost"], "outcome": outcome, "scenario": r["scenario"],
+                                "ref": r["ref"], "judge_model": judge_model})
     except OSError:
         pass
 
