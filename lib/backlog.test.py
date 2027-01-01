@@ -118,6 +118,18 @@ class Backlog(unittest.TestCase):
         self.assertEqual({i: v["lane"] for i, v in items(rows, known).items()},
                          {"g": "ready", "m": "answer", "r": "yours", "d": "dead", "u": "ungraded", "1797000000aa": "hands"})
 
+    def test_an_item_says_what_it_is_about_and_one_never_read_says_so(self):
+        about = {"a4": {"project": "workshop", "area": "hardware", "kind": "bug", "waits": "user-hands", "at": "2026-12-01T00:00:00Z"}}
+        got = items(ROWS, topics=about, families={"Views": "Measurement"})
+        self.assertEqual([got["a4"][k] for k in ("proj", "area", "fn", "job", "waits")],
+                         ["workshop", "hardware", "No function given", "Something is wrong", "Your hands"])
+        self.assertEqual(got["a1"]["proj"], backlog.UNLABELLED)
+
+    def test_a_leftover_is_work_again_once_its_card_changes(self):
+        read = {"project": "workshop", "leftover": "Looks finished"}
+        for at, want in (("2026-11-02T00:00:00Z", "Looks finished"), ("2026-10-02T00:00:00Z", "")):
+            self.assertEqual(items(ROWS, topics={"a4": {**read, "at": at}})["a4"]["left"], want)
+
     def test_an_open_issue_no_card_carries_is_on_the_page_and_a_closed_or_carried_one_is_not(self):
         with tempfile.TemporaryDirectory() as d:
             db = os.path.join(d, "m.db")
