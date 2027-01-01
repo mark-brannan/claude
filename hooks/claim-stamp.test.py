@@ -71,6 +71,7 @@ def load(n):
     return json.load(open(f"{C}/{n}"))
 if method == "GET" and path.endswith("/comments"):
     emit([load(n) for n in sorted(os.listdir(C))])
+    if os.environ.get("GH_FAIL_PAGE"): sys.exit(1)  # a later page failed
 elif method == "POST" and path.endswith("/comments"):
     try: n = int(open(S + "/next").read()) + 1
     except OSError: n = 101
@@ -467,6 +468,12 @@ class ClaimStampTest(unittest.TestCase):
         self.assertIn("usage: claim-stamp", err)
 
     # -- card claims ---------------------------------------------------------
+    def test_a_card_claim_patches_its_stamp_when_a_later_page_fails(self):
+        self.cs("card-claim", CARD, "aaaaaaaa11112222")
+        code, _, _ = self.cs("card-claim", CARD, "aaaaaaaa11112222", GH_FAIL_PAGE="1")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.ncomments(), 1, "no second stamp for the same session")
+
     def test_card_claims(self):
         rc, _, _ = self.cs("card-claim", CARD, "1111111100002222")
         self.assertEqual(rc, 0)

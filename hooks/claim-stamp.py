@@ -70,11 +70,12 @@ removes a comment a dead session left. Age is taken
 from the epoch in the stamp's own marker, never from the comment's
 updated_at: the stamp is the truth, the comment metadata is not.
 
-Ported from claim-stamp.sh (claude#213). The stamp's marker, the per-session
-record, the card ledger's files and every subcommand's output are the
-shell's, byte for byte, so bin/ readers and claims written before the port
-still parse.
+The stamp's marker, the per-session record, the ledger's files and the output
+of `read` and `card-claims` are formats: other machines hold old ones, and
+bin/prt, bin/work-item, bin/grind-watch and lib/state.py parse them.
 """
+import contextlib
+import functools
 import glob
 import hashlib
 import json
@@ -85,25 +86,33 @@ import socket
 import subprocess
 import sys
 import time
+from typing import NamedTuple
 
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+import cksum  # noqa: E402
+import ghwho  # noqa: E402
+import gitrun  # noqa: E402
+import hookio  # noqa: E402
+import hooktrace  # noqa: E402
+import sidlive  # noqa: E402
+import state  # noqa: E402
+import when  # noqa: E402
 
 HERE = os.path.dirname(os.path.realpath(__file__))
-HOOK = "claim-stamp"
-MARKER = "<!-- claim-stamp"
+USAGE = "usage: claim-stamp.py claim|refresh|release|read|session-start [-C <dir>] [<session-id>]"
 
-# The marker's fields, read by gh's own jq, so a reader needs nothing local.
+# A stamp's fields, read by gh's own jq, so a reader needs nothing local.
 # Everything a caller needs to judge a claim comes out of the marker, so no
 # consumer has to parse the human line.
-STAMPS_JQ = '''
+STAMPS_JQ = """
     .[] | select(.body | test("<!-- claim-stamp "))
     | [ (.id|tostring)
       , ((.body | capture("sid=(?<v>[A-Za-z0-9_-]+)").v) // "?")
       , ((.body | capture("epoch=(?<v>[0-9]+)").v) // "0")
       , ((.body | capture("machine=(?<v>[A-Za-z0-9_-]+)").v) // "?")
       , ((.body | capture("[*][*]Claimed:[*][*] `[^`]*` · `(?<v>[^`]*)`").v) // "?")
-      ] | @tsv'''
+      ] | @tsv"""
 
 # Bounded, always. A hook that hangs on a network call is worse than one that
 # does nothing: SessionStart holds the first prompt and Stop holds the turn.
@@ -121,28 +130,34 @@ STALE_SECS = _int_env("CLAIM_STALE_SECS", 3600)
 GRACE_SECS = _int_env("CLAIM_GRACE_SECS", 300)
 REFRESH_SECS = _int_env("CLAIM_REFRESH_SECS", 60)  # well inside GRACE_SECS
 LABEL = os.environ.get("CLAIM_LABEL") or "claimed"
+TMP = os.environ.get("TMPDIR") or "/tmp"
 
 
-def now_epoch():
+def now():
     return int(time.time())
 
 
-def tdiv(a, b):
-    """Shell arithmetic's a / b: truncated toward zero."""
-    q = abs(a) // b
-    return q if a >= 0 else -q
+def age_of(epoch):
+    """Seconds since epoch, a string; one that is no number counts as 0."""
+    return now() - (int(epoch) if re.fullmatch(r"[0-9]+", epoch) else 0)
 
 
-def run(argv, stdin=None, cwd=None):
-    """(ok, stdout as $(...) captures it). Never raises: a missing tool, a
-    timeout or a non-zero exit is not ok."""
+def run(*argv, stdin=b""):
+    """(ok, what argv printed). Never raises: a missing tool, a timeout or a
+    non-zero exit is not ok, and what it printed before failing still counts."""
     try:
         p = subprocess.run(argv, input=stdin, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           cwd=cwd, timeout=TIMEOUT,
-                           stdin=None if stdin is not None else subprocess.DEVNULL)
+                           timeout=TIMEOUT)
     except (OSError, subprocess.SubprocessError, ValueError):
         return False, ""
     return p.returncode == 0, p.stdout.decode("utf-8", "surrogateescape").rstrip("\n")
+
+
+def usable():
+    """Whether this process may stamp at all."""
+    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
+        return False
+    return os.environ.get("CLAUDE_CLAIM_STAMP") != "off" and shutil.which("gh") is not None
 
 
 def machine_id():
@@ -150,87 +165,17 @@ def machine_id():
     is a publish, and real hostnames stay out of published text -- so the
     stamp carries a hash of the hostname, which distinguishes two machines
     without naming either."""
-    try:
-        h = socket.gethostname() or os.uname().nodename
-    except OSError:
-        h = "unknown"
-    return "host-" + hashlib.sha256(h.encode("utf-8", "surrogateescape")).hexdigest()[:6]
+    return "host-" + hashlib.sha256(socket.gethostname().encode()).hexdigest()[:6]
 
 
-_VERDICT = {}
-
-
-def _verdict(s8):
-    """sidlive.verdict, once per process per sid8."""
-    if s8 not in _VERDICT:
-        try:
-            import sidlive
-            _VERDICT[s8] = sidlive.verdict(s8)
-        except Exception:  # no lib/state.py, an odd registry: unseen
-            _VERDICT[s8] = None
-    return _VERDICT[s8]
-
-
-_HOLDERS = {}
-
-
-def item_holders(card):
-    """The sid8s that hold a work item homed at <owner/repo#n>, live by the
-    store's own rule; once per process per card, and none when the store
-    cannot be read."""
-    if card not in _HOLDERS:
-        out = run([sys.executable, os.path.join(HERE, "..", "bin", "work-item"), "by-home", card])[1]
-        _HOLDERS[card] = {f[2] for f in (ln.split("\t") for ln in out.split("\n")) if len(f) > 2 and f[2]}
-    return _HOLDERS[card]
-
-
-def holder_gone(s8, machine, age, parts, branch_claim=True):
-    """True when the stamp's holder has let go. A holder on this machine that
-    its registry knows is read by the process test. A holder the stamp records
-    on another machine has let go after GRACE_SECS. Any other holder (no
-    registry entry here, no other machine on record: a sub-agent, an old
-    stamp) keeps the old window, STALE_SECS, and so does a card claim
-    (branch_claim=False): its sid may be one prt made up, which holds nothing
-    else. Past its window a stamp still holds while its session holds the work
-    item homed at the card, parts being the card's (owner, repo, number); None
-    skips that, for the ledger, whose readers list the item holders beside it."""
-    window = STALE_SECS
-    if machine == machine_id():
-        v = _verdict(s8)
-        if v is not None:
-            return v in ("dead", "parked")
-    elif branch_claim and machine and machine != "?":
-        window = GRACE_SECS
-    if age < window:
-        return False
-    return not parts or s8 not in item_holders("{}/{}#{}".format(*parts))
-
-
-def record_path(sid):
-    """Per-session record: the card this session claimed, the comment it owns
-    and when it last refreshed. Under TMPDIR, never under the state dir --
-    stop-continuity.py commits and pushes that, so a per-session file there
-    would be repo churn in every session (the convention branch-home-gate.py
-    and pr-ownership-context.py already use). The name is tr -c's: every
-    byte outside [A-Za-z0-9_-] becomes one _."""
-    safe = re.sub(rb"[^A-Za-z0-9_-]", b"_", sid.encode("utf-8", "surrogateescape"))
-    return f"{os.environ.get('TMPDIR') or '/tmp'}/claude-claim-stamp.{safe.decode()}"
-
-
-def sid8(sid):
-    return sid[:8]
-
-
+# ------------------------------------------------------------- one-line files
 def ifs_read(text, n):
-    """`IFS=<tab> read -r v1 .. vn` over text's first line: (fields, ok).
-    Tab is IFS whitespace, so runs of tabs are one separator and the ends are
-    trimmed; the last field keeps the rest of the line. ok is read's status:
-    false when the line has no newline."""
-    line, nl, _ = text.partition("\n")
-    line = line.strip("\t")
-    parts = re.split(r"\t+", line, maxsplit=n - 1) if line else []
-    parts += [""] * (n - len(parts))
-    return parts, bool(nl)
+    """text's first line as n tab-separated fields, and whether it is whole: a
+    torn write has no newline. As the shell's `read` splits it, which wrote
+    the older files: a run of tabs is one separator and the ends are trimmed."""
+    line, newline, _ = text.partition("\n")
+    fields = re.split(r"\t+", line.strip("\t"), maxsplit=n - 1)
+    return fields + [""] * (n - len(fields)), bool(newline)
 
 
 def read_file(path):
@@ -238,7 +183,7 @@ def read_file(path):
         with open(path, encoding="utf-8", errors="surrogateescape", newline="") as fh:
             return fh.read()
     except OSError:
-        return None
+        return ""
 
 
 def write_file(path, text):
@@ -251,305 +196,293 @@ def write_file(path, text):
 
 
 def rm(path):
-    try:
+    """True when path is gone."""
+    with contextlib.suppress(OSError):
         os.remove(path)
-    except FileNotFoundError:
-        pass
-    except OSError:
-        return False
-    return True
+    return not os.path.lexists(path)
 
 
-# ---------------------------------------------------------------- the card
-def card_of(d):
-    """`pr <url>`, `issue <url>`, `none`, or `unverified: <why>` --
-    branch-home-gate.py owns the lookup, so a claim and the Stop gate can
+# ---------------------------------------------------------- claims and cards
+def local_verdict(sid8):
+    """sidlive.verdict, or None when the registry cannot be read."""
+    try:
+        return sidlive.verdict(sid8)
+    except Exception:  # noqa: BLE001 -- an odd registry: the holder is unseen
+        return None
+
+
+@functools.cache
+def item_holders(ref):
+    """The sid8s that hold a work item homed at <owner/repo#n>, live by the
+    store's own rule; none when the store cannot be read."""
+    rows = run(sys.executable, f"{HERE}/../bin/work-item", "by-home", ref)[1].split("\n")
+    return {row.split("\t")[2] for row in rows if row.count("\t") > 1} - {""}
+
+
+class Claim(NamedTuple):
+    """One session's claim, read from a stamp or from a ledger file, whose one
+    line is the first five fields."""
+    url: str
+    sid8: str
+    epoch: str
+    machine: str
+    comment: str  # the stamp's comment id; "" for a claim that has none
+    kind: str = "card"  # a stamp's branch field, which is "card" for a board card
+
+    @property
+    def minutes(self):
+        """Truncated toward zero: an epoch ahead of this clock is a negative age."""
+        age = age_of(self.epoch)
+        return age // 60 if age >= 0 else -(-age // 60)
+
+    def live(self, ref=""):
+        """False when the holder has let go, by the module docstring's rules.
+        A card claim never gets the short window: its sid may be one prt made
+        up, which holds nothing else. ref is the card whose work item keeps a
+        lapsed stamp alive; the ledger passes none, as its readers list the
+        item holders beside it."""
+        window = STALE_SECS
+        if self.machine == machine_id():
+            verdict = local_verdict(self.sid8)
+            if verdict is not None:
+                return verdict not in ("dead", "parked")
+        elif self.machine not in ("", "?") and self.kind != "card":
+            window = GRACE_SECS
+        return age_of(self.epoch) < window or bool(ref) and self.sid8 in item_holders(ref)
+
+    def row(self, ref=""):
+        status = "live" if self.live(ref) else "stale"
+        return f"{status}\t{self.sid8}\t{self.machine}\t{self.minutes}m\t{self.url}"
+
+
+class Card(NamedTuple):
+    """A GitHub issue or PR. Both take comments and labels at the issues
+    endpoint, so nothing below needs to know which it is."""
+    repo: str  # owner/name
+    number: str
+    url: str = ""
+
+    @classmethod
+    def at(cls, url):
+        """The card at a github.com issue or pull URL, else None."""
+        m = re.match(r"https?://[^/]+/([^/]+/[^/]+)/(?:pull|issues)/([0-9]+)([/?].*)?$", url)
+        return cls(m[1], m[2], url) if m else None
+
+    @property
+    def ref(self):
+        return f"{self.repo}#{self.number}"
+
+    def stamps(self):
+        """(ok, every stamp on the card). Not ok when the read failed: that must
+        never read as "no stamps". The pages read before a failure still count."""
+        ok, out = run("gh", "api", f"repos/{self.repo}/issues/{self.number}/comments",
+                      "--paginate", "--jq", STAMPS_JQ)
+        rows = [ifs_read(line, 5)[0] for line in out.split("\n")]
+        return ok, [Claim(self.url, sid8, epoch, machine, comment, kind)
+                    for comment, sid8, epoch, machine, kind in rows if comment]
+
+    def api(self, method, path, *args, stdin=b""):
+        return run("gh", "api", "-X", method, f"repos/{self.repo}/issues/{path}", *args,
+                   stdin=stdin)
+
+    def patch(self, comment, sid, kind):
+        """True when the stamp now carries the present time."""
+        return self.api("PATCH", f"comments/{comment}", "--input", "-",
+                        stdin=stamp_json(sid, kind))[0]
+
+    def stamp(self, sid, kind, stamps, keep_unpatched):
+        """Put sid's stamp on the card, patching the one it has among stamps
+        rather than posting a second: a session that restarts on the same id
+        must not leave a trail of its own claims. The comment's id, or "" when
+        the post failed; a failed patch gives "" too, unless keep_unpatched."""
+        comment = next((s.comment for s in stamps if s.sid8 == sid[:8]), "")
+        if not comment:
+            comment = self.api("POST", f"{self.number}/comments", "--input", "-", "--jq", ".id",
+                               stdin=stamp_json(sid, kind))[1]
+        elif not self.patch(comment, sid, kind) and not keep_unpatched:
+            comment = ""
+        # The label is the cheap filter -- `pr-label-audit --json` reports it,
+        # and a label query costs one search where reading every card's
+        # comments costs one call per card. The stamp stays the truth: a label
+        # with no stamp under it means a session died between the two writes,
+        # not that the branch is held.
+        if comment:
+            self.api("POST", f"{self.number}/labels", "-f", f"labels[]={LABEL}")
+        return comment
+
+    def delete(self, comment):
+        self.api("DELETE", f"comments/{comment}")
+
+    def drop_label_if_free(self):
+        """The label goes last and only when no stamp is left: a second session
+        may still hold this card, and dropping its label would hide a live
+        claim from every label-based filter. A failed read is not "none left"."""
+        if self.stamps() == (True, []):
+            self.api("DELETE", f"{self.number}/labels/{LABEL}")
+
+
+def stamp_json(sid, kind):
+    """The stamp, as the JSON body of a comment."""
+    sid8, machine = sid[:8], machine_id()
+    return json.dumps({"body": f"""<!-- claim-stamp sid={sid8} epoch={now()} machine={machine} -->
+**Claimed:** `{sid8}` · `{kind}` · `{machine}` · {when.stamp()}
+
+A session claimed this work at the time above. `/wrapup` and a hand-off delete
+this comment. The claim is stale once its session has died or parked. Where that
+cannot be seen, it is stale after minutes (another machine) or an hour, unless
+the session still holds the work item for this card."""}).encode()
+
+
+# ------------------------------------------------------------- branch claims
+def git_branch(directory):
+    """The branch's name, or "" when git cannot say."""
+    p = gitrun.run("-C", directory, "rev-parse", "--abbrev-ref", "HEAD", timeout=TIMEOUT)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def find_card(directory):
+    """(url, answer) for the directory's branch: answer is `pr <url>`, `issue
+    <url>`, `none`, or `unverified: <why>`, and url is "" but for the first
+    two. branch-home-gate.py owns the lookup, so a claim and the Stop gate can
     never disagree about which card a branch belongs to. It is read-only in
     this mode and touches no marker."""
-    return run(["python3", f"{HERE}/branch-home-gate.py", "--card", d])[1]
+    answer = run("python3", f"{HERE}/branch-home-gate.py", "--card", directory)[1]
+    kind, _, url = answer.partition(" ")
+    return (url if kind in ("pr", "issue") else ""), answer
 
 
-def card_url(card):
-    """The URL out of a `pr <url>` or `issue <url>` answer, else None."""
-    if card.startswith("pr ") or card.startswith("issue "):
-        return card.split(" ", 1)[1]
-    return None
+def record_path(sid):
+    """Per-session record: the card this session claimed, the comment it owns
+    and when it last refreshed. Under TMPDIR, never under the state dir --
+    stop-continuity.py commits and pushes that, so a per-session file there
+    would be repo churn in every session (the convention branch-home-gate.py
+    and pr-ownership-context.py already use)."""
+    safe = re.sub(rb"[^\w-]", b"_", sid.encode("utf-8", "surrogateescape"))
+    return f"{TMP}/claude-claim-stamp.{safe.decode()}"
 
 
-_URL = re.compile(r"^https?://[^/]+/([^/]+)/([^/]+)/(pull|issues)/([0-9]+)([/?].*)?$")
-
-
-def card_parts(url):
-    """(owner, repo, number) from a github.com issue or pull URL, else None.
-    Both kinds of card take comments at the same endpoint,
-    repos/O/R/issues/N/comments, so nothing below needs to know which."""
-    m = _URL.match(url or "")
-    return (m.group(1), m.group(2), m.group(4)) if m else None
-
-
-# --------------------------------------------------------------- the stamp
-def read_stamps(owner, repo, number):
-    """(ok, [(id, sid8, epoch, machine, kind), ...]), kind being the stamp's
-    branch field, "card" for a board-card claim. Not ok when the read failed:
-    that must never read as "no stamps"."""
-    ok, out = run(["gh", "api", f"repos/{owner}/{repo}/issues/{number}/comments",
-                   "--paginate", "--jq", STAMPS_JQ])
-    rows = []
-    for ln in out.split("\n"):
-        f, _ = ifs_read(ln + "\n", 5)
-        if f[0]:
-            rows.append(tuple(f))
-    return ok, rows
-
-
-def epoch_of(e):
-    return int(e) if re.fullmatch(r"[0-9]+", e or "") else 0
-
-
-def stamp_body(sid, branch):
-    import when
-    s, m = sid8(sid), machine_id()
-    return (f"{MARKER} sid={s} epoch={now_epoch()} machine={m} -->\n"
-            f"**Claimed:** `{s}` · `{branch}` · `{m}` · {when.stamp()}\n"
-            "\n"
-            "A session claimed this work at the time above. `/wrapup` and a hand-off delete\n"
-            "this comment. The claim is stale once its session has died or parked. Where that\n"
-            "cannot be seen, it is stale after minutes (another machine) or an hour, unless\n"
-            "the session still holds the work item for this card.")
-
-
-def _body_json(sid, branch):
-    return json.dumps({"body": stamp_body(sid, branch)}).encode()
-
-
-def post_stamp(owner, repo, number, sid, branch):
-    """The new comment's id, or "" when the post failed."""
-    return run(["gh", "api", "-X", "POST", f"repos/{owner}/{repo}/issues/{number}/comments",
-                "--input", "-", "--jq", ".id"], stdin=_body_json(sid, branch))[1]
-
-
-def patch_stamp(owner, repo, cid, sid, branch):
-    return run(["gh", "api", "-X", "PATCH", f"repos/{owner}/{repo}/issues/comments/{cid}",
-                "--input", "-"], stdin=_body_json(sid, branch))[0]
-
-
-def delete_stamp(owner, repo, cid):
-    return run(["gh", "api", "-X", "DELETE", f"repos/{owner}/{repo}/issues/comments/{cid}"])[0]
-
-
-# The label is the cheap filter -- `pr-label-audit --json` reports it, and a
-# label query costs one search where reading every card's comments costs one
-# call per card. The stamp stays the truth: a label with no stamp under it
-# means a session died between the two writes, not that the branch is held.
-def add_label(owner, repo, number):
-    run(["gh", "api", "-X", "POST", f"repos/{owner}/{repo}/issues/{number}/labels",
-         "-f", f"labels[]={LABEL}"])
-
-
-def remove_label(owner, repo, number):
-    run(["gh", "api", "-X", "DELETE", f"repos/{owner}/{repo}/issues/{number}/labels/{LABEL}"])
-
-
-# ------------------------------------------------------------- preconditions
-def usable():
-    if os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI"):
-        return False
-    if (os.environ.get("CLAUDE_CLAIM_STAMP") or "on") == "off":
-        return False
-    return shutil.which("gh") is not None
-
-
-def git_branch(d):
-    try:
-        import gitrun  # lib/, on sys.path from the top of this file
-    except ImportError:  # a seed without lib/: still read the branch
-        ok, out = run(["git", "-C", d, "rev-parse", "--abbrev-ref", "HEAD"])
-        return out if ok else None
-    p = gitrun.run("-C", d, "rev-parse", "--abbrev-ref", "HEAD", timeout=TIMEOUT)
-    return p.stdout.strip() if p.returncode == 0 else None
-
-
-# ------------------------------------------------------------------ actions
-def warn_held(stamps, sid, branch, parts):
-    """The warning a contested claim deserves, or "". Every stamp that is
-    neither this session's nor stale is named, with its age in minutes, so
-    the reader can tell a session that started a minute ago from one that has
-    been holding the branch for an hour."""
-    s8, now, out = sid8(sid), now_epoch(), []
-    for _id, s, e, m, k in stamps:
-        if s == s8:
-            continue
-        age = now - epoch_of(e)
-        if holder_gone(s, m, age, parts, k != "card"):
-            continue
-        out.append(f"session `{s}` on `{m}` claimed `{branch}` {tdiv(age, 60)} minute(s) ago")
-    return "\n".join(out)
-
-
-def do_claim(d, sid):
-    """(held warning, card url); ("", "") when nothing was claimed."""
-    if not usable():
+def claim(directory, sid):
+    """Stamp the branch's card. (who else holds it, the card's url); the first
+    is "" when nobody does, or when nothing was claimed."""
+    branch = git_branch(directory) if usable() else ""
+    if branch in ("", "HEAD", "main", "master"):
         return "", ""
-    branch = git_branch(d)
-    if branch in (None, "", "HEAD", "main", "master"):
-        return "", ""
-    url = card_url(card_of(d))
-    if url is None:
-        return "", ""  # none, unverified, or nothing at all: no card to stamp
-    parts = card_parts(url)
-    if not parts:
-        return "", ""
-    owner, repo, number = parts
-    ok, stamps = read_stamps(owner, repo, number)
+    card = Card.at(find_card(directory)[0])
+    ok, stamps = card.stamps() if card else (False, [])
     if not ok:
         return "", ""
-
-    # Garbage-collect first: a stamp past the stale threshold belongs to a
-    # session that died without releasing it, and nothing else ever removes
-    # one. Doing it here rather than on a timer means the collector runs
-    # exactly when someone cares -- at the moment another session asks
-    # whether the branch is free.
-    now = now_epoch()
-    for cid, s, e, m, k in stamps:
-        if s != sid8(sid) and holder_gone(s, m, now - epoch_of(e), parts, k != "card"):
-            delete_stamp(owner, repo, cid)
-
-    held = warn_held(stamps, sid, branch, parts)
-
-    # This session's own stamp, if it already has one on this card: patch it
-    # rather than post a second. A session that restarts (a new SessionStart
-    # on the same id) must not leave a trail of its own claims.
-    mine = next((cid for cid, s, _e, _m, _k in stamps if s == sid8(sid)), "")
-    if mine:
-        patch_stamp(owner, repo, mine, sid, branch)
-        cid = mine
-    else:
-        cid = post_stamp(owner, repo, number, sid, branch)
-    if not cid:
-        return "", ""
-    add_label(owner, repo, number)
-    write_file(record_path(sid), f"{owner}/{repo}#{number}\t{cid}\t{now_epoch()}\n")
-    return held, url
-
-
-def split_card(card):
-    """owner, repo, number out of a record's `owner/repo#number`, as the
-    shell's ${card%%/*} and friends take them apart."""
-    owner = card.split("/", 1)[0]
-    rest = card.split("/", 1)[1] if "/" in card else card
-    return owner, rest.split("#", 1)[0], rest.rsplit("#", 1)[-1]
-
-
-def do_refresh(sid, d):
-    rec = record_path(sid)
-    if not os.path.isfile(rec):
-        # Nothing claimed: free, no network. The one exception is a session
-        # released without --scan that then carried on working: the
-        # tombstone says so, and the branch is claimed again. A claim that
-        # fails leaves the tombstone for the next call.
-        if not os.path.isfile(f"{rec}.released"):
-            return
-        do_claim(d, sid)
-        if os.path.isfile(rec):
-            rm(f"{rec}.released")
-        return
-    if not usable():
-        return
-    (card, cid, last), ok = ifs_read(read_file(rec) or "", 3)
-    if not ok or not cid:
-        return
-    if now_epoch() - epoch_of(last) < REFRESH_SECS:
-        return
-    owner, repo, _number = split_card(card)
-    branch = git_branch(d) or "?"
-    if not patch_stamp(owner, repo, cid, sid, branch):
-        return
-    write_file(rec, f"{card}\t{cid}\t{now_epoch()}\n")
-
-
-def do_release(d, sid, scan):
-    if not usable():
-        return
-    rec = record_path(sid)
-    owner = repo = number = ""
-    if os.path.isfile(rec):
-        (card, cid, _last), _ = ifs_read(read_file(rec) or "", 3)
-        owner, repo, number = split_card(card)
-        if cid:
-            delete_stamp(owner, repo, cid)
-        rm(rec)
-        # A release without --scan is provisional: the tombstone lets refresh
-        # re-claim (see do_refresh). A --scan release is the deliberate one
-        # (/wrapup) and leaves nothing.
-        if scan:
-            rm(f"{rec}.released")
+    held = []
+    for other in stamps:
+        if other.sid8 == sid[:8]:
+            continue
+        if other.live(card.ref):
+            held.append(f"session `{other.sid8}` on `{other.machine}` claimed `{branch}` "
+                        f"{other.minutes} minute(s) ago")
         else:
-            write_file(f"{rec}.released", "")
+            # Nothing else ever removes a dead session's stamp. Doing it here
+            # rather than on a timer means the collector runs exactly when
+            # someone cares: when another session asks if the branch is free.
+            card.delete(other.comment)
+    comment = card.stamp(sid, branch, stamps, keep_unpatched=True)
+    if not comment:
+        return "", ""
+    write_file(record_path(sid), f"{card.ref}\t{comment}\t{now()}\n")
+    return "\n".join(held), card.url
+
+
+def refresh(directory, sid):
+    record = record_path(sid)
+    tombstone = f"{record}.released"
+    if not os.path.isfile(record):
+        # Nothing claimed: free, no network. The one exception is a session
+        # released without --scan that then carried on working: the tombstone
+        # says so, and the branch is claimed again. A claim that fails leaves
+        # the tombstone for the next call.
+        if os.path.isfile(tombstone):
+            claim(directory, sid)
+            if os.path.isfile(record):
+                rm(tombstone)
+        return
+    (ref, comment, last), whole = ifs_read(read_file(record), 3)
+    if not usable() or not whole or not comment or age_of(last) < REFRESH_SECS:
+        return
+    if Card(*ref.split("#", 1)).patch(comment, sid, git_branch(directory) or "?"):
+        write_file(record, f"{ref}\t{comment}\t{now()}\n")
+
+
+def release(directory, sid, scan):
+    """Delete this session's stamp. A release without --scan is provisional: it
+    leaves a tombstone, which lets refresh claim again. A --scan release is the
+    deliberate one (/wrapup) and leaves nothing."""
+    if not usable():
+        return
+    record = record_path(sid)
+    if os.path.isfile(record):
+        (ref, comment, _), _ = ifs_read(read_file(record), 3)
+        card = Card(*ref.split("#", 1)) if "#" in ref else None
+        if card and comment:
+            card.delete(comment)
+        rm(record)
+        if scan:
+            rm(f"{record}.released")
+        else:
+            write_file(f"{record}.released", "")
     elif scan:
         # No record -- a wiped TMPDIR, or a release from a session that did
-        # not write the stamp itself. Look the card up and delete this
-        # session's stamp by its marker, the only identity that survives the
-        # record.
-        #
-        # Behind --scan because it costs a card lookup: a caller that knows
-        # it is worth the round trip (/wrapup, once) asks for it.
-        url = card_url(card_of(d))
-        parts = card_parts(url) if url is not None else None
-        if not parts:
-            return
-        owner, repo, number = parts
-        for cid, s, _e, _m, _k in read_stamps(owner, repo, number)[1]:
-            if s == sid8(sid):
-                delete_stamp(owner, repo, cid)
+        # not write the stamp itself. The marker is the only identity that
+        # survives the record. Behind --scan because it costs a card lookup.
+        card = Card.at(find_card(directory)[0])
+        for stamp in card.stamps()[1] if card else []:
+            if stamp.sid8 == sid[:8]:
+                card.delete(stamp.comment)
     else:
         return
-    if not owner:
-        return
-    # The label goes last and only when no stamp is left: a second session
-    # may still hold this card, and dropping its label would hide a live
-    # claim from every label-based filter. Only on a lookup that actually
-    # answered: a failed read returns nothing, which would read as "no stamps
-    # left" and strip the label off a card a live session is still holding.
-    ok, rest = read_stamps(owner, repo, number)
-    if ok and not rest:
-        remove_label(owner, repo, number)
+    if card:
+        card.drop_label_if_free()
 
 
-def do_read(d, url=""):
-    """A lookup that failed must not read as "zero stamps": consumers
-    deciding whether a worktree is free map `unverified` to unknown, an empty
-    list to free. A <url> names the card outright, for a reader with no
-    checkout of the branch: prt reads every open PR's stamps this way."""
+def read(directory, url):
+    """The lines `read` prints. A lookup that failed must not read as "zero
+    stamps": consumers deciding whether a worktree is free map `unverified` to
+    unknown, `free` to free. A <url> names the card outright, for a reader with
+    no checkout of the branch: prt reads every open PR's stamps this way."""
     if not usable():
-        return
+        return []
     if not url:
-        card = card_of(d)
-        url = card_url(card)
-        if url is None:
-            if card == "none":
-                print("no card")
-            elif card.startswith("unverified"):
-                print(card)
-            else:
-                print("unverified: card lookup failed")
-            return
-    parts = card_parts(url)
-    if not parts:
-        print(f"unverified: bad card url {url}")
-        return
-    ok, stamps = read_stamps(*parts)
+        url, answer = find_card(directory)
+        if answer == "none":
+            return ["no card"]
+        if not url:
+            return [answer if answer.startswith("unverified") else "unverified: card lookup failed"]
+    card = Card.at(url)
+    if not card:
+        return [f"unverified: bad card url {url}"]
+    ok, stamps = card.stamps()
     if not ok:
-        print(f"unverified: could not read the stamps on {url}")
+        return [f"unverified: could not read the stamps on {url}"]
+    return [stamp.row(card.ref) for stamp in stamps] or [f"free\t{url}"]
+
+
+def session_start():
+    event = hookio.read()
+    sid, cwd = event.get("session_id"), event.get("cwd")
+    if sid in (None, False, ""):
         return
-    now = now_epoch()
-    for _id, s, e, m, k in stamps:
-        age = now - epoch_of(e)
-        state = "stale" if holder_gone(s, m, age, parts, k != "card") else "live"
-        print(f"{state}\t{s}\t{m}\t{tdiv(age, 60)}m\t{url}")
-    # A card with no stamp says so, so a reader can tell "nobody holds it"
-    # from a read that printed nothing because it never ran.
-    if not stamps:
-        print(f"free\t{url}")
+    if not isinstance(sid, str):
+        sid = json.dumps(sid)
+    held, url = claim(cwd if cwd and isinstance(cwd, str) else os.getcwd(), sid)
+    # Silence is the normal outcome. The only thing worth a session's context
+    # is the contested case: another session is holding this branch right now.
+    if held:
+        hookio.emit(hookio.context("SessionStart", f"""## WARNING: this branch is already claimed
+
+{held}
+
+The claim is a stamp on {url}. It is not stale, so assume the
+other session is alive: say so to the user in one line, name the session and
+the card, and do not push to this branch until you know the other session has
+let go.
+"""))
 
 
 # -------------------------------------------------------------- card claims
@@ -568,246 +501,179 @@ def do_read(d, url=""):
 # A ledger file is <cksum of the url>-<sid8>.tsv holding one line,
 # url<TAB>sid8<TAB>epoch<TAB>machine<TAB>comment-id.
 def claims_dir():
-    try:
-        import state
-        return f"{state.state_dir()}/claims"
-    except ImportError:
-        return f"{os.environ.get('HOME', '')}/.claude/state/global/claims"
+    return f"{state.state_dir()}/claims"
 
 
 def claim_key(url):
-    import cksum
-    return str(cksum.cksum(url.encode("utf-8", "surrogateescape")))
+    return cksum.cksum(url.encode("utf-8", "surrogateescape"))
 
 
-def ledger_files(pattern):
-    return sorted(f for f in glob.glob(pattern) if os.path.isfile(f))
+def ledger_files(name):
+    """The ledger's files whose name matches the glob."""
+    return sorted(filter(os.path.isfile, glob.glob(f"{glob.escape(claims_dir())}/{name}")))
 
 
-def card_ledger(url=""):
-    """live|stale <sid8> <machine> <age>m <url>, one line per claim on record
-    (on url only, when given)."""
-    now, out = now_epoch(), []
-    for f in ledger_files(f"{glob.escape(claims_dir())}/*.tsv"):
-        (u, s, e, m, _c), ok = ifs_read(read_file(f) or "", 5)
-        if not ok or (url and u != url):
-            continue
-        age = now - epoch_of(e)
-        st = "stale" if holder_gone(s, m, age, None, False) else "live"
-        out.append(f"{st}\t{s}\t{m}\t{tdiv(age, 60)}m\t{u}")
-    return out
+def ledger(name="*.tsv", url=""):
+    """(file, Claim) for each whole claim in the files name matches, on url when given."""
+    for path in ledger_files(name):
+        fields, whole = ifs_read(read_file(path), 5)
+        if whole and url in ("", fields[0]):
+            yield path, Claim(*fields)
 
 
-def err(msg):
-    print(f"claim-stamp: {msg}", file=sys.stderr)
+def stampable(url):
+    """The card at url, when it is on GitHub and this process may stamp it."""
+    return Card.at(url) if usable() else None
+
+
+def fail(message):
+    print(f"claim-stamp: {message}", file=sys.stderr)
     return 1
 
 
-def do_card_claim(url, sid):
+def card_claim(url, sid):
     if not url or not sid:
-        return err("card-claim needs <url> <session-id>")
-    import state
-    s8, d, key = sid8(sid), claims_dir(), claim_key(url)
+        return fail("card-claim needs <url> <session-id>")
+    directory, key = claims_dir(), claim_key(url)
     # The check and the write under one lock, or two sessions on this machine
     # both read the card free and both take it. A take on another machine
     # reaches this ledger only with its Stop push; that race stays open.
-    if not state.state_lock(f"{os.environ.get('TMPDIR') or '/tmp'}/claim-stamp-card-{key}.lock.d"):
-        return err(f"{url} is being claimed right now; try again")
+    if not state.state_lock(f"{TMP}/claim-stamp-card-{key}.lock.d"):
+        return fail(f"{url} is being claimed right now; try again")
     try:
-        return _card_claim_locked(url, sid, s8, d, key)
+        held = [c for _, c in ledger(url=url) if c.sid8 != sid[:8] and c.live()]
+        for other in held:
+            print(f"taken: session `{other.sid8}` on `{other.machine}` claimed {url} "
+                  f"{other.minutes}m ago", file=sys.stderr)
+        if held:
+            return 1
+        try:
+            os.makedirs(directory, exist_ok=True)
+        except OSError:
+            return fail(f"cannot write {directory}")
+        card = stampable(url)
+        mine = f"{directory}/{key}-{sid[:8]}.tsv"
+        # A stale claim on this card is a session that died holding it; its
+        # stamp goes with it, or the issue collects one per dead session. So
+        # does a torn claim, which no reader counts.
+        for path in ledger_files(f"{key}-*.tsv"):
+            if path != mine:
+                stale = Claim(*ifs_read(read_file(path), 5)[0])
+                if card and stale.comment:
+                    card.delete(stale.comment)
+                rm(path)
+        comment = ""
+        if card:
+            comment = card.stamp(sid, "card", card.stamps()[1], keep_unpatched=False)
+        if not write_file(mine, f"{url}\t{sid[:8]}\t{now()}\t{machine_id()}\t{comment}\n"):
+            return fail(f"cannot write the claim on {url}")
+        return 0
     finally:
         state.state_unlock()
 
 
-def _card_claim_locked(url, sid, s8, d, key):
-    held = [ln.split("\t") for ln in card_ledger(url)]
-    held = [f for f in held if f[0] == "live" and f[1] != s8]
-    if held:
-        for f in held:
-            print(f"taken: session `{f[1]}` on `{f[2]}` claimed {f[4]} {f[3]} ago", file=sys.stderr)
-        return 1
-    try:
-        os.makedirs(d, exist_ok=True)
-    except OSError:
-        return err(f"cannot write {d}")
-    parts = card_parts(url)
-    # A stale claim on this card is a session that died holding it; its stamp
-    # goes with it, or the issue collects one per dead session.
-    mine_file = f"{d}/{key}-{s8}.tsv"
-    for f in ledger_files(f"{glob.escape(d)}/{key}-*.tsv"):
-        if f == mine_file:
-            continue
-        (_u, _s, _e, _m, c), _ = ifs_read(read_file(f) or "", 5)
-        if c and usable() and parts:
-            delete_stamp(parts[0], parts[1], c)
-        rm(f)
-    cid = ""
-    if usable() and parts:
-        owner, repo, number = parts
-        mine = next((i for i, s, _e, _m, _k in read_stamps(owner, repo, number)[1] if s == s8), "")
-        if mine:
-            if patch_stamp(owner, repo, mine, sid, "card"):
-                cid = mine
-        else:
-            cid = post_stamp(owner, repo, number, sid, "card")
-        if cid:
-            add_label(owner, repo, number)
-    if not write_file(mine_file, f"{url}\t{s8}\t{now_epoch()}\t{machine_id()}\t{cid}\n"):
-        return err(f"cannot write the claim on {url}")
-    return 0
-
-
-def do_card_release(url, sid=""):
+def card_release(url, sid=""):
+    """Drop sid's claim on url, or every session's."""
     if not url:
-        return err("card-release needs <url>")
-    d, key = claims_dir(), claim_key(url)
-    s8 = sid8(sid) if sid else ""
-    for f in ledger_files(f"{glob.escape(d)}/{key}-*.tsv"):
-        (u, s, _e, _m, c), ok = ifs_read(read_file(f) or "", 5)
-        if not ok or u != url or (s8 and s != s8):
+        return fail("card-release needs <url>")
+    for path, held in ledger(f"{claim_key(url)}-*.tsv", url):
+        if sid[:8] not in ("", held.sid8):
             continue
-        if not rm(f):
+        if not rm(path):
             return 1
-        parts = card_parts(url)
-        if c and usable() and parts:
-            owner, repo, number = parts
-            delete_stamp(owner, repo, c)
-            ok, rest = read_stamps(owner, repo, number)
-            if ok and not rest:
-                remove_label(owner, repo, number)
+        card = stampable(url)
+        if card and held.comment:
+            card.delete(held.comment)
+            card.drop_label_if_free()
     return 0
 
 
 def release_cards(sid):
     """/wrapup's deliberate release (--scan) drops this session's card claims
     too: one left to go stale keeps its stamp and label on the issue."""
-    urls = []
-    for f in ledger_files(f"{glob.escape(claims_dir())}/*-{glob.escape(sid8(sid))}.tsv"):
-        urls += [ln.split("\t", 1)[0] for ln in (read_file(f) or "").splitlines()]
-    for u in urls:
-        if u:
-            do_card_release(u, sid)
+    for _, mine in list(ledger(f"*-{glob.escape(sid[:8])}.tsv")):
+        if mine.url:
+            card_release(mine.url, sid)
 
 
 def refresh_cards(sid):
-    """Every card claim this session holds is refreshed with its branch
-    claim, so a card worked longer than the stale window is not handed to a
-    second session. Local unless a stamp needs patching; free when there
-    are none."""
-    for f in ledger_files(f"{glob.escape(claims_dir())}/*-{glob.escape(sid8(sid))}.tsv"):
-        (u, s, e, m, c), ok = ifs_read(read_file(f) or "", 5)
-        if not ok:
+    """Every card claim this session holds is refreshed with its branch claim,
+    so a card worked longer than the stale window is not handed to a second
+    session. Local unless a stamp needs patching; free when there are none."""
+    for path, mine in ledger(f"*-{glob.escape(sid[:8])}.tsv"):
+        if age_of(mine.epoch) < REFRESH_SECS:
             continue
-        if now_epoch() - epoch_of(e) < REFRESH_SECS:
-            continue
-        parts = card_parts(u)
-        if c and usable() and parts:
-            patch_stamp(parts[0], parts[1], c, sid, "card")
-        write_file(f, f"{u}\t{s}\t{now_epoch()}\t{m}\t{c}\n")
-
-
-# ------------------------------------------------------------- SessionStart
-def session_start():
-    import hookio
-    ev = hookio.read()
-    sid, scwd = ev.get("session_id"), ev.get("cwd")
-    sid = "" if sid in (None, False) else (sid if isinstance(sid, str) else json.dumps(sid))
-    scwd = scwd if isinstance(scwd, str) else ""
-    if not sid:
-        return 0
-    held, url = do_claim(scwd or os.getcwd(), sid)
-    # Silence is the normal outcome. The only thing worth a session's context
-    # is the contested case: another session is holding this branch right now.
-    if not held:
-        return 0
-    hookio.emit(hookio.context("SessionStart", f"""## WARNING: this branch is already claimed
-
-{held}
-
-The claim is a stamp on {url or 'the card'}. It is not stale, so assume the
-other session is alive: say so to the user in one line, name the session and
-the card, and do not push to this branch until you know the other session has
-let go.
-"""))
-    return 0
+        card = stampable(mine.url)
+        if card and mine.comment:
+            card.patch(mine.comment, sid, "card")
+        write_file(path, "\t".join(mine._replace(epoch=str(now()))[:5]) + "\n")
 
 
 # ------------------------------------------------------------------ dispatch
-USAGE = "usage: claim-stamp.py claim|refresh|release|read|session-start [-C <dir>] [<session-id>]"
-
-
-def dispatch(argv):
-    cmd, args = (argv[0], argv[1:]) if argv else ("", [])
-    d, scan = os.getcwd(), False
+def parse(args):
+    """(directory, scan, the other arguments). Options come first; anything
+    unknown is an argument, never an error."""
+    directory, scan = os.getcwd(), False
     while args:
-        a = args[0]
-        if a == "-C" and len(args) > 1:
-            d, args = args[1], args[2:]
-        elif a.startswith("-C") and a != "-C":
-            d, args = a[2:], args[1:]
-        elif a == "--scan":
+        if args[0] == "-C" and len(args) > 1:
+            directory, args = args[1], args[2:]
+        elif args[0].startswith("-C") and args[0] != "-C":
+            directory, args = args[0][2:], args[1:]
+        elif args[0] == "--scan":
             scan, args = True, args[1:]
-        elif a == "--":
-            args = args[1:]
-            break
         else:
-            break
-    arg = (args + ["", ""])[:2]
+            return directory, scan, args[1:] if args[0] == "--" else args
+    return directory, scan, args
 
-    if cmd == "claim":
-        if args:
-            held, _url = do_claim(d, args[0])
-            if held:
-                print(held)
-        return 0
-    if cmd == "refresh":
-        if args:
-            refresh_cards(args[0])
-            do_refresh(args[0], d)
-        return 0
-    if cmd == "card-claim":
-        return do_card_claim(*arg)
-    if cmd == "card-release":
-        return do_card_release(*arg)
-    if cmd == "card-claims":
-        for ln in card_ledger(arg[0]):
-            print(ln)
-        return 0
-    if cmd == "release":
-        if args:
-            if scan:
-                release_cards(args[0])
-            do_release(d, args[0], scan)
-        return 0
-    if cmd == "read":
-        do_read(d, arg[0])
-        return 0
-    if cmd == "session-start":
-        return session_start()
-    print(USAGE, file=sys.stderr)
-    return 2
+
+def dispatch(command, args):
+    """The exit status."""
+    directory, scan, args = parse(args)
+    first, second = (args + ["", ""])[:2]
+    if command in ("claim", "refresh", "release") and not args:
+        return 0  # no session id, so no session's claim to touch
+    if command == "claim":
+        held, _ = claim(directory, first)
+        if held:
+            print(held)
+    elif command == "refresh":
+        refresh_cards(first)
+        refresh(directory, first)
+    elif command == "release":
+        if scan:
+            release_cards(first)
+        release(directory, first, scan)
+    elif command == "read":
+        for line in read(directory, first):
+            print(line)
+    elif command == "session-start":
+        session_start()
+    elif command == "card-claim":
+        return card_claim(first, second)
+    elif command == "card-release":
+        return card_release(first, second)
+    elif command == "card-claims":
+        for _, found in ledger(url=first):
+            print(found.row())
+    else:
+        print(USAGE, file=sys.stderr)
+        return 2
+    return 0
 
 
 def main(argv):
+    command = argv[0] if argv else ""
     try:
-        rc = dispatch(argv)
+        status = dispatch(command, argv[1:])
         sys.stdout.flush()
-        return rc
+        return status
     except Exception as e:  # noqa: BLE001 -- a convenience never breaks a session
-        try:
-            import hooktrace
-            hooktrace.trace(HOOK, argv[0] if argv else "dispatch", e,
-                            event="SessionStart" if argv[:1] == ["session-start"] else "")
-        except Exception as e2:  # noqa: BLE001 -- the last place left to say it
-            print(f"{HOOK}: {type(e).__name__}: {e} (trace not written: {e2})", file=sys.stderr)
+        hooktrace.trace("claim-stamp", command or "dispatch", e,
+                        event="SessionStart" if command == "session-start" else "")
         # The card claim is the one deliberate act that fails loudly.
-        return 1 if argv[:1] in (["card-claim"], ["card-release"]) else 0
+        return 1 if command in ("card-claim", "card-release") else 0
 
 
 if __name__ == "__main__":
-    try:
-        import ghwho
-        ghwho.route()  # gh acts as the agent App, not the user
-    except ImportError:  # a seed without it: gh is PATH's
-        pass
+    ghwho.route()  # gh acts as the agent App, not the user
     sys.exit(main(sys.argv[1:]))
