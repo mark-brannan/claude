@@ -10,8 +10,8 @@ import os
 
 
 def write(path, text, errors="strict"):
-    """Write text to path atomically; the directory must exist. errors is how
-    a character UTF-8 cannot hold is encoded."""
+    """Write text to path atomically; the directory must exist. errors is
+    open()'s error handler, for text UTF-8 cannot encode (a lone surrogate)."""
     path = os.fspath(path)
     tmp = os.path.join(os.path.dirname(path), f".{os.path.basename(path)}.tmp.{os.getpid()}")
     try:
