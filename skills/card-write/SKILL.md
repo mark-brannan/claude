@@ -206,12 +206,12 @@ and what the user has already decided on the subject. Each answers one of two
 ways. The question is settled only when both say `settle`; when either says
 `file`, it is filed:
 
-- `file`: which of the five kinds it is, and the fact that makes it so, in one
-  line, written into the question before `default:` as "(yours: <the fact>)".
-  Always filed: a question that would undo a choice of the user's or change what
-  a governing document requires; one where a reason to wait under "PR ownership"
-  in `~/.claude/rules/code.md` holds; a need for a new guard, label, repo or CI
-  check; an identifier others will store.
+- `file`: which of `judgment:`'s five kinds it is, and the fact that makes it
+  so, in one line, written into the question before `default:` as "(yours:
+  <the fact>)". Always filed: a question that would undo a choice of the user's
+  or change what a governing document requires; one where a reason to wait under
+  "PR ownership" in `~/.claude/rules/code.md` holds; a need for a new guard,
+  label, repo or CI check; an identifier others will store.
 - `settle`: no such fact exists, or the user has already answered it, quoted
   with its link. The default (or that answer) is taken, recorded in the PR
   body's `## Pencil:` list, or on the work item where there is no PR, and listed

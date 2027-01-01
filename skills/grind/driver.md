@@ -235,6 +235,9 @@ from a grind or a `/prt` run").
   `~/.claude/bin/prt decide <ref> -`, as `/prt` §5 does, and the child ends
   `left`; it files a parked worker's as a `human-ruling` card by /card-write,
   and the child ends `parked`. Either why is the question and its card.
+- Both, in one fixer's `decide:`: the settled lines' fixer runs first, so their
+  threads close, then the `file` lines are filed and the child ends `left`, with
+  no step 2.
 
 **The driver's own review.** CI's review is the round, and the driver starts a
 reviewer only where CI could not review the head: `own_review`, the case `/prt`
