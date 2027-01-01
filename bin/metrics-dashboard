@@ -419,9 +419,18 @@ def fixer_figs(q, dkeys, today):
 def nit_figs(q, dkeys, today):
     """Review nits: (tiles, figures, note). Meaning: the spec."""
     rows = q("select * from nits where tag = 'nit' or deferred_at is not null")
-    if not rows:
-        return [], [], "No nits read yet; nit-sweep --watch counts them every hour."
     day = lambda s: (s or "")[:10]
+    # The last count of each day, and of all.
+    level = {}
+    for r in q("select ts, sum(n) n from nit_counts group by ts order by ts"):
+        level[day(r["ts"])] = r["n"]
+    if not rows:
+        if not level:
+            return [], [], "No nits read yet; nit-sweep --watch counts them every hour."
+        lk = [d for d in dkeys if d >= min(level)]
+        return ([tile("nits waiting for the sweep, last count", level[max(level)])],
+                [lines("Nits waiting for the sweep, last count of each day", lk, [("waiting", {d: level[d] for d in lk if d in level})])],
+                "No nits read on this machine yet; nit-sweep --watch counts them every hour. Waiting is what the sweep would take up now.")
     first = min(day(r["at"]) for r in rows)
     dk = [d for d in dkeys if d >= first]
     def per_day(key, **having):
@@ -429,10 +438,6 @@ def nit_figs(q, dkeys, today):
         return {d: got[d] for d in dk}
     ago = lambda n: (today - dt.timedelta(days=n)).isoformat()
     week = lambda key, lo, hi, **having: None if hi < first else sum(1 for r in rows if lo <= day(r[key]) <= hi and all(r[k] == v for k, v in having.items()))
-    # The last count of each day, and of all.
-    level = {}
-    for r in q("select ts, sum(n) n from nit_counts group by ts order by ts"):
-        level[day(r["ts"])] = r["n"]
     whys = [w for w, _ in Counter(r["why"] for r in rows if r["deferred_at"] and day(r["deferred_at"]) >= ago(55)).most_common()]
     figs = [bars("Review nits by how they ended, per day", dk, [("fixed", per_day("ended_at", ended="fixed")), ("declined", per_day("ended_at", ended="declined")),
                                                               ("deferred", per_day("deferred_at")), ("fixed later, by the sweep", per_day("swept_at", swept="fixed"))]),

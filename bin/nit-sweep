@@ -564,6 +564,9 @@ def main(argv=None, gh=None, fix=fix_repo, no_room=memfloor.refusal, say=print):
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if a.watch:
+                    say(f"{NAME}: another run is still going; skipped")
+                    return 0
                 raise Failed("another run is still going")
         repos = [r if "/" in r else f"{owner}/{r}" for r in a.repos] or gh.repos(owner)
     except (Failed, config.ConfigError) as e:
@@ -591,7 +594,7 @@ def main(argv=None, gh=None, fix=fix_repo, no_room=memfloor.refusal, say=print):
             because = due(todo, begun.stat().st_mtime if begun.exists() else None, caps, when.epoch(when.stamp()))
             if not because:
                 continue
-            say(f"{repo}: started, {because}")
+            say(f"{repo}: due, {because}")
         why = no_room()
         if why:
             trouble(repo, f"{len(todo)} nits not started, no room on this machine: {why}")
