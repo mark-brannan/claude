@@ -216,6 +216,12 @@ class QueueTest(unittest.TestCase):
         self.assertIn("usage limit", err)
         self.assertIn("usage limit", json.loads(out)["failed"])
 
+    def test_the_accounts_usage_limit_is_told_apart_from_another_failure(self):
+        os.environ["FAKE_STREAM"] = json.dumps({"type": "result", "is_error": True, "api_error": "usage_limit_reached",
+                                                "result": "You've hit your weekly limit"})
+        with self.assertRaises(pq.Limited):
+            pq.ask("text", "claude-fable-5-2", "high")
+
     def test_with_no_ranking_the_written_order_stands_and_is_named(self):
         (self.root / "notes/heron.md").rename(self.root / "notes/2026-01-02-heron.md")
         (self.root / "notes/wren.md").write_text("# A wren")
