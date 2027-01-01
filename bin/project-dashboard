@@ -71,7 +71,7 @@ NL = "\n"
 pq = libpath.load(HERE / "priced-queue")
 try:
     pc = libpath.load(os.path.join(config.lean_tools(), "bin", "prose-check"))
-except (OSError, config.ConfigError) as e:
+except (OSError, ImportError, config.ConfigError) as e:
     sys.exit(f"{NAME}: the Lean tools (config.json lean_tools) cannot be read: {e}")
 
 
