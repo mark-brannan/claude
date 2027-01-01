@@ -49,7 +49,8 @@ class Scene(unittest.TestCase):
         git(self.repo, "remote", "add", "origin", str(top / "origin.git"))
         git(self.repo, "push", "-q", "-u", "origin", "main")
         env = {"CLAUDE_STATE_REPO": str(self.repo), "HOME": str(top), "TMPDIR": str(top),
-               "CLAUDE_CODE_SESSION_ID": AGENT, "CLAUDE_CODE_REMOTE": "", "WORK_ITEM_DIR": None, "ITEM_ROWS_FILE": None}
+               "CLAUDE_CODE_SESSION_ID": AGENT, "CLAUDE_CODE_REMOTE": "", "WORK_ITEM_DIR": None, "ITEM_ROWS_FILE": None,
+               "STOP_PUSH_BACKOFF_SECS": "0"}
         old = {k: os.environ.get(k) for k in env}
         self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
                                  for k, v in old.items()])

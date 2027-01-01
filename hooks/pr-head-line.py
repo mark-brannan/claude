@@ -148,6 +148,10 @@ def bodies_written(cmd, cwd, resp):
                 continue
         elif verb != "pr edit" or not any(BODY_FLAG.match(t) for t in toks[:cut]):
             continue
+        elif "$" in target + repo:  # a variable only the shell could fill in: the URL the edit printed names the PR
+            target, repo = shell.printed_url_target(resp), ""
+            if not target:
+                continue
         found.append((shell.workdir(here, []) or cwd, target, ["-R", repo] if repo else []))
     return found
 

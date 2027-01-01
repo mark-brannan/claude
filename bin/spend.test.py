@@ -193,15 +193,9 @@ class SpendTest(unittest.TestCase):
         self.assertEqual(out["bot"]["agent-decision judge"]["runs"], 1)
 
     def test_refresh_fetches_ci_reviews_so_a_new_artifact_lands_on_its_pr(self):
-        sd = self.sd
-
         class FakeMdb:
             SCHEMA = "create table if not exists meta(k text primary key, v text);"
             calls = []
-
-            @staticmethod
-            def state_dir():
-                return sd
 
             @classmethod
             def load_github(cls, cx):
