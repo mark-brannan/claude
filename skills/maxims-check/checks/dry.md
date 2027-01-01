@@ -21,9 +21,10 @@ the site.
 
 ## At three homes
 
-When a PR's copy is the third home or later, the author either adds no copy
-(folding the older copies in can be a later PR) or declares it in the PR body:
-the homes named, and why this copy stands. Declared anywhere else, it rows as
+When a PR's copy is the third home or later (the fact already lives in two or
+more places), the author either adds no copy (folding the older copies in can be
+a later PR) or declares it in the PR body: where each existing copy lives, and
+why this copy is kept separate. Declared anywhere else, it rows as
 `no`, with where, so the author meets it in the summary. A PR that adds no copy
 owes nothing. The check blocks nothing.
 
