@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TOOL = Path(__file__).resolve().parent / "run-suites"
 
@@ -40,6 +41,16 @@ class RunSuites(unittest.TestCase):
             read = lambda p: p.read_text() if p.exists() else ""  # noqa: E731
             return r.returncode, r.stdout, read(t / "out"), read(t / "sum")
 
+    def test_shards_run_every_suite_once_between_them(self):
+        suites = {f"s{i}.test.sh": "true\n" for i in range(7)}
+        ran = []
+        for k in (1, 2, 3, 4):
+            code, out, *_ = self.go(suites, "--shard", f"{k}/4")
+            self.assertEqual(code, 0)
+            ran += re.findall(r"(s\d\.test\.sh)", out.replace("::group::", "\n"))
+        self.assertEqual(sorted(ran), sorted(suites))
+        self.assertEqual(self.go(suites, "--shard", "5/4")[0], 2)
+
     def test_all_pass(self):
         code, out, why, summary = self.go({"a.test.py": PASS, "b.test.sh": "echo hi\n"})
         self.assertEqual((code, why), (0, ""))
@@ -56,6 +67,23 @@ class RunSuites(unittest.TestCase):
         self.assertIn("**`a.test.py`**: test_two +1 more", summary)
         # the reason is the end of the log, below the passing suites
         self.assertGreater(out.index("===== a.test.py"), out.index("OK    b.test.py"))
+
+    def test_a_suite_that_fails_under_coverage_is_judged_without_it(self):
+        slow = "echo ran; [ -z \"$COVERAGE_ROOT\" ] || { echo 'FAIL: too slow'; exit 1; }\n"
+        with mock.patch.dict(os.environ, COVERAGE_ROOT=str(TOOL.parent.parent)):
+            code, out, why, _ = self.go({"a.test.sh": slow, "b.test.sh": "exit 3\n"}, "--retry-uncovered")
+            self.assertEqual((code, why), (1, "why=b.test.sh: failed, exit 3\n"))
+            self.assertIn("::warning title=Failed under coverage::a.test.sh failed under coverage (too slow)", out)
+            self.assertIn("1 of 2 suites passed", out)
+            self.assertEqual(self.go({"a.test.sh": slow})[0], 1, "only when asked")
+            many = {f"s{i}.test.sh": slow for i in range(4)}
+            code, out, *_ = self.go(many, "--retry-uncovered")
+            self.assertEqual(code, 1, "four failures are the change's own")
+            self.assertNotIn("running it again", out)
+            code, out, why, _ = self.go({"h.test.sh": "sleep 5\n"}, "--retry-uncovered", "--limit", "0.5")
+            self.assertEqual(code, 1)
+            self.assertIn("timed out", why)
+            self.assertNotIn("running it again", out, "a suite stopped at its limit is not run twice")
 
     def test_every_suite_runs_and_every_failure_is_reported(self):
         code, _, why, _ = self.go({"a.test.sh": "echo 'FAIL: first thing'; exit 1\n", "b.test.sh": "exit 3\n"}, "-j", "1")

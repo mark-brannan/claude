@@ -34,9 +34,9 @@ def complete():
     workflows["conflict-sweep.yml"] += "on:\n  push:\n    branches: ['**', '!mergify/**']\n"
     return {
         "private": False, "description": "d", "delete_branch": True,
-        "root": [".mergify.yml", "AGENTS.md", "CLAUDE.md", "LICENSE"],
+        "root": [".mergify.yml", "AGENTS.md", "CLAUDE.md", "LICENSE", "SECURITY.md"],
         "dotgithub": ["dependabot.yml"], "dotclaude": [], "workflows": workflows,
-        "labels": list(LABELS), "rules": rules, "codeql": "configured",
+        "labels": list(LABELS), "has_tests": True, "rules": rules, "codeql": "configured",
         "security": {k: {"status": "enabled"} for k in rsc.SECURITY},
         "secrets": ["CLAUDE_CODE_OAUTH_TOKEN", "AGENT_BOT_APP_ID", "AGENT_BOT_PRIVATE_KEY"],
     }
@@ -87,11 +87,44 @@ class Gaps(unittest.TestCase):
         facts["rules"] = []
         self.assertNotIn("-X POST", rsc.gaps("r", facts, ["r"], LABELS)[0]["fix"])
 
-    def test_coverage_is_a_gap_only_where_there_is_code(self):
+    def test_coverage_is_a_gap_only_where_there_is_something_to_cover(self):
         facts = complete()
         del facts["workflows"]["coverage.yml"]
-        self.assertEqual(found(facts), ["no caller of coverage.yml"])
+        gap = ["no caller of coverage.yml"]
+        self.assertEqual(found(facts), gap)
         self.assertEqual(rsc.gaps("ampacity", facts, ["ampacity"], LABELS), [])
+        facts["has_tests"] = False
+        self.assertEqual(found(facts), [])
+        facts["workflows"]["ci.yml"] = "run: cargo llvm-cov --cobertura\n"
+        self.assertEqual(found(facts), gap)
+
+    def test_a_caller_switched_off_is_no_gap(self):
+        facts = complete()
+        facts["workflows"]["coverage.yml"] = caller("coverage") + "    if: false\n"
+        self.assertEqual(found(facts), [])
+
+    def test_a_tree_nobody_could_read_is_unknown(self):
+        facts = complete()
+        del facts["workflows"]["coverage.yml"]
+        facts["has_tests"] = rsc.has_tests(None)
+        self.assertEqual([r["kind"] for r in rsc.gaps("r", facts, ["r"], LABELS)], ["unknown"])
+
+    def test_what_is_a_test_file(self):
+        def has(path, truncated=False):
+            return rsc.has_tests({"truncated": truncated, "tree": [{"type": "blob", "path": path}]})
+        for path in ("signalk/test/pair.test.js", "src/a.spec.tsx", "bin/x.test.py", "test_x.py", "pkg/x_test.go",
+                     "tests/harness.py"):
+            self.assertIs(has(path), True, path)
+        for path in (".github/workflows/test.yml", "test/data.json", "a.test.sh", "src/latest.py", "src/contest/a.py"):
+            self.assertIs(has(path), False, path)
+        self.assertIsNone(has("src/a.py", truncated=True))
+
+    def test_security_policy(self):
+        facts = complete()
+        facts["root"].remove("SECURITY.md")
+        self.assertEqual(found(facts), ["no SECURITY.md"])
+        facts["dotgithub"].append("SECURITY.md")
+        self.assertEqual(found(facts), [])
 
     def test_labels_come_from_the_label_script(self):
         self.assertIn("ready", LABELS)
@@ -108,7 +141,8 @@ class RulesetCommand(unittest.TestCase):
         for r in facts["rules"]:
             if r["type"] == "required_status_checks":
                 del r["parameters"]["required_status_checks"][1:]
-        facts["rules"].append({"type": "code_coverage", "ruleset_id": 7})
+        facts["rules"].append({"type": "code_coverage", "ruleset_id": 7,
+                               "parameters": {"minimum_coverage": None, "max_coverage_drop": 5}})
         rows = rsc.gaps("r", facts, ["r"], LABELS)
         commands = {r["fix"] for r in rows}
         self.assertEqual(len(commands), 1)
@@ -120,6 +154,8 @@ class RulesetCommand(unittest.TestCase):
         by_type = {r["type"]: r for r in out["rules"]}
         self.assertLessEqual({r["type"] for r in facts["rules"]}, set(by_type))
         self.assertIn("code_scanning", by_type)
+        # GitHub refuses a null threshold (422) and takes one left out.
+        self.assertEqual(by_type["code_coverage"]["parameters"], {"max_coverage_drop": 5})
         contexts = by_type["required_status_checks"]["parameters"]["required_status_checks"]
         self.assertEqual([c["context"] for c in contexts], list(rsc.CONTEXTS))
 

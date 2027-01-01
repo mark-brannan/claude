@@ -42,6 +42,7 @@
       "Bash(~/.claude/bin/card-id *)",
       "Bash(~/.claude/bin/pickup-list find *)",
       "Bash(~/.claude/bin/scoping-lock check *)",
+      "Bash(~/.claude/bin/curia-sitting *)",
       "Bash(~/.claude/bin/driver-start *)",
       "Bash(~/.claude/bin/confer-start *)",
       "Bash(~/.claude/bin/pickup-list)",
@@ -765,6 +766,7 @@
         "guard_worktrees_foreign": false,
         "guard_review_threads": true,
         "review_thread_logins": "mark-brannan-agent[bot]",
+        "review_thread_resolve_command": "~/.claude/bin/gh-resolve-thread {thread}  # not answered yet: add --reply '<signed body naming a commit or link>'",
         "signed_comments_signature": "🤖 .+ · [^ ]+ · {session}",
         "record_decisions": true
       }

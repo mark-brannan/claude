@@ -181,7 +181,8 @@ def ran_as_user(now, sd=None):
     rows = sorted(rows + (skipped_wrapper(since, sd) if sd else []))
     if not rows:
         return None
-    top = ", ".join(f"{call} {n:,}" for call, n in collections.Counter(c for _, c, _ in rows).most_common(3))
+    top = ", ".join(f"{call} {n:,}" for call, n in sorted(  # ties by name, not by which was seen first
+        collections.Counter(c for _, c, _ in rows).items(), key=lambda x: (-x[1], x[0]))[:3])
     cloud = sum(c for _, _, c in rows)
     where = f", {cloud:,} in cloud sessions, which have no wrapper yet" if cloud else ""
     fix = "" if cloud == len(rows) else "; if that is recent, run `self-check`"
