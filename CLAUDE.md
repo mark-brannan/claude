@@ -469,10 +469,10 @@ handle the mechanics unprompted.
   in a repo, name the default and its undo. Take the default when there is one,
   when its undo is a revert in a repo you control before anyone else has seen or
   built on the choice, and when the choice is no convention.
-- **The six tests come before a live run, not only before a merge.** Before you
-  run anything live, ask whether it is Serious, Hidden, Surprising, Drifted,
-  Unknown or about People, as "PR ownership" defines them. If any is true, ask
-  me before the run: alone, in one short message. Otherwise run it.
+- **Testing in prod is fine, once it passes the six tests.** Before anything
+  runs or goes live, a test included, ask whether it is Serious, Hidden,
+  Surprising, Drifted, Unknown or about People, as "PR ownership" defines them.
+  If any is true, ask me first: alone, in one short message. Otherwise go ahead.
 - **A choice I have made is not yours to undo** — in an issue, a design doc, a
   decisions line, a thread, a separate chat session. Undoing it is a reversal,
   never a default, however cheap the revert. You may propose one, rarely: an
