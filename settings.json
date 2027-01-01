@@ -766,6 +766,7 @@
         "guard_worktrees_foreign": false,
         "guard_review_threads": true,
         "review_thread_logins": "mark-brannan-agent[bot]",
+        "review_thread_resolve_command": "~/.claude/bin/gh-resolve-thread {thread} --reply '<signed body naming a commit or link>'",
         "signed_comments_signature": "🤖 .+ · [^ ]+ · {session}",
         "record_decisions": true
       }
