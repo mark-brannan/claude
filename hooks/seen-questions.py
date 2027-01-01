@@ -33,9 +33,12 @@ import time
 sys.dont_write_bytecode = True
 
 import lib_state  # noqa: E402  (puts lib/ on sys.path; reads the event)
+import curia_words  # noqa: E402
 import jsonl  # noqa: E402
 import when  # noqa: E402
 
+# how a text the user did not type begins
+NOT_TYPED = ("<",) + curia_words.AGENT_TEXT
 MIN_READ_S = 5  # a guess: nobody reads a question and sends an answer faster
 TAIL_BYTES = 4 << 20  # keeps the cost flat as a session grows; in a longer turn the earliest questions are missed
 MAX_LISTED = 8
@@ -97,7 +100,7 @@ def is_user(row):
     if isinstance(origin, dict):
         return origin.get("kind") == "human"
     text = REMINDER.sub("", text_of((row.get("message") or {}).get("content"))).lstrip()
-    return bool(text) and not text.startswith(("<", "[Request interrupted"))
+    return bool(text) and not text.startswith(NOT_TYPED + ("[Request interrupted",))
 
 
 def is_queued_user(row):
@@ -108,7 +111,7 @@ def is_queued_user(row):
     origin = a.get("origin")
     if isinstance(origin, dict):
         return origin.get("kind") == "human"
-    return isinstance(a.get("prompt"), str) and not a["prompt"].lstrip().startswith("<")
+    return isinstance(a.get("prompt"), str) and not a["prompt"].lstrip().startswith(NOT_TYPED)
 
 
 def said_in(row):
@@ -225,7 +228,7 @@ def tail(path):
     with open(path, "rb") as f:
         size = f.seek(0, 2)
         f.seek(max(0, size - TAIL_BYTES))
-        lines = f.read().decode("utf-8", "replace").splitlines()
+        lines = f.read().decode("utf-8", "replace").split("\n")
     return [r for r in jsonl.rows(lines) if isinstance(r, dict)]  # a cut first line is not JSON: skipped
 
 
@@ -234,8 +237,8 @@ def main():
     path, prompt = ev.get("transcript_path"), ev.get("prompt")
     if ev.get("agent_id") or not isinstance(path, str) or not isinstance(prompt, str):
         return
-    if not prompt.strip() or prompt.lstrip().startswith("<"):
-        return  # a finished job or another session, not the user
+    if not prompt.strip() or prompt.lstrip().startswith(NOT_TYPED):
+        return  # a finished job, a hand-back or another session, not the user
     try:
         rows = tail(path)
     except OSError:

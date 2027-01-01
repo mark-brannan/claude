@@ -288,8 +288,12 @@ def main(argv):
         corpus = Path(a.corpus or f"{state.state_dir()}/arete/corpus")
         items = chosen(corpus, a.items, a.all)
         pin, instructions = pinned(a.repo, a.ref, a.model, a.effort, lim["usd_per_read"])
-        FOLDER.mkdir(exist_ok=True)
-        if any(FOLDER.iterdir()):
+        try:
+            FOLDER.mkdir(exist_ok=True)
+            busy = any(FOLDER.iterdir())
+        except OSError as e:
+            raise Usage(f"{FOLDER} could not be made or read, and a reader starts in it: {e}") from e
+        if busy:
             raise Usage(f"{FOLDER} is not empty, and a reader starts in it: clear it")
         work = []
         with tempfile.TemporaryDirectory() as scratch:
