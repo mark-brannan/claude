@@ -72,13 +72,9 @@ import importlib.util
 import json
 import os
 import re
-import subprocess
 import sys
-import tempfile
-import threading
 import time
 import unicodedata
-import uuid
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -87,6 +83,7 @@ sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", 
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import atomic  # noqa: E402
 import config  # noqa: E402
+import headless  # noqa: E402
 import jsonl  # noqa: E402
 import refusals  # noqa: E402
 import state  # noqa: E402
@@ -96,9 +93,6 @@ NAME = "loop-back"
 PROMPT = HERE.parent / "lib" / "loop_back.md"
 # The full id: the bare name `opus` follows the newest Opus, and 5.6 refused work of this kind (bin/prose-check, MODEL).
 MODEL = "claude-opus-5-5"
-# The two REFUSAL ones turn off what Claude Code does by itself after a refusal:
-# another model, another try. No prompt cache: one call, nothing to reread.
-ENV = {"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK": "1", "CLAUDE_CODE_DISABLE_REFUSAL_RETRY": "1", "DISABLE_PROMPT_CACHING": "1"}
 RED = ("medium", "high")  # prose-check's risks that count as red
 
 
@@ -111,7 +105,7 @@ def tool(name):
 
 
 sr, pq = tool("statement-record"), tool("priced-queue")
-bt, pc = sr.bt, sr.pc
+pc = sr.pc
 
 
 class Failed(Exception):
@@ -214,60 +208,8 @@ def prompts():
 def ask(system, text, a, target):
     """(the reply, its cost) from a fresh session with no tools. Refused at the
     first sign of a refusal, with the session stopped; Failed for anything else."""
-    lim, session = config.get("limits.loop_back"), str(uuid.uuid4())
-    cmd = [os.environ.get("LOOP_BACK_CLAUDE", "claude"), "-p", "--session-id", session, "--setting-sources", "",
-           "--strict-mcp-config", "--no-session-persistence", "--tools", "", "--max-turns", "1", "--model", a.model,
-           "--effort", a.effort, "--max-budget-usd", str(lim["usd_per_call"]), "--output-format", "stream-json",
-           "--include-partial-messages", "--verbose", "--system-prompt", system]
-    end, seen, request = {}, None, ""
-    with tempfile.TemporaryDirectory() as d, tempfile.TemporaryFile("w+", encoding="utf-8") as told, \
-            tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err:
-        told.write(text)
-        told.seek(0)
-        try:
-            p = subprocess.Popen(cmd, stdin=told, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
-                                 errors="replace", cwd=d, env={**os.environ, **ENV})
-        except OSError as e:
-            raise Failed(f"claude did not start: {e}") from e
-        clock = threading.Timer(lim["seconds_per_call"], p.kill)
-        clock.start()
-        try:
-            for e in jsonl.rows(p.stdout):
-                if not isinstance(e, dict):
-                    continue
-                request = str(e.get("request_id") or e.get("requestId") or request)
-                if e.get("type") == "result":
-                    end = e
-                # The id can come an event after the refusal; a second request never gets to start.
-                again = seen and (e.get("event") or {}).get("type") == "message_start"
-                seen = seen or bt.refusal(e)
-                if seen and (request or again or end):
-                    p.kill()
-                    break
-        finally:
-            timed_out = not clock.is_alive()
-            clock.cancel()
-            p.stdout.close()
-            p.wait()
-        err.seek(0)
-        tail = " ".join(err.read().split())[-200:]
-    row = {"ts": when.stamp(), "what": NAME, "model": ",".join(end.get("modelUsage") or [a.model]),
-           "total_cost_usd": end.get("total_cost_usd"), "usage": end.get("usage"), "duration_ms": end.get("duration_ms"),
-           "outcome": "refusal" if seen else end.get("subtype") or ("timeout" if timed_out else f"exit {p.returncode}"), "target": target}
-    if seen:
-        seen = {**seen, "request_id": request or "unknown", "model": seen["model"] or a.model}
-        row.update(request_id=seen["request_id"], category=seen["category"])
-    jsonl.append(f"{state.state_dir()}/metrics/headless-runs/{NAME}.jsonl", row)
-    if seen:
-        # These sessions run no hooks and leave no transcript, so hooks/refusal-log.py never sees them.
-        refusals.record(state.state_dir(), session, [{
-            "ts": row["ts"], **seen, "fallback_model": "", "branch": "", "cwd": "", "cut_off": "reply",
-            "cost_usd": row["total_cost_usd"], "agent_id": "", "mode": "headless", "title": f"{NAME} {target}", "item": ""}])
-        raise Refused(seen)
-    reply = str(end.get("result") or "").strip()
-    if end.get("is_error") or not reply:
-        raise Failed(f"no answer from the model: {reply or tail or row['outcome']}"[:300])
-    return reply, end.get("total_cost_usd") or 0.0
+    return headless.stream(system, text, target, claude=os.environ.get("LOOP_BACK_CLAUDE", "claude"), model=a.model,
+                           effort=a.effort, lim=config.get("limits.loop_back"), what=NAME, refused=Refused, failed=Failed)
 
 
 # ------------------------------------------------------------------- seeds
