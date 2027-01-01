@@ -1976,3 +1976,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t113534z
 - grind: a queued PR is read again each time any child ends, not waited on; the closing agent runs on Sonnet; a card two children carry waits for the later child Undo: drop the sentence in driver.md step 4 ([#885](https://github.com/mark-brannan/claude/pull/885))
+
+### 20270101t113842z
+- The backlog Breakdown view opens on Project as rows; Sonnet labels items, capped at 45 items and 1 dollar a call Undo: VIEWS order in lib/backlog_page.html; --model; config.json limits.backlog_label ([#886](https://github.com/mark-brannan/claude/pull/886))
