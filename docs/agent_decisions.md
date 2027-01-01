@@ -1997,3 +1997,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t160602z
 - the decision-card gate only reports a missing default, undo, judgment or estimate Undo: add them to REQUIRED in bin/work-item ([#900](https://github.com/mark-brannan/claude/pull/900))
+
+### 20270101t160608z
+- 'not measured' and 'not tried' do not trip the decision-card gate Undo: add the words to NOT_CHECKED in bin/work-item ([#900](https://github.com/mark-brannan/claude/pull/900))
