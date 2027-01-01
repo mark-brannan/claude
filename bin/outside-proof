@@ -398,7 +398,7 @@ def audit(proof, watch, module, name):
     watch.run("read", proof.boxed("lean", "/scripts/read.lean", LEAN_PATH=proof.path, **bt.asked(name, sources, "/tmp/read.json")))
     got = proof.answer(answer)
     kinds(got, clean)
-    return {**got, "axioms": clean["axioms"]}, replayed
+    return {**got, "axioms": clean["axioms"], "outside": True, "used_by": bt.users(sources, module, name)}, replayed
 
 
 # --------------------------------------------------------------- what is printed
