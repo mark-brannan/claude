@@ -223,8 +223,8 @@ more line in the fixer's record,
 writes that line as `stopped:` and the child ends `left` with it, no step 2.
 
 **A question is checked before it is filed,** a parked worker's and each line of
-a fixer's `decide:` alike, by the `opus` agent /card-write describes ("A
-question from a grind or a `/prt` run").
+a fixer's `decide:` alike, by the two agents /card-write describes ("A question
+from a grind or a `/prt` run").
 
 - `settle`, a fixer's line: one fresh fixer takes the default as `/prt` §5 says,
   then step 2 again. It is a round like any other.

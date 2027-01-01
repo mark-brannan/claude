@@ -199,10 +199,12 @@ round, a skipped review or an unreviewed head is agent work until `pr-blockers`
 prints nothing, and then the merge is the user's by label. Order, naming, dedupe
 and structure are toil too.
 
-**A question from a grind or a `/prt` run is checked before it is filed.** A
-fresh agent on `opus`, never the one that asked, reads the question, the PR or
-card it came from, and what the user has already decided on the subject. It
-answers one of two ways:
+**A question from a grind or a `/prt` run is checked before it is filed.** Two
+fresh agents, one on `sonnet` and one on `opus`, neither the one that asked nor
+shown the other's answer, each read the question, the PR or card it came from,
+and what the user has already decided on the subject. Each answers one of two
+ways. The question is settled only when both say `settle`; when either says
+`file`, it is filed:
 
 - `file`: which of the five kinds it is, and the fact that makes it so, in one
   line, written into the question before `default:` as "(yours: <the fact>)".
@@ -215,11 +217,11 @@ answers one of two ways:
   body's `## Pencil:` list, or on the work item where there is no PR, and listed
   in the run's closing report with the reason.
 
-Neither answer is the safe one, so being unsure decides nothing: the agent reads
-on until it can name the fact or say there is none. What it still cannot place
-is filed, with what it could not find out. A question is checked once: asked
-again after `settle`, it is filed. A security or credential exposure never comes
-this way; it goes to the private state repo.
+Neither answer is the safe one, so being unsure decides nothing: each reads on
+until it can name the fact or say there is none. What it still cannot place is
+filed, with what it could not find out. A question is checked once: asked again
+after `settle`, it is filed. A security or credential exposure never comes this
+way; it goes to the private state repo.
 
 A `kind: tentative ADR` card (the colregs family): read
 [tentative-adr.md](tentative-adr.md) for its brief before writing one.

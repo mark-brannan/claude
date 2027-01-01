@@ -258,14 +258,13 @@ goes to a fixer as its instruction, not to the user.
   `~/.claude/bin/prt spent <ref> <agent-id> --run <run id>`. The summary's spent
   figure is the plan's `spent`, never a sum kept here.
 
-- **Each Decide line** is checked first, by the `opus` agent /card-write
-  describes ("A question from a grind or a `/prt` run"). `settle`: the default
-  goes to a fixer for that PR as its instruction, as an answer of the user's
-  does (§6). It adds the default to the PR body's `## Pencil:` list, replies on
-  the question's thread with the reason and resolves it; the PR rejoins the
-  rounds, and the summary lists it. `file`: it becomes a Needs-ruling card, so
-  nothing is lost if the user leaves; its line carries the recommended answer as
-  `default:`:
+- **Each Decide line** is checked first, by the two agents /card-write describes
+  ("A question from a grind or a `/prt` run"). `settle`: the default goes to a
+  fixer for that PR as its instruction, as an answer of the user's does (§6). It
+  adds the default to the PR body's `## Pencil:` list, replies on the question's
+  thread with the reason and resolves it; the PR rejoins the rounds, and the
+  summary lists it. `file`: it becomes a Needs-ruling card, so nothing is lost
+  if the user leaves; its line carries the recommended answer as `default:`:
 
   ```sh
   ~/.claude/bin/prt decide <ref> - <<'EOF'
