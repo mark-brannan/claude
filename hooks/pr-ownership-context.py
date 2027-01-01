@@ -233,7 +233,7 @@ def main():
     if tool == "Bash":
         ti = ev.get("tool_input")
         raw = jq_str(ti.get("command")) if isinstance(ti, dict) else ""
-        if not SCAN_HINT.search(re.sub(r"['\"\\\n]", "", raw)):
+        if "$'" not in raw and not SCAN_HINT.search(re.sub(r"['\"\\\n]", "", raw)):
             return
         seen = scanned(raw)
         calls = [c for c in (raw_calls(raw) if seen is None else seen) if BASH_MATCH.search(c[0])]

@@ -36,8 +36,11 @@ SCAN_TIMEOUT = 10
 def commits(cmd):
     """True when the command runs `git commit`, or there is no scanner to ask."""
     try:
-        return any(subcommand([w["text"] for w in seg["words"][1:]]) == "commit"
-                   for seg in lib_state.languette_scan(cmd, "(^|/)git$", SCAN_TIMEOUT))
+        # An empty or `$`-led subcommand is an unexpanded substitution or variable:
+        # the text match has passed, so count it.
+        return any(sub in ("commit", "") or sub.startswith("$")
+                   for sub in (subcommand([w["text"] for w in seg["words"][1:]])
+                               for seg in lib_state.languette_scan(cmd, r"(^|/)git(\.exe)?$", SCAN_TIMEOUT)))
     except (KeyError, TypeError, AttributeError):  # None, or segments of another shape
         return True
 
