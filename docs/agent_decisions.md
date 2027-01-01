@@ -1988,3 +1988,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t125324z
 - seen-questions stays silent for a single question in the last message Undo: drop the early return in note() ([#890](https://github.com/mark-brannan/claude/pull/890))
+
+### 20270101t144638z
+- a research card links to what it informs by an informs=<id> log fact, with no new kind, owner or status a question waiting on research uses the existing needs evidence path to the agents' queue the curia measure facet writes one Measured line in Working memory, not beside the open questions Undo: drop the sentence in card-write, or edit the facet's step 4 ([#895](https://github.com/mark-brannan/claude/pull/895))
