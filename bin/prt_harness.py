@@ -140,7 +140,10 @@ def answer(a, S, print, leave, err):
             print(json.dumps(reply))
             leave(0 if one else 1)
         if "pullRequest(number" in q and "reviewThreads(" in q:  # pr-blockers: no open threads
-            print('{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}')
+            n = next(x[2:] for x in a if x.startswith("n="))
+            none = '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}'
+            # nit_fix asks for each thread's last comment too
+            print(fixture("found-" + n + ".json", none) if "last:comments" in q else none)
             leave(0)
         if "pullRequest(number" in q and "commits(" in q:  # pr-blockers: commit signatures
             n = next(x[2:] for x in a if x.startswith("n="))

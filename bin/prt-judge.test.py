@@ -1156,6 +1156,34 @@ class PrtJudgeTest(PrtBase):
         self.judged(43, repo="o/w", env=env)
         self.assertEqual(self.plan("o/w#43", "--dry-run", env=env)[43]["next"], "merge")
 
+    def test_20d_a_nit_fix_ci_skipped_after_a_clean_review_needs_no_review_of_its_own(self):
+        """claude#583: clean but for a nit fix CI skipped, so nothing could merge it."""
+        head, last, base = f"{45:040d}", "78e000e", "b" * 40
+        stub = self.T / "stub"
+        wrote = [stub / f"runs-{head}.json", stub / "found-45.json",
+                 stub / f"compare-{base}...{last}.json", stub / f"compare-{base}...{head}.json",
+                 stub / f"compare-{last}...{head}.json"]
+        self.addCleanup(lambda: [p.unlink(missing_ok=True) for p in wrote])
+        (stub / "graphql-n.json").write_text(page([node(45, repo="o/n")]))
+        wrote[0].write_text(ci_runs("skip (follow-up: no risky path or governing document changed since the last "
+                                    f"reviewed head ({last}))"))
+        for p, line in zip(wrote[2:], ("teh", "the", "the")):
+            p.write_text(json.dumps({"status": "ahead", "files": [{"filename": "bin/x", "status": "modified", "sha": line,
+                                                "patch": f"@@ -1 +1 @@\n-a\n+{line}"}]}))
+        items = self.T / "nit-items"
+        items.mkdir(exist_ok=True)
+        env = {"WORK_ITEM_DIR": str(items)}
+        self.judged(45, repo="o/n", env=env)
+        for tag, then in (("[nit]", ("merge", False)), ("[should]", ("wait", True))):
+            wrote[1].write_text(json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": [{
+                "isResolved": True, "path": "bin/x", "diffSide": "RIGHT", "originalLine": 1, "originalStartLine": None,
+                "comments": {"totalCount": 2, "nodes": [{"author": {"__typename": "Bot"}, "body": f"🤖 {tag} [easy] typo",
+                                                         "createdAt": "2026-01-01T00:00:00Z",
+                                                         "originalCommit": {"oid": last + "0" * 33}}]},
+                "last": {"nodes": [{"body": "🤖 Fixed", "createdAt": "2026-01-01T01:00:00Z"}]}}]}}}}}))
+            f = self.plan("o/n#45", "--dry-run", env=env)[45]
+            self.assertEqual((f["next"], f["own_review"]), then, (tag, f["why"]))
+
     def test_20c_a_languette_rules_only_diff_is_judged_for_what_its_change_does(self):
         """Every module in the languette package runs in every session's hook path: the judgment is told so."""
         (self.T / "stub" / "graphql-languette.json").write_text(page([

@@ -53,3 +53,29 @@ def rest_rollup(run, repo, sha):
         if s in states:
             return s
     return "SUCCESS" if states else None
+
+
+def own_patch(run, repo, base, sha):
+    """The PR's own patch at that commit, from where it left its base, its
+    added and removed lines under the heading git gives each hunk, without its
+    line numbers: a base merged in leaves those as they were, unless it changes that heading."""
+    files = rest(run, f"repos/{repo}/compare/{base}...{sha}")["files"]
+    if len(files) >= 300:  # a list GitHub may have cut short: no other commit's is known to match it
+        return sha
+    return [(x["filename"], x.get("previous_filename"), x["status"],
+             placed_lines(x["patch"]) if x.get("patch") else x["sha"]) for x in files]
+
+
+def placed_lines(patch):
+    """A patch's added and removed lines, each run of them after the heading it
+    sits under. Hunks in a row under one heading are one run: a merge can split a hunk or join two."""
+    out, under = [], None
+    for l in patch.split("\n"):  # splitlines() also breaks on \r, \f and more, which a line may hold
+        if l.startswith("@@"):
+            heading = "@@" + l.split("@@", 2)[-1]
+            if heading != under:
+                out.append(heading)
+            under = heading
+        elif l[:1] in ("+", "-"):
+            out.append(l)
+    return out
