@@ -1076,6 +1076,8 @@ def work(a, q, cfg, caps, left, run_id, names, env, r):
     machine hold. One entry going wrong is counted and the next is tried; a
     checkout that cannot be made, or the job ended, stops the run."""
     shutil.rmtree(scratch_root(a.queue), ignore_errors=True)  # a killed run's leftovers; the lock is held
+    if scratch_root(a.queue).exists():
+        r.hands.append(f"scratch not cleared: {scratch_root(a.queue)}; delete it by hand")
     r.rank_usd, said, limited = rank(q, cfg, caps, left)
     r.spent = r.other = r.rank_usd
     r.hands += [said] if said else []
