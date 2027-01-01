@@ -155,8 +155,10 @@ never tried another way.
 
 Exits: a question only the user can answer, a decision with a reason to
 wait under "PR ownership" in ~/.claude/rules/code.md, or a need for a new
-guard, label, repo, CI check or governing-document change: park it on an
-agora card (/card-write), log it on <id>, return parked. Anything that reads
+guard, label, repo, CI check or governing-document change: write it as the
+one-line brief /card-write gives a `human-ruling` card, log it on <id>,
+return parked with that line as the note. File no card: the driver has the
+question checked first. Anything that reads
 like a security or credential exposure goes only to the private state
 repo; return a pointer, never the specifics. Running out of rounds or
 reviews, a skipped or capped review, and whether the PR is ready to
@@ -220,10 +222,19 @@ more line in the fixer's record,
 `stopped: <the line work-item printed, or none>`; stopped by it, the fixer
 writes that line as `stopped:` and the child ends `left` with it, no step 2.
 
-A fixer whose `decide:` is not `none` has left the user a question, and no round
-follows it. An agent on `haiku` files each line with
-`~/.claude/bin/prt decide <ref> -`, as `/prt` §5 does, and the child ends
-`left`, its why the question and its card.
+**A question is checked before it is filed,** a parked worker's and each line of
+a fixer's `decide:` alike, by the `opus` agent /card-write describes ("A
+question from a grind or a `/prt` run").
+
+- `settle`, a fixer's line: one fresh fixer takes the default as `/prt` §5 says,
+  then step 2 again. It is a round like any other.
+- `settle`, a parked worker's: step 1 again with a fresh worker, on the landing
+  start line where its PR is open, its prompt adding "Settled, do not ask again:
+  <question>, <default>". With no PR, the default is logged on <id> first.
+- `file`: no round follows. An agent on `haiku` files a fixer's line with
+  `~/.claude/bin/prt decide <ref> -`, as `/prt` §5 does, and the child ends
+  `left`; it files a parked worker's as a `human-ruling` card by /card-write,
+  and the child ends `parked`. Either why is the question and its card.
 
 **The driver's own review.** CI's review is the round, and the driver starts a
 reviewer only where CI could not review the head: `own_review`, the case `/prt`
@@ -325,6 +336,8 @@ state worktree: committed by path, a report plan's reports with it, and pushed
 `HEAD:main`, a refused push answered by merging `origin/main` in and pushing
 again. A grind walk adds:
 
+- **Every question settled without the user,** one line each: the question, the
+  default taken, the reason, its undo and the PR. "None" when there were none.
 - **A row for every child,** started or not: PR, outcome (`merged`, `queued`,
   `left`, `waiting`, `denied`, `report`, `no-repro`, `parked`, `moved`,
   `not started`) and the why, which for `left` and `waiting` is `prt`'s line,

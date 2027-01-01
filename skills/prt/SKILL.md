@@ -65,7 +65,8 @@ batch: 12 fixers, est $21.00 (guess: ...) · spent $0.00 of $60.00
   what would happen, or what the user said of that PR or repo, and that is its
   row in the summary. Where a Decide thread is open too, one digest agent (§4),
   read-only, once per PR per run. No fix round is spent on a Decide or Reversed
-  thread a fixer has reported.
+  thread a fixer has reported, but for the one that takes a settled default
+  (§5).
 - **wait** with `own_review` or `judge` set: the look below, then plan that PR
   again. On checks pending or the CI review's fixer: `pr-blockers --wait <ref>`
   in the background, as below. **park** and any other **wait**: nothing this
@@ -257,8 +258,14 @@ goes to a fixer as its instruction, not to the user.
   `~/.claude/bin/prt spent <ref> <agent-id> --run <run id>`. The summary's spent
   figure is the plan's `spent`, never a sum kept here.
 
-- **Each Decide line** becomes a Needs-ruling card, so nothing is lost if the
-  user leaves; its line carries the recommended answer as `default:`:
+- **Each Decide line** is checked first, by the `opus` agent /card-write
+  describes ("A question from a grind or a `/prt` run"). `settle`: the default
+  goes to a fixer for that PR as its instruction, as an answer of the user's
+  does (§6). It adds the default to the PR body's `## Pencil:` list, replies on
+  the question's thread with the reason and resolves it; the PR rejoins the
+  rounds, and the summary lists it. `file`: it becomes a Needs-ruling card, so
+  nothing is lost if the user leaves; its line carries the recommended answer as
+  `default:`:
 
   ```sh
   ~/.claude/bin/prt decide <ref> - <<'EOF'
@@ -285,6 +292,8 @@ Yours: finished, and waiting for you; say yes and it is queued (2)  pick
 Merged or queued unread (29)
   languette#443, searoom#306 visual <picture link>, ...
   portolani#473 a mockup: its question waits on ruling card 1797…
+Settled without you: the default taken, and why (1)
+  searoom#412   keep the old cache key? yes: nothing else reads it, so it is a name
 Reversed: bot asks to undo what you approved, threads open (1)
 Parked (2)
   portolani#91  two fixers gave up: conflict in generated goldens (agents' card 1797…)
