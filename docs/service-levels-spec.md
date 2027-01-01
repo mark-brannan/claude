@@ -112,7 +112,7 @@ get, and why it is likely here. One without a threat is left out.
 
 | Invariant | Threat |
 | -- | -- |
-| Hooks run only code that was merged to `main` | Anyone who gets a change into the live copy runs commands in every session, with its credentials and nobody watching |
+| Hooks run only code that was merged to `main` | Anyone who gets a change into the live copy runs commands in every session, with its credentials, unwatched |
 | No credential is in a tracked file | This repo is public: bots collect keys from public commits, and history keeps what a later commit deletes |
 
 ## Open
