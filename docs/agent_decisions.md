@@ -1985,3 +1985,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t125320z
 - a question shown under 5 seconds before the user's message counts as not read Undo: change MIN_READ_S in hooks/seen-questions.py ([#890](https://github.com/mark-brannan/claude/pull/890))
+
+### 20270101t125324z
+- seen-questions stays silent for a single question in the last message Undo: drop the early return in note() ([#890](https://github.com/mark-brannan/claude/pull/890))
