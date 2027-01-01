@@ -129,7 +129,8 @@ class Cases(unittest.TestCase):
         self.assertEqual(ns.recorded()[REPO][1]["outcome"], "moot")
 
     def test_only_nits_and_only_from_a_trusted_source(self):
-        self.assertEqual(self.case(finding="🤖 [should] Not a nit, though [nit] is quoted"), [])
+        self.assertEqual(self.case(finding="🤖 [should] Not a nit, though [nit] is quoted"), ["should"])
+        self.assertEqual(self.case(finding="🤖 Not a nit, though [nit] is quoted"), [])
         self.assertEqual(self.case(login="stranger"), [])
         self.assertEqual(self.case(login="stranger", assoc="CONTRIBUTOR"), [])
         self.assertEqual(self.case(login="github-actions[bot]"), [])  # a workflow's token: it answers nits, it opens none
@@ -173,6 +174,72 @@ class Cases(unittest.TestCase):
         pull = {"head": {"ref": ns.BRANCH + "x", "repo": {"full_name": REPO}}, "body": "<!-- nit-sweep: 1 -->", "html_url": "https://pr"}
         self.run_tool(FakeGitHub([comment(1, "[nit] x")], own=[pull]))  # fails on a fix run
         self.assertEqual(ns.recorded()[REPO][1]["sweep_pr"], "https://pr")
+
+    def test_a_should_is_swept_only_when_deferred(self):
+        self.assertEqual(self.case("🤖 Deferred: its own PR" + SIG, finding="🤖 [should] It breaks."), ["deferred"])
+        self.assertEqual(self.case("meh", finding="🤖 [should] It breaks."), ["should"])
+
+    def watch(self, rows, merged="2026-12-01T00:00:00Z", code=0):
+        gh, fixed = FakeGitHub(rows), []
+        real = gh.pulls
+        gh.pulls = lambda *a: {n: {**p, "merged_at": merged} for n, p in real(*a).items()}
+        gh.repos = lambda owner: [REPO]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), mock.patch.object(ns.config, "state_repo_github", return_value="mark-brannan/s"):
+            self.assertEqual(ns.main(["--watch"], gh=gh, fix=lambda repo, nits, *a: fixed.append(len(nits)), no_room=lambda: ""), code, err.getvalue())
+        return fixed
+
+    def test_watch_starts_at_the_count_and_then_rests(self):
+        at = ns.config.get("limits.nit_sweep")["start_at"]
+        rows = [comment(i, "[nit] x") for i in range(1, at + 1)]
+        self.assertEqual(self.watch(rows[:-1]), [])
+        self.assertEqual(self.watch(rows), [at])
+        self.assertEqual(self.watch(rows), [])  # started within rest_hours
+        begun = Path(self.tmp.name) / "state/nit-sweep/started" / REPO.replace("/", "__")
+        os.utime(begun, (0, 0))
+        self.assertEqual(self.watch(rows), [at])
+
+    def test_a_watch_run_that_finds_another_going_is_no_failure(self):
+        with mock.patch.object(ns.fcntl, "flock", side_effect=BlockingIOError):
+            self.assertEqual(self.watch([comment(1, "[nit] x")]), [])
+            with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                self.assertEqual(ns.main([], gh=FakeGitHub([]), fix=None, no_room=lambda: ""), 1)
+
+    def test_watch_starts_for_one_deferred_nit_a_day_after_its_merge(self):
+        rows = [comment(1, "[nit] x"), comment(2, "Deferred: later", to=1)]
+        self.assertEqual(self.watch(rows, merged=ns.when.stamp()), [])
+        self.assertEqual(self.watch(rows), [1])
+
+    def test_watch_leaves_the_dashboard_each_end_and_the_count_waiting(self):
+        self.watch([comment(1, "[nit] x"), comment(2, "Deferred: its rounds for this pull request are spent (3 of 3)", to=1), comment(3, "[nit] y")],
+                   merged=ns.when.stamp())
+        row = next(ns.jsonl.read(f"{self.tmp.name}/state/nit-sweep/nits.jsonl"))
+        self.assertEqual((row["case"], row["why"], row["deferred_at"]), ("deferred", "fixer out of rounds", "2026-12-01T00:02:00Z"))
+        (counts,) = Path(f"{self.tmp.name}/rows/counts").glob("*/*.jsonl")
+        self.assertEqual(next(ns.jsonl.read(counts))["waiting"], {REPO: {"deferred": 1, "open": 1}})
+        self.assertEqual(ns.recorded(), {})  # the counts are no nit's record
+
+    def test_a_repo_that_could_not_be_read_keeps_its_last_count(self):
+        rows = [comment(1, "[nit] x"), comment(2, "[nit] y")]
+        self.watch(rows, merged=ns.when.stamp())
+        with mock.patch.object(ns, "read_repo", side_effect=ns.Failed("no budget")):
+            self.watch(rows, code=1)
+        (counts,) = Path(f"{self.tmp.name}/rows/counts").glob("*/*.jsonl")
+        self.assertEqual([r["waiting"] for r in ns.jsonl.read(counts)], [{REPO: {"open": 2}}] * 2)
+
+    def test_a_second_read_asks_only_for_what_changed_and_keeps_the_rest(self):
+        gh, asked = ns.GitHub(), []
+        gh.kept = Path(self.tmp.name) / "kept"
+        one = {**comment(1, "[nit] x"), "updated_at": "2026-12-01T00:01:00Z"}
+        pages = [[one, {**comment(5, "chat"), "updated_at": "2026-12-01T00:00:00Z"}],
+                 [{**comment(2, "Deferred: later", to=1), "updated_at": "2026-12-02T00:00:00Z"}], [one]]
+        gh.run = lambda *a: asked.append(a[-1]) or json.dumps([pages[len(asked) - 1]])
+        self.assertEqual([c["id"] for c in gh.comments(REPO)], [1])
+        self.assertEqual([c["id"] for c in gh.comments(REPO)], [1, 2])
+        self.assertIn("since=2026-12-01T00:01:00Z", asked[1])
+        gh.whole = True
+        self.assertEqual([c["id"] for c in gh.comments(REPO)], [1])  # a whole read drops what is gone
+        self.assertNotIn("since", asked[2])
 
     def test_a_forks_pull_request_cannot_mark_a_nit_handled(self):
         pull = lambda name, ref: {"head": {"ref": ref, "repo": name and {"full_name": name}}, "body": "", "html_url": ""}

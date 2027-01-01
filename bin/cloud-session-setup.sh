@@ -107,7 +107,6 @@ lib/claude_costing/__main__.py
 lib/claude_costing/prices.json
 lib/sidlive.py
 lib/ids.py
-lib/lean_source.py
 lib/lock.py
 lib/gitrun.py
 lib/lease.py
@@ -178,6 +177,7 @@ hooks/pr-ownership-context.py
 hooks/pr-threads-gate.py
 hooks/pr-blockers-prompt.py
 hooks/takeover-notice.py
+hooks/seen-questions.py
 hooks/scratch-mirror.py
 hooks/npm-publish-auth.py
 hooks/no-prose-gate.py
