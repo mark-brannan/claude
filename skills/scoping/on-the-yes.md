@@ -67,12 +67,13 @@ lapses at 25 minutes like any other.
 **The driver brief.** The driver is one fresh session that grinds the batch
 through workers. Its prompt is the parent's brief, written into the parent card
 on filing: the parent's id, the order, the review points, who merges, the exits
-(park the child on a card for the agora, or pull the andon cord), and the walk
-it hands back. Each child's card carries its worker model, effort and estimate;
-the brief repeats none of them. Never a list of prompts for the user to paste
-one at a time. The driver only dispatches, and relays to a successor at about
-100k context (`/pickup`, the batch parent); the brief says so. The brief holds,
-from the rulings to date:
+(park the child on its question, which goes to the agora on a card unless the
+check in /card-write settles it, or pull the andon cord), and the walk it hands
+back. Each child's card carries its worker model, effort and estimate; the brief
+repeats none of them. Never a list of prompts for the user to paste one at a
+time. The driver only dispatches, and relays to a successor at about 100k
+context (`/pickup`, the batch parent); the brief says so. The brief holds, from
+the rulings to date:
 
 - **Names.** The brief, and everything the driver writes from it (workflow
   labels, logs, the walk), names each child by its issue number where it plans

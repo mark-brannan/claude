@@ -278,17 +278,18 @@ paraphrase it into a second version that can drift from this one.
    worktree:
    `~/.claude/bin/gh-resolve-thread <id> --reply '<signed body naming a commit or link>'`,
    or the bare `<id>` once your signed reply is its last comment, never a raw
-   `gh api graphql`; a thread that must stay open (a Decide or a reversal,
-   `rules/code.md`) takes `--reply-only`. A `fixer's:` line is the CI fixer's,
-   left to it under the PR-ownership rules in `rules/code.md`. Before the
-   checks, always: a session watching CI with an unanswered comment on the PR is
-   spending the only resource that matters on the lowest-priority thing there
-   is. Each round first reads the maxims-check and arete-check summaries that
-   github-actions[bot] posts on the PR, and the full reports they link in the
-   state repo when those are readable, as inputs to the revision before any code
-   changes: a KISS break suggests `/simplify` on the item, a DRY break suggests
-   lifting the repeated literals, and arete's recommendation can mean the PR
-   body or the change's justification needs rework, not a line fix.
+   `gh api graphql`; a thread that must stay open (a reversal, `rules/code.md`,
+   or a Decide no run has settled, as critical-review says) takes
+   `--reply-only`. A `fixer's:` line is the CI fixer's, left to it under the
+   PR-ownership rules in `rules/code.md`. Before the checks, always: a session
+   watching CI with an unanswered comment on the PR is spending the only
+   resource that matters on the lowest-priority thing there is. Each round first
+   reads the maxims-check and arete-check summaries that github-actions[bot]
+   posts on the PR, and the full reports they link in the state repo when those
+   are readable, as inputs to the revision before any code changes: a KISS break
+   suggests `/simplify` on the item, a DRY break suggests lifting the repeated
+   literals, and arete's recommendation can mean the PR body or the change's
+   justification needs rework, not a line fix.
 
 2. **Base second.** Only a conflict needs a hand. A branch that is merely behind
    its base is left as is: the queue brings it up to date when it merges. When

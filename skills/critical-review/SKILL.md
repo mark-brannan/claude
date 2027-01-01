@@ -233,7 +233,9 @@ that fits:
    judgment it is. Post it as a PR thread first, tagged `[judgment]` right after
    the first tag (`🤖 [should] [judgment] <the question>`); the tag is how
    `bin/review-subset` finds it, and the thread is its home and stays open until
-   I answer. A bot thread that lands here stays open the same way.
+   I answer, or until a run settles it: by the check in /card-write, or by the
+   unattended-merge-review's `clear` (`/prt` §2). A bot thread that lands here
+   stays open the same way.
 
 Empty is the usual Decide. A question whose answer would be obvious to me is the
 dearest thing a review can produce.
