@@ -107,7 +107,6 @@ lib/claude_costing/__main__.py
 lib/claude_costing/prices.json
 lib/sidlive.py
 lib/ids.py
-lib/lean_source.py
 lib/lock.py
 lib/gitrun.py
 lib/lease.py

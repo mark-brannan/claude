@@ -922,6 +922,7 @@ pull request that goes through normal review. To have one left alone, reply
 
 ```bash
 ~/.claude/bin/nit-sweep --list          # what is waiting, per repo; changes nothing
+~/.claude/bin/nit-sweep --watch         # the hourly job: fix only where enough wait
 ~/.claude/bin/nit-sweep searoom         # fix one repo's; no name is every repo
 ```
 
