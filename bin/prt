@@ -64,12 +64,16 @@
 #       a round (default limits.prt.pr_cap, 0 is none). A config value that
 #       is missing or malformed refuses the run (exit 2). --dry-run writes
 #       nothing.
-#       A new run (no --run) first closes the card prt made for each PR that
-#       has since merged or closed, in any repo, or with <ref>s only for the
-#       PRs named, so no other card is read: its brief still opens
-#       `Triage <the PR>` or `Unstick <the PR>`, the PR is its home, and no
-#       live session holds it. A PR that reopens needs its card reopened
-#       (status=ready).
+#       A new run (no --run) first closes the own card of each PR that has
+#       since merged, in any repo, or with <ref>s only for the PRs named, so
+#       no other card is read. Only a card that asks for nothing past the PR:
+#       its whole brief is the one line prt writes (`Triage <the PR>: ...`,
+#       `Unstick <the PR>: ...`) or the Stop hook's bare `PR: <the PR>`, the
+#       PR is its home, no verdict's line on it is unanswered, and no live
+#       session holds it. Any other brief is words no check can weigh, and
+#       stays. A PR closed unmerged closes prt's two kinds, whose ask went
+#       with it, and not the Stop hook's, whose work may not be done. A PR
+#       that reopens needs its card reopened (status=ready).
 #   <scope>: --repo o/r (repeatable) | --project <name> | --all, [--owner <login>]
 #       With no scope flag, every source, non-archived repo of the owner with
 #       an open PR, as --all. --project is the owner's repos with topic
@@ -96,7 +100,9 @@
 #       its bot regenerates, labelled blocked, or a day with no change) goes
 #       on the agents' queue, on a card that already links it or its own,
 #       saying what it is stuck on; a condition only the user can meet is one
-#       click-work card of theirs. It has no criteria of its own: what
+#       click-work card of theirs. It closes the own card of each PR that
+#       has ended since, by the plan's rule above, reading no PR it has just
+#       listed as open. It has no criteria of its own: what
 #       makes a PR theirs is next_step's to say. It
 #       never asks again on a head the owner has reviewed or taken
 #       themselves off, never asks on their own PR (GitHub refuses), and
@@ -1767,7 +1773,7 @@ def ensure_item(f, repo, brief=""):
     i = new_id()
     # A card's title names its subject in words, never the ref (card-write skill).
     title = f.get("title") or rest(f"repos/{repo}/pulls/{ref_of(f['ref'])[2]}")["title"]
-    brief = brief or f"{TRIAGE}{f['url']}: one critical review, fixes to the fixup contract.\n"
+    brief = brief or f"{TRIAGE}{f['url']}: {REVIEW}\n"
     new = ["--id", i, "--owner", "agent", "--repo", repo, "--brief", "-", title]
     got = work_item("ensure", "--home", f["ref"], *new, stdin=brief)
     if got != i and (item_fold(got).get("owner") or "agent") != "agent":
@@ -1779,6 +1785,12 @@ def ensure_item(f, repo, brief=""):
 
 # How the briefs prt writes open: only one of its own, for this PR, is ever rewritten.
 TRIAGE, UNSTICK = "Triage ", "Unstick "
+REVIEW = "one critical review, fixes to the fixup contract."
+# A brief that asks for nothing past its PR: one of prt's own, or the one the Stop hook
+# mints with no prompt to quote (hooks/stop-item.py), whole, with no other line beside it.
+_PR = r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+"
+OWN_BRIEF = re.compile(rf"^## Brief\n+(?:points: .*\n+)?(?:{TRIAGE}(?P<triage>{_PR}): {re.escape(REVIEW)}"
+                       rf"|{UNSTICK}(?P<unstick>{_PR}): .*|PR: (?P<minted>{_PR}))\s*^## Log[ \t]*$", re.M)
 _board = None
 
 
@@ -1826,9 +1838,21 @@ def put_on_queue(f):
     return i, was
 
 
-def triage_cards():
-    """(card id, PR ref, PR url) of each live card prt made to work a PR that
-    still says so and that nobody holds now."""
+def unanswered(text):
+    """Whether a verdict on the item still says what is left: the last of its kind, on any
+    head, carries a line (LINED), and the user has said no yes since."""
+    last = {}
+    for e in log_entries(text):
+        if m := re.match(r"prt verdict kind=(\S+) sha=\S+ value=(\S+)", e):
+            last[m[1]] = m.groups() in [VERDICTS[w] for w in LINED]
+        elif e.startswith("prt said-yes "):
+            last.clear()
+    return any(last.values())
+
+
+def own_cards():
+    """(card id, PR ref, PR url, whether only a merge ends it) of each live card that asks
+    for nothing past its PR and that nobody holds now."""
     out, store = [], items_dir()
     for r in board() if store.is_dir() else ():
         if r[1] != "agent" or r[3]:
@@ -1837,33 +1861,37 @@ def triage_cards():
             text = (store / f"{r[0]}.md").read_text()
         except (OSError, UnicodeDecodeError):
             continue
-        m = re.search(rf"^## Brief\n+(?:points: .*\n+)?(?:{TRIAGE}|{UNSTICK})(https://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)): ", text, re.M)
-        if m:
-            out.append((r[0], f"{m[2]}#{m[3]}", m[1]))
+        m = OWN_BRIEF.search(text)
+        if m and not unanswered(text):
+            url = m[m.lastgroup]
+            out.append((r[0], handoff.pr_home(url), url, m.lastgroup == "minted"))
     return out
 
 
-def close_triage_cards(dry, pool, refs=()):
-    """Close the Triage and Unstick cards of PRs that have merged or closed, of the PRs
-    in `refs` alone when any are named: each card looked at costs one REST read. Returns
-    (what it closed, what failed) as lines; a failure costs only its own card."""
+def close_own_cards(dry, pool, refs=(), still_open=()):
+    """Close the own cards of PRs that have merged, or closed where that ends the card, of
+    the PRs in `refs` alone when any are named: each card looked at costs one REST read,
+    so none is looked at whose PR is in `still_open`. Returns (what it closed, what
+    failed) as lines; a failure costs only its own card."""
     def read(card):
         repo, _, n = card[1].partition("#")
         try:
             pr = rest(f"repos/{repo}/pulls/{n}")
-            return "" if pr.get("state") != "closed" else "merged" if pr.get("merged") else "closed unmerged"
+            if pr.get("state") != "closed":
+                return ""
+            return "merged" if pr.get("merged") else "" if card[3] else "closed unmerged"
         except (Exit, ValueError, AttributeError) as e:
             return e
 
     global _board
-    named = {r.lower() for r in refs}  # GitHub names are case-blind
-    cards = [c for c in triage_cards() if not named or c[1].lower() in named]
+    named, skip = {r.lower() for r in refs}, {r.lower() for r in still_open}  # GitHub names are case-blind
+    cards = [c for c in own_cards() if (not named or c[1].lower() in named) and c[1].lower() not in skip]
     did, failed = [], []
     ended = [(c, how) for c, how in zip(cards, pool.map(read, cards)) if how]
     if not ended:
         return did, failed
     with contextlib.nullcontext() if dry else one_writer():
-        for (i, ref, url), how in ended:
+        for (i, ref, url, _), how in ended:
             if isinstance(how, Exception):
                 failed.append(f"card {i} left open: {ref} could not be read: {how}")
                 continue
@@ -2201,7 +2229,7 @@ def plan(args):
     # Claim reads, pr-blockers and compares are each a network call per PR:
     # read them side by side.
     pool = ThreadPoolExecutor(8)
-    closed, unclosed = ([], []) if o["run"] else close_triage_cards(dry, pool, o["refs"])
+    closed, unclosed = ([], []) if o["run"] else close_own_cards(dry, pool, o["refs"])
     prs, spent_usd = assess(repos, o["refs"], run, um, pr_budget, pool, o["left"])
     clones = {r: clone_of(r) for r in repos}
     for f in prs:
@@ -2451,7 +2479,10 @@ def requests(args):
     if not o["dry"]:
         # A scheduled run is no session, and the store signs each line with one.
         os.environ.setdefault("CLAUDE_CODE_SESSION_ID", str(uuid.uuid4()))
+    # A PR merges after the run that queued it has ended: this is the run that comes back.
+    closed, unclosed = close_own_cards(o["dry"], pool, o["refs"], [f["ref"] for f in prs])
     wrote, uncarded = ([], []) if o["dry"] else card_owned([nobody_ran(f) for f in prs])
+    wrote, uncarded = closed + wrote, unclosed + uncarded
     if not o["dry"]:
         for had, more in zip((wrote, uncarded), unqueue(prs, um)):
             had += more
