@@ -940,7 +940,7 @@ class DecisionGateTest(unittest.TestCase):
         self.assertFalse((self.T / f"items/{self.ID}.md").exists())
 
     def test_an_unchecked_fact_is_refused(self):
-        for said in ("NOT tested", "not been checked", "not yet verified", "wasn't reproduced", "unverified"):
+        for said in ("NOT tested", "not been checked", "not yet verified", "wasn't reproduced", "wasn’t verified", "unverified"):
             with self.subTest(said):
                 self.refused(self.create(f"{self.FULL} The claim: {said}."), f'"{said}"', "`unchecked: ")
 
@@ -949,7 +949,12 @@ class DecisionGateTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_a_checked_fact_passes(self):
-        self.assertEqual(self.create(f"{self.FULL} Tested and checked; no test is needed.").returncode, 0)
+        for i, said in enumerate(("Tested and checked; no test is needed.", "[map](https://x.y/untested-paths.md)",
+                                  "The label is `not verified`.", "The file was never checked in.")):
+            with self.subTest(said):
+                p = self.wi("create", "--id", f"{self.ID[:-1]}{i}", "--owner", "human-ruling", "--brief",
+                            f"{self.FULL} {said}", "Ask")
+                self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_a_tentative_adr_needs_only_its_date(self):
         brief = f"Adopt? {LINK} kind: tentative ADR settle: a repos: b judgment: direction"
@@ -966,6 +971,14 @@ class DecisionGateTest(unittest.TestCase):
         self.assertEqual(self.wi("log", self.ID, "owner=human-ruling until=2027-02-01").returncode, 0)
         self.assertEqual(self.wi("log", self.ID, "owner=agent").returncode, 0)
         self.assertEqual(self.wi("brief", self.ID, f"Which? {LINK}").returncode, 0, "a rewrite is never refused")
+        self.assertEqual(self.wi("log", self.ID, "owner=human-ruling").returncode, 0, "it was the user's before")
+
+    def test_a_handover_logged_after_text_counts_and_the_title_is_not_read(self):
+        p = self.wi("create", "--id", self.ID, "--owner", "agent", "--brief", self.FULL, "Drop the unverified rows?")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.wi("log", self.ID, "sent for an answer", "owner=human-ruling")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.wi("brief", self.ID, f"Which? {LINK}").returncode, 0)
         self.assertEqual(self.wi("log", self.ID, "owner=human-ruling").returncode, 0, "it was the user's before")
 
 
