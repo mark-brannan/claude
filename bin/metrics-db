@@ -44,7 +44,7 @@
 #                                                                      -> gh_quota, gh_quota_use
 #   <clone>/ origin/main, of every repo on the vended list: its size by kind of line and
 #                                 its copied share, one row per commit measured
-#                                 (lib/repo_size.py)   -> repo_snap, repo_at, repo_listed, repo_largest
+#                                 (lib/repo_size.py)   -> repo_snap, repo_at, repo_listed, repo_largest, repo_trim
 #   GitHub (--github)             issues and PRs of every repo the user owns -> gh_items
 #                                 and every review thread the CI fixer answered, read by
 #                                 fixer-audit's code, incrementally -> fixer_threads, fixer_read
@@ -205,6 +205,7 @@ create table if not exists repo_snap(repo text, commit_sha text, code int, comme
 create table if not exists repo_at(repo text, at text, commit_sha text, primary key(repo, at));
 create table if not exists repo_listed(repo text primary key, unread text);
 create table if not exists repo_largest(repo text, path text, lines int, lines_before int);
+create table if not exists repo_trim(repo text primary key, commit_sha text, files text);
 -- Decision flow (load_decision_flow): who decides, where, and how fast.
 create table if not exists pencil(ts text, repo text, call text);
 create table if not exists agora(day text, scope text, path text);
