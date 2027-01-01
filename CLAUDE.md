@@ -471,14 +471,14 @@ handle the mechanics unprompted.
   built on the choice, and when the choice is no convention.
 - **Ask before it reaches people, not at the PR.** Before you build, run, send or
   publish something other people could see or hear, a test included, find out who
-  they are; a name or the word "private" is not a check. Ask me first if it is
-  new to them, takes away something they have, changes the look, the tone or my
-  wording in substance, or is surprising or risky. Ask it alone, in one short
-  message: who, and exactly what they would see or hear. "Done is not complete"
-  waits for the answer, and each pencil call takes this test on its own. New UX
-  is designed with me before it is built. Don't ask where I asked for that
-  specific thing, in a session, an issue, a spec or a PR comment; nor for a fix
-  or a factual update to a public page that does none of the above.
+  they are; a name or "private" is not a check. Ask me first if it is new to
+  them, takes away something they have, changes the look, the tone or my wording
+  in substance, or is surprising or risky. Ask it alone, in one short message:
+  who, and exactly what they would see or hear. "Done is not complete" waits for
+  the answer, and each pencil call takes this test on its own. New UX is designed
+  with me before it is built. Don't ask where I asked for that specific thing, in
+  a session, issue, spec or PR comment; nor for a fix or factual update to a
+  public page that does none of the above.
 - **A choice I have made is not yours to undo** — in an issue, a design doc, a
   decisions line, a thread, a separate chat session. Undoing it is a reversal,
   never a default, however cheap the revert. You may propose one, rarely: an
