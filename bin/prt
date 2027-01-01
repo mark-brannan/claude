@@ -64,9 +64,9 @@
 #       a round (default limits.prt.pr_cap, 0 is none). A config value that
 #       is missing or malformed refuses the run (exit 2). --dry-run writes
 #       nothing.
-#       A new run (no --run) first closes the own card of each PR that has
-#       since merged, in any repo, or with <ref>s only for the PRs named, so
-#       no other card is read. Only a card that asks for nothing past the PR:
+#       A new run (no --run) first closes each PR's own card once the PR has
+#       merged, in any repo, or with <ref>s only for the PRs named, so no
+#       other card is read. Only a card that asks for nothing past the PR:
 #       its whole brief is the one line prt writes (`Triage <the PR>: ...`,
 #       `Unstick <the PR>: ...`) or the Stop hook's bare `PR: <the PR>`, the
 #       PR is its home, no verdict's line on it is unanswered, and no live
@@ -100,8 +100,8 @@
 #       its bot regenerates, labelled blocked, or a day with no change) goes
 #       on the agents' queue, on a card that already links it or its own,
 #       saying what it is stuck on; a condition only the user can meet is one
-#       click-work card of theirs. It closes the own card of each PR that
-#       has ended since, by the plan's rule above, reading no PR it has just
+#       click-work card of theirs. It closes each PR's own card once the PR
+#       has ended, by the plan's rule above, reading no PR it has just
 #       listed as open. It has no criteria of its own: what
 #       makes a PR theirs is next_step's to say. It
 #       never asks again on a head the owner has reviewed or taken
