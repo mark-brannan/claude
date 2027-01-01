@@ -37,7 +37,7 @@ AT_ONCE = 4
 # A time limit is on worklist, not on how busy the machine is: a run over its
 # limit is timed again, and one that is always over it fails.
 TRIES = 3
-TIMED = {"COVERAGE_PROCESS_START": ""}  # the limits are the tool's own, without coverage's start in each process
+TIMED = {"COVERAGE_ROOT": ""}  # the limits are the tool's own, without coverage's start in each process
 PATH = os.pathsep.join(p for p in (os.environ.get("AWK_PATH"), os.environ["PATH"]) if p)
 
 # --- the board ---------------------------------------------------------------

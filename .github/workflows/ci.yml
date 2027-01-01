@@ -109,23 +109,27 @@ jobs:
       # Cost per push: one pipx install of uv, a few seconds (estimated).
       - run: pipx install uv==0.13.6
       # For every python the suites launch: into the system python, whose
-      # packages a test that moves HOME still sees. Its .pth file starts
-      # coverage wherever COVERAGE_PROCESS_START is set.
-      - run: sudo python3 -m pip install -q coverage==7.18.1
+      # packages a test that moves HOME still sees.
+      - name: Install coverage
+        run: |
+          set -euo pipefail
+          sudo python3 -m pip install -q coverage==7.18.1
+          site=$(python3 -c 'import coverage, os; print(os.path.dirname(os.path.dirname(coverage.__file__)))')
+          sudo cp .github/coverage_start.py "$site/"
+          echo 'import coverage_start' | sudo tee "$site/coverage_start.pth"
       # Four at a time on each leg: the suites mostly wait on subprocesses. Every
       # suite runs whatever fails, and bin/run-suites says how a red is named.
-      # The limit is three times the default: coverage starts in each subprocess.
+      # The limit is twice the default, for what coverage adds.
       - name: Test suites
         id: suites
         env:
           COVERAGE_ROOT: ${{ github.workspace }}
           COVERAGE_RCFILE: ${{ github.workspace }}/.github/coveragerc
-          COVERAGE_PROCESS_START: ${{ github.workspace }}/.github/coveragerc
           COVERAGE_FILE: ${{ runner.temp }}/coverage/.coverage
         run: |
           mkdir -p "$RUNNER_TEMP/coverage"
           shopt -s nullglob # hooks/ has no shell suite now; one added later still runs
-          python3 bin/run-suites -j 4 --limit 270 --shard ${{ matrix.shard }}/${{ strategy.job-total }} bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
+          python3 bin/run-suites -j 4 --limit 180 --shard ${{ matrix.shard }}/${{ strategy.job-total }} bin/*.test.py hooks/*.test.py lib/*.test.py hooks/*.test.sh bin/*.test.sh
       # One data file per leg from the thousands its processes wrote. A
       # measurement, so a failure here never reds the gate.
       - name: Join the leg's coverage data

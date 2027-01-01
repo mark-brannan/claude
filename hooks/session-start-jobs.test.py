@@ -111,7 +111,6 @@ class Jobs(unittest.TestCase):
         (self.home / "config.json").write_text(json.dumps({"clone_sync": {"clones": clones}}))
         self.env["PATH"] = f"{fake}:{self.env['PATH']}"
         self.held([{"path": "/s/1", "age_days": 9, "reason": "r"}])
-        self.env["COVERAGE_PROCESS_START"] = ""  # timed without coverage's start in each process
         t = time.monotonic()
         msg = self.run_hook()
         self.assertLess(time.monotonic() - t, 4.5)
@@ -135,7 +134,6 @@ class Jobs(unittest.TestCase):
                              "text": "failed", "first_seen": "2020-01-01T00:00:00Z",
                              "last_seen": "2020-01-02T00:00:00Z"}}}))
         self.env["PATH"] = f"{fake}:{self.env['PATH']}"
-        self.env["COVERAGE_PROCESS_START"] = ""  # timed without coverage's start in each process
         t = time.monotonic()
         msg = self.run_hook()
         self.assertLess(time.monotonic() - t, 4.5)

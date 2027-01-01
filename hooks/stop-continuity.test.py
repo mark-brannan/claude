@@ -2277,7 +2277,7 @@ exec {shutil.which("git")} "$@"
         lock.mkdir(parents=True)
         (lock / "meta").write_text(f"pid={os.getpid()}\nhostname={os.uname().nodename}\n")
         # timed without coverage's start in each process
-        rc = w.run_hook(SID, WORK, timeout=10, GH_PRS=PR7, COVERAGE_PROCESS_START="")
+        rc = w.run_hook(SID, WORK, timeout=10, GH_PRS=PR7, COVERAGE_ROOT="")
         self.assertNotEqual(rc, 124, "3.2: a held live lock never blocks Stop")
         self.assertTrue(w.ckpt(SID), "3.2: the checkpoint is still written when the lock is held")
         shutil.rmtree(lock)
