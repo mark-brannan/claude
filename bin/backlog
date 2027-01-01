@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
 # backlog -- what is queued, and what it would cost, from the last survey's grades (lib/backlog.py, lib/grades.py).
-# Starts no agent: the grades are the ones a grind survey saved, set against the board as it is now.
+# The grades are the ones a grind survey saved, set against the board as it is now. Only `label` calls a model.
 #
 # Usage: backlog [--repo OWNER/NAME]               the counts and the cost, as text
 #        backlog page [--repo OWNER/NAME] [--fragment] [--refresh SECONDS]
 #                                                  the whole board as one HTML page
 #        backlog save DIR [--at 2026-12-24T18:43Z] keep the grades in DIR's *.jsonl (skills/grind §4)
+#        backlog label [--dry-run] [--model M]     say what each item not labelled yet is about (lib/topics.py)
 #   --repo      only cards homed in that repo
 #   --fragment  the block alone, for a page that embeds it
 #   --refresh   the page reloads itself every SECONDS
 #   --at        when the survey read the board; by default the time of DIR's oldest file
-# Exit 0; 1 when the board could not be read (the page still prints, saying so) or a grade is malformed
-# (nothing is saved).
-import argparse, os, sys
+#   --dry-run   how many items have no label, and how many calls they would take; calls nothing
+# Exit 0; 1 when the board or the label list could not be read (the page still prints, saying so), a grade is
+# malformed (nothing is saved), or a label call was refused or cut off; 3 when every call answered but an
+# item got no usable label, which the next run asks about again.
+# Caps: config.json limits.backlog_label. Cost: a row a call in the state folder's metrics/headless-runs.
+import argparse, datetime as dt, os, re, sys
 
 sys.dont_write_bytecode = True
 sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
                 os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
 import backlog  # noqa: E402
 import grades  # noqa: E402
+import topics  # noqa: E402
 import when  # noqa: E402
 
 
@@ -33,6 +38,48 @@ def save(a):
     return 0
 
 
+class Stopped(Exception):
+    """A call that left no labels: refused, out of money or time, or no answer."""
+
+
+def told(i, chars):
+    text = re.sub(r"\s+", " ", i["ask"])[:chars]
+    return f"### {i['id']}\nrepo: {i['repo']}\ntitle: {i['title'][:200]}\ntext: {text or '-'}\n"
+
+
+def label(a):
+    import config
+    b, m = backlog.load(a.repo), topics.load_map()
+    if b.err or not m:
+        print(f"backlog: {b.err or 'no map.json in ' + str(topics.folder())}", file=sys.stderr)
+        return 1
+    lim = config.get("limits.backlog_label")
+    todo = [i for i in backlog.page_items(b, dt.datetime.now(dt.timezone.utc)) if i["proj"] == backlog.UNLABELLED and not i["left"]]
+    size = lim["items_per_call"]
+    parts = [todo[n:n + size] for n in range(0, len(todo), size)]
+    if a.dry_run or not todo:
+        print(f"{len(todo)} items not labelled, {len(parts)} calls")
+        return 0
+    import headless
+    rows, cost, system, stopped = [], 0.0, topics.prompt(m), False
+    for part in parts:
+        try:
+            reply, usd = headless.stream(system, "\n".join(told(i, lim["chars_per_item"]) for i in part), f"{len(part)} items",
+                                         claude=os.environ.get("BACKLOG_CLAUDE", "claude"), model=a.model, effort="low", lim=lim,
+                                         what="backlog-label", failed=Stopped,
+                                         refused=lambda r: Stopped(f"refused, {r['category']}, {r['request_id']}"))
+        except Stopped as e:
+            print(f"backlog: stopped: {e}", file=sys.stderr)
+            stopped = True
+            break
+        cost += usd
+        rows += topics.read(reply, {i["id"] for i in part}, m)
+    if rows:
+        print(topics.save(rows, dt.datetime.now(dt.timezone.utc)))
+    print(f"{len(rows)} of {len(todo)} labelled, ${cost:.2f}")
+    return 1 if stopped else 0 if len(rows) == len(todo) else 3
+
+
 def main():
     ap = argparse.ArgumentParser(prog="backlog")
     ap.add_argument("--repo")
@@ -42,7 +89,11 @@ def main():
     p.add_argument("--refresh", type=int)
     s = sub.add_parser("save")
     s.add_argument("dir"); s.add_argument("--at")
+    lb = sub.add_parser("label")
+    lb.add_argument("--dry-run", action="store_true"); lb.add_argument("--model", default="sonnet")
     a = ap.parse_args()
+    if a.cmd == "label":
+        return label(a)
     if a.cmd == "save":
         return save(a)
     b = backlog.load(a.repo)

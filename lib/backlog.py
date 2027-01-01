@@ -1,5 +1,6 @@
 """The backlog as HTML and as text: the board's cards, read through work-item
-list each time, against the grades the last survey saved (lib/grades.py).
+list each time, against the grades the last survey saved (lib/grades.py) and
+what each item is about (lib/topics.py).
 Nothing here starts an agent. One renderer for every page that shows them:
 metrics-dashboard's tab, bin/backlog, and any local server that shells out to
 it.
@@ -29,6 +30,7 @@ from dataclasses import dataclass, field
 
 import agent_est
 import grades as grade_store
+import topics as topic_store
 
 OWNERS = {"human-ruling", "human-click", "agent"}
 ASK_CAP = 900      # characters of a card's question shown
@@ -192,11 +194,14 @@ def parse(rows):
 class Board:
     """What a page is drawn from. rate: a worker session's (low, high) dollars,
     None when unmeasured. github: each open issue and PR no card here links, with
-    the last survey's grade, "" when it has none."""
+    the last survey's grade, "" when it has none. topics: what each item is about,
+    by id; families: the family each area of the mapped project is in."""
     cards: list
     err: str | None = None
     rate: tuple | None = None
     github: list = field(default_factory=list)
+    topics: dict = field(default_factory=dict)
+    families: dict = field(default_factory=dict)
 
 
 def grade(cards, known):
@@ -338,7 +343,7 @@ def load(repo=None):
         cards = [c for c in cards if _group(c).lower() == want]
         gh = [g for g in gh if g["id"].partition("#")[0].rsplit("/", 1)[-1].lower() == want]
     cards, gh = _fold(cards, gh)  # after the filter: a page folds only into cards it shows
-    return Board(cards, err, session_rate(), gh)
+    return Board(cards, err, session_rate(), gh, topic_store.load(), topic_store.family(topic_store.load_map()))
 
 
 def _group(c):
@@ -416,7 +421,21 @@ def text(b):
 
 LANES = {"green": "ready", "amber": "answer", "red": "yours", "dead": "dead", "": "ungraded"}
 PRICED = ("ready", "answer", "ungraded")
+UNLABELLED = "Not labelled yet"
 _SHOWN = ("recommend", "default", "until", "why_you", "why_this", "risk", "undo", "gates")
+
+
+def _topic(b, item, updated=None):
+    """The page's fields for what an item is about. Every one has words, so a
+    group of the unlabelled can be named and clicked. left is why it is not work
+    of its own, dropped once the item has changed since it was read, and never
+    shown where updated is not known: a GitHub item's is not kept."""
+    t = b.topics.get(item) or {}
+    area = t.get("area") or "No area given"
+    return {"proj": t.get("project") or UNLABELLED, "area": area, "fn": t.get("function") or "No function given",
+            "fam": b.families.get(area, ""), "job": topic_store.KINDS.get(t.get("kind"), UNLABELLED),
+            "waits": topic_store.WAITS.get(t.get("waits"), UNLABELLED), "subj": t.get("subject") or "",
+            "left": t.get("leftover") or "" if updated is not None and updated <= t.get("at", "") else ""}
 
 
 def page_items(b, now):
@@ -434,14 +453,14 @@ def page_items(b, now):
                     "min": _minutes(c["est"]) if human else None, "due": c["due"],
                     "late": bool(c["due"]) and c["due"] <= today and lane in ("decide", "hands"),
                     "parent": c["parent_title"], "links": c["links"], "model": " ".join(x for x in (c["model"], c["effort"]) if x),
-                    "touched": c["touched"], "pickup": c["pickup"], **{k: c[k] for k in _SHOWN}})
+                    "touched": c["touched"], "pickup": c["pickup"], **_topic(b, c["id"], c["updated"]), **{k: c[k] for k in _SHOWN}})
     for g in b.github:
         lane, ses, pr = LANES[g["grade"]], g["sessions"] or 0, g["kind"] == "pr"
         lo, hi = (ses * rate[0], ses * rate[1]) if lane in PRICED else (0, 0)
         name = g["repo"].rsplit("/", 1)[-1]
         out.append({"id": g["id"], "kind": "Pull request" if pr else "Issue", "lane": lane, "status": "draft" if g["draft"] else "",
                     "repo": name, "title": g["title"], "ask": "", "what": g["what"], "ses": ses, "lo": lo, "hi": hi,
-                    "d": _days(g["made"], now) or 0, "min": None, "due": "", "late": False, "parent": "",
+                    "d": _days(g["made"], now) or 0, "min": None, "due": "", "late": False, "parent": "", **_topic(b, g["id"]),
                     "links": [{"kind": "pull request" if pr else "issue", "name": f"{name}#{g['number']}",
                                "url": f"https://github.com/{g['repo']}/{'pull' if pr else 'issues'}/{g['number']}"}]})
     return out

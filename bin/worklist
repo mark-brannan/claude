@@ -71,17 +71,18 @@ for c in "$self_dir/../lib/state.py" "$HOME/.claude/lib/state.py"; do
   [ -f "$c" ] && { state_py=$c; break; }
 done
 st() { python3 "$state_py" "$@"; }
-# prime_rows -- list the store once into $ITEM_ROWS_FILE for every later
-# state.py call; when it cannot be read, $store_err is the cause and every
-# call lists (and fails) again.
-rows_file=""; kb_tmp=""
+# prime_rows -- list the store once, into $ITEM_ROWS_FILE and
+# $DONE_ROWS_FILE, for every later state.py call and for pickup-list; when it
+# cannot be read, $store_err is the cause and every call lists (and fails) again.
+rows_file=""; done_file=""; kb_tmp=""
 prime_rows() {
-  [ -n "$rows_file" ] && rm -f "$rows_file"
+  [ -n "$rows_file" ] && rm -f "$rows_file" "$done_file"
   rows_file=$(mktemp "${TMPDIR:-/tmp}/item-rows.XXXXXX") || { store_err="no temp file"; return 0; }
-  trap 'rm -f "$kb_tmp" "$rows_file"' EXIT
-  if e=$(st item_rows 2>&1 >"$rows_file"); then
-    store_err=""; ITEM_ROWS_FILE=$rows_file; export ITEM_ROWS_FILE
-  else store_err=${e#BROKEN STORE -- }; store_err=${store_err:-state.py item_rows failed}; fi
+  done_file=$rows_file.done
+  trap 'rm -f "$kb_tmp" "${kb_tmp:-$rows_file}.cards" "$rows_file" "$done_file" "$rows_file.resume"' EXIT
+  if e=$(st prime_rows "$rows_file" "$done_file" 2>&1); then
+    store_err=""; ITEM_ROWS_FILE=$rows_file; DONE_ROWS_FILE=$done_file; export ITEM_ROWS_FILE DONE_ROWS_FILE
+  else store_err=${e#BROKEN STORE -- }; store_err=${store_err:-state.py prime_rows failed}; fi
 }
 cache_root=${XDG_CACHE_HOME:-$HOME/.cache}/worklist
 mkdir -p "$cache_root" 2>/dev/null
@@ -482,7 +483,7 @@ STRANDED_CANDIDATES='
   | { repo: $s,
       branches: [ (.data.refs.nodes // [])[] | select(.associatedPullRequests.totalCount == 0 and (.name|IN("main","master",$def)|not)
         and (.name|startswith("release-please--")|not) and (.name|startswith("wip/")|not)) | .name ],
-      issues: [ (.data.issues.nodes // [])[] | ((.title // "") + " " + (.body // "") | gsub("\n"; " ")) ] }
+      issues: [ (.data.issues.nodes // [])[] | ((.title // "") + " " + (.body // "") | split("\n") | join(" ")) ] }
   | select(.branches | length > 0) ]
 '
 
@@ -616,8 +617,12 @@ section_of() {
 # -- else the owner/name its link names, or null.
 # The section views
 # below still render from the board text; the record is what a reader other
-# than a human consumes.
+# than a human consumes. Kept beside the board, since a view asks twice.
 board_cards() {
+  [ -s "$1.cards" ] || parse_cards "$1" > "$1.cards"
+  cat "$1.cards"
+}
+parse_cards() {
   awk '
     /^## / { s = ""; g = "global"
       if ($0 ~ /^## Needs ruling[[:space:]]*$/) s = "rulings"
@@ -694,6 +699,11 @@ render() {
   rulings=""
   [ -n "$kb" ] && rulings=$(ruling_section "$kb" "$proj")
   {
+    # The resume list and the buckets are computed side by side, then printed
+    # in order; they share only the primed rows.
+    resume_out=${rows_file:+$rows_file.resume}
+    if [ -n "$resume_out" ]; then resume_section > "$resume_out" & resume_pid=$!; fi
+    body=""; [ -n "$1" ] && body=$(build_record "$1" | jq -r --arg brief "$brief" "$RENDER")
     ms_suffix=""
     [ -n "$milestone" ] && ms_suffix=" (milestone: $milestone)"
     if [ -n "$proj" ]; then
@@ -706,13 +716,14 @@ render() {
     [ "$store_broken" = 1 ] && printf '\n%s\n' "$board_err"
     echo
     if [ -n "$kb" ]; then st=$(side_task "$kb"); [ -n "$st" ] && printf '%s\n\n' "$st"; fi
-    resume_section
+    if [ -n "$resume_out" ]; then
+      wait "$resume_pid"; cat "$resume_out"
+    else resume_section; fi
     echo
     if [ -n "$1" ]; then
       # The buckets come out of jq in one piece with a @@RULINGS@@ marker in
       # them; the rulings are spliced in here rather than by awk, because a
       # multi-line -v assignment is a syntax error in one-true-awk.
-      body=$(build_record "$1" | jq -r --arg brief "$brief" "$RENDER")
       printf '%s' "${body%%@@RULINGS@@*}"
       [ -n "$rulings" ] && printf '%s\n' "$rulings"
       printf '%s\n' "${body#*@@RULINGS@@}"

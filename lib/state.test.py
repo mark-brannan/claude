@@ -174,6 +174,8 @@ class LookupTest(Base):
         self.assertFalse(nb("on claude/homed-extra", "claude/homed"), "a longer branch is not this one")
         self.assertFalse(nb("on xclaude/homed", "claude/homed"))
         self.assertFalse(nb("anything", ""), "no branch is never named")
+        self.assertTrue(nb("claude/homed-extra, claude/homed", "claude/homed"), "a later mention counts")
+        self.assertFalse(nb("on a b c", "a b"), "no token holds a space")
 
     def test_items_dir_and_board_union(self):
         os.environ["CLAUDE_STATE_REPO"] = str(self.T / "sr")
@@ -829,6 +831,14 @@ class StoreTest(Base):
         f.write_text("1790836899aaaaaaaa\tagent\tready\t\t2026-01-01T00:00:00Z\t-\t- [ ] **Primed**\n")
         self.assertEqual(self.st("claude_cards", ITEM_ROWS_FILE=str(f))[1],
                          "2026-01-01T00:00:00Z\t1790836899aaaaaaaa\t- [ ] **Primed**\n")
+
+    def test_prime_rows_writes_what_item_rows_and_done_rows_list(self):
+        items, done = self.T / "items-rows", self.T / "done-rows"
+        self.assertEqual(self.st("prime_rows", str(items), str(done)), (0, "", ""))
+        self.assertEqual(items.read_text(), self.st("item_rows")[1])
+        self.assertEqual(done.read_text(), self.st("done_rows")[1])
+        done.write_text(done.read_text().replace("1790836866aaaaaaaa", "1790836899aaaaaaaa"))
+        self.assertIn("1790836899aaaaaaaa", self.st("done_board", DONE_ROWS_FILE=str(done))[1])
 
     def test_the_default_store_is_items_in_the_state_dir(self):
         repo = self.T / "repo"
