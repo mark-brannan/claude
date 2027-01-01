@@ -204,7 +204,7 @@ jobs:
     needs: tool-tests
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 2
     env:
       COVERAGE_ROOT: ${{ github.workspace }}
       COVERAGE_RCFILE: ${{ github.workspace }}/.github/coveragerc
