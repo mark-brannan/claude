@@ -26,4 +26,4 @@ if root and ours(root, sys.orig_argv[1:]):
     try:
         coverage.process_startup()
     finally:
-        del os.environ["COVERAGE_PROCESS_START"]  # or each child would start it by coverage's own .pth
+        del os.environ["COVERAGE_PROCESS_START"]  # a child decides for itself above; nothing inherits a start

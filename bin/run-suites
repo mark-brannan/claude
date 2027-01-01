@@ -214,7 +214,9 @@ def main(argv=None):
         for i, r in enumerate(results):
             if not r.ok:
                 text = f"{r.suite} failed under coverage ({r.reason()}); running it again without"
-                print(f"::warning title=Failed under coverage::{escape(text)}" if github else line(WARN, text), flush=True)
+                print(f"::warning under coverage::{escape(text)}" if github else line(WARN, text), flush=True)
+                if github:
+                    print(f"::group::{line(FAIL, r.suite)} under coverage ({r.secs:.0f}s)\n{r.out.rstrip()}\n::endgroup::", flush=True)
                 results[i] = one(r.suite, COVERAGE_ROOT="")
     failed = [r for r in results if not r.ok]
     slow = [r for r in results if r.ok and r.secs >= r.limit * NEAR]
