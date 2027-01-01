@@ -838,6 +838,10 @@ session inherited is replaced by the App's. Mergify refuses the App's commands
 (it lacks write access), so `pr-label-audit` posts `@mergifyio` comments with
 `AGENT_BOT_OFF=$$`.
 
+A `gh` that isn't the router fails in a session, saying to run `gh auth login`;
+don't: the session hides your login, and the router and the `git` credential
+helper in `settings.json` give it back for the calls that are yours.
+
 Each machine needs the App secret at `~/.config/secrets/agent-bot.env` and
 `~/.claude/bin` first on the PATH the Claude app starts sessions with (dotfiles'
 `.zprofile`). Apply on a Mac: `yadm status` shows no ` M .zprofile` (if it does,
