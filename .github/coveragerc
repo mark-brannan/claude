@@ -5,6 +5,7 @@ omit =
     */test_*.py
     *.test.py
     */tests/*
+    */.github/coverage_start.py
 parallel = true
 disable_warnings = no-data-collected, module-not-imported
 

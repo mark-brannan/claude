@@ -69,8 +69,9 @@ jobs:
 
   # Four legs, each a quarter of the suites; ci-gate reads the job as one
   # result, green only when every leg is.
-  # Cost per push: four jobs of 61 to 103 s each, setup included (measured, one run),
-  # holding four of the account's concurrent-job slots while they run.
+  # Cost per push: four jobs holding four of the account's concurrent-job slots.
+  # The slowest took 97 to 103 s without coverage (three runs) and 169 s with it
+  # (one run), setup included.
   tool-tests:
     runs-on: ubuntu-latest
     strategy:
