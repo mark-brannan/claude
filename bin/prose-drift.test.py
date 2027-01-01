@@ -67,6 +67,13 @@ class ProseDriftTest(unittest.TestCase):
         self.assertEqual(r["words"], {True: 1, False: 5})
         self.assertEqual([net for net, _ in r["this_week"]], [-4])
 
+    def test_the_first_line_answers_from_the_weeks_before(self):
+        for weeks, want in (([100, 100, 100, 0], "No:"), ([100, 100, 100, -5], "No:"), ([100, 100, 100, 110], "Yes, about as fast"),
+                            ([100, 100, 100, 200], "Yes, and faster"), ([100, 100, 100, 20], "Yes, but slower"),
+                            ([None, None, None, 7], "+7 words this week, with nothing earlier")):
+            with self.subTest(weeks):
+                self.assertTrue(pd.verdict(weeks).startswith(want), pd.verdict(weeks))
+
     def test_records_code_and_generated_files_are_not_prose(self):
         text = "a b c\n"
         self.commit("claude", 2, {"CHANGELOG.md": text, "docs/decisions.md": text, "docs/agent_decisions.md": text, "a.py": text,

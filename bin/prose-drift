@@ -149,6 +149,27 @@ def long_items(root, base, tip, rules):
     return out
 
 
+def by_week(past, words, tips, now):
+    """({for people?: net words of each week}, [(net words for people, change)] of the last week)."""
+    nets, this_week = {k: [None if not t else 0 for t in tips[:-1]] for k in (True, False)}, []
+    for c in past:
+        week = WEEKS - 1 - int((now - c["at"]) // WEEK)
+        if not 0 <= week < WEEKS or nets[True][week] is None:
+            continue
+        for people in {for_people(p) for p, *_ in c["files"]}:
+            net = sum(words.count(p, new) - words.count(p, old) for p, old, new in c["files"] if for_people(p) == people)
+            nets[people][week] += net
+            if people and week == WEEKS - 1:
+                this_week.append((net, c))
+    return nets, this_week
+
+
+def against_neighbours(texts):
+    """(list items longer than the shortest in their list, list items)."""
+    sizes = [[sum(map(pb.shown_width, i["parts"])) for i in items] for t in texts for items in pb.markdown_lists(t)]
+    return sum(n > min(one) for one in sizes for n in one), sum(map(len, sizes))
+
+
 def measure(root, now):
     """One repo's figures; each list of weeks runs oldest first, None where main is younger."""
     git = lambda *a: gitrun.run(*a, cwd=root, check=True).stdout.strip()  # noqa: E731
@@ -164,28 +185,12 @@ def measure(root, now):
     tree = [(path, meta.split()[2]) for meta, _, path in
             (r.partition("\t") for r in repo.git("ls-tree", "-r", "-z", "HEAD").stdout.split("\0")) if prose(path)]
     words.load([s for _, s in tree] + [s for c in past for _, *pair in c["files"] for s in pair])
-    nets, this_week = {k: [None if not t else 0 for t in tips[:-1]] for k in (True, False)}, []
-    for c in past:
-        week = WEEKS - 1 - int((now - c["at"]) // WEEK)
-        if not 0 <= week < WEEKS or nets[True][week] is None:
-            continue
-        for people in {for_people(p) for p, *_ in c["files"]}:
-            net = sum(words.count(p, new) - words.count(p, old) for p, old, new in c["files"] if for_people(p) == people)
-            nets[people][week] += net
-            if people and week == WEEKS - 1:
-                this_week.append((net, c))
-
+    nets, this_week = by_week(past, words, tips, now)
     caps = (rules["lines"] or {"files": {}})["files"]
     lines = {p: pb.line_count(repo.read_disk(p) or "") for p in caps if p in files}
     added = [long_items(root, a, b, rules) if a else None for a, b in zip(tips, tips[1:])]
     targets = (rules["voice"] or {}).get("targets", pb.MD_TARGETS)
-    longer = total = 0
-    for path, sha in tree:
-        if pb.matches(targets, path):
-            for items in pb.markdown_lists(words.texts[sha]):
-                sizes = [sum(map(pb.shown_width, i["parts"])) for i in items]
-                total += len(sizes)
-                longer += sum(s > min(sizes) for s in sizes)
+    longer, total = against_neighbours(words.texts[sha] for path, sha in tree if pb.matches(targets, path))
     return {"slug": gitrun.slug(git("remote", "get-url", "origin"), github=True), "sha": tips[-1],
             "words": {k: sum(words.count(p, s) for p, s in tree if for_people(p) == k) for k in (True, False)}, "nets": nets, "this_week": this_week,
             "caps": len(caps), "over": {p: (n, caps[p]) for p, n in lines.items() if n > caps[p]},
@@ -212,10 +217,10 @@ def totals(got, people):
 def verdict(total):
     """The first line: this week against the weeks before it."""
     now, before = total[-1], [n for n in total[:-1] if n is not None]
-    if not now or not before:
+    if now is None or not before:
         return f"{signed(now)} words this week, with nothing earlier to compare."
     usual = round(statistics.mean(before))
-    how = "No" if now < 0 else "Yes, about as fast as usual" if abs(now - usual) <= abs(usual) / 5 else \
+    how = "No" if now <= 0 else "Yes, about as fast as usual" if abs(now - usual) <= abs(usual) / 5 else \
         "Yes, and faster than usual" if now > usual else "Yes, but slower than usual"
     return f"{how}: {now:+,} words this week, against {usual:+,} a week over the {len(before)} weeks before."
 
