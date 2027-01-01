@@ -8,7 +8,7 @@
 #        backlog save DIR [--at 2026-12-24T18:43Z] keep the grades in DIR's *.jsonl (skills/grind §4)
 #        backlog label [--dry-run] [--model M]     say what each item not labelled yet is about (lib/topics.py),
 #                                                  mark the new cards that repeat an open item (lib/duplicates.py), and
-#                                                  run `categories` when none has run for 6 days
+#                                                  run `categories` when none has run for wait_days
 #        backlog categories [--dry-run]            look for categories the label list lacks; one seen in two runs is
 #                                                  added to it (lib/categories.py)
 #   --repo      only cards homed in that repo
@@ -90,20 +90,26 @@ def mark_duplicates(rows, items, model):
     new = [i for i in items if i["id"] in got and i["kind"] == "Card"]
     if not new:
         return 0
-    twins = duplicates.find(new, [i for i in items if not i["left"]], model.ask("haiku", "duplicates"), model.ask("sonnet", "duplicate pair"))
+    twins = duplicates.find(new, [i for i in items if not i["left"]], model.ask("haiku", "duplicates"),
+                            model.ask("sonnet", "duplicate pair"), model.lim["nearest_items"], model.lim["new_per_look"])
     for i, twin in twins.items():
         got[i].update(leftover="Duplicate", twin=twin)
     return len(twins)
 
 
+def found():
+    """(the file of category sightings, its rows)."""
+    path = os.path.join(topics.folder(), "found.jsonl")
+    return path, list(jsonl.read(path)) if os.path.exists(path) else []
+
+
 def find_categories(items, m, now, model, keep=True):
     """One run of lib/categories.py; a line for each group it found."""
-    path = os.path.join(topics.folder(), "found.jsonl")
-    earlier, labels = list(jsonl.read(path)) if os.path.exists(path) else [], topics.load()
+    (path, earlier), labels, least = found(), topics.load(), model.lim["least_items"]
     groups = []
-    for place, those in categories.misfits([i for i in items if not i["left"]], labels, m).items():
-        groups += categories.propose(place, those, m, model.ask("haiku", f"categories, {place}"))
-    groups = categories.settle(groups, earlier, now)
+    for place, those in categories.misfits([i for i in items if not i["left"]], labels, m, least).items():
+        groups += categories.propose(place, those, m, model.ask("haiku", f"categories, {place}"), least)
+    groups = categories.settle(groups, earlier, now, model.lim["wait_days"])
     for g in groups:
         print(f"{('added' if keep else 'would add') if g['added'] else 'seen'}: {g['name']} ({g['place']}, {len(g['items'])} items): {g['about']}")
     if not keep:
@@ -114,11 +120,6 @@ def find_categories(items, m, now, model, keep=True):
         print(topics.save(moved, dt.datetime.now(dt.timezone.utc)))
     for g in [{"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "place": "run", "items": []}, *groups]:
         jsonl.append(path, g)
-
-
-def categories_due(now):
-    path = os.path.join(topics.folder(), "found.jsonl")
-    return categories.due(list(jsonl.read(path)) if os.path.exists(path) else [], now)
 
 
 def label(a):
@@ -150,7 +151,7 @@ def label(a):
         stopped = True
     if rows:
         print(topics.save(rows, dt.datetime.now(dt.timezone.utc)))
-    if not a.repo and not stopped and categories_due(now):
+    if not a.repo and not stopped and categories.due(found()[1], now, lim["wait_days"]):
         try:
             find_categories(items, m, now, model)
         except Stopped as e:

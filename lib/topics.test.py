@@ -128,7 +128,7 @@ class Duplicates(unittest.TestCase):
             item("n2", "Delete the work-item page that is old")]
 
     def find(self, look, confirm=lambda s, t: "yes|same"):
-        return duplicates.find(self.POOL[2:], self.POOL, look, confirm)
+        return duplicates.find(self.POOL[2:], self.POOL, look, confirm, nearest=6, per_look=8)
 
     def test_of_two_new_twins_only_the_later_is_offered_the_other(self):
         seen = []
@@ -169,30 +169,30 @@ class Categories(unittest.TestCase):
         items = [item(i, i) for i in self.IDS]
         for to, place in (({"project": "other"}, "projects"), ({"area": "No clear area"}, "areas"), ({"function": topics.NEW}, "Git safety"),
                           ({"area": "Governing text"}, "Governing text")):
-            self.assertEqual(list(categories.misfits(items, self.labels(**to), self.MAP)), [place])
-        self.assertEqual(categories.misfits(items, self.labels(function="Re-sign commits"), self.MAP), {})
-        self.assertEqual(categories.misfits(items[:3], self.labels(project="other"), self.MAP), {})
+            self.assertEqual(list(categories.misfits(items, self.labels(**to), self.MAP, 4)), [place])
+        self.assertEqual(categories.misfits(items, self.labels(function="Re-sign commits"), self.MAP, 4), {})
+        self.assertEqual(categories.misfits(items[:3], self.labels(project="other"), self.MAP, 4), {})
 
     def test_a_proposal_needs_enough_real_items_and_a_new_name(self):
-        ask = lambda reply: categories.propose("projects", [item(i, i) for i in self.IDS], self.MAP, lambda s, t: reply)
+        ask = lambda reply: categories.propose("projects", [item(i, i) for i in self.IDS], self.MAP, lambda s, t: reply, 4)
         self.assertEqual(ask("Standards data | tables | i1, i2, i3, i4"), [self.GROUP])
         for bad in ("Standards data | tables | i1, i2, i3, i9", "Boat | x | i1, i2, i3, i4", "a|b; c | x | i1,i2,i3,i4", "none fit"):
             self.assertEqual(ask(bad), [], bad)
 
     def test_a_function_that_holds_most_of_its_area_is_the_area_again(self):
-        ask = lambda n: categories.propose("Git safety", [item(f"i{k}", "t") for k in range(1, n + 1)], self.MAP, lambda s, t: "Tags | x | i1,i2,i3,i4")
+        ask = lambda n: categories.propose("Git safety", [item(f"i{k}", "t") for k in range(1, n + 1)], self.MAP, lambda s, t: "Tags | x | i1,i2,i3,i4", 4)
         self.assertEqual([len(ask(7)), len(ask(8))], [0, 1])
 
     def test_a_group_is_added_on_a_later_sighting_and_only_once(self):
         day = lambda n: DAY + dt.timedelta(days=n)
-        first = categories.settle([self.GROUP], [], day(0))
+        first = categories.settle([self.GROUP], [], day(0), 6)
         self.assertFalse(first[0]["added"])
         again = {**self.GROUP, "name": "Reference tables", "items": ["i2", "i3", "i4", "i5", "i6"]}
-        self.assertFalse(categories.settle([again], first, day(1))[0]["added"], "too soon")
-        second = categories.settle([again], first, day(7))
+        self.assertFalse(categories.settle([again], first, day(1), 6)[0]["added"], "too soon")
+        second = categories.settle([again], first, day(7), 6)
         self.assertTrue(second[0]["added"])
-        self.assertFalse(categories.settle([again], first + second, day(14))[0]["added"], "a name taken out by hand stays out")
-        self.assertFalse(categories.settle([{**again, "place": "areas"}], first, day(7))[0]["added"])
+        self.assertFalse(categories.settle([again], first + second, day(14), 6)[0]["added"], "a name taken out by hand stays out")
+        self.assertFalse(categories.settle([{**again, "place": "areas"}], first, day(7), 6)[0]["added"])
 
     def test_adding_moves_the_items_and_leaves_the_old_map_alone(self):
         for place, want in (("projects", ("standards-data", "Git safety", "")), ("areas", ("layer", "Standards data", "")),
@@ -205,8 +205,8 @@ class Categories(unittest.TestCase):
 
     def test_a_run_is_due_after_the_wait_even_when_the_last_found_nothing(self):
         ran = [{"at": "2026-12-01T00:00:00Z", "place": "run", "items": []}]
-        self.assertEqual([categories.due(ran, DAY + dt.timedelta(days=n)) for n in (1, 6)], [False, True])
-        self.assertTrue(categories.due([], DAY))
+        self.assertEqual([categories.due(ran, DAY + dt.timedelta(days=n), 6) for n in (1, 6)], [False, True])
+        self.assertTrue(categories.due([], DAY, 6))
 
 
 if __name__ == "__main__":

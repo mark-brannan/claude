@@ -152,6 +152,8 @@ lib/backlog.py
 lib/backlog_page.html
 lib/grades.py
 lib/topics.py
+lib/categories.py
+lib/duplicates.py
 lib/view_server.py
 lib/secret_names.py
 lib/try_it.py

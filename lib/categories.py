@@ -5,7 +5,7 @@ fit none it has. Each place a name can be missing is asked about on its own:
     areas           the mapped project's items in "No clear area"
     <an area>       its items that none of its functions covers
 
-A group is added only when a second run, WAIT_DAYS or more after the first,
+A group is added only when a second run, wait_days or more after the first,
 finds it again. Every run is a line per group in <topics folder>/found.jsonl:
 
     {"at": "2027-01-01T12:00:00Z", "place": "projects", "name": "Standards data",
@@ -17,7 +17,8 @@ A group once added is never added again, so removing a name from map.json
 keeps it out, by its items or its name (a group the model renames between
 sightings is not caught). Names are only added here: renaming and merging are by hand.
 
-Stdlib only; ask(system, text) is the caller's model call."""
+Stdlib only; ask(system, text) is the caller's model call, and least (the items
+that must share a new category) and wait_days are its config.json limits."""
 import collections
 import copy
 import re
@@ -25,8 +26,6 @@ import re
 import topics
 import when
 
-LEAST = 4        # items that must share a new category
-WAIT_DAYS = 6    # between runs, and so between the two sightings
 NO_AREA = "No clear area"
 OTHER = "other"
 FOUND = "Newly found"   # the family a new area goes in
@@ -42,7 +41,7 @@ def areas(m):
     return {a["name"]: a for f in m.get("families", []) for a in f["areas"]}
 
 
-def misfits(items, labels, m):
+def misfits(items, labels, m, least):
     """{place: its items}, only where there are enough for a category."""
     out, have = collections.defaultdict(list), areas(m)
     for i in items:
@@ -54,25 +53,25 @@ def misfits(items, labels, m):
                 out["areas"].append(i)
             elif t.get("function") in ("", topics.NEW):
                 out[t["area"]].append(i)
-    return {k: v for k, v in out.items() if len(v) >= LEAST}
+    return {k: v for k, v in out.items() if len(v) >= least}
 
 
 def existing(m, place):
     return list(m["projects"]) if place == "projects" else list(areas(m)) if place == "areas" else areas(m)[place].get("functions", [])
 
 
-def propose(place, items, m, ask):
+def propose(place, items, m, ask, least):
     """The groups one place's items fall in, as the model saw them."""
     kind = KIND.get(place, f"function: one job done within {place}")
     text = "\n".join(f"{i['id']} | {i['title'][:140]} | {' '.join(i['ask'].split())[:200]}" for i in items)
-    system = ASK.format(kind=kind, least=LEAST, have="; ".join(existing(m, place)) or "none")
+    system = ASK.format(kind=kind, least=least, have="; ".join(existing(m, place)) or "none")
     ids, taken, out = {i["id"] for i in items}, {x.lower() for x in existing(m, place)}, []
     for line in ask(system, text).splitlines():
         v = [x.strip() for x in line.split("|")]
         if len(v) != 3:
             continue
         name, got = v[0].strip("*- "), [x for x in dict.fromkeys(re.split(r"[,\s]+", v[2])) if x in ids]
-        if not re.fullmatch(r"[A-Za-z0-9][\w '/&-]{2,49}", name) or name.lower() in taken or len(got) < LEAST:
+        if not re.fullmatch(r"[A-Za-z0-9][\w '/&-]{2,49}", name) or name.lower() in taken or len(got) < least:
             continue
         if place not in KIND and 2 * len(got) > len(items):  # most of an area is the area again
             continue
@@ -88,21 +87,21 @@ def same(a, b):
     return a["place"] == b["place"] and 2 * len(x & y) >= min(len(x), len(y)) > 0
 
 
-def ripe(row, now):
-    return now.timestamp() - when.epoch(row["at"]) >= WAIT_DAYS * 86400
+def ripe(row, now, wait_days):
+    return now.timestamp() - when.epoch(row["at"]) >= wait_days * 86400
 
 
-def due(earlier, now):
-    """No run in the last WAIT_DAYS."""
-    return all(ripe(e, now) for e in earlier)
+def due(earlier, now, wait_days):
+    """No run in the last wait_days."""
+    return all(ripe(e, now, wait_days) for e in earlier)
 
 
-def settle(groups, earlier, now):
+def settle(groups, earlier, now, wait_days):
     """Each group with added set: seen before, long enough ago, and not added before."""
     out, taken = [], {(e["place"], e["name"].lower()) for e in earlier if e.get("added")}
     for g in groups:
         was = [e for e in earlier if same(e, g)]
-        old = any(ripe(e, now) for e in was)
+        old = any(ripe(e, now, wait_days) for e in was)
         gone = any(e.get("added") for e in was) or (g["place"], g["name"].lower()) in taken
         out.append({"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), **g, "added": old and not gone})
     return out
