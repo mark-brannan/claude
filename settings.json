@@ -391,16 +391,6 @@
         "hooks": [
           {
             "type": "command",
-            "command": "h=\"$HOME/.claude/hooks/no-prose-gate.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
-            "timeout": 30,
-            "statusMessage": "Checking the turn does not end asking permission"
-          }
-        ]
-      },
-      {
-        "hooks": [
-          {
-            "type": "command",
             "command": "h=\"$HOME/.claude/hooks/demo-line-gate.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
             "timeout": 30,
             "statusMessage": "Checking any PR demo line is the exact Try it line"
@@ -661,6 +651,11 @@
             "type": "command",
             "timeout": 5,
             "command": "h=\"$HOME/.claude/hooks/takeover-notice.py\"; [ -f \"$h\" ] && python3 \"$h\" 2>/dev/null; true"
+          },
+          {
+            "type": "command",
+            "command": "h=\"$HOME/.claude/hooks/seen-questions.py\"; [ -f \"$h\" ] && python3 \"$h\"; true",
+            "timeout": 10
           },
           {
             "type": "command",

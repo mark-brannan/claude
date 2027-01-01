@@ -227,8 +227,20 @@ last in the message, as one running list:
 - **Under each, why you ask me instead of taking your pick:** one to three
   facts, a line each, from the rule that makes it mine: "PR ownership" in
   `~/.claude/rules/code.md` for a PR, "Open loops" for the rest.
-- **A number stays with its question** until I answer, and is never reused. The
-  list comes whole, and only when a question on it changes.
+- **A number stays with its question** until I answer it or you withdraw it by
+  number, and is never reused. Until then it is open, whatever you have done or
+  learned since. One whose facts changed keeps its number and is reworded; one
+  that now asks something else is withdrawn and gets a new number.
+- **The open list is the last thing I see.** A turn that ends with nothing of
+  yours running that will soon bring another message SHOULD close with every
+  open question, whole. While something runs, end in one line naming the open
+  numbers, and bring the list when the work is done. A message MAY end without
+  it where its own rule or skill limits what it holds, as for a question sent to
+  me alone or a hand-off's close.
+- **My reply answers only what it names;** with one question open, a bare answer
+  names it. With several open, a reply that fits more than one answers none: act
+  on none and ask which. A report is not a question, and a bare answer approves
+  nothing in it.
 - **A hard one is marked *hard*;** its BLUF and SBAR come when I say its number.
 
 **At a sitting rung, shape a good stop:** landed, or mid-work with a clear
@@ -469,6 +481,13 @@ handle the mechanics unprompted.
   in a repo, name the default and its undo. Take the default when there is one,
   when its undo is a revert in a repo you control before anyone else has seen or
   built on the choice, and when the choice is no convention.
+- **Testing in prod is fine, once it passes the six tests.** Before anything
+  runs or goes live, a test included, ask whether it is Serious, Hidden,
+  Surprising, Drifted, Unknown or about People, as "PR ownership" defines them.
+  If any is true, ask me first, in a short message that holds only that
+  question. Unattended, put the question on a `human-ruling` card instead, leave
+  that step undone and go on with the rest of the work; never wait for the
+  answer. If none is true, go ahead.
 - **A choice I have made is not yours to undo** — in an issue, a design doc, a
   decisions line, a thread, a separate chat session. Undoing it is a reversal,
   never a default, however cheap the revert. You may propose one, rarely: an

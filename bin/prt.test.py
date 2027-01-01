@@ -364,7 +364,8 @@ class PrtTest(PrtBase):
         items = self.T / f"{name}-items"
         items.mkdir()
 
-        def add(n, state, merged=False, brief="Triage {url}: one critical review.", home="o/z#{n}", held="", owner="agent"):
+        def add(n, state, merged=False, brief="Triage {url}: one critical review, fixes to the fixup contract.",
+                home="o/z#{n}", held="", owner="agent", log=()):
             i, at = f"{1791000000 + n}bbbbbbbb", "2026-01-01T00:00:00Z"
             pr = self.T / "stub" / f"rest-pulls-z-{n}.json"
             pr.write_text(json.dumps({"number": n, "state": state, "merged": merged}) if state else "not json")
@@ -372,7 +373,8 @@ class PrtTest(PrtBase):
             (items / f"{i}.md").write_text(
                 f"# pr {n}\n\n## Brief\n{brief.format(url=f'https://github.com/o/z/pull/{n}')}\n\n## Log\n"
                 f"{at} abcdef12 status=open owner={owner} repo=o/z home={home.format(n=n)}\n"
-                + (f"{held} 99999999 status=claimed\n" if held else ""))
+                + (f"{held} 99999999 status=claimed\n" if held else "")
+                + "".join(f"{at} abcdef12 {l}\n" for l in log))
             return i
         return items, add
 
@@ -418,6 +420,46 @@ class PrtTest(PrtBase):
         for why, i in kept.items():
             self.assertEqual((items / f"{i}.md").read_text(), before[f"{i}.md"], why)
         self.assertEqual(run()["cards_closed"], [], "closed once")
+
+    def test_05b2_a_card_that_asks_for_more_than_its_pr_stays_open(self):
+        items, add = self.triage_store("more")
+        own, minted = "Triage {url}: one critical review, fixes to the fixup contract.", "PR: {url}"
+        said = f"prt verdict kind=judged sha={'a' * 40} value="
+        hold, clear, yes = f"{said}hold note=Hidden: nobody would see it", f"{said}clear", f"prt said-yes sha={'a' * 40}"
+        shut = [add(1, "closed", merged=True, brief=minted),
+                add(2, "closed", merged=True, log=[hold, clear]),
+                add(3, "closed", merged=True, log=[hold, yes]),
+                add(18, "closed", merged=True, brief="points: 2\n" + own)]
+        kept = {"a second step under prt's line": add(4, "closed", merged=True, brief=own + "\n\nThen deploy it to the boat."),
+                "a second step on prt's line": add(5, "closed", merged=True, brief=own + " Then deploy it."),
+                "a second step under a stuck line": add(6, "closed", merged=True, brief="Unstick {url}: parked\nThen deploy it."),
+                "the session's prompt": add(7, "closed", merged=True, brief="Fix the gate, then deploy it\n\nPR: {url}"),
+                "a hand-off": add(8, "closed", merged=True, brief="Merge it, then check the boat.\nlink: {url}\nmodel: sonnet"),
+                "a hold nobody answered": add(9, "closed", merged=True, log=[clear, hold]),
+                "work a judgment left": add(10, "closed", merged=True, log=[f"{said}unfinished note=card the question"]),
+                "a concern about the pictures": add(11, "closed", merged=True, log=[
+                    f"prt verdict kind=visual sha={'a' * 40} value=concern note=Hidden: it is cut off", clear]),
+                "a session's work, its PR closed unmerged": add(12, "closed", brief=minted)}
+        before = {i: (items / f"{i}.md").read_text() for i in kept.values()}
+        out = json.loads(self.prt("--repo", "o/s", "--json", env={"WORK_ITEM_DIR": str(items)}))
+        self.assertEqual(sorted(l.split()[1] for l in out["cards_closed"]), sorted(shut))
+        self.assertEqual(out["cards_not_closed"], [])
+        for why, i in kept.items():
+            self.assertEqual((items / f"{i}.md").read_text(), before[i], why)
+
+    @unittest.skipIf(os.environ.get("PRT_TEST_SPAWN"), "the agent App is stubbed in this process only")
+    def test_05b3_the_scheduled_run_closes_them_and_reads_no_pr_it_listed_as_open(self):
+        items, add = self.triage_store("scheduled")
+        ended, working = add(1, "closed", merged=True), add(2, "open")
+        (self.T / "stub" / "graphql-z.json").write_text(page([node(2)]))
+        calls, env = self.T / "stub" / "calls", {"WORK_ITEM_DIR": str(items), "STUB_AGENT": "1"}
+        calls.write_text("")
+        self.assertIn(f"card {ended} would close", self.prt("requests", "--repo", "o/z", "--dry-run", env=env))
+        self.assertEqual(self.fold(items, ended)["status"], "open")
+        self.assertIn(f"card {ended} closed", self.prt("requests", "--repo", "o/z", env=env))
+        self.assertEqual(self.fold(items, ended)["status"], "done")
+        self.assertEqual(self.fold(items, working)["status"], "open")
+        self.assertNotRegex(calls.read_text(), r"repos/o/z/pulls/2(?![\d/])")
 
     def test_05c_named_prs_read_only_their_own_triage_cards(self):
         """Each card looked at is a REST read, out of an hourly budget every agent here shares."""
