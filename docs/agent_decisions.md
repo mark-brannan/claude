@@ -1982,3 +1982,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t114213z
 - prt requests also runs the closing step, reading no PR it just listed as open a Triage or Unstick card with an unanswered verdict note stays open after the merge Undo: drop the close_own_cards call in requests(), or unanswered() in own_cards() ([#887](https://github.com/mark-brannan/claude/pull/887))
+
+### 20270101t125320z
+- a question shown under 5 seconds before the user's message counts as not read Undo: change MIN_READ_S in hooks/seen-questions.py ([#890](https://github.com/mark-brannan/claude/pull/890))
