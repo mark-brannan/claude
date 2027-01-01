@@ -74,6 +74,7 @@ jobs:
   # (measured, three runs each; claude#870 has the runs).
   tool-tests:
     runs-on: ubuntu-latest
+    timeout-minutes: 7 # the slowest leg, one suite's retry to its limit, and setup
     strategy:
       fail-fast: false # every suite runs, whatever fails
       matrix:
@@ -218,7 +219,15 @@ jobs:
           pattern: coverage-data-*
           path: coverage-data
           merge-multiple: true
-      - run: python3 -m coverage combine -q coverage-data/*.coverage
+      - name: Join the four legs' data
+        run: |
+          shopt -s nullglob
+          legs=(coverage-data/*.coverage)
+          if [ "${#legs[@]}" -ne 4 ]; then
+            echo "::error title=Coverage data missing::${#legs[@]} of 4 legs sent data; the report would undercount"
+            exit 1
+          fi
+          python3 -m coverage combine -q "${legs[@]}"
       - run: python3 -m coverage xml -q -o coverage.xml
       - uses: actions/upload-artifact@v7.0.2
         with:

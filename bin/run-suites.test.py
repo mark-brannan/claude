@@ -76,6 +76,10 @@ class RunSuites(unittest.TestCase):
             self.assertIn("::warning title=Failed under coverage::a.test.sh failed under coverage (too slow)", out)
             self.assertIn("1 of 2 suites passed", out)
             self.assertEqual(self.go({"a.test.sh": slow})[0], 1, "only when asked")
+            many = {f"s{i}.test.sh": slow for i in range(4)}
+            code, out, *_ = self.go(many, "--retry-uncovered")
+            self.assertEqual(code, 1, "four failures are the change's own")
+            self.assertNotIn("running it again", out)
 
     def test_every_suite_runs_and_every_failure_is_reported(self):
         code, _, why, _ = self.go({"a.test.sh": "echo 'FAIL: first thing'; exit 1\n", "b.test.sh": "exit 3\n"}, "-j", "1")

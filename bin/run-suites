@@ -20,7 +20,8 @@ that needs longer says so in its first lines, with what was measured:
 
 --retry-uncovered is for a run under coverage, where every process starts slower
 and some tests time the tools they run. A suite that fails runs once more, alone
-and without coverage, after the others; that second result is the one that counts.
+and without coverage, after the others; that second result is the one that counts. When more than three
+fail, the change is at fault, not the timing, and none runs again.
 
 --shard K/N runs the Kth of N parts of the list, so N machines given the same
 list run each suite once between them.
@@ -62,6 +63,7 @@ WEIGHTS = {
     "bin/driver-start.test.py": 22, "bin/prt.test.py": 18,
 }
 WEIGHT = 3  # any other suite
+RETRIES = 3  # failed suites --retry-uncovered runs again; with more, none
 
 
 class Result:
@@ -210,7 +212,7 @@ def main(argv=None):
 
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         results = list(pool.map(one, a.suites))
-    if a.retry_uncovered:
+    if a.retry_uncovered and sum(not r.ok for r in results) <= RETRIES:
         for i, r in enumerate(results):
             if not r.ok:
                 text = f"{r.suite} failed under coverage ({r.reason()}); running it again without"
