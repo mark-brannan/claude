@@ -76,8 +76,8 @@ their reports, and each run's cost is recorded as a headless run.
 The weekly run is also what notices a model changing under prose that did not.
 The runner is a reusable workflow in the shared workflows repo, with a caller
 here; a repo with its own governing prose adds a caller and its own `prose/`.
-Which paths count as governing prose is `DESIGN` in `bin/nit-sweep`, read, not
-copied.
+Which paths count as governing prose is the mixed-loops guard's design set,
+read, not copied.
 
 A push to such a pull request costs about $2 and one job slot: at most five
 scenarios, three runs, two models and two sides is 60 calls and as many judge

@@ -71,6 +71,7 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
 - [Audit the `awaiting-human` label](#audit-the-awaiting-human-label)
 - [Find out which session holds a branch](#find-out-which-session-holds-a-branch)
 - [Re-sign a PR's commits by hand](#re-sign-a-prs-commits-by-hand)
+- [Waive the mixed-loops gate on a PR](#waive-the-mixed-loops-gate-on-a-pr)
 - [Post a PR or issue comment from a file](#post-a-pr-or-issue-comment-from-a-file)
 
 **Troubleshooting**
@@ -453,9 +454,10 @@ grandfather).
 
 A config change that weakens the guard — a cap raised, an exemption added, a
 rule switched off — is itself a finding unless it is the only thing in the diff.
-A raise MAY ride in the same PR as the work that needs it, in a commit of its
-own, with the reason in the PR body: the shared workflow passes `--allow-relax`
-(headroom still applies). Landing it alone also passes:
+A raise MAY ride in the same PR as the work that needs it, with the reason in
+the PR body; the `mixed-loops-ok` label, which the user SHOULD add, makes the
+shared workflow pass `--allow-relax` (headroom still applies). Landing it alone
+also passes:
 
 ```bash
 git add docs/budgets.json && git commit          # nothing else staged
@@ -1029,6 +1031,30 @@ no longer names an unsigned commit.
 A commit can be signed and still refused (a key GitHub does not hold, an author
 email no account owns). The brief counts it as signed, so `sign-commits` names
 each such commit with its remedy and exits 1; do that step by hand.
+
+## Waive the mixed-loops gate on a PR
+
+`mixed-loops-ok` lets a design document and the implementation it governs land
+in one PR (`.github/workflows/mixed-loops-guard.yml`). Human-applied: the
+languette plugin's `guard-bypass-labels` blocks a session from adding it by `gh`
+or MCP.
+
+A design file whose change is mechanical (an image, format only, a rename the
+code makes too) does not count, and the log says so: `neutral: <path> (<rule>)`.
+Read that before reaching for the label.
+
+```bash
+gh pr edit <PR#> --repo mark-brannan/dotfiles --add-label mixed-loops-ok
+```
+
+Verify: the `mixed-loops` check on the PR reruns green and its log ends
+`allowed by the mixed-loops-ok label`.
+
+If it fails with `'mixed-loops-ok' not found`, create the label once:
+
+```bash
+gh label create mixed-loops-ok --repo mark-brannan/dotfiles --color BFD4F2 --description "Human waiver: design and implementation may land in this one PR"
+```
 
 ## Post a PR or issue comment from a file
 

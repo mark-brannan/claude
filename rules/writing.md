@@ -51,7 +51,8 @@ dead weight, never for being long.
   words per change; `prose-budget` runs in CI and the gate needs it. A repo
   without the file has only the one-line check above; say so in the PR. A cap
   MAY be raised in the same PR as the work that needs it, with its reason in the
-  body.
+  body; the `mixed-loops-ok` label that lets it pass SHOULD be the user's to
+  add.
 
 ## Don't touch a human-written doc without being asked
 

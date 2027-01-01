@@ -961,10 +961,15 @@ class PrtJudgeTest(PrtBase):
                      judged_files=mod.answer_for(f))
             return mod.next_step(f, um)
 
+        mixed = "check failing: mixed-loops (failure); fix: read its log"
         build = "check failing: build (failure); fix: read its log"
         fixer = "fixer's: [easy] review thread at x:1 u; fix: none of yours while review / fixer runs"
         pending = "check pending: build; fix: wait for it"
         self.assertEqual(step(), CLEAR)
+        nxt, why = step(blockers=(mixed,), ci="FAILURE")
+        self.assertEqual(nxt, "you", "only the user's label lets a mix of rule text and code stand")
+        self.assertIn("mixed-loops", why)
+        self.assertEqual(step(blockers=(mixed, build), ci="FAILURE"), ("fix", "fix checks"), "unfinished first")
         self.assertEqual(step(blockers=(build,), ci="FAILURE"), ("fix", "fix checks"))
         self.assertEqual(step(ci="FAILURE"), ("fix", "fix checks"))
         self.assertEqual(step(mergeable="CONFLICTING", threads=(BOT,)),
@@ -1064,7 +1069,7 @@ class PrtJudgeTest(PrtBase):
                   "packages/x/docs/guide.md", "curia/q/notes.json"):
             self.assertFalse(governing(p), p)
         for p in ("rules/code.md", ".claude/rules/x.md", "docs/a.mdx", ".claude/docs/b.txt",
-                  "docs/sub/c.rst", "CLAUDE.md", "curia/q/question.md", "skills/agora/SKILL.md"):
+                  "docs/sub/c.rst", "CLAUDE.md", "curia/q/question.md"):
             self.assertTrue(governing(p), p)
 
     def test_20_a_head_the_ci_review_missed_gets_the_run_s_own_review(self):

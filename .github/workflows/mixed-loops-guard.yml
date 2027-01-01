@@ -1,0 +1,95 @@
+name: Mixed loops guard
+
+# Loop one is the work; loop two is questioning the governing ideas behind
+# it. The two interleave on purpose -- implementation starts against a
+# design known to be incomplete, design resumes against a bootstrap known
+# to be flawed -- but they land in isolation: a design document and the
+# implementation it governs do not change in the same PR without a human's
+# agreement, given by the label below. An unagreed mixed PR is
+# unreviewable in the way that matters: the reader cannot tell whether the
+# doc was bent to fit the code or the code to fit the doc. (2026-09-29)
+# The standing order is the "Double-loop learning"
+# section of CLAUDE.md.
+#
+# Design set: every CLAUDE.md and AGENTS.md, rules/, docs/, hooks/*-requirements.md, any ADR path, and the curia
+# and agora skills -- the loop-two artifacts. A row added to docs/jargon.md is
+# screened out: a local term's entry lands with the code that first uses it.
+# Implementation set: anything with a shebang (bin/), .jq and .py files, workflows,
+# hooks/ and settings.json.
+# Everything else -- README, runbooks, tests, the other skills -- is
+# neutral and never trips the gate, and so is a design file whose change is
+# mechanical (bin/mixed-loops-screen.py says which changes those are; the
+# base branch's copy of it runs, so a PR cannot loosen its own gate).
+#
+# Bypass is the `mixed-loops-ok` label, applied by a human. A session cannot
+# apply it: the languette plugin's guard-bypass-labels denies the label by name. A gate whose
+# bypass the gated party can reach is not a gate.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+concurrency:
+  group: mixed-loops-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  mixed-loops:
+    runs-on: ubuntu-latest
+    env:
+      # contains() on the label array compares whole names; a space-joined
+      # string with a substring match let a label named "x mixed-loops-ok y" pass.
+      WAIVED: ${{ contains(github.event.pull_request.labels.*.name, 'mixed-loops-ok') }}
+      # Through env, never interpolated into the script: a context expression
+      # pasted into shell is the standard injection hole, whoever owns the ref.
+      BASE_REF: ${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Design and implementation land apart
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          base="origin/$BASE_REF"
+          # The classification and the mechanical screen live in the script;
+          # it prints each screened-out design file and why, then the two sets
+          # when both remain. Exit 1 is a mix; 2 is the script failing.
+          # The base branch's copy runs, never the PR's: a PR that edits the
+          # screen must not judge itself with the edit. The PR's copy runs only
+          # while the base has none.
+          screen=bin/mixed-loops-screen.py
+          rc=0
+          if git cat-file -e "$base:$screen" 2>/dev/null; then
+            echo "screen: $screen from $base"
+            git show "$base:$screen" | python3 - "$base" || rc=$?
+          else
+            echo "screen: $screen from this PR ($base has none)"
+            python3 "$screen" "$base" || rc=$?
+          fi
+          if [ "$rc" -eq 0 ]; then
+            echo "ok: design and implementation do not mix here"
+            exit 0
+          fi
+          if [ "$rc" -ne 1 ]; then
+            echo "::error::mixed-loops-screen failed (exit $rc)"
+            exit "$rc"
+          fi
+
+          # Before the ::error::, not after: a labelled PR is a deliberate,
+          # human allowance and must not carry an error annotation on a
+          # green step.
+          if [ "$WAIVED" = true ]; then
+            echo "::notice::design and implementation in one PR -- allowed by the mixed-loops-ok label"
+            exit 0
+          fi
+
+          echo "::error::design and implementation in one PR"
+          echo "A mix that belongs together stays one PR: ask the user for the"
+          echo "mixed-loops-ok label, a human's to apply. Split only by agreement,"
+          echo "at a seam where each half stands alone."
+          exit 1

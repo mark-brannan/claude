@@ -418,7 +418,6 @@ DESK = (
     ("rules/", r"^(\.claude/)?rules/.*" + DOC, True),
     ("docs/", r"^(\.claude/)?docs/.*" + DOC, True),
     ("curia", r"(^|/)curiae?/.*" + DOC, True),
-    ("agora", r"^(\.claude/)?skills/agora/.*" + DOC, True),
     ("decided.md", r"(^|/)decided\.md$", True),
     ("hooks/", r"(^|/)hooks/", False),
     ("settings", r"(^|/)settings(\.local)?\.json$", False),
@@ -440,6 +439,9 @@ GOLDENS_OPTOUT = {"searoom": r"^screenshots/goldens/"}
 # The commit status a fixer that gave up sets on the head it stopped at. A
 # push leaves it behind with the old head.
 HARD = "fixup-hard"
+# A red check whose remedy is a label only the user puts on: the mixed-loops
+# guard, called directly or through a reusable workflow.
+LABEL_GUARDS = re.compile(r"^check failing: (?:.+ / )?(mixed-loops)\b")
 # critical-review's tag on a Decide thread.
 JUDGMENT = re.compile(r"\[judgment\]")
 # A review thread's leading tags, `🤖 [should] [easy] ...`: only these count.
@@ -1527,9 +1529,11 @@ def fix_work(f):
     """What a fixer can move: its actions, in the order a fixer takes them."""
     lines = f["blockers"] or []
     # A fixer's own give-up is a red status too: the retry is its fix, never a log to read.
-    failing = [l for l in lines if l.startswith("check failing:") and not l.startswith(f"check failing: {HARD} ")]
+    failing = [l for l in lines if l.startswith("check failing:") and not LABEL_GUARDS.match(l)
+               and not l.startswith(f"check failing: {HARD} ")]
     return ((["resolve conflicts"] if f["conflicting"] else [])
-            + (["fix checks"] if failing or (f["ci"] == "red" and not f["hard"]) else [])
+            + (["fix checks"] if failing or (f["ci"] == "red" and not f["hard"]
+                                             and not any(LABEL_GUARDS.match(l) for l in lines)) else [])
             + (["answer bot threads"] if thread_work(f) else [])
             + ([f"answer {f['human_threads']} thread(s) from a person"] if f["human_threads"] else [])
             + (["make the changes " + ", ".join(f["asks_here"]) + " asked for"] if f["asks_here"] else [])
@@ -1642,6 +1646,10 @@ def owned_step(f, um):
                 f"depends on {', '.join(f['depends_open'])}, still open")
     if unmet(f):
         return "wait", "click" if f["marks"]["judged"] == "unmet" else "run", unmet(f)
+    guards = sorted({LABEL_GUARDS.match(l)[1] for l in lines if LABEL_GUARDS.match(l)})
+    if guards:
+        return "you", "user", (f"rule text and code change in one PR; red {', '.join(guards)} stays until the "
+                               "user's label lets the mix stand or it is split")
     owner = f["repo"].split("/")[0].lower()
     if any(a.lower() == owner for a in f["human_asks"]):
         return "you", "user", "the changes the user asked for are in since their review: only their re-review lifts it"

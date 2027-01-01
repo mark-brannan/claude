@@ -16,9 +16,10 @@
 # any other, so an agent that trips a limit can simply raise it in the same
 # commit. A change that weakens the guard -- a cap that rises, an exemption
 # that appears, a coverage list that shrinks, a rule turned off -- is a finding
-# unless it lands on its own or --allow-relax is passed, as the shared CI
-# workflow does: in a PR a weakening MAY ride with the work that needs it, in
-# its own commit, its reason in the PR body. Tightening is always free.
+# unless it lands on its own or a human waives it with --allow-relax (the
+# shared CI workflow passes it when the PR carries the mixed-loops-ok label,
+# which the user SHOULD add). A weakening MAY ride with the work that needs
+# it, its reason in the PR body, under that waiver. Tightening is always free.
 # The same waiver covers `land_alone`.
 #
 # Usage: prose-budget [--config PATH] [--tree | --staged | --base REF]
@@ -1110,8 +1111,8 @@ class Checker:
             self.info.append(f"config: weakened alongside content, waived by --allow-relax -- {detail}")
             return
         self.add("config", self.config_rel, f"this change weakens the guard ({detail}); a weakening MAY "
-                 "ride in the PR of the work that needs it, in its own commit, with the reason in the PR body "
-                 "-- tightening needs no ceremony. Also changed: "
+                 "ride with the work that needs it, with the reason in the PR body, and passes with the "
+                 "mixed-loops-ok label, which the user SHOULD add -- tightening needs no ceremony. Also changed: "
                  + ", ".join(strays[:5]) + (", ..." if len(strays) > 5 else ""))
 
     def check_headroom(self, old, new):
@@ -1165,7 +1166,8 @@ def main(argv=None):
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--require-config", action="store_true")
     ap.add_argument("--allow-relax", action="store_true",
-                    help="a weakened config, or a land_alone file, may land beside other edits")
+                    help="a weakened config, or a land_alone file, may land beside other edits "
+                         "(a human's waiver, not an agent's)")
     try:
         args = ap.parse_args(argv)
     except SystemExit as e:

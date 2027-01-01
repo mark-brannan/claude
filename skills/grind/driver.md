@@ -238,19 +238,21 @@ critical-review skill, never calls EnterWorktree, and records
 agent runs `gh pr merge`. The step is skipped, and the child ends `left`, for a
 gated child and for a `note` that opens with "hold".
 
-**The label is the driver's.** Where the PR needs `merge` to go on, an agent on
-`opus` makes a small risk call, a limited authority the user granted
-(2026-12-04): is merging this head reasonable and within acceptable risk? It
-weighs whether the diff stays inside the plan's brief and has no reason to wait
-under "PR ownership" in `~/.claude/rules/code.md`, and whether CI's review is
-clean on this head. Reasonable: it adds the label, posts one signed PR comment
-with the one-line reason and the parent's id, logs it with
-`~/.claude/bin/agent-decision`, and runs the queue command again. Not
-reasonable, or it cannot tell: no label, and the child ends `left` with that
-reason. A guess made and recorded is the wanted outcome; a refusal by default is
-not. A refusal ends the child `left` with its line. A call the permission
-classifier denies ends it `denied`, the denial's exact text in the outcome line,
-and is never tried another way: the PR is the user's to queue with a word.
+**The labels are the driver's.** Where the PR needs `mixed-loops-ok` or `merge`
+to go on, an agent on `opus` makes a small risk call, a limited authority the
+user granted (2026-12-04): is merging this head reasonable and within acceptable
+risk? It weighs whether the diff stays inside the plan's brief and has no reason
+to wait under "PR ownership" in `~/.claude/rules/code.md`, CI's review is clean
+on this head, and the guard's reason holds up (a split that would leave each
+half standing alone, a governing change that is more than form). Reasonable: it
+adds the label, posts one signed PR comment with the one-line reason and the
+parent's id, logs it with `~/.claude/bin/agent-decision`, and runs the queue
+command again. Not reasonable, or it cannot tell: no label, and the child ends
+`left` with that reason. A guess made and recorded is the wanted outcome; a
+refusal by default is not. A refusal ends the child `left` with its line. A call
+the permission classifier denies ends it `denied`, the denial's exact text in
+the outcome line, and is never tried another way: the PR is the user's to queue
+with a word.
 
 Merged means it reached main. When a later child waits on this one, the agent
 waits for the PR to leave the open state:

@@ -145,7 +145,7 @@ One line per file the check rows, under one section in the PR body:
 ## Substantive:
 - CLAUDE.md: form
 - hooks/stop.py: substantive (6): a missing transcript now skips the checkpoint instead of failing the stop
-- bin/prose-budget: substantive (8): less conservative: a whitespace-only change to a design file no longer trips the gate
+- bin/mixed-loops-screen.py: substantive (8): less conservative: a whitespace-only change to a design file no longer trips the gate
 - skills/curia/SKILL.md: substantive (3, 7): lint, not the sitting, now moves read-from; the field renamed from start-at
 ```
 
@@ -165,13 +165,13 @@ body, so the record carries it in both places.
 | criterion | file:lines                       | what moves (old → new)                                   | declared                            | how  |
 |-----------|----------------------------------|----------------------------------------------------------|-------------------------------------|------|
 | 2 rule    | CLAUDE.md:88                     | "never chain rebase and push" → "avoid chaining…"        | no                                  | git  |
-| 8 MoE     | bin/prose-budget:52-60           | whitespace-only design edits: tripped → screened out     | yes: "substantive (8): less cons…"  | git  |
+| 8 MoE     | bin/mixed-loops-screen.py:52-60  | whitespace-only design edits: tripped → screened out     | yes: "substantive (8): less cons…"  | git  |
 | 5 act     | .github/workflows/review.yml:40  | absent → a cron that posts the sweep's summary           | no                                  | git  |
 | —         | hooks/stop.py                    | nothing: form only (7 hunks, rewrap and a comment)       | yes: "form"                         | read |
 | —         | docs/plan.md                     | mu: a plan, governed by nothing that changed             |                                     |      |
 
 Verdict: substantive (2, 5, 8)
-Files: CLAUDE.md: substantive (2) · bin/prose-budget: substantive (8) · .github/workflows/review.yml: substantive (5) · hooks/stop.py: form · docs/plan.md: mu
+Files: CLAUDE.md: substantive (2) · bin/mixed-loops-screen.py: substantive (8) · .github/workflows/review.yml: substantive (5) · hooks/stop.py: form · docs/plan.md: mu
 
 Asked, for the PR body:
 ## Substantive:
@@ -219,7 +219,7 @@ writes nothing. Line 1 of the file is one JSON object and the rest is the
 report:
 
 ```
-{"verdict":"substantive","criteria":[2,5,8],"governing":true,"files":{"CLAUDE.md":"substantive","bin/prose-budget":"substantive",".github/workflows/review.yml":"substantive","hooks/stop.py":"form","docs/plan.md":"mu"}}
+{"verdict":"substantive","criteria":[2,5,8],"governing":true,"files":{"CLAUDE.md":"substantive","bin/mixed-loops-screen.py":"substantive",".github/workflows/review.yml":"substantive","hooks/stop.py":"form","docs/plan.md":"mu"}}
 ```
 
 `governing` is true when any touched file is a governing document: a CLAUDE.md
