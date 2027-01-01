@@ -2,7 +2,7 @@
 
 CI's tool-tests imports this at the start of every python, through a .pth file.
 Coverage's own .pth starts it in each test's stand-in commands too: with it,
-prose-to-lean's suite went from 16 to 21 s on GitHub to 88 to 202 s.
+one suite of many small commands went from 16 to 21 s on GitHub to 88 to 202 s.
 COVERAGE_ROOT is the checkout; a test that times a tool empties it.
 Some suites run their tool in an environment built from scratch: with no
 COVERAGE_ROOT at all, the paths come from the .json CI writes beside this file.
