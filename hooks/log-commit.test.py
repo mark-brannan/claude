@@ -112,6 +112,8 @@ class LogCommitTest(unittest.TestCase):
         """Read by the languette install this machine records (ci.yml records a pinned one)."""
         plugins = self.home / ".claude/plugins/installed_plugins.json"
         plugins.parent.mkdir(parents=True)
+        if not PLUGINS.is_file():
+            self.fail(f"no languette install recorded at {PLUGINS} (install the languette plugin)")
         plugins.write_text(PLUGINS.read_text())
         ran = ("git -C . commit -m x", "A=1 git commit -m x", "cd /tmp && git commit -m x", "git -c a=b commit",
                "timeout 5 git commit -m x", "true && \\\n  git commit -m x", "ls # don't\ngit commit -m x",

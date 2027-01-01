@@ -46,10 +46,12 @@ def commits(cmd):
     try:
         p = subprocess.run([sys.executable, "-I", scanner, "scan", "--command", "(^|/)git$"],
                            input=cmd, capture_output=True, text=True, timeout=SCAN_TIMEOUT)
+        if p.returncode:
+            return True
         segments = json.loads(p.stdout)["segments"]
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        return any(subcommand([w["text"] for w in seg["words"][1:]]) == "commit" for seg in segments)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError, AttributeError):
         return True
-    return any(subcommand([w["text"] for w in seg["words"][1:]]) == "commit" for seg in segments)
 
 
 def subcommand(args):
