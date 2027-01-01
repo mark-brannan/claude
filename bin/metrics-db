@@ -91,18 +91,7 @@ try:
     import agent_est  # noqa: E402
 except ImportError:
     sys.exit("metrics-db: lib/ not found (looked beside the tool and in ~/.claude/lib)")
-
-def state_dir():
-    """<state repo>/state/global, found by lib/state.py's state_repo (the one
-    search path: CLAUDE_STATE_REPO, cloud checkouts, then the usual clones);
-    None when it is not here. lib/ sits beside this checkout or in ~/.claude."""
-    try:
-        import state
-    except ModuleNotFoundError as e:
-        if e.name != "state":
-            raise  # state.py is here but broken (a partial lib/): say so
-        return None
-    return state.state_dir_or_none()
+import state  # noqa: E402  # outside the try: a broken lib/ names the missing module
 
 SCHEMA = """
 create table if not exists sessions(
@@ -346,7 +335,7 @@ STALL_DAYS = 7  # settled dialogs re-read on a run that already has some; the fi
 
 def load_stalls(cx, sd, projects):
     """dialogs and languette_verdicts gain what is new; dialogs_now is this moment's."""
-    import stalls  # it imports state, which state_dir() must be the first to try
+    import stalls
     days = STALL_DAYS if cx.execute("select 1 from dialogs limit 1").fetchone() else 3650
     rep = stalls.gather(sd, days=days, root=projects)
     done = [(d["call"], when.stamp(d["t"]), when.stamp(d["end"]), d["session"], d["agent"], d["project"], d["tool"],
@@ -906,7 +895,6 @@ def fetch_ci_reviews(cx, sd):
     it carries them, are kept beside it as ci-<run id>-{maxims,arete}.md, each capped at 1 MiB and
     kept as text. The artifact is untrusted: over 1 MiB (by listing or content) it is
     only sized, a non-object line is kept as text. gh missing or refused: skipped quietly."""
-    import state
     base = os.path.join(sd, "metrics", "headless-runs")
     for (repo,) in cx.execute("select repo from gh_repos where archived = 0 order by repo").fetchall():
         for page in range(1, 31):
@@ -1056,7 +1044,7 @@ def main():
     ap.add_argument("--projects", default=os.path.expanduser("~/.claude/projects"))
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args()
-    sd = state_dir()
+    sd = state.state_dir_or_none()
     if not sd:
         print("metrics-db: state repo not found", file=sys.stderr)
         return 3
