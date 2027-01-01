@@ -59,13 +59,13 @@ class SeenQuestionsTest(unittest.TestCase):
 
     def parts(self, text):
         """(on screen, too late, asked nothing), the lines under each heading."""
-        out, key = {"On": [], "Came": [], "Later": []}, None
+        out, key = {"On": [], "Shown": [], "Later": []}, None
         for line in text.splitlines()[1:]:
             if line.startswith("  "):
                 out[key].append(line)
             else:
                 key = line.split()[0]
-        return out["On"], out["Came"], out["Later"]
+        return out["On"], out["Shown"], out["Later"]
 
     def test_a_yes_typed_before_the_new_question_showed(self):
         on, late, _ = self.parts(self.note(

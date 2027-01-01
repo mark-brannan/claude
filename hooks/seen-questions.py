@@ -205,7 +205,7 @@ def note(asked, messages, sent):
         listing(f"On screen ({len(seen)}):", seen)
     else:
         out.append("On screen: none.")
-    listing(f"Came too late, so this message does not answer it ({len(late)}):", late)
+    listing(f"Shown less than {MIN_READ_S} s before this message was sent, or after it ({len(late)}):", late)
     listing("Later messages on screen that asked nothing:", after[-3:])
     text = "\n".join(out)
     return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
