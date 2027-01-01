@@ -1991,3 +1991,6 @@ heading is the UTC stamp, so `agent_decisions.md#<stamp>` links one entry.
 
 ### 20270101t144638z
 - a research card links to what it informs by an informs=<id> log fact, with no new kind, owner or status a question waiting on research uses the existing needs evidence path to the agents' queue the curia measure facet writes one Measured line in Working memory, not beside the open questions Undo: drop the sentence in card-write, or edit the facet's step 4 ([#895](https://github.com/mark-brannan/claude/pull/895))
+
+### 20270101t144652z
+- prose-drift counts text for people apart from text for agents and proposes cuts only in the first; a reworded list item counts once it is a fifth longer; changelogs, decision logs and ADRs are left out; --write files the report in the state repo's reports/ Undo: for_people, GROWN and RECORD in bin/prose-drift; the --write flag ([#896](https://github.com/mark-brannan/claude/pull/896))
