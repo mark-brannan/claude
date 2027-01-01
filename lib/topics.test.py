@@ -92,12 +92,12 @@ class Label(Store):
         code, call, out = self.run_label(None, "--dry-run")
         self.assertEqual((code, call.call_count, out), (0, 0, "1 items not labelled, 1 calls\n"))
 
-    def test_a_stopped_call_and_an_unusable_answer_say_so_and_exit_1(self):
+    def test_a_stopped_call_exits_1_and_an_unusable_answer_3(self):
         def stop(*a, **k):
             raise k["failed"]("out of money")
-        for answer in (stop, lambda *a, **k: ("I cannot", 0.01)):
+        for answer, want in ((stop, 1), (lambda *a, **k: ("I cannot", 0.01), 3)):
             code, _, out = self.run_label(answer)
-            self.assertEqual((code, topics.load(self.dir)), (1, {}))
+            self.assertEqual((code, topics.load(self.dir)), (want, {}))
             self.assertIn("0 of 1 labelled", out)
 
 

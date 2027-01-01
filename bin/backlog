@@ -12,8 +12,9 @@
 #   --refresh   the page reloads itself every SECONDS
 #   --at        when the survey read the board; by default the time of DIR's oldest file
 #   --dry-run   how many items have no label, and how many calls they would take; calls nothing
-# Exit 0; 1 when the board could not be read (the page still prints, saying so), a grade is malformed
-# (nothing is saved), or an item asked about got no label (the next run asks again).
+# Exit 0; 1 when the board or the label list could not be read (the page still prints, saying so), a grade is
+# malformed (nothing is saved), or a label call was refused or cut off; 3 when every call answered but an
+# item got no usable label, which the next run asks about again.
 # Caps: config.json limits.backlog_label. Cost: a row a call in the state folder's metrics/headless-runs.
 import argparse, datetime as dt, os, re, sys
 
@@ -60,7 +61,7 @@ def label(a):
         print(f"{len(todo)} items not labelled, {len(parts)} calls")
         return 0
     import headless
-    rows, cost, system = [], 0.0, topics.prompt(m)
+    rows, cost, system, stopped = [], 0.0, topics.prompt(m), False
     for part in parts:
         try:
             reply, usd = headless.stream(system, "\n".join(told(i, lim["chars_per_item"]) for i in part), f"{len(part)} items",
@@ -69,13 +70,14 @@ def label(a):
                                          refused=lambda r: Stopped(f"refused, {r['category']}, {r['request_id']}"))
         except Stopped as e:
             print(f"backlog: stopped: {e}", file=sys.stderr)
+            stopped = True
             break
         cost += usd
         rows += topics.read(reply, {i["id"] for i in part}, m)
     if rows:
         print(topics.save(rows, dt.datetime.now(dt.timezone.utc)))
     print(f"{len(rows)} of {len(todo)} labelled, ${cost:.2f}")
-    return 0 if len(rows) == len(todo) else 1
+    return 1 if stopped else 0 if len(rows) == len(todo) else 3
 
 
 def main():
