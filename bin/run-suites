@@ -49,17 +49,17 @@ WHY_CHARS = 120  # a check's name is read in a narrow column
 FAILED = re.compile(r"^(?:FAIL|ERROR|not ok)\b[:\s]*(?:\d+\s*)?(?:-\s*)?(.+)$", re.M)
 OWN_LIMIT = re.compile(r"^# limit: (\d+)s\b", re.M)
 CAUSE = re.compile(r"^(?:\w+\.)*\w*(?:Error|Exception|Interrupt)\b.*$", re.M)
-# Seconds on GitHub of the slow suites, under coverage as CI runs them, to even
-# out the shards. A stale figure only unbalances them.
+# Seconds on GitHub of the slow suites, under coverage as CI runs them (the mean
+# of three runs), to even out the shards. A stale figure only unbalances them.
 WEIGHTS = {
-    "bin/pickup-list.test.py": 126, "hooks/stop-continuity.test.py": 114, "lib/agora_page.test.py": 107,
-    "bin/paced-run.test.py": 72, "bin/prose-to-lean.test.py": 69, "hooks/log-gh-writes.test.py": 57,
-    "bin/worklist.test.py": 53, "bin/pickup-list.test.sh": 52, "bin/handoff-start.test.py": 50,
-    "bin/work-item.test.py": 49, "hooks/pr-ownership-context.test.py": 48, "hooks/claim-stamp.test.py": 46,
-    "bin/agent-decision.test.py": 43, "hooks/branch-home-gate.test.py": 42, "bin/grind-watch.test.py": 41,
-    "bin/prose-budget.test.py": 37, "bin/pr-blockers.test.py": 37, "hooks/metrics-live.test.py": 29,
-    "bin/metrics-db.test.py": 28, "bin/driver-start.test.py": 25, "bin/apply-edits.test.py": 23,
-    "bin/curia-sitting.test.py": 23, "bin/reap-idle-sessions.test.py": 19, "bin/prt.test.py": 18,
+    "hooks/stop-continuity.test.py": 140, "bin/worklist.test.py": 112, "lib/agora_page.test.py": 107,
+    "hooks/pr-ownership-context.test.py": 98, "bin/grind-watch.test.py": 93, "bin/pickup-list.test.py": 80,
+    "bin/paced-run.test.py": 62, "bin/work-item.test.py": 53, "hooks/branch-home-gate.test.py": 44,
+    "bin/pickup-list.test.sh": 41, "bin/handoff-start.test.py": 41, "bin/metrics-db.test.py": 37,
+    "bin/agent-decision.test.py": 36, "bin/prose-to-lean.test.py": 36, "hooks/log-gh-writes.test.py": 33,
+    "hooks/claim-stamp.test.py": 31, "bin/pr-blockers.test.py": 31, "bin/prose-budget.test.py": 30,
+    "hooks/metrics-live.test.py": 29, "bin/curia-sitting.test.py": 26, "bin/reap-idle-sessions.test.py": 24,
+    "bin/driver-start.test.py": 22, "bin/prt.test.py": 18,
 }
 WEIGHT = 3  # any other suite
 
