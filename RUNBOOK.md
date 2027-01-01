@@ -724,8 +724,8 @@ missing, or `~/.claude/hooks/curia-roll.py` is absent (`dotsync`).
 
 3. Open the first PR in `NAME`, with the files
    [crankenstein#2](https://github.com/mark-brannan/crankenstein/pull/2) added,
-   plus `LICENSE`, `AGENTS.md` and `CLAUDE.md`. A private repo takes no
-   `.github/workflows/`, and skips step 4.
+   plus `LICENSE`, `SECURITY.md`, `AGENTS.md` and `CLAUDE.md`. A private repo
+   takes no `.github/workflows/`, and skips step 4.
 
 4. **You:** set the Actions secrets:
 
@@ -752,6 +752,9 @@ missing, or `~/.claude/hooks/curia-roll.py` is absent (`dotsync`).
    ruleset requires its results).
 
 Done when `repo-setup-check NAME` shows no gaps.
+
+Coverage becomes a gap once `NAME` has tests. To go without it, keep the job
+that calls `coverage.yml` and give it `if: false`.
 
 ## Set the auth token for the PR review workflows
 
