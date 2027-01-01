@@ -155,15 +155,15 @@ either inside single quotes. A brief line may not start with `## `. `--repo`,
 `--model` (haiku/sonnet/opus/fable) and `--effort` (low/medium/high, as a
 hand-off names them) are facts on the item, so leave them out of the brief;
 readers append them to the card line. All are optional on an `agent` card. A
-dated `until` is one word, logged after create, on any card:
+dated `until` is one word, logged after create, on an `agent` or `human-click`
+card; a `human-ruling` brief carries `until:` itself, or the create is refused:
 
 ```sh
 ~/.claude/bin/work-item log "$id" until=2026-11-01
 ```
 
 An `until:` that is an event, with spaces, cannot be one word; write it inside
-the brief, as every `human-ruling` card does. A link is one word and can be
-logged.
+the brief. A link is one word and can be logged.
 
 A ruling card carries your evaluation, so that the ruling is one word. Owner
 `human-ruling`; the brief:
