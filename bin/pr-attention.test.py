@@ -298,6 +298,7 @@ class Pulls(unittest.TestCase):
         self.assertEqual(cli.checks(head("SUCCESS", None, guard))[1:], ([guard], 1))
         self.assertTrue(cli.finished(head("FAILURE", guard)))
         self.assertFalse(cli.finished(head("FAILURE", guard, None)))
+        self.assertFalse(cli.finished(head("FAILURE", guard, {"name": "tests", "conclusion": "STARTUP_FAILURE"})))
 
     def test_releases_and_bumps_need_no_model(self):
         self.assertEqual(cli.fixed_row(pull(headRefName="release-please--x"))["label"], "release")

@@ -25,18 +25,7 @@ try:
     import backlog  # noqa: E402
 except ImportError:
     sys.exit("metrics-dashboard: lib/ not found (looked beside the tool and in ~/.claude/lib)")
-
-def state_dir():
-    """<state repo>/state/global, found by lib/state.py's state_repo (the one
-    search path: CLAUDE_STATE_REPO, cloud checkouts, then the usual clones);
-    None when it is not here. lib/ sits beside this checkout or in ~/.claude."""
-    try:
-        import state
-    except ModuleNotFoundError as e:
-        if e.name != "state":
-            raise  # state.py is here but broken (a partial lib/): say so
-        return None
-    return state.state_dir_or_none()
+import state  # noqa: E402  # outside the try: a broken lib/ names the missing module
 
 # --- SVG ---------------------------------------------------------------------
 # Categorical slots in fixed order (the dataviz reference palette, validated):
@@ -1186,7 +1175,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db"); ap.add_argument("--out"); ap.add_argument("--days", type=int, default=90)
     a = ap.parse_args()
-    sd = state_dir()
+    sd = state.state_dir_or_none()
     if not sd and not (a.db and a.out):
         print("metrics-dashboard: state repo not found; pass --db and --out", file=sys.stderr); return 3
     db = a.db or os.path.join(sd, "metrics", "dashboard", "metrics.db")
