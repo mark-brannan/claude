@@ -227,8 +227,20 @@ last in the message, as one running list:
 - **Under each, why you ask me instead of taking your pick:** one to three
   facts, a line each, from the rule that makes it mine: "PR ownership" in
   `~/.claude/rules/code.md` for a PR, "Open loops" for the rest.
-- **A number stays with its question** until I answer, and is never reused. The
-  list comes whole, and only when a question on it changes.
+- **A number stays with its question** until I answer it or you withdraw it by
+  number, and is never reused. Until then it is open, whatever you have done or
+  learned since. One whose facts changed keeps its number and is reworded; one
+  that now asks something else is withdrawn and gets a new number.
+- **The open list is the last thing I see.** When a turn ends with nothing of
+  yours running that will soon bring another message, close it with every open
+  question, whole. While something runs, end in one line naming the open
+  numbers, and bring the list when the work is done. Three messages stay without
+  it: a question the six tests send me alone, the one-line answer after my last
+  word, and a driver's relay to its successor.
+- **My reply answers only what it names,** by number, subject, "both" or "all";
+  with one question open, a bare yes names it. With several open, a reply that
+  fits more than one answers none: act on none and ask which. A report is not a
+  question, and a bare yes approves nothing in it.
 - **A hard one is marked *hard*;** its BLUF and SBAR come when I say its number.
 
 **At a sitting rung, shape a good stop:** landed, or mid-work with a clear
