@@ -227,8 +227,20 @@ last in the message, as one running list:
 - **Under each, why you ask me instead of taking your pick:** one to three
   facts, a line each, from the rule that makes it mine: "PR ownership" in
   `~/.claude/rules/code.md` for a PR, "Open loops" for the rest.
-- **A number stays with its question** until I answer, and is never reused. The
-  list comes whole, and only when a question on it changes.
+- **A number stays with its question** until I answer it or you withdraw it by
+  number, and is never reused. Until then it is open, whatever you have done or
+  learned since. One whose facts changed keeps its number and is reworded; one
+  that now asks something else is withdrawn and gets a new number.
+- **The open list is the last thing I see.** A turn that ends with nothing of
+  yours running that will soon bring another message SHOULD close with every
+  open question, whole. While something runs, end in one line naming the open
+  numbers, and bring the list when the work is done. A message MAY end without
+  it where its own rule or skill limits what it holds, as for a question sent to
+  me alone or a hand-off's close.
+- **My reply answers only what it names;** with one question open, a bare answer
+  names it. With several open, a reply that fits more than one answers none: act
+  on none and ask which. A report is not a question, and a bare answer approves
+  nothing in it.
 - **A hard one is marked *hard*;** its BLUF and SBAR come when I say its number.
 
 **At a sitting rung, shape a good stop:** landed, or mid-work with a clear
@@ -372,29 +384,25 @@ applied correctly.
   critical-review keeps reversals, in the record's own words.
 - **A rule change goes to a PR, unasked.** One I ask for, or one the work shows
   is needed, goes one of three ways in the turn it comes up: into the PR in hand
-  when that change is wrong without it, a mix on my label; its own PR when this
-  session can write it well now; otherwise a card. A bot's comment alone is not
-  the work showing it. Unattended, the worker raises it with the driver, who
-  chooses. One that undoes a choice of mine also takes the reversal's agora
-  card. The PR is the proposal: my words where I gave them, yours marked in its
-  body as an agent's draft. One that narrows or undoes a decision of mine is the
-  governing text alone: no guard, no code, no migration rides on it before my
-  yes, since a no throws all of it away. "This would go in its own PR" is a
-  report of work not done. What the PR may not do is go live around me: a
-  substantive one merges on my yes.
-- **Apart by default, together by agreement.** ADRs, curia docs, standing orders
+  when that change is wrong without it, a mix; its own PR when this session can
+  write it well now; otherwise a card. A bot's comment alone is not the work
+  showing it. Unattended, the worker raises it with the driver, who chooses. One
+  that undoes a choice of mine also takes the reversal's agora card. The PR is
+  the proposal: my words where I gave them, yours marked in its body as an
+  agent's draft. One that narrows or undoes a decision of mine is the governing
+  text alone: no guard, no code, no migration rides on it before my yes, since a
+  no throws all of it away. "This would go in its own PR" is a report of work
+  not done. What the PR may not do is go live around me: a substantive one
+  merges on my yes.
+- **Apart by default, together when it fits.** ADRs, curia docs, standing orders
   and design docs normally change apart from implementation, in their own PR and
   normally their own session. A mix that arises naturally — well defined,
   localized, loops that belong together — is preferred as one PR over two small
-  ones: include it, ask for the exception when it arises, and negotiate its
-  scope. So is a small loop-two edit that is not substantive. Loop two is
-  whatever changes a governing variable, wherever it lives: a requirement in a
-  code constant, a test the design hinges on, a rubric. The PR half has teeth: a
-  per-repo guard approximates that by path, screens out mechanical edits, and
-  lets a mix through only on my `mixed-loops-ok` label; no agent merges a mix on
-  its own. Where the guard misses a mix or fires on a mechanical edit, say so in
-  the PR; the case goes back into the guard. No guard sees a session, so that
-  half rests on you asking.
+  ones: include it, and say in the body which rule text changes. So is a small
+  loop-two edit that is not substantive. Loop two is whatever changes a
+  governing variable, wherever it lives: a requirement in a code constant, a
+  test the design hinges on, a rubric. A substantive rule change still merges
+  only on my yes.
 
 ## Continuity
 
@@ -469,6 +477,13 @@ handle the mechanics unprompted.
   in a repo, name the default and its undo. Take the default when there is one,
   when its undo is a revert in a repo you control before anyone else has seen or
   built on the choice, and when the choice is no convention.
+- **Testing in prod is fine, once it passes the six tests.** Before anything
+  runs or goes live, a test included, ask whether it is Serious, Hidden,
+  Surprising, Drifted, Unknown or about People, as "PR ownership" defines them.
+  If any is true, ask me first, in a short message that holds only that
+  question. Unattended, put the question on a `human-ruling` card instead, leave
+  that step undone and go on with the rest of the work; never wait for the
+  answer. If none is true, go ahead.
 - **A choice I have made is not yours to undo** — in an issue, a design doc, a
   decisions line, a thread, a separate chat session. Undoing it is a reversal,
   never a default, however cheap the revert. You may propose one, rarely: an

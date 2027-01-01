@@ -155,7 +155,8 @@ either inside single quotes. A brief line may not start with `## `. `--repo`,
 `--model` (haiku/sonnet/opus/fable) and `--effort` (low/medium/high, as a
 hand-off names them) are facts on the item, so leave them out of the brief;
 readers append them to the card line. All are optional on an `agent` card. A
-dated `until` is one word, logged after create, on any card:
+dated `until` is one word, logged after create, on an `agent` or `human-click`
+card; a `human-ruling` brief carries `until:` itself, or the create is refused:
 
 ```sh
 ~/.claude/bin/work-item log "$id" until=2026-11-01
@@ -243,7 +244,12 @@ A card is read cold, by someone who was not in the session and cannot ask it.
 
 ## Check it before you write it
 
-Nothing lints a card at write time; these are yours to hold. A card:
+`work-item` refuses a decision card new to the user when its brief lacks
+`until:`, `risk:` or `evidence:`, or says something was "not tested", "not
+checked", "unverified" or the like. Check it then, and drop the card or write
+the answer. Where checking is too dear,
+`unchecked: <what, and what finding out costs>` lets it through; deleting the
+admission instead is hiding. The rest is yours to hold. A card:
 
 1. has no verb of review, merge, land, bump, close, approve, ship, ratify, rule
    on, decide, confirm, answer or watch pointing at a `/pull/N` or `/issues/N` —
@@ -251,10 +257,11 @@ Nothing lints a card at write time; these are yours to hold. A card:
    where "decide X on PR N" is the point;
 2. has no state word: merged, awaiting, not merged, CI green, open as;
 3. has a link;
-4. if `human-ruling`, has all of `default:`, `undo:`, `until` (in the brief, or
-   logged as a date), `risk:`, `evidence:`, `judgment:`, and a `judgment:` that
-   is one of the five kinds (a `kind: tentative ADR` card has `until:`,
-   `settle:`, `repos:`, `judgment:` instead, and the same `judgment:` rule);
+4. if `human-ruling`, has all of `default:`, `undo:`, `until:` (in the brief; a
+   logged date counts only when an existing card is handed to the user),
+   `risk:`, `evidence:`, `judgment:`, and a `judgment:` that is one of the five
+   kinds (a `kind: tentative ADR` card has `until:`, `settle:`, `repos:`,
+   `judgment:` instead, and the same `judgment:` rule);
 5. if `human-click`, has `why you:`, and `why this:` unless `why you:` is
    `learn`;
 6. if either, has `est:`, the user's time, not an agent's: a number and `min` or

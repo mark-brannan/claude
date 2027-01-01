@@ -436,7 +436,10 @@ class WorkItemTest(unittest.TestCase):
         item = ok(A, "create", "--id", "1700000211077c62eb", "--brief", LINK, "Text")
         ok(A, "claim", item)
         keep = ("status", "holder", "owner", "repo", "parent", "model", "effort", "home", "until", "driver")
-        was = {k: fact(item, k) for k in keep}
+        def kept():
+            now = facts(item)  # one fold for all the keys
+            return {k: now[k] for k in keep}
+        was = kept()
         for args in (
                 ("child=4", "outcome=left", "pr=o/r#1", "still status=ready for the driver to close"),
                 ("child=4 outcome=left pr=o/r#1 still status=ready for the driver",),
@@ -452,7 +455,7 @@ class WorkItemTest(unittest.TestCase):
             p = run(A, "log", item, *args)
             self.assertEqual(p.returncode, 0, f"{args}: {p.stderr}")
             self.assertTrue(p.stderr, f"{args}: the caller is told")
-            self.assertEqual({k: fact(item, k) for k in keep}, was, args)
+            self.assertEqual(kept(), was, args)
             # bin/metrics-db, lib/agent_est.py and lib/handoff.py read the line with patterns
             self.assertNotRegex((self.dir / f"{item}.md").read_text(), r"\bstatus=(done|ready)\b", args)
         self.assertEqual(run(A, "log", item, "status=done", "no evidence=link yet").returncode, 1,
@@ -887,8 +890,9 @@ class FieldsTest(unittest.TestCase):
     def test_a_full_decision_card_is_quiet(self):
         self.assertNotIn("lacks", self.said(self.FULL))
 
-    def test_a_bare_decision_card_lacks_all_but_the_link(self):
-        self.assertIn("lacks default:, undo:, until:, risk:, evidence:, judgment:, est: <n> min|h (", self.said(f"Which? {LINK}"))
+    def test_a_decision_card_that_passes_the_gate_is_told_the_rest(self):
+        said = self.said(f"Which? {LINK} until: a risk: b evidence: c")
+        self.assertIn("lacks default:, undo:, judgment:, est: <n> min|h (", said)
 
     def test_a_click_card_needs_only_an_estimate_with_a_unit(self):
         self.assertIn("lacks est: <n> min|h (", self.said(f"Click it {LINK} why you: learn est: 18", "human-click"))
@@ -908,6 +912,77 @@ class FieldsTest(unittest.TestCase):
     def test_a_tentative_adr_is_read_by_its_own_fields(self):
         said = self.said(f"Adopt? {LINK} kind: tentative ADR until: 2027-01-01 judgment: direction est: 5 min")
         self.assertIn("lacks settle:, repos: (", said)
+
+
+class DecisionGateTest(unittest.TestCase):
+    """A decision card new to the user is refused, and not written, while it
+    lacks a field or says a fact is not checked."""
+    ID = FieldsTest.ID
+    FULL = FieldsTest.FULL
+    setUp = FieldsTest.setUp
+
+    def wi(self, *args):
+        return subprocess.run([sys.executable, str(WI), *args], capture_output=True, text=True,
+                              env={**os.environ, "HOME": str(self.T), "CLAUDE_CODE_SESSION_ID": A,
+                                   "WORK_ITEM_DIR": str(self.T / "items")})
+
+    def create(self, brief, owner="human-ruling"):
+        return self.wi("create", "--id", self.ID, "--owner", owner, "--brief", brief, "Ask")
+
+    def refused(self, p, *words):
+        self.assertEqual((p.returncode, p.stdout), (1, ""), p.stderr)
+        self.assertEqual(p.stderr.count("\n"), 1, "one line: prt relays only the last")
+        for w in words:
+            self.assertIn(w, p.stderr)
+
+    def test_a_missing_field_is_refused_and_named(self):
+        self.refused(self.create(f"Which? {LINK} default: a undo: b"), "lacks until:, risk:, evidence: (")
+        self.assertFalse((self.T / f"items/{self.ID}.md").exists())
+
+    def test_an_unchecked_fact_is_refused(self):
+        for said in ("NOT tested", "not been checked", "not yet verified", "wasn't reproduced", "wasn’t verified", "unverified",
+                     "not checked in CI", "never checked in production", "could not be verified", "can't be confirmed",
+                     "cannot be tested"):
+            with self.subTest(said):
+                self.refused(self.create(f"{self.FULL} The claim: {said}."), f'"{said.split(" in ")[0]}"', "`unchecked: ")
+
+    def test_an_unchecked_fact_with_its_cost_passes(self):
+        p = self.create(f"{self.FULL} The claim was not tested. unchecked: whether it holds, one bench day")
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_checked_fact_passes(self):
+        for i, said in enumerate(("Tested and checked; no test is needed.", "[map](https://x.y/untested-paths.md)",
+                                  "The label is `not verified`.", "The file was never checked in.",
+                                  "It was not checked in to git.", "The crash could not be reproduced.")):
+            with self.subTest(said):
+                p = self.wi("create", "--id", f"{self.ID[:-1]}{i}", "--owner", "human-ruling", "--brief",
+                            f"{self.FULL} {said}", "Ask")
+                self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_a_tentative_adr_needs_only_its_date(self):
+        brief = f"Adopt? {LINK} kind: tentative ADR settle: a repos: b judgment: direction"
+        self.refused(self.create(brief), "lacks until: (")
+        self.assertEqual(self.create(f"{brief} until: 2027-01-01").returncode, 0)
+
+    def test_other_owners_are_not_gated(self):
+        self.assertEqual(self.create(f"Do it {LINK} not tested", "agent").returncode, 0)
+
+    def test_handing_an_agent_card_to_the_user_is_gated_the_first_time_only(self):
+        bare = f"Which? {LINK} risk: a evidence: b"
+        self.assertEqual(self.create(bare, "agent").returncode, 0)
+        self.refused(self.wi("log", self.ID, "owner=human-ruling"), "lacks until: (")
+        self.assertEqual(self.wi("log", self.ID, "owner=human-ruling until=2027-02-01").returncode, 0)
+        self.assertEqual(self.wi("log", self.ID, "owner=agent").returncode, 0)
+        self.assertEqual(self.wi("brief", self.ID, f"Which? {LINK}").returncode, 0, "a rewrite is never refused")
+        self.assertEqual(self.wi("log", self.ID, "owner=human-ruling").returncode, 0, "it was the user's before")
+
+    def test_a_handover_logged_after_text_counts_and_the_title_is_not_read(self):
+        p = self.wi("create", "--id", self.ID, "--owner", "agent", "--brief", self.FULL, "Drop the unverified rows?")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        p = self.wi("log", self.ID, "sent for an answer", "owner=human-ruling")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(self.wi("brief", self.ID, f"Which? {LINK}").returncode, 0)
+        self.assertEqual(self.wi("log", self.ID, "owner=human-ruling").returncode, 0, "it was the user's before")
 
 
 class WordingTest(unittest.TestCase):

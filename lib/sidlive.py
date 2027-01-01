@@ -54,16 +54,8 @@ def reread():
 
 def _liveness(sid, grace, rows, proc):
     """state.holder_liveness for a session id, over rows already read."""
-    now_ms = time.time() * 1000
-    best = "dead"
-    for e in rows:
-        if e.get("sessionId") != sid:
-            continue
-        others = [o for o in rows if o.get("pid") != e.get("pid") and o.get("sessionId") != sid]
-        v = state._entry_liveness(e, others, grace, proc, now_ms)
-        if state._LIVENESS_RANK[v] > state._LIVENESS_RANK[best]:
-            best = v
-    return best
+    mine = [e for e in rows if e.get("sessionId") == sid]
+    return state._most_held(mine, rows, grace, proc, time.time() * 1000)
 
 
 def verdicts(target, grace=0, worktree=False):
@@ -88,11 +80,7 @@ def verdicts(target, grace=0, worktree=False):
 def verdict(prefix, grace=0):
     """dead | live | parked | waiting, or None when the registry here holds no
     session whose id starts with prefix (the most held verdict when several)."""
-    best = None
-    for v in verdicts(prefix, grace).values():
-        if best is None or state._LIVENESS_RANK[v] > state._LIVENESS_RANK[best]:
-            best = v
-    return best
+    return max(verdicts(prefix, grace).values(), key=state._LIVENESS_RANK.get, default=None)
 
 
 def status_at(sid):

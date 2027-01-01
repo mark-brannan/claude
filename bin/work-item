@@ -53,7 +53,11 @@
 #
 # Refused at write: a create whose brief carries no link (kanban-lint's L6); a
 # `status=done` line with no `evidence=`; any `status=closed`, which only the
-# future whole-tree sweep writes (docs/work-item-lifecycle.md).
+# future whole-tree sweep writes (docs/work-item-lifecycle.md); a decision card
+# new to the user (a create with owner human-ruling, or the first
+# `owner=human-ruling` logged on a card) whose brief lacks `until:`, `risk:` or
+# `evidence:`, or says something is not checked with no `unchecked:` saying what
+# and what finding out costs. One already with the user is never refused.
 #
 # Defaults (dotfiles#510): a flat folder; for an item with no lease (below),
 # a holder whose background job reads done has let go; one the registry here
@@ -469,9 +473,12 @@ def log_on_origin(it, sid, line):
     return not why
 
 
-def fold(path, cutoff=""):
-    """An item's state, folded from its file: (key, value) pairs, the last
-    value of each log fact winning. The log is `<iso> <sid8> <words>`; a word
+TITLE = re.compile(r"[ \t]*title:[ \t]*(.*\S)", re.I)
+
+
+def fold(path, cutoff="", text=None):
+    """An item's state, folded from its file, or from text when the caller has
+    read it: (key, value) pairs, the last value of each log fact winning. The log is `<iso> <sid8> <words>`; a word
     `k=v` sets fact k, a line that omits a fact changes nothing. The holder is
     the session of the newest `status=claimed` line while the status is
     claimed or blocked; it is stale when it has let go (holder_gone: a grind
@@ -491,28 +498,21 @@ def fold(path, cutoff=""):
     handed = False
     ctok = cusd = 0.0
     log = []
-    for line in path.read_text().splitlines():
+    for line in (path.read_text() if text is None else text).splitlines():
         if sec == "" and line.startswith("# ") and title == "":
             title = line[2:]
             continue
-        if re.fullmatch(r"## Brief[ \t]*", line):
-            sec = "brief"
-            continue
-        if re.fullmatch(r"## Log[ \t]*", line):
-            sec = "log"
-            continue
         if line.startswith("## "):
-            sec = "other"
+            sec = {"## Brief": "brief", "## Log": "log"}.get(line.rstrip(" \t"), "other")
             continue
         if sec == "brief" and line.startswith("points:"):
             points = line[len("points:"):].lstrip(" \t").rstrip(" \t\r")
             continue
         if sec == "brief":
             first = first or line.strip()
-            m = re.match(r"[ \t]*title:[ \t]*(.*\S)", line, re.I)
+            m = TITLE.match(line)
             named = named or (m[1] if m else "")
-        f = line.split()
-        if sec == "log" and len(f) >= 3:
+        if sec == "log" and len(f := line.split()) >= 3:
             log.append(f)
     for f in sorted(log, key=lambda f: f[0]):
         t, s = f[0], f[1]
@@ -666,11 +666,11 @@ class Item:
             refuse(f"could not write {self.path}")
 
 
-def brief_text(path):
+def brief_text(text):
     """The brief folded onto one line: its lines bar `points:`, joined by a
     space, tabs made spaces so the text fits one TSV column."""
     out, sec = [], ""
-    for line in path.read_text().splitlines():
+    for line in text.splitlines():
         if line.startswith("## "):
             sec = "brief" if re.fullmatch(r"## Brief[ \t]*", line) else "other"
         elif sec == "brief" and line.strip() and not line.startswith("points:"):
@@ -685,14 +685,14 @@ def card_line(f, brief):
     `**title**: brief`, then its home link and the facts the brief does not
     already name, then `id:` last."""
     i = f["id"]
-    if re.search(r"(^|[ (])id:[ \t]*" + i + r"([^0-9a-z]|$)", brief):
+    if i in brief and re.search(r"(^|[ (])id:[ \t]*" + i + r"([^0-9a-z]|$)", brief):
         return brief
     line = f"**{f['title']}**" + (f": {brief}" if brief else "")
     m = re.fullmatch(r"([\w.-]+)/([\w.-]+)#(\d+)", f["home"])
     if m and f["home"] not in brief:
         line += f" ([{f['home']}](https://github.com/{m[1]}/{m[2]}/issues/{m[3]}))"
     for k in ("repo", "model", "effort", "until"):
-        if f[k] not in ("", "-") and not re.search(rf"(^|[ (]){k}:", brief):
+        if f[k] not in ("", "-") and not (f"{k}:" in brief and re.search(rf"(^|[ (]){k}:", brief)):
             line += f" {k}: {f[k]}"
     return f"{line} id: {i}"
 
@@ -785,8 +785,8 @@ def _list_items(args):
         if not is_item_id(p.name[:-3]):
             continue
         try:
-            f = dict(fold(p, cutoff))
-            brief = brief_text(p)
+            text = p.read_text()
+            f = dict(fold(p, cutoff, text))
         except OSError:
             continue  # a reader lists what it can read
         status, holder = f["status"], f["holder"]
@@ -795,7 +795,7 @@ def _list_items(args):
         if not args and status in ("done", "closed"):
             continue
         row = (f["id"], f["owner"] or "agent", status, holder, f["updated"],
-               f["repo"], card_line(f, brief))
+               f["repo"], card_line(f, brief_text(text)))
         print("\t".join(re.sub(LINE_BREAK, " ", v) for v in row))
 
 
@@ -868,6 +868,42 @@ def check_fields(item_id, owner, brief, until=""):
         sys.stdout.flush()
         sys.stderr.write(f"work-item: {item_id} is written. Its brief lacks {', '.join(lacks)} (skills/card-write), "
                          f"a report only; add with `work-item brief {item_id} -`.\n")
+
+
+REQUIRED = ("until", "risk", "evidence")  # of a decision card; a tentative ADR carries until: alone
+NOT_CHECKED = re.compile(r"\b(?:not|never|\w+n['’]t)\s+(?:yet\s+)?(?:been\s+)?"
+                         # "checked in" to git is no admission; "checked in CI" is
+                         r"(?:tested|checked(?!\s+(?:in|out)(?=\s*$|\s*[.,;:!?)]|\s+(?:to|into|of)\b))|verified|reproduced|confirmed)\b"
+                         # not "reproduced": "could not be reproduced" says someone tried
+                         r"|\b(?:can\s*not|could\s+not|can['’]t|couldn['’]t)\s+be\s+(?:tested|checked|verified|confirmed)\b"
+                         r"|\b(?:untested|unverified)\b", re.I | re.M)
+QUOTED = re.compile(r"https?://\S+|`[^`\n]*`")  # an address or code: not the brief's own words
+
+
+def gate_decision(brief, until=""):
+    """Refuse a decision card on its way to the user that lacks a field the
+    decision rests on, or that says a fact is not checked and stops there.
+    One line, since prt relays only a refusal's last."""
+    wrong = []
+    need = ("until",) if re.search(r"kind:\s*tentative ADR", brief, re.I) else REQUIRED
+    lacks = [f"{n}:" for n in need if not labelled(brief, n) and not (n == "until" and until)]
+    if lacks:
+        wrong.append(f"lacks {', '.join(lacks)}")
+    m = NOT_CHECKED.search(QUOTED.sub(" ", brief))
+    if m and not labelled(brief, "unchecked"):
+        wrong.append(f'says "{" ".join(m[0].split())}": check it now, then drop the card or give the answer; where '
+                     "checking is too dear, add `unchecked: <what, and what finding out costs>`")
+    if wrong:
+        refuse(f"nothing written, this decision card is not ready for the user. It {'; it '.join(wrong)} (skills/card-write)")
+
+
+def gate_handover(it, line):
+    """gate_decision, for a card `line` gives the user for the first time."""
+    log = it.path.read_text().split("\n## Log\n", 1)[-1]
+    if any("owner=human-ruling" in ln.split()[2:] for ln in log.splitlines()):
+        return
+    until = [w for w in line.split() if w.startswith("until=") and w != "until="]
+    gate_decision(raw_brief(it.path), until or it.facts()["until"])
 
 
 def check_owner(o):
@@ -969,6 +1005,8 @@ def write_item(opt, brief, has_brief, title):
     if not LINK.search(brief):
         refuse("the brief carries no link: an http link or owner/repo#n, "
                "so a loop with no home gets a log entry first")
+    if opt["owner"] == "human-ruling":
+        gate_decision(brief)
     try:
         items_dir().mkdir(parents=True, exist_ok=True)
     except OSError:
@@ -1060,13 +1098,14 @@ def main(argv):
             sys.stderr.write("work-item: a fact word (status=, owner=, model=, ...) inside text is logged as text, "
                              "with a colon; to set one, pass it as its own argument\n")
         sid = me()
-        to = ""
+        to = owner = ""
         evidence = False
         for w in line.split():
             if w.startswith("status="):
                 to = w[len("status="):]
             elif w.startswith("owner="):
-                check_owner(w[len("owner="):])
+                owner = w[len("owner="):]
+                check_owner(owner)
             elif w.startswith("evidence=") and len(w) > len("evidence="):
                 evidence = True
         if to == "closed":
@@ -1075,6 +1114,8 @@ def main(argv):
         if to == "done" and not evidence:
             refuse("status=done needs evidence=<link>: the PR, commit, roll anchor or "
                    "decisions line that shows it")
+        if owner == "human-ruling":
+            gate_handover(it, line)
         if origin and to:
             die("log --origin takes no status=: a status moves under this machine's lock")
         if origin and log_on_origin(it, sid, line):

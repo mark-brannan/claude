@@ -169,6 +169,17 @@ class AsksTest(unittest.TestCase):
         self.assertEqual(self.run_tool("seen", "cardid1", "--evidence", "yes").returncode, 0)
         self.assertRegex((self.d / "wi.log").read_text(), r"^log cardid1 Seen \d{4}-\d{2}-\d{2}: yes\n")
 
+    def test_card_id_is_bare(self):
+        (self.d / "items" / "cardid2.md").write_text(
+            "# A card\n\n## Seen when\nGiven a\nWhen b\nThen c\n\n## Log\n"
+            "2026-12-02T00:00:00Z abcd1234 status=done evidence=https://x\n")
+        printed = self.run_tool("--unseen").stdout.split("\t")[0]
+        self.assertEqual(printed, "cardid2")
+        for given in (printed, "cardid2.md"):
+            self.assertEqual(self.run_tool("seen", given, "--evidence", "yes").returncode, 0)
+        logged = [line.split()[1] for line in (self.d / "wi.log").read_text().splitlines()]
+        self.assertEqual(logged, ["cardid2", "cardid2"])
+
     def test_issue_seen_before_a_later_merge_does_not_count(self):
         merges = ["2026-11-02T00:00:00Z", "2026-11-20T00:00:00Z"]
         old = ("Seen 2026-11-03: yes", "2026-11-03T00:00:00Z")

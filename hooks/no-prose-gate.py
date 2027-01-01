@@ -9,6 +9,9 @@ Reads the last 400 transcript lines; the turn is what follows the last real
 human message (not isMeta). The closing line is last_assistant_message from
 the payload, else the last assistant text in the turn, last non-blank line.
 
+Not wired: taken out of settings.json's Stop hooks for a 7-day trial
+(mark-brannan/claude#883). QUESTION and ASK still serve the trial's count.
+
 Prints the block decision as one JSON line, or nothing. CONVENIENCE: it nags,
 it never traps. No transcript, or any error, exits 0; a swallowed error is
 traced (lib/hooktrace.py).

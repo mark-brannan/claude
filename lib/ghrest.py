@@ -11,6 +11,11 @@ import json
 
 NO_GRAPHQL = "GraphQL is not available"
 
+# What counts as a failed check: a check run's conclusions, and for a commit
+# status also the ERROR state. bin/worklist keeps a jq copy of the same list.
+FAILED_CONCLUSIONS = ("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE")
+FAILED = FAILED_CONCLUSIONS + ("ERROR",)
+
 
 def rest(run, path):
     return json.loads(run(["api", path]) or "null")

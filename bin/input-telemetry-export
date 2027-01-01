@@ -29,18 +29,18 @@
 # Exit 0 on success and when no ActivityWatch answers (a host without one has
 # nothing to export), 1 when the collector refuses or cannot be reached (the
 # cursor stays, so the next run resends). Python 3 stdlib only.
-import argparse, importlib.machinery, importlib.util, json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, json, os, re, socket, sys, time, urllib.error, urllib.parse, urllib.request
 
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path[:0] = [os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"),
+                os.path.expanduser("~/.claude/lib")]  # lib/libpath.py
+try:
+    import libpath  # noqa: E402
+except ImportError:
+    sys.exit("input-telemetry-export: lib/ not found (looked beside the tool and in ~/.claude/lib)")
 
-def _load(name, path):
-    spec = importlib.util.spec_from_loader(name, importlib.machinery.SourceFileLoader(name, path))
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-ie = _load("input_export", os.path.join(HERE, "input-export"))  # category(), get(), host_of(), ts
+ie = libpath.load(os.path.join(HERE, "input-export"))  # category(), get(), host_of(), ts
 
 STEP = 5          # seconds per bucket: the input watcher's heartbeat
 OVERLAP = 300     # seconds resent before the cursor: past aw-watcher-afk's 180 s backdate

@@ -18,6 +18,7 @@ a `docs/decisions.md`, a row cites its line there.
 | The item is a brief plus a log, one file per item, the id its filename, at `state/global/items/<id>.md` | `work-item create` |
 | The brief is the current "what to do next", rewritten rarely and only by the holder. On a human-owned item it carries the user's words verbatim; when the owner is an agent and the status is ready, the brief is the hand-off | `work-item brief` |
 | The brief is written with the card by the session that found the loop, never at the agora's admission; a create whose brief carries no link is refused | `work-item create` refuses a brief with no http link or `owner/repo#n` (kanban-lint's L6) |
+| A decision card reaches the user only with `until:`, `risk:` and `evidence:` (a tentative ADR, `until:` alone), and with no fact it says is unchecked unless `unchecked:` says what finding out costs | `work-item create` and `ensure` with owner `human-ruling`, and the first `owner=human-ruling` logged on an item, refuse one without |
 | The log is append-only, one line per touch: timestamp, session, `key=value` facts; every state fact is last-one-wins; no header, no cached fields; views fold from it | `work-item log`, `work-item show` |
 | A `briefed` line, no text, is required whenever the brief changes; git holds the versions | `work-item brief` writes it |
 | Card and brief are one thing seen two ways: the card is the one line a view shows, the brief its body and one home | views |
@@ -67,7 +68,7 @@ mechanics.
 
 | Ending | Sequence | Written by |
 | -- | -- | -- |
-| Agent work lands | claim → `done evidence=<PR>` | the worker |
+| Agent work lands | claim → `done evidence=<PR>` | the worker; in a batch, the driver, as each PR merges |
 | A ruling, made in agora | claim → `done evidence=<roll or decisions line>` | agora, in the ruling's turn |
 | Click work the user confirms | claim → `done evidence=<their words>` | card-helper, in the confirming turn |
 | Stale, moot or ruled elsewhere | claim → `done evidence=<why moot>` | sweep, on the user's tick; reconcile |

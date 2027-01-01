@@ -62,6 +62,8 @@ misbehaves. What the layer is and how it is laid out: [README.md](README.md).
 - Count the week's fixer commits and signed rejections across the vended repos:
   `~/.claude/bin/fixer-audit` (`--write` files it under the state repo's
   `reports/`; `--json` for machines)
+- See whether our prose is getting longer, and what could be cut:
+  `~/.claude/bin/prose-drift` (`--write` files it under `reports/` too)
 - Count a run's human touches per merged PR, the agent's writes that ran as you
   subtracted:
   `~/.claude/bin/touch-count --repo <owner/repo> --since <time> --until <time> [--session <id>]`
@@ -648,6 +650,18 @@ The page opens on the grind backlog and what is blocked on you, cards and open
 issues and pull requests together; click any number for its list, and a row to
 read it. `/` searches, `j` and `k` move, and the address keeps the filters.
 
+Breakdown groups the same items by what they are about: by project, by function
+of the Claude layer, by kind of work, or by what the next step waits on, as rows
+that open or as a map. The labels are a model's, kept in the state repo's
+`state/global/backlog/topics/`; `map.json` there is the list it picks from, and
+the place to rename or add an area. An item opened since the last run shows as
+"Not labelled yet" until the next one:
+
+```bash
+backlog label --dry-run    # how many items, how many calls
+backlog label              # about $0.04 a call of 45 items
+```
+
 Exit 1, and a note on the page, when the board could not be read.
 
 ## Bring the telemetry stack up or down
@@ -908,6 +922,7 @@ pull request that goes through normal review. To have one left alone, reply
 
 ```bash
 ~/.claude/bin/nit-sweep --list          # what is waiting, per repo; changes nothing
+~/.claude/bin/nit-sweep --watch         # the hourly job: fix only where enough wait
 ~/.claude/bin/nit-sweep searoom         # fix one repo's; no name is every repo
 ```
 

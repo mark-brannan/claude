@@ -135,6 +135,7 @@ for bad, why in ((os.environ.get("FAKE_NEED") and not os.path.exists(os.environ[
 print("complexity\\n  build      1 s  ok\\n  refuto     2 s  nothing refuted")
 '''
 CONFIG = {
+    "lean_tools": {"dir": "~/lean"},
     "plan": {"week_usd": 700, "resets": "Tuesday 14:00 UTC", "shares": {"birds": 10}},
     "queues": {"birds": {"entries": ["notes"], "dir": "queue", "repo": "o/r", "clone": "CLONE",
                          "checks": ["python3", "check.py"], "effort": "high",
@@ -448,6 +449,21 @@ class PacedRunTest(unittest.TestCase):
             self.cost_log(name).write_text('{"ts": "2026-12-26T12:00:00Z", "total_cost_usd": null}\n'
                                            '{"ts": "2026-12-26T12:00:00Z", "total_cost_usd": 0.25}\n')
             self.assertEqual(pr.headless_since(name, "2026-12-26"), cap + 0.25)
+
+    def test_back_translates_caps_come_from_the_lean_tools_own_config(self):
+        asked = []
+        with mock.patch.object(pr.config, "load", lambda *a: asked.append(a[0]) or self.config):
+            pr.limit("back_translate.usd_per_call")
+            pr.limit("back_translate_check.flags")
+            pr.limit("priced_queue.usd_per_call")
+        own = (str(self.calls.parent / "lean/config.json"),)
+        self.assertEqual([p for p in asked if p != pr.config.PLACES], [own, own])
+
+    def test_no_lean_tools_here_spends_nothing(self):
+        del self.config["lean_tools"]
+        code, out = self.run_()
+        self.assertEqual((code, self.claude_calls()), (1, []))
+        self.assertIn("lean_tools.dir", out)
 
     def test_a_cost_log_that_cannot_be_read_spends_nothing(self):
         for name in ("priced-queue", "back-translate"):

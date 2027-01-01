@@ -20,6 +20,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -1171,7 +1172,7 @@ class StateRepoTest(unittest.TestCase):
             old = os.environ.get("CLAUDE_STATE_REPO")
             os.environ["CLAUDE_STATE_REPO"] = d
             try:
-                self.assertEqual(mdb.state_dir(), os.path.join(d, "state", "global"))
+                self.assertEqual(mdb.state.state_dir_or_none(), os.path.join(d, "state", "global"))
             finally:
                 if old is None:
                     del os.environ["CLAUDE_STATE_REPO"]
@@ -1188,6 +1189,21 @@ class StateRepoTest(unittest.TestCase):
                                env=env, capture_output=True, text=True)
         self.assertEqual(r.returncode, 3)
         self.assertIn("state repo not found", r.stderr)
+
+
+class Nits(unittest.TestCase):
+    def test_the_threads_and_the_counts_are_loaded(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.dict(os.environ, {"XDG_STATE_HOME": t}):
+            cx = sqlite3.connect(":memory:")
+            cx.executescript(mdb.SCHEMA)
+            self.assertEqual(mdb.load_nits(cx, t), 0)
+            row = dict.fromkeys(("repo", "url", "tag", "at", "case", "deferred_at", "why", "ended", "ended_at", "swept", "swept_at"), "x")
+            mdb.jsonl.append(f"{t}/nit-sweep/nits.jsonl", {"id": 1, **row})
+            for ts, waiting in (("a", {"o/r": {"open": 2, "deferred": 1}}), ("b", {})):
+                mdb.jsonl.append(f"{t}/metrics/nit-sweep/counts/h/2027-01.jsonl", {"ts": ts, "waiting": waiting})
+            self.assertEqual(mdb.load_nits(cx, t), 1)
+            self.assertEqual(cx.execute("select ts, sum(n) from nit_counts group by ts order by ts").fetchall(), [("a", 3), ("b", 0)])
+            cx.close()
 
 
 if __name__ == "__main__":

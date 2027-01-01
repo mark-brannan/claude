@@ -51,7 +51,7 @@ def load(places=PLACES):
             _cache[key] = cfg
             return cfg
         errors.append(f"{p}: not a JSON object")
-    raise ConfigError("; ".join(errors) or "no config.json beside lib/ or in ~/.claude")
+    raise ConfigError("; ".join(errors) or "no config.json at " + " or ".join(places))
 
 
 def get(key, places=PLACES):
@@ -62,6 +62,16 @@ def get(key, places=PLACES):
             raise ConfigError(f"config.json has no {key}")
         v = v[part]
     return v
+
+
+def number(key, default=None, places=PLACES):
+    """The number at a dotted key as a float; default when config.json is
+    unreadable, lacks the key or holds something else there."""
+    try:
+        v = get(key, places)
+    except ConfigError:
+        return default
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else default
 
 
 def state_repo_github(places=PLACES):
@@ -88,6 +98,14 @@ def state_repo_dirs(home, places=PLACES):
             d = home + d[1:]
         out.append(os.path.join(d, name))
     return out
+
+
+def lean_tools(places=PLACES):
+    """The folder of the Lean tools, which live in another repo: bin/, lib/ and a config.json of their own."""
+    v = get("lean_tools.dir", places)
+    if not isinstance(v, str) or not v:
+        raise ConfigError(f"lean_tools.dir is not a path: {v!r}")
+    return os.path.expanduser(v)
 
 
 def main(argv):

@@ -196,6 +196,9 @@ def _names(line, t):
     return re.search(re.escape(t) + r"(?![0-9])", line) is not None
 
 
+_TOKEN = re.compile(r"[A-Za-z0-9._/+@-]+")
+
+
 def names_branch(text, branch):
     """text names branch as a whole token, not merely as a substring:
     every maximal run of branch-name characters
@@ -203,7 +206,17 @@ def names_branch(text, branch):
     name claude/homed. The charset strips prose punctuation such as a
     trailing comma or backquote; a period is a branch character, so a
     branch that ends a sentence is not named."""
-    return bool(branch) and branch in re.findall(r"[A-Za-z0-9._/+@-]+", text or "")
+    # Found as a substring, then held to whole-token edges: the board is
+    # megabytes, and splitting it for every branch took seconds.
+    if not branch or not text or not _TOKEN.fullmatch(branch):
+        return False
+    i = text.find(branch)
+    while i >= 0:
+        end = i + len(branch)
+        if not (i and _TOKEN.match(text[i - 1])) and not _TOKEN.match(text[end:end + 1]):
+            return True
+        i = text.find(branch, i + 1)
+    return False
 
 
 def items_dir():
@@ -267,6 +280,15 @@ def _work_item(d, *args, hook_dir=HOOK_DIR):
     return p.stdout.decode("utf-8", "surrogateescape").rstrip("\n"), None
 
 
+def _primed(env):
+    """The rows in the file $<env> names, or None when there is none to read."""
+    try:
+        with open(os.environ.get(env) or "", encoding="utf-8", errors="surrogateescape", newline="") as fh:
+            return [ln.split("\t") for ln in fh.read().split("\n") if ln]
+    except OSError:
+        return None
+
+
 def item_rows(hook_dir=HOOK_DIR):
     """(rows, err): work-item list's rows for the store (`id owner status
     holder updated repo line`, split on tabs). No items/ is ([], None); a
@@ -277,13 +299,9 @@ def item_rows(hook_dir=HOOK_DIR):
     d = items_dir()
     if not os.path.isdir(d):
         return [], None
-    primed = os.environ.get("ITEM_ROWS_FILE")
-    if primed:
-        try:
-            with open(primed, encoding="utf-8", errors="surrogateescape", newline="") as fh:
-                return [ln.split("\t") for ln in fh.read().split("\n") if ln], None
-        except OSError:
-            pass
+    primed = _primed("ITEM_ROWS_FILE")
+    if primed is not None:
+        return primed, None
     out, err = _work_item(d, "list", hook_dir=hook_dir)
     return [ln.split("\t") for ln in out.split("\n") if ln], err
 
@@ -1009,13 +1027,33 @@ def item_rows_text():
 def done_rows(hook_dir=HOOK_DIR):
     """(rows, err): the rows of every item at `done`, in item_rows' shape:
     the agent finished and logged evidence; only the user's acceptance
-    remains."""
+    remains. $DONE_ROWS_FILE, when set, holds them already."""
     d = items_dir()
     if not os.path.isdir(d):
         return [], None
-    out, err = _work_item(d, "list", "--all", hook_dir=hook_dir)
-    rows = [ln.split("\t") for ln in out.split("\n") if ln]
+    primed = _primed("DONE_ROWS_FILE")
+    if primed is not None:
+        return primed, None
+    rows, err = _all_rows(d, hook_dir)
     return [r for r in rows if len(r) > 2 and r[2] == "done"], err
+
+
+def _all_rows(d, hook_dir):
+    out, err = _work_item(d, "list", "--all", hook_dir=hook_dir)
+    return [ln.split("\t") for ln in out.split("\n") if ln], err
+
+
+def prime_rows(items_file, done_file):
+    """One listing of the store, written as the two files $ITEM_ROWS_FILE and
+    $DONE_ROWS_FILE name; StoreError when it cannot be read."""
+    d = items_dir()
+    rows, err = _all_rows(d, HOOK_DIR) if os.path.isdir(d) else ([], None)
+    if err:
+        raise StoreError(err)
+    for path, keep in ((items_file, lambda s: s not in ("done", "closed")), (done_file, lambda s: s == "done")):
+        with open(path, "w", encoding="utf-8", errors="surrogateescape", newline="") as fh:
+            fh.writelines("\t".join(r) + "\n" for r in rows if keep(r[2] if len(r) > 2 else ""))
+    return ""
 
 
 def done_board(rows=None):
@@ -1356,6 +1394,16 @@ def _unregistered_in(t, rows, proc_root):
     return False
 
 
+def _most_held(mine, rows, grace, proc_root, now_ms, floor="dead"):
+    """The most held verdict among floor and those of the entries in mine,
+    each set against the registry's other sessions in rows."""
+    held = [floor]
+    for e in mine:
+        others = [o for o in rows if o.get("pid") != e.get("pid") and o.get("sessionId") != e.get("sessionId")]
+        held.append(_entry_liveness(e, others, grace, proc_root, now_ms))
+    return max(held, key=_LIVENESS_RANK.get)
+
+
 def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None):
     """dead | live | parked | waiting for the session holding `target`: a
     worktree path (any session whose cwd is it or below it, short of a
@@ -1407,12 +1455,7 @@ def holder_liveness(target, grace=0, registry=None, proc_root="/proc", now=None)
         # sub-agent has no file) holds it. The registry, below, only raises this.
         if _unregistered_in(t, rows, proc_root):
             best = "live"
-    for e in mine:
-        others = [o for o in rows if o.get("pid") != e.get("pid") and o.get("sessionId") != e.get("sessionId")]
-        v = _entry_liveness(e, others, grace, proc_root, now_ms)
-        if _LIVENESS_RANK[v] > _LIVENESS_RANK[best]:
-            best = v
-    return best
+    return _most_held(mine, rows, grace, proc_root, now_ms, best)
 
 
 def liveness(target, grace="0"):
@@ -1570,7 +1613,7 @@ def branch_brief(root, br, registry=None, proc_root="/proc", base=None):
 # for a usage error.
 CLI = {f.__name__: f for f in (
     state_repo, state_dir, state_is_repo, state_shard_path, items_dir, board_union, is_card_id,
-    work_claims_load, work_record, board_card, claude_cards, done_board,
+    work_claims_load, work_record, board_card, claude_cards, done_board, prime_rows,
     ruling_until, ruling_ref_state, ruling_readiness, rulings_ready,
     pr_base_refs, default_branch, branch_brief, push_locked, liveness)}
 CLI["item_rows"] = item_rows_text

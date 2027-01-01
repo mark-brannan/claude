@@ -20,15 +20,16 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 
 
-def load(name):
+def load(name, folder=HERE):
     mod = name.replace("-", "_")
-    spec = importlib.util.spec_from_loader(mod, importlib.machinery.SourceFileLoader(mod, str(HERE / name)))
+    spec = importlib.util.spec_from_loader(mod, importlib.machinery.SourceFileLoader(mod, str(folder / name)))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
 
 
-pd, sr = load("project-dashboard"), load("statement-record")
+pd = load("project-dashboard")
+sr = load("statement-record", Path(pd.config.lean_tools()) / "bin")
 
 NOW, LOOKED = "2026-03-10T08:00:00Z", "2026-03-01T09:00:00Z"
 SHARE = {"percent": 10, "week_usd": 70.0, "day_usd": 10.0}
@@ -380,6 +381,7 @@ class MainTest(unittest.TestCase):
         return {"state_repo": {"github": "someone/state", "search": []}, "plan": {"week_usd": 70, "shares": {"birds": 10}},
                 "queues": {"birds": {"entries": ["seeds"], "dir": "q", "priorities": "pri"}},
                 "records": {"birds": {"repo": str(root), "prose": ["seeds"], "read": "read", "dir": "record"}},
+                "lean_tools": {"dir": "~/nests/tools"},
                 "dashboards": {"birds": {"queue": "birds", "record": "birds", "seeds": "seeds", "out": "birds/README.md"}}}
 
     def run_main(self, root, *args):
@@ -401,6 +403,7 @@ class MainTest(unittest.TestCase):
             self.assertIn("Your last look was 2026-03-01 09:00Z", page)
             self.assertIn("**1 new in the queue**: [Where the heron sleeps]", page)
             self.assertIn("no record kept yet", page)
+            self.assertRegex(page, r"run \\`~/nests/tools/bin/statement-record update birds\\`")  # not on PATH: the path in full
             self.assertIn("The order below is by path", page)
             self.assertNotIn("\n\n\n", page)
             self.assertEqual(self.run_main(root, "birds", "--out", "-")[1].splitlines()[0], "# birds: what to read, and how to steer")

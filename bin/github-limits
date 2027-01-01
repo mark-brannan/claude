@@ -115,10 +115,10 @@ def local_rows(repo):
 
 def slug(repo):
     url = git(repo, "remote", "get-url", "origin").strip()
-    m = re.search(r"github\.com[:/](.+?)(?:\.git)?$", url)
-    if not m:
+    found = gitrun.slug(url, github=True)
+    if not found:
         raise ValueError(f"origin is not a GitHub remote: {url}")
-    return m.group(1)
+    return found
 
 
 def remote_rows(repo):
