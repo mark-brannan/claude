@@ -40,3 +40,11 @@ def age(seconds):
 def epoch(s):
     """parse(s) as epoch seconds (a float; fractional seconds kept)."""
     return parse(s).timestamp()
+
+
+def epoch_or_none(s):
+    """epoch(s), or None for anything that is not a time."""
+    try:
+        return epoch(s)
+    except (AttributeError, TypeError, ValueError):
+        return None

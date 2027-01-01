@@ -12,49 +12,36 @@ last. The curia skill owns the closing steps; none are copied here.
 
 ## 0. Is a sitting live in this session
 
-Find the curia whose `LIVE` file (`state/global/curia/<id>/LIVE` in the state
-clone, never a worktree's copy) names this session, with no `CLOSED` beside it
-stamped at or after that `LIVE`. None: say in one line that no sitting is live
-here, and stop. Closure for a confer or the agora is not built yet.
+`~/.claude/bin/curia-sitting close <id>`, in step 1, refuses when this session
+holds no sitting of `<id>`. If it refuses though a sitting was opened here, a
+newer sitting holds the curia: say so in one line and stop. With no curia opened
+in this session at all, say in one line that no sitting is live here, and stop.
+Closure for a confer or the agora is not built yet.
 
-## 1. Run the curia skill's Closing, with two additions
+## 1. Run the curia skill's Closing
 
 Anything the sitting opened and did not close goes into the curia's document in
 Closing step 1, so the closing message carries nothing that is not written
-there.
+there. `close` writes the next sitting's hand-off and releases the branch claim;
+neither is a step of yours. The hand-off launches nothing: the next sitting
+starts when the user types `/curia <id>`.
 
-**Before Closing step 4, write the next sitting as a hand-off.** Past a context
-or clock line, the Stop hook asks for a hand-off unless this session already
-wrote one. That ask would land after the close and give the agent the last word.
-
-```
-~/.claude/bin/pickup-list handoff <<'EOF'
-Open the next sitting: /curia <id>
-link: <clone>/state/global/curia/<id>/
-model: <from the curia document's header>
-effort: <from the curia document's header>
-title: <id> curia, next sitting
-EOF
-```
-
-`<clone>` is the state clone, never a worktree:
-`python3 ~/.claude/lib/state.py state_dir` prints `<clone>/state/global`. It
-launches nothing; the next sitting starts when the user types `/curia <id>`.
-
-**After Closing step 5, release the branch:**
-`~/.claude/hooks/claim-stamp.py release -C . --scan $CLAUDE_CODE_SESSION_ID` (a
-no-op when the sitting held no claim).
-
-Closing steps 2 to 4 make up the closing message, together with links to any
+Closing steps 3 and 4 make up the closing message, together with links to any
 decision or click-work cards the sitting wrote. Nothing else goes in it.
 
 ## 2. The user speaks last
 
-The roll hook records what the user types after the close; the agent writes
-nothing for it. Answer with one line at most, naming where it landed
+The roll hook records what the user types after the close; the agent never
+writes the roll. If those words rule, lean or change what the next sitting opens
+on, add one line with `~/.claude/bin/curia-sitting note <id> "<line>"`; the next
+opening reads it. Answer with one line at most, naming where it landed
 (`<id>/roll.md`). If it changes the next sitting's first action, write the
-hand-off again with its new first line and say so in that same line. Then stop.
-A Stop-hook block after this gets what it asks for and the same one line.
+hand-off again: `~/.claude/bin/pickup-list handoff`, reading five lines on
+stdin: the new first line, then `link: <clone>/state/global/curia/<id>/`
+(`python3 ~/.claude/lib/state.py state_dir` prints `<clone>/state/global`),
+`model:` and `effort:` as `close` printed them, and
+`title: <id> curia, next sitting`. Say so in that same line. Then stop. A
+Stop-hook block after this gets what it asks for and the same one line.
 
 ## Open
 

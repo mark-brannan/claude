@@ -95,8 +95,9 @@ class Line(unittest.TestCase):
             ev = {"tool_name": "Bash", "session_id": "abc123", "cwd": str(self.home), "tool_input": {"command": cmd}}
             subprocess.run([sys.executable, str(HOOK.with_name("log-gh-writes.py"))], input=json.dumps(ev),
                            text=True, env=env, check=True, timeout=10)
-        self.assertIn("agents ran gh as the user, not the agent App, 2 times in the last 24 h "
-                      "(api POST 1, pr comment 1), last at ", self.run_hook())
+        # equal counts are listed in the order they ran, or by name within one second
+        self.assertRegex(self.run_hook(), "agents ran gh as the user, not the agent App, 2 times in the last 24 h "
+                         r"\((api POST 1, pr comment 1|pr comment 1, api POST 1)\), last at ")
 
     def test_cloud_writes_are_named_and_send_nobody_to_self_check(self):
         d = self.repo / "state/global/metrics/gh-writes/ab"

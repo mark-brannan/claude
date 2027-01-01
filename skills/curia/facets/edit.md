@@ -36,7 +36,7 @@ agent's hand from the user's.
    open; the rulings by stamp, pen then pencil, each pencil stamp glossed.
    Rewrite **The problem** and **Vocabulary** where a ruling touched them. The
    heading stays the record's own words. Leave **Where this stands** and **Open
-   questions** alone; the sitting and lint own those. Commit.
+   questions** alone; the closing draft, the sitting and lint own those. Commit.
 4. **Decompose on a split.** If `decided.md` holds a pen line the user made (not
    one lint promoted) ruling the curia split, and the parent's header does not
    yet say `status: split`: started by a routine, do not decompose; add one line
@@ -54,5 +54,6 @@ agent's hand from the user's.
    the last line with a link to the file; then one comment on the epic holding
    the diff of what you rewrote, so the user can redline there or in the file.
 
-Report back one line per section rewritten, the children created if any, and the
-epic comment's link.
+Report back your commits, one line per section rewritten, the children created
+if any, and the epic comment's link. When you were started at close, the session
+that held the sitting then corrects any inaccuracy in what you wrote.
