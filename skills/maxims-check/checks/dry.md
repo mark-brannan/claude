@@ -19,6 +19,14 @@ The author naming the copy and why it stands apart (a hook kept free of imports,
 a test fixture, a frozen snapshot) in the PR body, the commit or a comment at
 the site.
 
+## At three homes
+
+When a PR's copy is the third home or later, the author either adds no copy
+(folding the older copies in can be a later PR) or declares it in the PR body:
+the homes named, and why this copy stands. A commit or site comment still reads
+as declared in the table but does not meet this. A PR that adds no copy owes
+nothing. The check rows the break as any other and blocks nothing.
+
 ## `mu` when
 
 The target adds nothing: a deletion, a move with no copy left behind.
